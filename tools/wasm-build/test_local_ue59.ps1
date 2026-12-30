@@ -16,23 +16,32 @@ $HeadersFile = Join-Path $PSScriptRoot "static-hosting\_headers"
 
 # Auto-detect UE 5.9 install path if not passed explicitly.
 if (-not $EngineDir) {
-    $DefaultPath = "C:\Program Files\Epic Games\UE_5.9"
-    $RegPath = (Get-ItemProperty "HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.9" -ErrorAction SilentlyContinue).InstalledDirectory
-    if (Test-Path $DefaultPath) {
-        $EngineDir = $DefaultPath
-    } elseif ($RegPath -and (Test-Path $RegPath)) {
-        $EngineDir = $RegPath
+    $HkcuPath = (Get-ItemProperty "HKCU:\SOFTWARE\Epic Games\Unreal Engine\Builds" -ErrorAction SilentlyContinue).'5.9'
+    $HklmPath = (Get-ItemProperty "HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.9" -ErrorAction SilentlyContinue).InstalledDirectory
+    $UserDefault = Join-Path $HOME "Epic Games\UE_5.9"
+    $ProgDefault = "C:\Program Files\Epic Games\UE_5.9"
+    foreach ($candidate in @($HkcuPath, $UserDefault, $ProgDefault, $HklmPath)) {
+        if ($candidate -and (Test-Path $candidate)) {
+            $EngineDir = $candidate
+            break
+        }
     }
 }
 
+$BundledX64Dotnet = if ($EngineDir) { Join-Path $EngineDir "Engine\Binaries\ThirdParty\DotNet\10.0\win-x64\dotnet.exe" } else { "" }
+$UbtDll = if ($EngineDir) { Join-Path $EngineDir "Engine\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.dll" } else { "" }
+$UatDll = if ($EngineDir) { Join-Path $EngineDir "Engine\Binaries\DotNET\AutomationTool\AutomationTool.dll" } else { "" }
 $RunUat = if ($EngineDir) { Join-Path $EngineDir "Engine\Build\BatchFiles\RunUAT.bat" } else { "" }
 $BuildBat = if ($EngineDir) { Join-Path $EngineDir "Engine\Build\BatchFiles\Build.bat" } else { "" }
 $EditorExe = if ($EngineDir) { Join-Path $EngineDir "Engine\Binaries\Win64\UnrealEditor.exe" } else { "" }
 
+# On Windows ARM64 hosts, UE 5.9's native blake3_dotnet.dll is win-x64, so run UBT/UAT through bundled win-x64 dotnet.
+$UseX64Dotnet = ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") -and $BundledX64Dotnet -and (Test-Path $BundledX64Dotnet)
+
 Write-Host "=== Vehicle Destruction Sandbox — Local UE 5.9 Check & Build ==="
 Write-Host "Project file : $ProjectFile"
 Write-Host "UE 5.9 dir   : $(if ($EngineDir) { $EngineDir } else { 'NOT FOUND YET (still downloading?)' })"
-Write-Host "RunUAT       : $(if ($RunUat -and (Test-Path $RunUat)) { 'Found [OK]' } else { 'Missing' })"
+Write-Host "Host arch    : $env:PROCESSOR_ARCHITECTURE (use bundled win-x64 dotnet: $UseX64Dotnet)"
 Write-Host "WASM_EMSDK   : $([Environment]::GetEnvironmentVariable('WASM_EMSDK_ROOT', 'User'))"
 Write-Host "EMSDK_ARCH   : $([Environment]::GetEnvironmentVariable('EMSDK_ARCH', 'User'))"
 Write-Host "emsdk folder : $(if (Test-Path (Join-Path $EmsdkDir 'emsdk_env.bat')) { 'Found [OK]' } else { 'Missing' })"
@@ -55,13 +64,21 @@ $env:WASM_EMSDK_ROOT = $EmsdkDir
 $env:EMSDK_ARCH = "x86_64"
 
 Write-Host "=== [1/4] Verifying Wasm SDK via Turnkey ==="
-& $RunUat Turnkey -command=VerifySdk -platform=Wasm
+if ($UseX64Dotnet) {
+    & $BundledX64Dotnet $UatDll Turnkey -command=VerifySdk -platform=Wasm
+} else {
+    & $RunUat Turnkey -command=VerifySdk -platform=Wasm
+}
 if ($LASTEXITCODE -ne 0) {
     Write-Warning "Turnkey VerifySdk -platform=Wasm exited $LASTEXITCODE (inspect output above)."
 }
 
 Write-Host "=== [2/4] Building VehicleDestructionSandboxEditor Win64 Development ==="
-& $BuildBat VehicleDestructionSandboxEditor Win64 Development -Project="$ProjectFile" -WaitMutex -FromMsBuild
+if ($UseX64Dotnet) {
+    & $BundledX64Dotnet $UbtDll VehicleDestructionSandboxEditor Win64 Development -Project="$ProjectFile" -WaitMutex
+} else {
+    & $BuildBat VehicleDestructionSandboxEditor Win64 Development -Project="$ProjectFile" -WaitMutex -FromMsBuild
+}
 if ($LASTEXITCODE -ne 0) {
     throw "Editor build failed with exit code $LASTEXITCODE"
 }
@@ -69,13 +86,23 @@ if ($LASTEXITCODE -ne 0) {
 if ($PackageWasm) {
     Write-Host "=== [3/4] Packaging for Wasm/WebGPU -> $OutputDir ==="
     New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-    & $RunUat BuildCookRun `
-        -project="$ProjectFile" `
-        -noP4 `
-        -platform=Wasm `
-        -clientconfig=Development `
-        -cook -build -stage -pak -archive `
-        -archivedirectory="$OutputDir"
+    if ($UseX64Dotnet) {
+        & $BundledX64Dotnet $UatDll BuildCookRun `
+            -project="$ProjectFile" `
+            -noP4 `
+            -platform=Wasm `
+            -clientconfig=Development `
+            -cook -build -stage -pak -archive `
+            -archivedirectory="$OutputDir"
+    } else {
+        & $RunUat BuildCookRun `
+            -project="$ProjectFile" `
+            -noP4 `
+            -platform=Wasm `
+            -clientconfig=Development `
+            -cook -build -stage -pak -archive `
+            -archivedirectory="$OutputDir"
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "BuildCookRun -platform=Wasm failed with exit code $LASTEXITCODE"
     }

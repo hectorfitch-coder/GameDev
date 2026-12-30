@@ -19,8 +19,8 @@ namespace VDS
 		Lorry = 4
 	};
 
-	const char* VehicleCategoryName(VehicleCategory Category);
-	VehicleCategory ParseVehicleCategory(const char* Name, bool* bOk = nullptr);
+	VDS_CORE_API const char* VehicleCategoryName(VehicleCategory Category);
+	VDS_CORE_API VehicleCategory ParseVehicleCategory(const char* Name, bool* bOk = nullptr);
 
 	struct VehicleSpec
 	{
@@ -36,7 +36,7 @@ namespace VDS
 		float DetachImpulseScale = 1.0f;
 	};
 
-	VehicleSpec GetVehicleSpec(VehicleCategory Category);
+	VDS_CORE_API VehicleSpec GetVehicleSpec(VehicleCategory Category);
 
 	enum class DetachablePartId : uint8_t
 	{
@@ -63,8 +63,8 @@ namespace VDS
 		Count
 	};
 
-	const char* DetachablePartName(DetachablePartId Part);
-	const char* GlassPaneName(GlassPaneId Pane);
+	VDS_CORE_API const char* DetachablePartName(DetachablePartId Part);
+	VDS_CORE_API const char* GlassPaneName(GlassPaneId Pane);
 
 	struct ImpactEvent
 	{
@@ -117,7 +117,7 @@ namespace VDS
 		float PlasticStrain = 0.0f; // 0..1 accumulated hardening factor
 	};
 
-	class DeformationLattice
+	class VDS_CORE_API DeformationLattice
 	{
 	public:
 		static constexpr int DefaultNx = 4; // Width

@@ -1,23 +1,19 @@
 # Handover Note
 
-**Last updated:** 30 December 2026 (Milestone 1 UE 5.9 C++ gameplay classes completed during UE 5.9 download)  
+**Last updated:** 30 December 2026 (UE 5.9.0 compiled cleanly & live `-dx11` Editor running!)  
 **Repository:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)
 
 ## Where Things Stand
 
-- **UE 5.9 download:** In progress via Epic Games Launcher (`test_local_ue59.ps1 -CheckOnly` currently reports `WAITING`).
-- **Installed & ready:** Epic Games Launcher + pinned **Emscripten SDK `6.0.10`** (`C:\emsdk`, `WASM_EMSDK_ROOT=C:\emsdk`, `EMSDK_ARCH=x86_64`).
-- **Milestone 1 C++ modules complete (`ue5/VehicleDestructionSandbox/Source/`):**
-  - `VDSCore`: `VDSTypes.h` (`EVDSGamePhase` added), `AVDSGameMode` (4-phase coordinator).
-  - `VDSDeformation`: pure C++17 core + `UVDSScoringSubsystem` + `UVDSDeformationComponent` wired to built-in `UProceduralMeshComponent` (`ADR-007`) and scoring.
-  - `VDSVehicles`: `AVDSVehiclePawn` (1P/3P/Exterior cameras), `AVDSHighwayAIController` (lane PID + yield on collision), `AVDSSpectatorPawn`, `AVDSPlayerController` (spectator toggle, reset, command envelope router).
-  - `VDSScenarioEditor`: `UVDSScenarioSubsystem` (JSON save/load/snapshot/reset).
-  - `VDSReplay`: `UVDSReplaySubsystem` (`DemoNetDriver` record/play/slow-mo/scrub).
-- **One-click post-download script:** `tools/wasm-build/test_local_ue59.ps1`.
-- **Both test suites verified:** MSVC ARM64 (`18/18` passed) and Emscripten `6.0.10` SIMD128 (`18/18` passed).
+- **Unreal Engine 5.9.0 (`++UE5+Release-5.9`, CL `61469031`)** installed at `C:\Users\hecto\Epic Games\UE_5.9`.
+- **Toolchain complete on this laptop:** Epic Games Launcher, `emsdk 6.0.10` (`C:\emsdk`, `WASM_EMSDK_ROOT`, `EMSDK_ARCH=x86_64`), `.NET 10 SDK 10.0.405` (ARM64), `.NET Framework 4.8.1 Developer Pack`, VS 2022 Build Tools `14.44`.
+- **All 5 custom C++ modules compiled & loaded in real UE 5.9.0 (`Result: Succeeded`):** `VDSCore`, `VDSDeformation`, `VDSVehicles`, `VDSScenarioEditor`, `VDSReplay`.
+- **Live GUI Editor verified running (`-dx11`):** `PID 2824`, `932 MB` RAM, title `Unreal Editor - VehicleDestructionSandbox`.
+- **Both standalone test suites passing:** MSVC ARM64 (`18/18`) and Emscripten `6.0.10` SIMD128 (`18/18`).
+- **Confirmed Launcher Wasm status:** `Engine\Platforms\Wasm` contains only `AutomationScripts\net10.0\` — no Wasm runtime libs. Per `ADR-008`, develop locally in `-dx11` Editor, then have Hector's brother run `tools/wasm-build/build_ue59_wasm.ps1` **once** for the browser export.
 
-## First Action Next Session (Once Download Finishes)
+## First Action Next Session
 
-1. Run `pwsh -File tools/wasm-build/test_local_ue59.ps1 -PackageWasm -LaunchEditor`.
-2. Fix any minor UE 5.9 header/UBT compile errors reported by `Build.bat` (first real UBT compile against UE 5.9 headers!).
-3. If `BuildCookRun -platform=Wasm` succeeds, deploy `C:\VDS-WebBuild` to Cloudflare Pages (COOP/COEP `_headers` included). If Launcher/ARM64 blocks it, hand `tools/wasm-build/BORROWED-PC-CHECKLIST.md` to Hector's brother for a one-time x64 compile.
+1. Import free **`City Sample Vehicles`** (or placeholder boxy car/SUV/van/bus/lorry meshes) + Poly Haven CC0 asphalt/barrier textures into `ue5/VehicleDestructionSandbox/Content/`.
+2. Create the fictional highway testbed map (`/Game/Maps/HighwayTestbed`) and set up Blueprint subclasses of `AVDSGameMode`, `AVDSPlayerController`, `AVDSVehiclePawn`, and `AVDSHighwayAIController`.
+3. Play-test in Editor (`-dx11`), verify visible crumpling + detached parts + spectator camera + reset, then hand `BORROWED-PC-CHECKLIST.md` to Hector's brother for the single Wasm/WebGPU export.

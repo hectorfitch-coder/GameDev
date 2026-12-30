@@ -44,11 +44,11 @@
 			"Enabled": false
 		},
 		{
-			"Name": "MassEntity",
+			"Name": "MassGameplay",
 			"Enabled": true
 		},
 		{
-			"Name": "MassGameplay",
+			"Name": "ProceduralMeshComponent",
 			"Enabled": true
 		},
 		{

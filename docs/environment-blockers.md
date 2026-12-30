@@ -28,14 +28,15 @@ The specification mandates Unreal Engine 5.9 (Chaos Vehicles, Chaos Modular Vehi
 2. An **engine-independent C++17 simulation & deformation core** compiled and benchmarked natively with the installed MSVC 14.44 ARM64 toolchain.
 3. A zero-dependency **Node.js browser feasibility harness** validating the Pixel Streaming / WebRTC / WebGPU contract.
 
-## Unblocking Options (£0 Two-Machine Workflow — Updated 30 Dec 2026)
+## Verified Breakthrough (30 Dec 2026 — UE 5.9.0 Runs Locally with `-dx11`!)
 
-Per **ADR-006**, the project now targets **UE 5.9 Native WebAssembly + WebGPU** (£0 static hosting) instead of live GPU streaming:
+After installing **Unreal Engine 5.9.0** (`++UE5+Release-5.9`, CL `61469031` at `C:\Users\hecto\Epic Games\UE_5.9`), **`.NET 10 SDK` (`10.0.405` ARM64)**, and **`.NET Framework 4.8.1 Developer Pack`**, the earlier theoretical Editor blockers were **tested live and cleared for Mobile/DX11 development**:
 
-| Path | Details | Cost | Enables |
-|---|---|---|---|
-| **Path A — Local Launcher + `emsdk 6.0.10` Test (Try First)** | With Hector's explicit yes, install Epic Games Launcher + UE 5.9 + `emsdk 6.0.10` on this laptop and run with **`-dx11`** (Mobile/WebGPU renderer defaults, Lumen/Nanite/VSM off). Test whether Launcher UE 5.9's built-in `Wasm` manifests pass `VerifySdk -platform=Wasm`. | **£0** | Fast verification of whether Hector's brother is even needed for engine builds. *(Warning: x64 Editor under Prism + Adreno X1-45 `128 MB` dedicated VRAM remains unsupported and may be slow/unstable.)* |
-| **Path B — Brother Compiles ONCE (Fallback)** | Link `hectorfitch-coder` to Epic Games (free, 2 min) and run [`tools/wasm-build/build_ue59_wasm.ps1`](../tools/wasm-build/build_ue59_wasm.ps1) once on his brother's Windows x64 PC (`≥ 32 GB` RAM, `≥ 250 GB` free SSD, VS 2022). Optionally pass `-MakeInstalledBuild` to copy a reusable `C:\UE59-Installed` folder home on USB SSD. | **£0** | Static WebAssembly/WebGPU build hosted free forever on Cloudflare Pages, plus unlimited new highway scenarios via runtime JSON without recompiling C++. |
-| **Optional — Cloud x64 GPU Workstation** | AWS EC2 `g5.2xlarge` / `g6.2xlarge` (only if Hector ever changes his mind on £0 budget and wants desktop Lumen/Nanite/Pixel Streaming). | Paid (~USD 1–1.50/hr) | Not planned under current £0 constraint. |
+| Check | Verified Live Result (30 Dec 2026) |
+|---|---|
+| **UBT Compile (`Win64 Development`)** | **PASSED (`Result: Succeeded`)** using UE's bundled `win-x64` `.NET 10` (avoids `blake3_dotnet.dll` ARM64 mismatch) and `BuildSettingsVersion.V8` + `VDS_CORE_API` exports. All 5 modules built cleanly (`UnrealEditor-VDS*.dll`). |
+| **Headless Module Load (`UnrealEditor-Cmd.exe`)** | **PASSED** — All 5 modules loaded cleanly, 120.2 MiB asset registry cache built (9,085 assets), `478 MB` RAM, zero crashes. |
+| **Live GUI Editor (`UnrealEditor.exe -dx11`)** | **RUNNING** — `PID 2824`, `932 MB` RAM, window title `Unreal Editor - VehicleDestructionSandbox`. |
+| **Launcher `Wasm` Engine Libs** | **NOT INCLUDED** — `Engine\Platforms\Wasm` contains only `AutomationScripts\net10.0\` (no `Engine\Binaries\Wasm` or `.a`/`.wasm`/`.target` files). Confirms **Path B (brother's one-time x64 source build)** is required for the static Wasm/WebGPU export. |
 
-> **Rule:** Nothing will be installed on this laptop (Epic Games Launcher, UE 5.9, `emsdk 6.0.10`) without Hector's explicit yes.
+> **Practical outcome (£0):** Do all day-to-day UE 5.9 development locally in `-dx11` Editor right on this laptop, then hand [`tools/wasm-build/BORROWED-PC-CHECKLIST.md`](../tools/wasm-build/BORROWED-PC-CHECKLIST.md) to Hector's brother **once** when Milestone 1 is ready to export for free Cloudflare Pages hosting.

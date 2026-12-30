@@ -2,6 +2,12 @@
 // Zero Unreal Engine header dependencies so tests and benchmarks compile standalone.
 #pragma once
 
+#if defined(VDSDEFORMATION_API)
+#define VDS_CORE_API VDSDEFORMATION_API
+#else
+#define VDS_CORE_API
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

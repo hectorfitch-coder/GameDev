@@ -2,6 +2,7 @@
 // Explicitly models NO human injury or fatality metrics.
 #pragma once
 
+#include "DeformationMath.h"
 #include <cstdint>
 #include <unordered_map>
 
@@ -32,7 +33,7 @@ namespace VDS
 		uint32_t PeakCombo = 0;
 	};
 
-	class ChainReactionScorer
+	class VDS_CORE_API ChainReactionScorer
 	{
 	public:
 		explicit ChainReactionScorer(float InComboWindowSeconds = 2.5f);

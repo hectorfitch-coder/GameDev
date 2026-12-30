@@ -35,3 +35,14 @@
 - Added `AVDSHighwayAIController` (lane-keeping PID via `ChaosWheeledVehicleMovementComponent`, yields immediately to Chaos physics on collision), `AVDSSpectatorPawn`, and `AVDSPlayerController` (driving/spectator toggle, camera cycling, instant reset, transport-agnostic `ExecuteCommandEnvelope` router).
 - Added `tools/wasm-build/test_local_ue59.ps1` (`-CheckOnly`, `-PackageWasm`, `-LaunchEditor`) and verified `-CheckOnly` (exit 0).
 - Re-verified native MSVC ARM64 (`18/18` passed) and Emscripten `6.0.10` Wasm SIMD128 (`18/18` passed).
+
+## 2026-12-30 (Real UE 5.9.0 Compile, Module Load & Live `-dx11` Editor Launch!)
+
+- Located **UE 5.9.0** (`++UE5+Release-5.9`, CL `61469031`) at `C:\Users\hecto\Epic Games\UE_5.9`.
+- Installed **`.NET 10 SDK` (`10.0.405` ARM64)** and **`.NET Framework 4.8.1 Developer Pack`** (`NetFxSDK`) via `winget`.
+- Fixed `.uproject` (removed non-plugin `MassEntity`, enabled built-in `ProceduralMeshComponent`), upgraded both `.Target.cs` files to `BuildSettingsVersion.V8`, added `VDS_CORE_API` DLL export macro to pure C++17 core headers (keeping them 100% engine-independent), and updated `test_local_ue59.ps1` to run UBT/UAT through UE's bundled `win-x64` `.NET 10` on ARM64 (avoiding `blake3_dotnet.dll` mismatch).
+- **Compiled `VehicleDestructionSandboxEditor Win64 Development` cleanly (`Result: Succeeded`, 17/17 link actions)** against real UE 5.9.0.
+- **Re-verified** both native MSVC ARM64 (`18/18` passed) and Emscripten `6.0.10` Wasm SIMD128 (`18/18` passed) after `VDS_CORE_API` edits.
+- **Verified headless boot (`UnrealEditor-Cmd.exe`):** all 5 modules (`VDSCore`, `VDSDeformation`, `VDSVehicles`, `VDSScenarioEditor`, `VDSReplay`) loaded cleanly, asset registry built (`9,085` assets, `120.2 MiB`), `478 MB` RAM.
+- **Launched live GUI Editor (`UnrealEditor.exe -dx11`):** running cleanly (`PID 2824`, `932 MB` RAM, title `Unreal Editor - VehicleDestructionSandbox`).
+- Confirmed UE 5.9.0 Launcher `Engine\Platforms\Wasm` contains only `AutomationScripts\net10.0\` (no Wasm runtime libs) → recorded `ADR-008` (local `-dx11` development + brother's one-time x64 source build for browser export).

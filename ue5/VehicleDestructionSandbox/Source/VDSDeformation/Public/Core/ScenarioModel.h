@@ -71,17 +71,17 @@ namespace VDS
 		std::vector<PlacedProp> Props;
 	};
 
-	const char* HighwayLayoutName(HighwayLayout Layout);
-	const char* WeatherConditionName(WeatherCondition Weather);
-	const char* PropTypeName(PropType Type);
+	VDS_CORE_API const char* HighwayLayoutName(HighwayLayout Layout);
+	VDS_CORE_API const char* WeatherConditionName(WeatherCondition Weather);
+	VDS_CORE_API const char* PropTypeName(PropType Type);
 
-	std::string SerializeScenarioToJson(const ScenarioData& Scenario);
-	bool DeserializeScenarioFromJson(const std::string& Json, ScenarioData& OutScenario, std::string* OutError = nullptr);
+	VDS_CORE_API std::string SerializeScenarioToJson(const ScenarioData& Scenario);
+	VDS_CORE_API bool DeserializeScenarioFromJson(const std::string& Json, ScenarioData& OutScenario, std::string* OutError = nullptr);
 
 	// Convenience helper building a fictional multi-lane test highway scenario with N vehicles.
-	ScenarioData CreateDefaultHighwayScenario(uint32_t VehicleCount);
+	VDS_CORE_API ScenarioData CreateDefaultHighwayScenario(uint32_t VehicleCount);
 
-	class ScenarioState
+	class VDS_CORE_API ScenarioState
 	{
 	public:
 		void SetScenario(const ScenarioData& Data);

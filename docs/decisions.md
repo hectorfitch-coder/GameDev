@@ -52,3 +52,10 @@ Append-only. Never edit existing accepted decisions; supersede them with a new A
 - **Context:** While `RealtimeMeshComponent` Core (MIT) remains our preferred high-performance deformed mesh plugin, every third-party plugin in a UE 5.9 WebAssembly/WebGPU build must compile cleanly under Emscripten `6.0.10`.
 - **Decision:** Add UE 5.9's built-in `ProceduralMeshComponent` directly to `VDSDeformation` and bind `UVDSDeformationComponent::BindDeformableProceduralMesh(...)` / `ApplyLatticeToProceduralMesh()` as a zero-external-dependency Milestone 1 deformed mesh path. `RealtimeMeshComponent` Core can be swapped in or benchmarked alongside it once UE 5.9 packages cleanly.
 - **Consequences:** Milestone 1 compiles and deforms meshes visibly out of the box with zero third-party plugin risk under Emscripten `6.0.10`.
+
+## ADR-008 — Local ARM64 UE 5.9.0 Editor Development + One-Time x64 Source Build for Wasm Export
+- **Date:** 2026-12-30
+- **Status:** Accepted
+- **Context:** Contrary to older UE 5.x warnings, **Unreal Engine 5.9.0 (`++UE5+Release-5.9`, CL `61469031`)** compiles all 5 C++ modules (`BuildSettingsVersion.V8`, bundled `win-x64` `.NET 10` for `blake3_dotnet.dll`, `NetFxSDK 4.8.1`), loads cleanly headless (`478 MB` RAM), and launches the GUI Editor with **`-dx11`** (`932 MB` RAM) on this Snapdragon X ARM64 laptop. However, inspecting `C:\Users\hecto\Epic Games\UE_5.9\Engine\Platforms\Wasm` confirmed that the Launcher build ships only `AutomationScripts\net10.0\` — no precompiled Wasm engine runtime libraries.
+- **Decision:** Develop, iterate, test, and build Milestone 1 maps/Blueprints/vehicles **directly inside the local UE 5.9.0 `-dx11` Editor on Hector's laptop (£0)**. When Milestone 1 is ready to publish to the browser, Hector's brother runs **`tools/wasm-build/build_ue59_wasm.ps1` once** on a Windows x64 PC to compile UE 5.9 source and export `C:\VDS-WebBuild` (plus optional `C:\UE59-Installed`) for **£0 Cloudflare Pages hosting**.
+- **Consequences:** Unblocks hands-on UE 5.9 development immediately at £0 while keeping the brother's involvement to a single final compile once Milestone 1 gameplay is ready.

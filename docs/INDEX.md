@@ -8,8 +8,8 @@
 - **UE 5.9 Editor / Cook:** Blocked locally on Windows 11 ARM64 (`Snapdragon X`, `Adreno X1-45` 128 MB dedicated VRAM, `15.6 GB` RAM).
 - **UE 5.9 C++ Project Scaffold:** Milestone 1 gameplay classes complete (`VDSGameMode`, `UVDSScoringSubsystem`, `UVDSDeformationComponent` + built-in `ProceduralMeshComponent`, `AVDSVehiclePawn`, `AVDSHighwayAIController`, `AVDSSpectatorPawn`, `AVDSPlayerController`, `UVDSScenarioSubsystem`, `UVDSReplaySubsystem`).
 - **Post-Download Checker:** `tools/wasm-build/test_local_ue59.ps1` ready (`-CheckOnly`, `-PackageWasm`, `-LaunchEditor`).
-- **Local Toolchain Installed (30 Dec 2026):** **Epic Games Launcher** installed (awaiting interactive sign-in to install UE 5.9) + pinned **Emscripten SDK `6.0.10`** (`C:\emsdk`, `WASM_EMSDK_ROOT=C:\emsdk`, `EMSDK_ARCH=x86_64`).
-- **Native + WebAssembly Core Verified:** `18/18` unit tests passing with 0 warnings on **both** MSVC ARM64 (`/W4 /WX`) and **`em++ 6.0.10 -msimd128 -Werror`** (`100` vehicles: `0.010 ms/frame` native, `0.023 ms/frame` Wasm).
+- **LIVE IN UE 5.9.0 EDITOR (30 Dec 2026):** `VehicleDestructionSandboxEditor Win64 Development` compiled cleanly (`Result: Succeeded`) on this Snapdragon X laptop! All 5 custom C++ modules loaded headless (`478 MB` RAM) and the GUI **Unreal Editor (`-dx11`)** is open (`PID 2824`, `932 MB` RAM).
+- **Wasm Export Requirement Confirmed:** UE 5.9.0 Launcher ships only `Wasm` AutomationScripts (no runtime libs) → develop locally in `-dx11` Editor, then have Hector's brother run `build_ue59_wasm.ps1` **once** (`ADR-008`) for £0 Cloudflare Pages hosting.
 - **Primary Browser Target:** **UE 5.9 Native WebAssembly + WebGPU** (ADR-006, supersedes ADR-004). £0 static hosting with COOP/COEP `_headers`, pinned `emsdk 6.0.10`, Mobile/WebGPU + DX11 renderer alignment.
 - **One-Time Brother Build Kit:** Ready at `tools/wasm-build/` (`build_ue59_wasm.ps1` with `-UseInstalledEngine` and `-MakeInstalledBuild`, plus `BORROWED-PC-CHECKLIST.md`).
 - **Browser Readiness Probe:** COOP/COEP + Wasm SIMD128 + WebGPU probe smoke-tested (`HTTP 200`, `COOP: same-origin`, `COEP: require-corp`).

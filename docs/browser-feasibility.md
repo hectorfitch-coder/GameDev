@@ -51,6 +51,10 @@ The pure C++17 simulation core (`DeformationLattice`, `ChainReactionScorer`, `Sc
 - **Unit tests (`vds_tests_wasm.js`):** **`18 passed, 0 failed`**, zero compiler warnings.
 - **100-vehicle core benchmark (`vds_benchmark_wasm.js`):** **`0.023 ms/frame` avg** (`0.035 ms` p95), **`379.9 KB`** memory, bit-for-bit matching native MSVC ARM64 collision/damage results. Full table in [`benchmarks/initial-deformation-benchmark.md`](benchmarks/initial-deformation-benchmark.md).
 
+## Verified Launcher UE 5.9.0 `Wasm` Inspection (30 Dec 2026)
+
+Inspecting `C:\Users\hecto\Epic Games\UE_5.9\Engine\Platforms\Wasm` confirmed that the **Launcher binary includes only `Binaries\DotNET\AutomationTool\AutomationScripts\net10.0\`** — there are **no** precompiled Wasm engine runtime libraries (no `Engine\Binaries\Wasm` or `.a`/`.wasm`/`.target` files). Therefore **Path B (brother's one-time source compile using `tools/wasm-build/build_ue59_wasm.ps1`)** is confirmed necessary to export the final static WebAssembly/WebGPU browser build.
+
 ## Remaining Browser Verification (Once First Wasm Export Exists)
 
 - Open the real exported `C:\VDS-WebBuild` bundle from Cloudflare Pages in Chrome/Edge on this Snapdragon X laptop and measure load size, FPS, memory ceiling (`~4 GB`), WebGPU adapter behaviour, and multi-threaded Chaos Physics performance across 10/25/50/100 vehicles.
