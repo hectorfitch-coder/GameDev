@@ -34,3 +34,14 @@ Append-only. Never edit existing accepted decisions; supersede them with a new A
 - **Status:** Accepted
 - **Context:** No UE 5.9 Editor is currently available on this ARM64 laptop, but MSVC `14.44.35207` ARM64 + Windows SDK `10.0.26100.0` are installed.
 - **Decision:** Keep deformation lattice, scoring, scenario JSON serialisation, and 3-tier LOD traffic core free of `#include "CoreMinimal.h"` under `Source/VDSDeformation/{Public,Private}/Core/` so they compile and test both inside UE 5.9 and standalone via `tools/native-bench/build_and_run.ps1`.
+
+## ADR-006 — Pivot Primary Browser Delivery to UE 5.9 Native WebAssembly + WebGPU (Supersedes ADR-004)
+- **Date:** 2026-12-30
+- **Status:** Accepted (supersedes ADR-004)
+- **Context:** Hector requires **£0 ongoing hosting cost**, wants to **stay on Unreal Engine 5.9**, works primarily on his Snapdragon X ARM64 laptop, and can have his brother compile once on a Windows x64 PC (not every time). Pixel Streaming requires a live GPU host switched on whenever playing.
+- **Decision:** Switch the primary browser deployment target to **UE 5.9 Native WebAssembly + WebGPU** (pinned **Emscripten SDK `6.0.10`**, multi-threaded Chaos Physics via `-msimd128` + COOP/COEP `SharedArrayBuffer`, Mobile/WebGPU renderer tier with DX11 default for local laptop alignment). Keep `PixelStreaming2` disabled in `.uproject` as an optional future desktop override.
+- **Compile-Once, Create-Forever:**
+  1. Test Launcher UE 5.9 + `emsdk 6.0.10` first once local install is approved (UE 5.9.0 Launcher builds ship `Wasm` manifests).
+  2. If source compilation is needed, Hector's brother runs `tools/wasm-build/build_ue59_wasm.ps1` **once** (with `-MakeInstalledBuild` optionally exporting a reusable `C:\UE59-Installed` folder onto USB SSD).
+  3. All scenario authoring (layouts, vehicles, props, weather, starting speeds) runs through runtime JSON (`VDSScenarioEditor`), allowing unlimited new crash scenarios in-browser without recompiling C++.
+- **Consequences:** Static web builds host for **£0** on Cloudflare Pages / Netlify (using bundled `tools/wasm-build/static-hosting/_headers`). Nanite, VSM, and Hardware Ray Tracing are disabled on the primary WebGPU/DX11 target; optional Desktop RTX overrides remain commented in `Config/DefaultEngine.ini`. Third-party plugins must include source code for Emscripten compilation.

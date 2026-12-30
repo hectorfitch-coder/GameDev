@@ -2,9 +2,9 @@
 
 ## Design Principles
 
-1. **Unreal Engine 5.9 native first:** Build on UE 5.9's built-in simulation stack (`Chaos Vehicles`, `Chaos Modular Vehicles`, `Chaos Destruction`, `Mass Entity`, `Niagara`, `Lumen`, `Nanite`, `MetaSounds`, `Enhanced Input`, `Unreal Replay System`).
+1. **Unreal Engine 5.9 native first (WebGPU / DX11 aligned):** Build on UE 5.9's built-in simulation stack (`Chaos Vehicles`, `Chaos Modular Vehicles`, `Chaos Destruction`, `Mass Entity`, `Niagara`, `MetaSounds`, `Enhanced Input`, `Unreal Replay System`). Primary renderer targets **Mobile/WebGPU** with **DX11** defaults in `Config/DefaultEngine.ini` (no Nanite/VSM/RT); Desktop RTX `DX12 / SM6 / Lumen / Nanite` overrides remain commented in the same file. Third-party Wasm plugins must include C++ source code for Emscripten `6.0.10`, and runtime JSON scenarios (`VDSScenarioEditor`) allow unlimited new crash setups without recompiling C++.
 2. **Engine-independent core where testable:** The plastic deformation lattice, chain-reaction scorer, scenario data model, and 3-tier LOD traffic controller live under `Source/VDSDeformation/{Public,Private}/Core/` with **zero Unreal header dependencies**, enabling automated unit testing and native C++17 benchmarking without launching the Editor.
-3. **Transport-agnostic delivery boundary:** The game simulation emits structured telemetry and accepts JSON command envelopes (`VDS::CommandEnvelope`). Whether driven directly on desktop, over **Pixel Streaming (WebRTC `emitUIInteraction`)**, or a future **Wasm/WebGPU** build, gameplay code stays unchanged.
+3. **Transport-agnostic delivery boundary:** The game simulation emits structured telemetry and accepts JSON command envelopes (`VDS::CommandEnvelope`). Primary delivery is **UE 5.9 Native WebAssembly + WebGPU** (multi-threaded Chaos Physics in the browser, hosted free as static files with COOP/COEP headers); optional **Pixel Streaming (WebRTC)** remains decoupled behind the same envelope.
 4. **Content safety guardrail:** Strictly fictional closed-course highway environments. **No human injury or fatality models, metrics, or visuals exist anywhere in the data model or scoring pipeline.** All outcomes are measured solely as fictional property damage, structural deformation, detached components, and chain-reaction combo multipliers.
 
 ## Four Core Gameplay Phases

@@ -20,8 +20,15 @@ const ALLOWED_COMMANDS = new Set([
   'replay.togglePause',
 ]);
 
+const COMMON_SECURITY_HEADERS = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+  'Cache-Control': 'no-store',
+};
+
 const sessionState = {
-  transport: 'pixel-streaming-loopback-probe',
+  transport: 'ue59-wasm-webgpu-primary',
+  emsdkVersion: '6.0.10',
   activeScenario: 'Straightaway (25 Vehicles)',
   weather: 'Clear',
   cameraMode: 'ThirdPerson',
@@ -49,7 +56,7 @@ function sendJson(res, status, data) {
   const body = JSON.stringify(data, null, 2);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
+    ...COMMON_SECURITY_HEADERS,
   });
   res.end(body);
 }
@@ -59,8 +66,32 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/') {
     const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      ...COMMON_SECURITY_HEADERS,
+    });
     res.end(html);
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/wasm-readiness') {
+    sendJson(res, 200, {
+      ok: true,
+      target: 'UE 5.9 WebAssembly + WebGPU (Primary)',
+      emsdkVersion: '6.0.10',
+      requiredHeaders: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+      },
+      requiredBrowserFeatures: [
+        'crossOriginIsolated (SharedArrayBuffer for multi-threaded Chaos Physics)',
+        'WebGPU adapter (navigator.gpu)',
+        'WebAssembly SIMD 128-bit (-msimd128)',
+        'Gamepad API & Pointer Lock',
+      ],
+      rendererTier: 'UE 5.9 Mobile/WebGPU (no Nanite, VSM, or Hardware RT)',
+      hostingOptions: ['Cloudflare Pages (_headers included)', 'Netlify (_headers included)'],
+    });
     return;
   }
 

@@ -1,44 +1,49 @@
 # Browser Deployment Feasibility
 
-Evaluated on **30 December 2026** for delivering the Vehicle Destruction Sandbox playable in a web browser without installing a local game client.
+Updated on **30 December 2026** following Hector's decision to lock **UE 5.9 Native WebAssembly + WebGPU** as the primary browser target (see `ADR-006` in [`decisions.md`](decisions.md)).
 
-## Comparison: Native UE 5.9 Wasm/WebGPU vs Pixel Streaming (WebRTC)
+## Decision: Native UE 5.9 WebAssembly + WebGPU (Primary, £0 Hosting)
 
-| Dimension | UE 5.9 Native WebAssembly + WebGPU | Unreal Pixel Streaming over WebRTC |
+| Dimension | UE 5.9 Native WebAssembly + WebGPU *(Chosen)* | Unreal Pixel Streaming (WebRTC) *(Optional)* |
 |---|---|---|
-| **Maturity in UE 5.9** | **Experimental** (first native browser return since UE 4.24 HTML5 retired). | **Production-mature** (`EpicGames/PixelStreamingInfrastructure`, MIT). |
-| **Build Requirement** | **Source-built UE 5.9** + Emscripten + C++ project (cannot use Launcher binary). | Standard UE 5.9 binary + `PixelStreaming2` plugin. |
-| **Lumen GI / Reflections** | **Not supported** (modified mobile deferred tier). | **Full support** (rendered on host GPU). |
-| **Nanite & VSM** | **Not supported.** | **Full support.** |
-| **Hardware Ray Tracing** | **Not supported.** | **Full support.** |
-| **Chaos Vehicles + Destruction + 100-Vehicle Scale** | Constrained by single-device WebAssembly CPU & `~4 GB` browser memory budget. | **Full fidelity** on dedicated server GPU (`g5`/`g6` RTX-class). |
-| **Client Hardware Requirement** | Modern desktop/mobile GPU with WebGPU enabled. | **Any modern browser** (including this Snapdragon X ARM64 laptop). |
-| **Hosting Cost** | Cheap static CDN (high upfront R&D cost). | Dedicated GPU instance per active session (higher running cost; idle-stop supported). |
-| **Recommendation** | **Secondary future target** (low-spec sandbox slice once Epic matures WebGPU). | **PRIMARY delivery path** to preserve graphical fidelity, Chaos destruction, and scale. |
+| **Ongoing Hosting Cost** | **£0/month** (static files on Cloudflare Pages / Netlify) | Paid cloud GPU per hour, or someone's RTX PC kept switched on live |
+| **Borrowed PC Requirement** | **Once** (or zero times if Launcher UE 5.9 + `emsdk 6.0.10` packages locally) | **Every time you play** |
+| **Emscripten Toolchain** | Pinned **`emsdk 6.0.10`** (`WASM_EMSDK_ROOT`) | None |
+| **Chaos Physics** | Runs locally via **multi-threaded WebAssembly (`-msimd128`)** | Runs on host GPU server |
+| **Renderer Tier** | **Mobile / WebGPU** (no Nanite, VSM, or Hardware RT) | Full desktop Lumen/Nanite/RT |
+| **Required HTTP Headers** | `Cross-Origin-Opener-Policy: same-origin` & `Cross-Origin-Embedder-Policy: require-corp` | Standard WebRTC signalling |
+| **Plugin Rule** | **Source-included plugins only** (must compile under Emscripten) | Standard UE plugins |
+| **Client Hardware** | Chrome 133+ / Edge with WebGPU enabled | Any modern browser |
 
-## Delivery-Independent Architecture
+## Why Cloudflare Pages Over Raw GitHub Pages
 
-Both delivery paths communicate with gameplay strictly through `FVDSCommandEnvelope` (`Source/VDSCore/Public/VDSTypes.h`), mirroring Epic Pixel Streaming's `emitUIInteraction` JSON envelope:
+Multi-threaded Chaos Physics in UE 5.9 WebAssembly relies on `SharedArrayBuffer`, which browsers block unless the page is **cross-origin isolated**. Use [`tools/wasm-build/static-hosting/_headers`](../tools/wasm-build/static-hosting/_headers) on **Cloudflare Pages** or **Netlify** to serve:
 
-- `scenario.load`
-- `scenario.reset`
-- `scenario.setWeather`
-- `vehicle.select`
-- `camera.setMode` (`FirstPerson`, `ThirdPerson`, `ExteriorOrbit`, `FreeSpectator`)
-- `replay.setSlowMo`
-- `replay.scrub`
-- `replay.togglePause`
+```text
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
 
-## Verified Local Feasibility Probe (`tools/browser-feasibility/`)
+## Verified Local Readiness Probe (`tools/browser-feasibility/`)
 
-A zero-dependency Node.js (`v24.22.1`) harness ([`server.mjs`](../tools/browser-feasibility/server.mjs) + [`index.html`](../tools/browser-feasibility/index.html)) was built and smoke-tested on **30 December 2026**:
+A zero-dependency Node.js (`v24.22.1`) harness ([`server.mjs`](../tools/browser-feasibility/server.mjs) + [`index.html`](../tools/browser-feasibility/index.html)) was upgraded and smoke-tested on **30 December 2026**:
 
 | Probe Check | Result |
 |---|---|
-| `GET /` capability & WebGPU/WebRTC UI page | `HTTP 200` |
-| `GET /api/health` | `ok: true`, `node: v24.22.1`, `arch: arm64` |
-| `POST /api/protocol` (`camera.setMode` → `FreeSpectator`) | `ok: true`, wrapped as `pixelStreamingEnvelope.type = "uiInteraction"` |
-| `POST /api/webrtc/sdp-echo` (31-byte SDP offer loopback) | `ok: true`, `sdpBytes: 31` |
-| `POST /api/protocol` (invalid command rejection) | `HTTP 400` |
+| `GET /` (with Wasm SIMD128 + WebGPU + verdict UI) | `HTTP 200` |
+| `Cross-Origin-Opener-Policy` response header | `same-origin` |
+| `Cross-Origin-Embedder-Policy` response header | `require-corp` |
+| `GET /api/wasm-readiness` | `ok: true`, `emsdkVersion: "6.0.10"` |
+| `POST /api/protocol` (`replay.setSlowMo` → `0.25`) | `ok: true`, `state.timeDilation: 0.25` |
 
-> **What remains to test on an x64 GPU host:** Live `UE 5.9 PixelStreaming2` NVENC H.264/AV1 stream + Epic `PixelStreamingInfrastructure` signalling server + browser latency/input/gamepad round-trip.
+## Delivery-Independent Command Boundary
+
+All gameplay controls remain behind `FVDSCommandEnvelope` (`Source/VDSCore/Public/VDSTypes.h`), supporting both Wasm/WebGPU UI interaction and optional Pixel Streaming:
+
+- `scenario.load`, `scenario.reset`, `scenario.setWeather`
+- `vehicle.select`, `camera.setMode` (`FirstPerson`, `ThirdPerson`, `ExteriorOrbit`, `FreeSpectator`)
+- `replay.setSlowMo`, `replay.scrub`, `replay.togglePause`
+
+## Remaining Browser Verification (Once First Wasm Export Exists)
+
+- Open the real exported `C:\VDS-WebBuild` bundle from Cloudflare Pages in Chrome/Edge on this Snapdragon X laptop and measure load size, FPS, memory ceiling (`~4 GB`), WebGPU adapter behaviour, and multi-threaded Chaos Physics performance across 10/25/50/100 vehicles.

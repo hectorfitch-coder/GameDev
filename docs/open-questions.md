@@ -2,17 +2,19 @@
 
 ## Needs Hector's Decision
 
-1. **How should we unblock Unreal Engine 5.9 Editor & cooking?**
-   - **Option A (Recommended):** Provision an on-demand **AWS EC2 `g5.2xlarge` or `g6.2xlarge`** Windows x64 GPU workstation (`24 GB` VRAM, `32 GB` RAM, `300 GB` gp3 EBS) with NICE DCV / Parsec, stopped when idle. *(Requires explicit cloud spend approval.)*
-   - **Option B:** Use an existing local Windows x64 RTX workstation (`≥ 32 GB` RAM, `≥ 8 GB` dedicated VRAM).
-2. **Epic Games & Fab Access:** Install Epic Games Launcher (on the chosen x64 host) and interactively sign in to download free **City Sample** and **City Sample Vehicles**?
-3. **GitHub ↔ Epic Source Link:** Link `hectorfitch-coder` to Epic Games (for `EpicGames/UnrealEngine` access)? *(Only required if we want to test experimental UE 5.9 native WebAssembly/WebGPU source builds.)*
-4. **Paid Deformation Plugin Budget (Deferred):** After benchmarking our MIT `VDSDeformation` + `RealtimeMeshComponent` slice inside UE 5.9, would you consider approving **Crushform** on Fab if it substantially accelerates art/WPO polish? *(Not recommended until the free slice is tested.)*
+1. **Install Epic Games Launcher + `emsdk 6.0.10` locally on this laptop? (Path A — try first, £0)**
+   - Tests whether UE 5.9.0 Launcher's built-in `Wasm` manifests can package directly (avoiding asking your brother for an engine compile) and lets us test running the Editor with **`-dx11`** (Mobile/WebGPU renderer defaults).
+   - *Explicit yes required before installing anything.*
+2. **Link GitHub ↔ Epic Games (`hectorfitch-coder`)?** *(Free, 2 mins)*
+   - Needed only if Path B (your brother compiles UE 5.9 from source once) is required.
+3. **If Path B is needed — export reusable Installed Build?**
+   - Pass `-MakeInstalledBuild` on your brother's PC so you can copy `C:\UE59-Installed` home on a USB SSD and never ask him to rebuild the engine again.
+4. **Paid Deformation Plugin Budget (Deferred):** Keep **£0** free/MIT (`VDSDeformation` + `RealtimeMeshComponent` Core) unless a later UE 5.9 vertical slice shows art/shader gaps worth paying for (e.g. `Crushform`).
 
-## Technical Open Questions (Verify on x64 UE 5.9 Host)
+## Technical Open Questions
 
-- Confirm whether Epic's UE 5.9 binary enables `PixelStreaming2` vs legacy `PixelStreaming` plugin name in `.uproject`.
-- Confirm **City Sample** (officially updated to UE 5.8) opens cleanly in UE 5.9 without PCG/Mass migration fixes.
-- Confirm **`TriAxis-Games/RealtimeMeshComponent`** Core Edition branch/tag matching UE 5.9 (`5.9` vs `main`).
-- Source free/CC0 **bus** and **lorry** skeletal/modular meshes to supplement `City Sample Vehicles` (which primarily covers cars/SUVs/vans).
-- Profile full UE 5.9 frame budget (Chaos Modular Vehicles + RMC buffer upload + Chaos Destruction + Niagara + Lumen/Nanite) across **10 / 25 / 50 / 100 vehicles** in Unreal Insights.
+- Does **UE 5.9.0 Launcher** (Installed build) pass `RunUAT.bat Turnkey -command=VerifySdk -platform=Wasm` + `BuildCookRun -platform=Wasm` cleanly with pinned `emsdk 6.0.10`?
+- How smoothly does the **UE 5.9 Editor** run on Snapdragon X / Adreno X1-45 under Prism with `-dx11` and Mobile/WebGPU settings?
+- Does **`TriAxis-Games/RealtimeMeshComponent` Core (MIT)** compile cleanly under Emscripten `6.0.10`? (All Wasm plugins must include source code.)
+- What is the final packaged Wasm/WebGPU download size and FPS on Chrome/Edge (remembering the `~4 GB` client memory ceiling and keeping `City Sample` usage lean)?
+- Source free/CC0 **bus** and **lorry** meshes to supplement `City Sample Vehicles`.

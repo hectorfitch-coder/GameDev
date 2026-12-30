@@ -8,7 +8,9 @@
 - **UE 5.9 Editor / Cook:** Blocked locally on Windows 11 ARM64 (`Snapdragon X`, `Adreno X1-45` 128 MB dedicated VRAM, `15.6 GB` RAM).
 - **UE 5.9 C++ Project Scaffold:** Complete (`VDSCore`, `VDSDeformation`, `VDSVehicles`, `VDSScenarioEditor`, `VDSReplay`).
 - **Engine-Independent C++17 Core:** Compiled cleanly with MSVC 14.44 ARM64 (`/W4 /WX`), **18/18 unit tests passing**, **10/25/50/100-vehicle benchmark measured**.
-- **Browser Feasibility:** Pixel Streaming (WebRTC) recommended; zero-dependency Node.js loopback harness smoke-tested.
+- **Primary Browser Target:** **UE 5.9 Native WebAssembly + WebGPU** (ADR-006, supersedes ADR-004). £0 static hosting with COOP/COEP `_headers`, pinned `emsdk 6.0.10`, Mobile/WebGPU + DX11 renderer alignment.
+- **One-Time Brother Build Kit:** Ready at `tools/wasm-build/` (`build_ue59_wasm.ps1` with `-UseInstalledEngine` and `-MakeInstalledBuild`, plus `BORROWED-PC-CHECKLIST.md`).
+- **Browser Readiness Probe:** COOP/COEP + Wasm SIMD128 + WebGPU probe smoke-tested (`HTTP 200`, `COOP: same-origin`, `COEP: require-corp`).
 
 ## Document Map
 
@@ -22,12 +24,12 @@
 | [`environment-blockers.md`](environment-blockers.md) | Exact local UE 5.9 hardware/software blockers & unblocking options |
 | [`dependencies-and-licenses.md`](dependencies-and-licenses.md) | Audit of all 8 prompt components + paid Fab alternatives |
 | [`architecture.md`](architecture.md) | 4-phase gameplay, hybrid destruction, 3-tier LOD, module graph |
-| [`browser-feasibility.md`](browser-feasibility.md) | UE 5.9 Wasm/WebGPU vs Pixel Streaming comparison & probe results |
+| [`browser-feasibility.md`](browser-feasibility.md) | UE 5.9 Native WebAssembly/WebGPU (Primary) vs Pixel Streaming & COOP/COEP probe results |
+| [`../tools/wasm-build/BORROWED-PC-CHECKLIST.md`](../tools/wasm-build/BORROWED-PC-CHECKLIST.md) | "Compile Once, Create Forever" checklist for Path A (local Launcher) & Path B (brother's x64 PC) |
 | [`benchmarks/initial-deformation-benchmark.md`](benchmarks/initial-deformation-benchmark.md) | Measured 10/25/50/100-vehicle native C++17 core results |
 
 ## Recommended Next Steps
 
-1. Choose how to unblock **UE 5.9 x64 DX12** (`Option A`: AWS EC2 `g5.2xlarge` / `g6.2xlarge` workstation vs `Option B`: local x64 RTX PC).
-2. On the x64 host: install UE 5.9, add free Fab **City Sample** & **City Sample Vehicles**, vendor **RealtimeMeshComponent** (MIT Core), and compile `VehicleDestructionSandbox.uproject`.
-3. Build the first vertical-slice UE 5.9 level (fictional highway straightaway, 2 drivable vehicles, AI traffic, Chaos Modular Vehicle breakable panels, RMC mesh binding, spectator cam, reset) and re-run 10/25/50/100 benchmarks inside Unreal Insights.
-4. Wire `PixelStreaming2` + `EpicGames/PixelStreamingInfrastructure` for live browser playtesting from this ARM64 laptop.
+1. Approve **installing Epic Games Launcher + `emsdk 6.0.10`** on this laptop to test **Path A** (Launcher UE 5.9 + `-dx11` editor + `VerifySdk -platform=Wasm`).
+2. Link **`hectorfitch-coder`** to Epic Games (free, 2 mins) as insurance if **Path B** (brother compiles UE 5.9 once) is needed.
+3. Keep scenarios runtime JSON-driven so unlimited new highway crashes can be authored in-browser without recompiling C++.

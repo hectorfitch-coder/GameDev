@@ -10,3 +10,12 @@
 - Compiled and ran native MSVC 14.44 ARM64 (`/std:c++17 /O2 /W4 /WX`) test suite (**18 passed, 0 failed**) and **10/25/50/100-vehicle benchmark** (`docs/benchmarks/initial-deformation-benchmark.md`).
 - Built and smoke-tested zero-dependency Node.js (`v24.22.1`) browser feasibility / Pixel Streaming JSON protocol probe (`tools/browser-feasibility/`), documenting findings in `docs/browser-feasibility.md`.
 - Created all mandatory project docs (`INDEX.md`, `CHANGELOG.md`, `decisions.md`, `open-questions.md`, `handover.md`).
+
+## 2026-12-30 (Pivot) — UE 5.9 Native WebAssembly + WebGPU Primary (£0 Compile-Once Workflow)
+
+- **Decision (`ADR-006`, supersedes `ADR-004`):** Locked **UE 5.9 Native WebAssembly + WebGPU** as primary browser delivery for £0 static hosting; kept `PixelStreaming2` disabled as optional override.
+- Updated `VehicleDestructionSandbox.uproject` (`TargetPlatforms`: `["Win64", "Wasm"]`, `PixelStreaming2`: `false`) and `Config/DefaultEngine.ini` (Mobile/WebGPU + DX11 laptop-friendly defaults; commented Desktop RTX Lumen/Nanite preset preserved).
+- Added one-time build kit under `tools/wasm-build/`: `build_ue59_wasm.ps1` (pinned Emscripten `6.0.10`, `-UseInstalledEngine`, `-MakeInstalledBuild`, `-IncludeRmc`, `-DryRun`), `static-hosting/_headers` (COOP/COEP for Cloudflare Pages/Netlify), and `BORROWED-PC-CHECKLIST.md` ("Compile Once, Create Forever").
+- Upgraded `tools/browser-feasibility/` (`server.mjs` + `index.html`) with COOP/COEP headers, `/api/wasm-readiness`, WebAssembly SIMD128 validation, and live readiness verdict banner.
+- Verified `build_ue59_wasm.ps1 -DryRun` & `-MakeInstalledBuild -IncludeRmc -DryRun` (exit 0), browser probe (`HTTP 200`, `COOP: same-origin`, `COEP: require-corp`, `emsdk: 6.0.10`), and native `vds_tests.exe` (`18 passed, 0 failed`).
+- Zero software installed on this laptop (awaiting Hector's explicit yes for Epic Games Launcher + `emsdk 6.0.10`).

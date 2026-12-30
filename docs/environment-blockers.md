@@ -27,12 +27,14 @@ The specification mandates Unreal Engine 5.9 (Chaos Vehicles, Chaos Modular Vehi
 2. An **engine-independent C++17 simulation & deformation core** compiled and benchmarked natively with the installed MSVC 14.44 ARM64 toolchain.
 3. A zero-dependency **Node.js browser feasibility harness** validating the Pixel Streaming / WebRTC / WebGPU contract.
 
-## Unblocking Options (Require Hector's Sign-Off)
+## Unblocking Options (£0 Two-Machine Workflow — Updated 30 Dec 2026)
 
-| Option | Details | Cost / Effort | Enables |
+Per **ADR-006**, the project now targets **UE 5.9 Native WebAssembly + WebGPU** (£0 static hosting) instead of live GPU streaming:
+
+| Path | Details | Cost | Enables |
 |---|---|---|---|
-| **A. Cloud x64 GPU Workstation (Recommended)** | Provision an AWS EC2 `g5.2xlarge` (NVIDIA A10G 24 GB VRAM, 32 GB RAM, 8 vCPU) or `g6.2xlarge` (NVIDIA L4 24 GB VRAM, 32 GB RAM) with Windows Server + Parsec/NICE DCV + EBS `gp3` `300 GB`. Stop instance when idle. | Pay-as-you-go (~USD 1–1.50/hr running + EBS storage while stopped; confirm exact region pricing before launch). | Full UE 5.9 Editor, Lumen/Nanite, City Sample, NVENC Pixel Streaming testing, and remote browser play from this laptop. |
-| **B. Local x64 RTX Workstation** | Develop on a desktop/laptop with x64 CPU (12–16 cores), `≥ 32–64 GB` RAM, and NVIDIA RTX 3070/4070+ (`≥ 8–12 GB` VRAM). | Hardware cost if not already owned; zero hourly cloud spend. | Same as above + faster interactive editing and zero network latency. |
-| **C. Link GitHub ↔ Epic Games (Add-on)** | Link `hectorfitch-coder` to Epic Games profile so `EpicGames/UnrealEngine` is accessible. | Free (5 min manual step). | Needed only if building UE 5.9 from source for experimental WebAssembly/WebGPU testing. |
+| **Path A — Local Launcher + `emsdk 6.0.10` Test (Try First)** | With Hector's explicit yes, install Epic Games Launcher + UE 5.9 + `emsdk 6.0.10` on this laptop and run with **`-dx11`** (Mobile/WebGPU renderer defaults, Lumen/Nanite/VSM off). Test whether Launcher UE 5.9's built-in `Wasm` manifests pass `VerifySdk -platform=Wasm`. | **£0** | Fast verification of whether Hector's brother is even needed for engine builds. *(Warning: x64 Editor under Prism + Adreno X1-45 `128 MB` dedicated VRAM remains unsupported and may be slow/unstable.)* |
+| **Path B — Brother Compiles ONCE (Fallback)** | Link `hectorfitch-coder` to Epic Games (free, 2 min) and run [`tools/wasm-build/build_ue59_wasm.ps1`](../tools/wasm-build/build_ue59_wasm.ps1) once on his brother's Windows x64 PC (`≥ 32 GB` RAM, `≥ 250 GB` free SSD, VS 2022). Optionally pass `-MakeInstalledBuild` to copy a reusable `C:\UE59-Installed` folder home on USB SSD. | **£0** | Static WebAssembly/WebGPU build hosted free forever on Cloudflare Pages, plus unlimited new highway scenarios via runtime JSON without recompiling C++. |
+| **Optional — Cloud x64 GPU Workstation** | AWS EC2 `g5.2xlarge` / `g6.2xlarge` (only if Hector ever changes his mind on £0 budget and wants desktop Lumen/Nanite/Pixel Streaming). | Paid (~USD 1–1.50/hr) | Not planned under current £0 constraint. |
 
-> **Note:** Option A and installing Epic Games Launcher / Fab assets both require explicit approval from Hector before execution.
+> **Rule:** Nothing will be installed on this laptop (Epic Games Launcher, UE 5.9, `emsdk 6.0.10`) without Hector's explicit yes.

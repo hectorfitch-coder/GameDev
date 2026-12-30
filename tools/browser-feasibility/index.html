@@ -3,23 +3,26 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Vehicle Destruction Sandbox — Browser Feasibility Probe</title>
+  <title>Vehicle Destruction Sandbox — UE 5.9 Wasm/WebGPU Readiness Probe</title>
   <style>
     :root { color-scheme: dark; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 24px auto; max-width: 900px; padding: 0 16px; background: #0f1115; color: #e6e8ec; }
+    body { margin: 24px auto; max-width: 920px; padding: 0 16px; background: #0f1115; color: #e6e8ec; }
     h1 { margin-bottom: 4px; font-size: 1.5rem; }
     .sub { color: #9aa3b2; margin-top: 0; }
     .card { background: #181c24; border: 1px solid #2b3140; border-radius: 10px; padding: 16px; margin: 16px 0; }
+    .banner { padding: 12px 16px; border-radius: 8px; font-weight: 600; margin: 12px 0; }
+    .banner.ok { background: #123322; border: 1px solid #2e8b57; color: #7ef0a9; }
+    .banner.warn { background: #3a2d12; border: 1px solid #b5892e; color: #ffd773; }
     button { background: #2d6cdf; color: #fff; border: 0; border-radius: 6px; padding: 8px 12px; cursor: pointer; margin: 4px 6px 4px 0; }
     button:hover { background: #3b7bf0; }
     pre { background: #0b0d11; border-radius: 6px; padding: 12px; overflow: auto; font-size: 0.85rem; }
-    .ok { color: #5cd68d; font-weight: 600; }
-    .warn { color: #f6c453; font-weight: 600; }
   </style>
 </head>
 <body>
-  <h1>Vehicle Destruction Sandbox — Browser Feasibility Probe</h1>
-  <p class="sub">Tests live browser capabilities for <strong>UE 5.9 Pixel Streaming (WebRTC)</strong> vs <strong>experimental WebAssembly / WebGPU</strong>.</p>
+  <h1>Vehicle Destruction Sandbox — UE 5.9 Wasm / WebGPU Probe</h1>
+  <p class="sub">Primary browser target: <strong>UE 5.9 Native WebAssembly + WebGPU</strong> (multi-threaded Chaos Physics, Emscripten <code>6.0.10</code>, COOP/COEP headers enabled).</p>
+
+  <div id="verdict" class="banner warn">Checking browser readiness...</div>
 
   <div class="card">
     <h2>1. Live Client Capabilities</h2>
@@ -28,7 +31,7 @@
 
   <div class="card">
     <h2>2. Transport-Agnostic UI-Interaction Commands</h2>
-    <p class="sub">Mirrors <code>emitUIInteraction</code> JSON envelopes sent to UE 5.9.</p>
+    <p class="sub">Decoupled JSON command envelopes compatible with both UE 5.9 Wasm/WebGPU and optional Pixel Streaming.</p>
     <div>
       <button onclick="sendCmd('camera.setMode', { mode: 'FreeSpectator' })">Free Spectator Cam</button>
       <button onclick="sendCmd('camera.setMode', { mode: 'FirstPerson' })">1P Cam</button>
@@ -41,15 +44,36 @@
   </div>
 
   <script>
+    function probeWasmSimd() {
+      if (typeof WebAssembly === 'undefined') return false;
+      try {
+        // Minimal valid WebAssembly module containing a v128.const (SIMD 128-bit) instruction.
+        const simdBytes = new Uint8Array([
+          0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+          0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7b,
+          0x03, 0x02, 0x01, 0x00,
+          0x0a, 0x16, 0x01, 0x14, 0x00,
+          0xfd, 0x0c,
+          0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+          0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+          0x0b
+        ]);
+        return WebAssembly.validate(simdBytes);
+      } catch {
+        return false;
+      }
+    }
+
     async function probe() {
       const report = {
         userAgent: navigator.userAgent,
         crossOriginIsolated: Boolean(self.crossOriginIsolated),
         sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
         webAssembly: typeof WebAssembly !== 'undefined',
+        webAssemblySimd128: probeWasmSimd(),
         pointerLock: typeof document.body.requestPointerLock === 'function',
         gamepadApi: typeof navigator.getGamepads === 'function',
-        webGPU: { supported: Boolean(navigator.gpu) },
+        webGPU: { supported: Boolean(navigator.gpu), adapterAvailable: false },
         webRTC: { supported: typeof RTCPeerConnection !== 'undefined', videoCodecs: [] },
       };
 
@@ -60,8 +84,6 @@
             report.webGPU.adapterAvailable = true;
             report.webGPU.maxBufferSizeMB = Math.round(adapter.limits.maxBufferSize / (1024 * 1024));
             report.webGPU.maxStorageBufferMB = Math.round(adapter.limits.maxStorageBufferBindingSize / (1024 * 1024));
-          } else {
-            report.webGPU.adapterAvailable = false;
           }
         } catch (err) {
           report.webGPU.error = String(err);
@@ -75,12 +97,28 @@
 
       if (typeof WebAssembly !== 'undefined') {
         try {
-          // Minimal valid Wasm module testing instantiation and 64 MB growth.
           const mem = new WebAssembly.Memory({ initial: 1, maximum: 1024 });
           report.webAssemblyMemoryProbe = { initialPages: 1, maxPagesRequested: 1024, ok: mem.buffer.byteLength === 65536 };
         } catch (err) {
           report.webAssemblyMemoryProbe = { ok: false, error: String(err) };
         }
+      }
+
+      const missing = [];
+      if (!report.crossOriginIsolated) missing.push('crossOriginIsolated (COOP/COEP)');
+      if (!report.sharedArrayBuffer) missing.push('SharedArrayBuffer');
+      if (!report.webAssemblySimd128) missing.push('WebAssembly SIMD128');
+      if (!report.webGPU.adapterAvailable) missing.push('WebGPU adapter');
+      if (!report.gamepadApi) missing.push('Gamepad API');
+      if (!report.pointerLock) missing.push('Pointer Lock');
+
+      const verdict = document.getElementById('verdict');
+      if (missing.length === 0) {
+        verdict.className = 'banner ok';
+        verdict.textContent = 'READY — Browser satisfies UE 5.9 WebAssembly + WebGPU requirements (COOP/COEP, SharedArrayBuffer, SIMD128, WebGPU, Gamepad, Pointer Lock).';
+      } else {
+        verdict.className = 'banner warn';
+        verdict.textContent = 'PARTIAL — Missing: ' + missing.join(', ');
       }
 
       document.getElementById('caps').textContent = JSON.stringify(report, null, 2);

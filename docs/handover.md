@@ -1,22 +1,22 @@
 # Handover Note
 
-**Last updated:** 30 December 2026  
+**Last updated:** 30 December 2026 (after pivot to UE 5.9 WebAssembly + WebGPU)  
 **Repository:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)
 
 ## Where Things Stand
 
-- **Local UE 5.9 blockers verified and documented:** This machine (`ASUS Vivobook S 14 S3407QA`, Windows 11 ARM64, Snapdragon X, Adreno X1-45 `128 MB` dedicated VRAM, `15.6 GB` RAM) cannot run UE 5.9 Editor or build UE 5.9 from source. Storage (`495.1 GB` free `C:`) and MSVC `14.44.35207` ARM64 are fine.
-- **Engine decision respected:** UE 5.9 remains locked; no alternative engine substituted.
-- **What is built and working right now:**
-  1. Complete UE 5.9 C++ modular scaffold (`ue5/VehicleDestructionSandbox/`) with 5 modules (`VDSCore`, `VDSDeformation`, `VDSVehicles`, `VDSScenarioEditor`, `VDSReplay`), `.uproject`, DX12/SM6/Lumen/Nanite/Chaos/Replay configs, and target rules.
-  2. Engine-independent C++17 simulation core (`Source/VDSDeformation/{Public,Private}/Core/`), compiled cleanly with MSVC `/W4 /WX` (**0 warnings, 0 errors**).
-  3. Automated unit test runner (`tools/native-bench/test_vds_core.cpp`): **18/18 passing**.
-  4. Native scale benchmark (`tools/native-bench/bench_vds_scale.cpp`): **10/25/50/100 vehicles** measured (`0.002–0.010 ms/frame` core step, `91.3–383.1 KB` core memory). Full caveats in `docs/benchmarks/initial-deformation-benchmark.md`.
-  5. Zero-dependency Node.js (`v24.22.1`) browser feasibility / Pixel Streaming protocol probe (`tools/browser-feasibility/`): all HTTP/JSON/SDP-echo/400 checks passing.
-- **Nothing installed, purchased, or provisioned:** No `winget`/`npm`/`pip` installs, no AWS instances launched, no paid Fab plugins bought.
+- **Target engine & browser delivery:** **Unreal Engine 5.9** locked (`ADR-001`); primary browser target pivoted to **UE 5.9 Native WebAssembly + WebGPU** (`ADR-006`, superseding `ADR-004`) for **£0 static hosting** (Cloudflare Pages / Netlify with COOP/COEP `_headers`).
+- **"Compile Once, Create Forever" plan for Hector's brother:**
+  1. **Path A (try first locally, once install is approved):** Epic Launcher UE 5.9.0 ships `Wasm` manifests pinned to **`emsdk 6.0.10`** — test whether it packages locally before asking Hector's brother.
+  2. **Path B (brother compiles ONCE):** Run `tools/wasm-build/build_ue59_wasm.ps1` (supports `-MakeInstalledBuild` to export reusable `C:\UE59-Installed` onto USB SSD). All crash scenarios run from runtime JSON (`VDSScenarioEditor`), so new scenarios never need C++ recompilation.
+- **Verified right now (zero software installed):**
+  - `VehicleDestructionSandbox.uproject` (`["Win64", "Wasm"]`, `PixelStreaming2` disabled) & `Config/DefaultEngine.ini` (Mobile/WebGPU + DX11 laptop defaults; Desktop RTX override commented).
+  - `tools/wasm-build/build_ue59_wasm.ps1 -DryRun` & `-MakeInstalledBuild -IncludeRmc -DryRun` → exit 0, zero side effects.
+  - `tools/browser-feasibility/server.mjs` smoke test → `HTTP 200`, `COOP: same-origin`, `COEP: require-corp`, `/api/wasm-readiness` (`emsdkVersion: "6.0.10"`), `/api/protocol` (`ok: true`).
+  - `tools/native-bench/out/vds_tests.exe` → `18 passed, 0 failed`.
 
 ## First Action Next Session
 
-1. Read `docs/open-questions.md` and act on Hector's answer for **Option A (AWS EC2 GPU workstation)** vs **Option B (local x64 RTX workstation)**.
-2. Once on an x64 DX12 UE 5.9 host, generate VS project files for `ue5/VehicleDestructionSandbox/VehicleDestructionSandbox.uproject`, fix any minor UE 5.9 point-patch plugin/API differences (`PixelStreaming2`, `BuildSettingsVersion`), integrate MIT `RealtimeMeshComponent` Core and free Fab `City Sample` / `City Sample Vehicles`, and build the first playable highway crash map.
-3. Commit incremental changes to `main` and keep all 5 docs in `docs/` updated.
+1. Read `docs/open-questions.md`. If Hector says **yes** to installing Epic Games Launcher + `emsdk 6.0.10` locally, run Path A and test `-dx11` Editor + `VerifySdk -platform=Wasm`.
+2. If Path A fails on ARM64/Launcher, follow `tools/wasm-build/BORROWED-PC-CHECKLIST.md` for Path B (brother compiles once).
+3. Update all 5 docs in `docs/` and commit cleanly to `main`.

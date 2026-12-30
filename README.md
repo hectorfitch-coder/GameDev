@@ -12,7 +12,7 @@ An original, visually realistic, physics-based vehicle destruction sandbox targe
 | **UE 5.9 C++ Modular Project Scaffold** | **Ready** | `.uproject`, target rules, INI configs, and 5 C++ modules (`VDSCore`, `VDSDeformation`, `VDSVehicles`, `VDSScenarioEditor`, `VDSReplay`) ready to open on an x64 DX12 UE 5.9 workstation. |
 | **Engine-Independent C++17 Core** | **Built & Verified** | Hybrid 3D plastic crumple lattice, detachable parts/glass/debris, JSON scenario model, chain-reaction property-damage scorer, and 3-tier LOD simulator compiled and tested locally with MSVC 14.44 ARM64 (`/W4`). |
 | **10 / 25 / 50 / 100-Vehicle Benchmark** | **Measured** | See [`docs/benchmarks/initial-deformation-benchmark.md`](docs/benchmarks/initial-deformation-benchmark.md). |
-| **Browser Deployment Feasibility** | **Harness Ready** | Pixel Streaming (WebRTC) recommended over experimental Wasm/WebGPU; probe harness verified via Node.js. See [`docs/browser-feasibility.md`](docs/browser-feasibility.md). |
+| **Browser Deployment** | **Wasm + WebGPU (Primary)** | Pivoted to £0 static hosting (UE 5.9 Wasm/WebGPU, pinned `emsdk 6.0.10`, COOP/COEP `_headers`). One-time brother-PC build kit ready (`tools/wasm-build/`). See [`docs/browser-feasibility.md`](docs/browser-feasibility.md). |
 
 ## Repository Layout
 
@@ -44,7 +44,8 @@ vehicle-destruction-sandbox/
 │           └── VDSReplay/                       # Unreal Replay System wrapper, slow-mo, scrubbing
 └── tools/
     ├── native-bench/                            # Standalone MSVC C++17 test & benchmark runner
-    └── browser-feasibility/                     # Zero-dependency Node.js WebRTC/WebGPU probe
+    ├── browser-feasibility/                     # Zero-dependency Node.js COOP/COEP + WebGPU/SIMD probe
+    └── wasm-build/                              # One-time x64 UE 5.9 Wasm/WebGPU build kit + _headers
 ```
 
 ## Quick Start (Current Local Machine)
@@ -65,10 +66,14 @@ node tools/browser-feasibility/server.mjs
 
 Then open `http://127.0.0.1:8787` in Chrome or Edge to inspect live WebGPU, WebAssembly, WebRTC codec, Gamepad, and Pointer Lock capabilities and test transport-agnostic UI-interaction envelopes.
 
-## Opening in Unreal Engine 5.9 (x64 DX12 Workstation)
+## Opening / Building in Unreal Engine 5.9
 
-1. Provision or switch to a Windows 10/11 **x64** host with `≥ 32 GB` RAM and an SM6/DX12 Ultimate GPU (`≥ 8 GB` dedicated VRAM, e.g. RTX 2000+ / RX 6000+ / Arc A-series+).
-2. Install **Unreal Engine 5.9** via Epic Games Launcher (or link GitHub to Epic Games if building from source for experimental WebAssembly/WebGPU).
-3. Clone `TriAxis-Games/RealtimeMeshComponent` (MIT Core edition) into `ue5/VehicleDestructionSandbox/Plugins/RealtimeMeshComponent/` and enable it once verified on the host.
-4. Add free Fab assets **City Sample** and **City Sample Vehicles** interactively via Epic Launcher/Fab.
-5. Right-click `ue5/VehicleDestructionSandbox/VehicleDestructionSandbox.uproject` → **Generate Visual Studio project files**, build `VehicleDestructionSandboxEditor Win64 Development`, and open the Editor.
+### Path A — Local Laptop Test (`-dx11`, £0)
+Once you approve installing Epic Games Launcher + UE 5.9 + `emsdk 6.0.10`, check whether Launcher UE 5.9 passes `VerifySdk -platform=Wasm` and packages locally:
+
+```powershell
+pwsh -File tools/wasm-build/build_ue59_wasm.ps1 -UseInstalledEngine "C:\Program Files\Epic Games\UE_5.9" -EmsdkDir C:\emsdk -OutputDir C:\VDS-WebBuild
+```
+
+### Path B — Brother's Windows x64 PC (Compile Once, Create Forever)
+See [`tools/wasm-build/BORROWED-PC-CHECKLIST.md`](tools/wasm-build/BORROWED-PC-CHECKLIST.md) for the exact one-command run (supports `-MakeInstalledBuild` to copy a reusable prebuilt UE 5.9 folder home on USB SSD, plus `_headers` for £0 Cloudflare Pages hosting).
