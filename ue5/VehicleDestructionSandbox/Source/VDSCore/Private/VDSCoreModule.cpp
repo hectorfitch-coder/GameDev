@@ -1,3 +1,3 @@
 #include "Modules/ModuleManager.h"
 
-IMPLEMENT_MODULE(FDefaultModuleImpl, VDSCore);
+IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, VDSCore, "VehicleDestructionSandbox");
