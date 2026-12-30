@@ -6,6 +6,8 @@
 #include "Core/DeformationLattice.h"
 #include "VDSDeformationComponent.generated.h"
 
+class UProceduralMeshComponent;
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnVDSPanelDetached, FName, PartName, FVector, LocalReleasePos, FVector, ImpulseVel);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnVDSGlassShattered, FName, PaneName, FVector, LocalCentre);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnVDSDamageUpdated, float, TotalDamageRatio, float, PeakDisplacementMeters);
@@ -13,7 +15,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnVDSDamageUpdated, float, TotalDa
 /**
  * Unreal Engine 5.9 wrapper around the pure C++17 VDS::DeformationLattice.
  * Binds to owner primitive hit events, accumulates permanent plastic crumpling,
- * emits panel/glass/debris events, and exposes displaced vertex offsets for RealtimeMeshComponent.
+ * forwards fictional property damage to UVDSScoringSubsystem, and updates an optional
+ * built-in UProceduralMeshComponent section (zero external plugin dependency, Wasm-safe).
  */
 UCLASS(ClassGroup = (VDS), meta = (BlueprintSpawnableComponent))
 class VDSDEFORMATION_API UVDSDeformationComponent : public UActorComponent
@@ -45,6 +48,12 @@ public:
 	FOnVDSDamageUpdated OnDamageUpdated;
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
+	void BindDeformableProceduralMesh(UProceduralMeshComponent* MeshComp, int32 SectionIndex = 0);
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
+	void ApplyLatticeToProceduralMesh();
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
 	void ResetDeformation();
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
@@ -66,4 +75,8 @@ private:
 	static VDS::VehicleCategory ToCoreCategory(EVDSVehicleCategory InCategory);
 
 	TUniquePtr<VDS::DeformationLattice> Lattice;
+	TWeakObjectPtr<UProceduralMeshComponent> BoundProcMesh;
+	int32 BoundSectionIndex = 0;
+	TArray<FVector> RestVerticesCm;
+	TArray<FVector> DeformedVerticesCm;
 };

@@ -45,3 +45,10 @@ Append-only. Never edit existing accepted decisions; supersede them with a new A
   2. If source compilation is needed, Hector's brother runs `tools/wasm-build/build_ue59_wasm.ps1` **once** (with `-MakeInstalledBuild` optionally exporting a reusable `C:\UE59-Installed` folder onto USB SSD).
   3. All scenario authoring (layouts, vehicles, props, weather, starting speeds) runs through runtime JSON (`VDSScenarioEditor`), allowing unlimited new crash scenarios in-browser without recompiling C++.
 - **Consequences:** Static web builds host for **£0** on Cloudflare Pages / Netlify (using bundled `tools/wasm-build/static-hosting/_headers`). Nanite, VSM, and Hardware Ray Tracing are disabled on the primary WebGPU/DX11 target; optional Desktop RTX overrides remain commented in `Config/DefaultEngine.ini`. Third-party plugins must include source code for Emscripten compilation.
+
+## ADR-007 — Built-In `UProceduralMeshComponent` as Milestone 1 Wasm-Safe Deformed Mesh Path
+- **Date:** 2026-12-30
+- **Status:** Accepted
+- **Context:** While `RealtimeMeshComponent` Core (MIT) remains our preferred high-performance deformed mesh plugin, every third-party plugin in a UE 5.9 WebAssembly/WebGPU build must compile cleanly under Emscripten `6.0.10`.
+- **Decision:** Add UE 5.9's built-in `ProceduralMeshComponent` directly to `VDSDeformation` and bind `UVDSDeformationComponent::BindDeformableProceduralMesh(...)` / `ApplyLatticeToProceduralMesh()` as a zero-external-dependency Milestone 1 deformed mesh path. `RealtimeMeshComponent` Core can be swapped in or benchmarked alongside it once UE 5.9 packages cleanly.
+- **Consequences:** Milestone 1 compiles and deforms meshes visibly out of the box with zero third-party plugin risk under Emscripten `6.0.10`.

@@ -1,6 +1,9 @@
 #include "VDSDeformationComponent.h"
+#include "VDSScoringSubsystem.h"
 #include "Components/PrimitiveComponent.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "ProceduralMeshComponent.h"
 
 UVDSDeformationComponent::UVDSDeformationComponent()
 {
@@ -28,11 +31,70 @@ void UVDSDeformationComponent::BeginPlay()
 	}
 }
 
+void UVDSDeformationComponent::BindDeformableProceduralMesh(UProceduralMeshComponent* MeshComp, int32 SectionIndex)
+{
+	BoundProcMesh = MeshComp;
+	BoundSectionIndex = SectionIndex;
+	RestVerticesCm.Reset();
+	DeformedVerticesCm.Reset();
+
+	if (!MeshComp)
+	{
+		return;
+	}
+
+	if (FProcMeshSection* Section = MeshComp->GetProcMeshSection(SectionIndex))
+	{
+		const int32 NumVerts = Section->ProcVertexBuffer.Num();
+		RestVerticesCm.SetNumUninitialized(NumVerts);
+		DeformedVerticesCm.SetNumUninitialized(NumVerts);
+		for (int32 i = 0; i < NumVerts; ++i)
+		{
+			RestVerticesCm[i] = Section->ProcVertexBuffer[i].Position;
+			DeformedVerticesCm[i] = RestVerticesCm[i];
+		}
+	}
+}
+
+void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
+{
+	if (!Lattice.IsValid() || !BoundProcMesh.IsValid() || RestVerticesCm.Num() == 0)
+	{
+		return;
+	}
+
+	UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
+	const int32 NumVerts = RestVerticesCm.Num();
+	for (int32 i = 0; i < NumVerts; ++i)
+	{
+		DeformedVerticesCm[i] = RestVerticesCm[i] + EvaluateLocalDisplacementCm(RestVerticesCm[i]);
+	}
+
+	MeshComp->UpdateMeshSection_LinearColor(
+		BoundSectionIndex,
+		DeformedVerticesCm,
+		TArray<FVector>(),
+		TArray<FVector2D>(),
+		TArray<FLinearColor>(),
+		TArray<FProcMeshTangent>());
+	Lattice->ClearDirty();
+}
+
 void UVDSDeformationComponent::ResetDeformation()
 {
 	if (Lattice.IsValid())
 	{
 		Lattice->Reset();
+		if (BoundProcMesh.IsValid() && RestVerticesCm.Num() > 0)
+		{
+			BoundProcMesh->UpdateMeshSection_LinearColor(
+				BoundSectionIndex,
+				RestVerticesCm,
+				TArray<FVector>(),
+				TArray<FVector2D>(),
+				TArray<FLinearColor>(),
+				TArray<FProcMeshTangent>());
+		}
 		OnDamageUpdated.Broadcast(0.0f, 0.0f);
 	}
 }
@@ -77,6 +139,32 @@ void UVDSDeformationComponent::ApplyWorldImpact(const FVector& WorldPoint, const
 		OnGlassShattered.Broadcast(
 			FName(VDS::GlassPaneName(Pane.Pane)),
 			FVector(Pane.LocalCentre.z * 100.0f, Pane.LocalCentre.x * 100.0f, Pane.LocalCentre.y * 100.0f));
+	}
+
+	if (Lattice->IsDirty())
+	{
+		ApplyLatticeToProceduralMesh();
+	}
+
+	int32 DebrisPieces = 0;
+	for (const VDS::DebrisSpawnEvent& D : Result.DebrisSpawns)
+	{
+		DebrisPieces += static_cast<int32>(D.PieceCount);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UVDSScoringSubsystem* Scoring = World->GetSubsystem<UVDSScoringSubsystem>())
+		{
+			Scoring->RecordCollisionDamage(
+				static_cast<int32>(GetOwner()->GetUniqueID()),
+				Lattice->GetSpec().BasePropertyValue,
+				Result.AddedDamageRatio,
+				static_cast<int32>(Result.DetachedParts.size()),
+				static_cast<int32>(Result.ShatteredGlass.size()),
+				DebrisPieces,
+				Event.TimeSeconds);
+		}
 	}
 
 	if (Result.AddedDamageRatio > 0.0f)

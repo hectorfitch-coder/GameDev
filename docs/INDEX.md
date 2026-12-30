@@ -6,7 +6,8 @@
 ## Status Snapshot
 
 - **UE 5.9 Editor / Cook:** Blocked locally on Windows 11 ARM64 (`Snapdragon X`, `Adreno X1-45` 128 MB dedicated VRAM, `15.6 GB` RAM).
-- **UE 5.9 C++ Project Scaffold:** Complete (`VDSCore`, `VDSDeformation`, `VDSVehicles`, `VDSScenarioEditor`, `VDSReplay`).
+- **UE 5.9 C++ Project Scaffold:** Milestone 1 gameplay classes complete (`VDSGameMode`, `UVDSScoringSubsystem`, `UVDSDeformationComponent` + built-in `ProceduralMeshComponent`, `AVDSVehiclePawn`, `AVDSHighwayAIController`, `AVDSSpectatorPawn`, `AVDSPlayerController`, `UVDSScenarioSubsystem`, `UVDSReplaySubsystem`).
+- **Post-Download Checker:** `tools/wasm-build/test_local_ue59.ps1` ready (`-CheckOnly`, `-PackageWasm`, `-LaunchEditor`).
 - **Local Toolchain Installed (30 Dec 2026):** **Epic Games Launcher** installed (awaiting interactive sign-in to install UE 5.9) + pinned **Emscripten SDK `6.0.10`** (`C:\emsdk`, `WASM_EMSDK_ROOT=C:\emsdk`, `EMSDK_ARCH=x86_64`).
 - **Native + WebAssembly Core Verified:** `18/18` unit tests passing with 0 warnings on **both** MSVC ARM64 (`/W4 /WX`) and **`em++ 6.0.10 -msimd128 -Werror`** (`100` vehicles: `0.010 ms/frame` native, `0.023 ms/frame` Wasm).
 - **Primary Browser Target:** **UE 5.9 Native WebAssembly + WebGPU** (ADR-006, supersedes ADR-004). £0 static hosting with COOP/COEP `_headers`, pinned `emsdk 6.0.10`, Mobile/WebGPU + DX11 renderer alignment.

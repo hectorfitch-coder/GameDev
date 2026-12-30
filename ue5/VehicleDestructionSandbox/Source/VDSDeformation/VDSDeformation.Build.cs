@@ -7,7 +7,7 @@ public class VDSDeformation : ModuleRules
 	public VDSDeformation(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "VDSCore" });
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "ProceduralMeshComponent", "VDSCore" });
 		PublicIncludePaths.Add(ModuleDirectory + "/Public/Core");
 	}
 }

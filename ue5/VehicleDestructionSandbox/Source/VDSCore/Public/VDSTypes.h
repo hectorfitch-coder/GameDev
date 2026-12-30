@@ -23,6 +23,15 @@ enum class EVDSWeatherCondition : uint8
 };
 
 UENUM(BlueprintType)
+enum class EVDSGamePhase : uint8
+{
+	ScenarioSetup     UMETA(DisplayName = "Scenario Setup"),
+	Driving           UMETA(DisplayName = "Driving"),
+	PhysicsSimulation UMETA(DisplayName = "Physics Simulation"),
+	ResultsAndReplay  UMETA(DisplayName = "Results & Replay")
+};
+
+UENUM(BlueprintType)
 enum class EVDSCameraMode : uint8
 {
 	FirstPerson   UMETA(DisplayName = "First Person"),

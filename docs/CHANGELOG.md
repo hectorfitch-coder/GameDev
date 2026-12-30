@@ -26,3 +26,12 @@
 - **Installed & activated pinned Emscripten SDK `6.0.10`** at `C:\emsdk` using `EMSDK_ARCH=x86_64` (upstream precompiled Windows x64 binaries running via Prism on ARM64); persisted `WASM_EMSDK_ROOT=C:\emsdk` and `EMSDK_ARCH=x86_64` user env vars.
 - Added `tools/native-bench/build_and_run_wasm.ps1` and verified clean compile under `em++ 6.0.10 -std=c++17 -O2 -Wall -Wextra -Werror -msimd128` (**0 warnings, 0 errors**).
 - Verified **`vds_tests_wasm.js`: `18 passed, 0 failed`** and measured **10/25/50/100-vehicle WebAssembly SIMD128 benchmarks** (`0.008–0.023 ms/frame` avg, `90.9–379.9 KB` mem, exact parity with native ARM64). Updated `docs/benchmarks/initial-deformation-benchmark.md`.
+
+## 2026-12-30 (Milestone 1 UE 5.9 C++ Gameplay Completion While UE 5.9 Downloads)
+
+- Added `EVDSGamePhase` and `AVDSGameMode` (`VDSCore`) coordinating the 4 gameplay phases (`ScenarioSetup`, `Driving`, `PhysicsSimulation`, `ResultsAndReplay`) without circular module dependencies; set as `GlobalDefaultGameMode` in `Config/DefaultEngine.ini`.
+- Added `UVDSScoringSubsystem` (`VDSDeformation`) wrapping `VDS::ChainReactionScorer` (fictional property damage only; zero human injury fields).
+- Added built-in `ProceduralMeshComponent` support to `UVDSDeformationComponent` (`ADR-007`) for zero-dependency Wasm-safe real-time vertex deformation, forwarding impact damage straight into `UVDSScoringSubsystem`.
+- Added `AVDSHighwayAIController` (lane-keeping PID via `ChaosWheeledVehicleMovementComponent`, yields immediately to Chaos physics on collision), `AVDSSpectatorPawn`, and `AVDSPlayerController` (driving/spectator toggle, camera cycling, instant reset, transport-agnostic `ExecuteCommandEnvelope` router).
+- Added `tools/wasm-build/test_local_ue59.ps1` (`-CheckOnly`, `-PackageWasm`, `-LaunchEditor`) and verified `-CheckOnly` (exit 0).
+- Re-verified native MSVC ARM64 (`18/18` passed) and Emscripten `6.0.10` Wasm SIMD128 (`18/18` passed).
