@@ -46,3 +46,14 @@
 - **Verified headless boot (`UnrealEditor-Cmd.exe`):** all 5 modules (`VDSCore`, `VDSDeformation`, `VDSVehicles`, `VDSScenarioEditor`, `VDSReplay`) loaded cleanly, asset registry built (`9,085` assets, `120.2 MiB`), `478 MB` RAM.
 - **Launched live GUI Editor (`UnrealEditor.exe -dx11`):** running cleanly (`PID 2824`, `932 MB` RAM, title `Unreal Editor - VehicleDestructionSandbox`).
 - Confirmed UE 5.9.0 Launcher `Engine\Platforms\Wasm` contains only `AutomationScripts\net10.0\` (no Wasm runtime libs) → recorded `ADR-008` (local `-dx11` development + brother's one-time x64 source build for browser export).
+
+## 2026-12-30 (Pileup Lab Milestone 1 Playable Build & GitHub Push)
+
+- **Official game title adopted (`ADR-009`):** **Pileup Lab** (`DefaultGame.ini`, `.uproject` description, HUD, `README.md`, Obsidian).
+- Implemented self-contained procedural Milestone 1 prototype in UE 5.9.0 C++:
+  - `VDSVehicles`: `AVDSDebrisPiece` (detached bumpers, bonnets, doors, wheels, glass shards, roadside barrels) and `AVDSDestructibleVehicle` (5 sculpted silhouettes: Car/SUV/Van/Bus/Lorry; 4-corner raycast spring-damper suspension & traction; bound to `UVDSDeformationComponent` for live permanent crumpling; 1P/3P/Exterior cameras; highway AI that yields on collision).
+  - `VDSScenarioEditor`: `AVDSHighwayArena` (600 m 4-lane closed-course highway, Jersey barriers, gantries, destructible barrels, live weather lighting/fog/grip, 10/25/50 fleet presets, pooled debris cap), `AVDSSandboxHUD` (live speed/damage/mode/property-damage Canvas UI), `AVDSSandboxPlayerController` (full KB/mouse/gamepad + Scenario Editor + slow-mo/pause/reset + JSON save/load + Replay), and `AVDSSandboxGameMode`.
+- Switched startup map from heavy `OpenWorld` to lightweight `/Engine/Maps/Templates/Template_Default`.
+- Added one-click root launcher [`Play-Pileup-Lab.bat`](../Play-Pileup-Lab.bat).
+- **Compiled cleanly against UE 5.9.0 (`Result: Succeeded`, final incremental link `17.45 s`).** Fixed 3 minor Unreal C++ issues (`SpectatorPawn` shadow, `FRandRange(float)` overload ambiguity, `Player` shadow).
+- Wired `origin` to private GitHub repo `https://github.com/hectorfitch-coder/GameDev.git` and pushed `main`.

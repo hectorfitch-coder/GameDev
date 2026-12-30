@@ -8,8 +8,8 @@
 - **UE 5.9 Editor / Cook:** Blocked locally on Windows 11 ARM64 (`Snapdragon X`, `Adreno X1-45` 128 MB dedicated VRAM, `15.6 GB` RAM).
 - **UE 5.9 C++ Project Scaffold:** Milestone 1 gameplay classes complete (`VDSGameMode`, `UVDSScoringSubsystem`, `UVDSDeformationComponent` + built-in `ProceduralMeshComponent`, `AVDSVehiclePawn`, `AVDSHighwayAIController`, `AVDSSpectatorPawn`, `AVDSPlayerController`, `UVDSScenarioSubsystem`, `UVDSReplaySubsystem`).
 - **Post-Download Checker:** `tools/wasm-build/test_local_ue59.ps1` ready (`-CheckOnly`, `-PackageWasm`, `-LaunchEditor`).
-- **LIVE IN UE 5.9.0 EDITOR (30 Dec 2026):** `VehicleDestructionSandboxEditor Win64 Development` compiled cleanly (`Result: Succeeded`) on this Snapdragon X laptop! All 5 custom C++ modules loaded headless (`478 MB` RAM) and the GUI **Unreal Editor (`-dx11`)** is open (`PID 2824`, `932 MB` RAM).
-- **Wasm Export Requirement Confirmed:** UE 5.9.0 Launcher ships only `Wasm` AutomationScripts (no runtime libs) → develop locally in `-dx11` Editor, then have Hector's brother run `build_ue59_wasm.ps1` **once** (`ADR-008`) for £0 Cloudflare Pages hosting.
+- **MILESTONE 1 PLAYABLE ("Pileup Lab", 30 Dec 2026):** Compiled cleanly in **UE 5.9.0 (`Result: Succeeded`)**! Double-click [`Play-Pileup-Lab.bat`](../Play-Pileup-Lab.bat) and press **Play (`Alt+P`)** for the procedural 600 m 4-lane highway, 5 deformable vehicle categories, AI pile-up traffic, Scenario Editor, spectator cam, weather/slow-mo, fictional property-damage HUD, JSON save/load, and Replay.
+- **GitHub Remote:** `https://github.com/hectorfitch-coder/GameDev` (private, `main`).
 - **Primary Browser Target:** **UE 5.9 Native WebAssembly + WebGPU** (ADR-006, supersedes ADR-004). £0 static hosting with COOP/COEP `_headers`, pinned `emsdk 6.0.10`, Mobile/WebGPU + DX11 renderer alignment.
 - **One-Time Brother Build Kit:** Ready at `tools/wasm-build/` (`build_ue59_wasm.ps1` with `-UseInstalledEngine` and `-MakeInstalledBuild`, plus `BORROWED-PC-CHECKLIST.md`).
 - **Browser Readiness Probe:** COOP/COEP + Wasm SIMD128 + WebGPU probe smoke-tested (`HTTP 200`, `COOP: same-origin`, `COEP: require-corp`).

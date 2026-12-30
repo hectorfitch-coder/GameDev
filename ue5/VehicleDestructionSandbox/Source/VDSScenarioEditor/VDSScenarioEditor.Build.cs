@@ -9,8 +9,9 @@ public class VDSScenarioEditor : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
-			"Core", "CoreUObject", "Engine",
-			"VDSCore", "VDSDeformation", "VDSVehicles"
+			"Core", "CoreUObject", "Engine", "InputCore",
+			"ProceduralMeshComponent",
+			"VDSCore", "VDSDeformation", "VDSVehicles", "VDSReplay"
 		});
 	}
 }

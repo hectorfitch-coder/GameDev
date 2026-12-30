@@ -1,16 +1,14 @@
-# Open Questions & Next Actions
+# Open Questions & Next Moves
 
-## Current Step (UE 5.9.0 Editor Is Live!)
+## Ready to Playtest Right Now
 
-1. **Add free `City Sample Vehicles` from Fab** inside Epic Games Launcher → add to `VehicleDestructionSandbox` (or migrate only the car/SUV/van meshes you want).
-2. **Build the Milestone 1 highway level inside the open UE 5.9.0 `-dx11` Editor:**
-   - Fictional 4-lane closed-course highway straightaway with concrete Jersey barriers (`Poly Haven` CC0 asphalt/concrete PBR).
-   - 2+ drivable vehicles (`AVDSVehiclePawn` + `UVDSDeformationComponent` + Chaos Vehicles).
-   - AI traffic (`AVDSHighwayAIController`) + spectator cam (`AVDSPlayerController` / `AVDSSpectatorPawn`) + instant reset (`AVDSGameMode` + `UVDSScenarioSubsystem`).
-3. **When Milestone 1 is playable locally:** Link **`hectorfitch-coder`** at [epicgames.com/account/connections](https://www.epicgames.com/account/connections) and have your brother run `tools/wasm-build/BORROWED-PC-CHECKLIST.md` **once** to export the static WebAssembly/WebGPU build for **£0 Cloudflare Pages hosting**.
+1. **Double-click `Play-Pileup-Lab.bat` → press Play (`Alt+P`)** and verify driving feel, suspension stiffness, crumple depth, detached panels/wheels, AI pile-up cascade speed, and Scenario Editor placement on Snapdragon X (`-dx11`).
+2. **Tell us what feels off** (e.g. steering sensitivity, vehicle speed, crumple softness, camera lag, debris count) so we tune it before swapping in realistic meshes.
 
-## Technical Open Questions
+## Next Polish Steps (Milestone 2)
 
-- Does `UnrealEditor.exe -dx11` stay responsive on Snapdragon X / Adreno X1-45 once vehicles, Chaos physics, and textures are loaded in a real level?
-- Source free/CC0 **bus** and **lorry** meshes to supplement `City Sample Vehicles`.
-- Verify `RealtimeMeshComponent` Core (MIT) vs built-in `ProceduralMeshComponent` performance in the final Wasm/WebGPU browser build.
+- Add free **City Sample Vehicles** from Fab + **Poly Haven** CC0 asphalt/concrete PBR textures and HDRIs to replace Milestone 1's procedural vertex-coloured meshes.
+- Source free/CC0 **bus** and **lorry** meshes.
+- Add **MetaSounds** procedural engine, tyre-screech, crunch, and glass-shatter audio + **Niagara** sparks/dust/smoke bursts.
+- Add highway layout presets beyond `Straightaway` (`CurvedInterchange`, `TunnelExit`, `TollPlazaMerge`).
+- When ready for browser publishing: link `hectorfitch-coder` to Epic Games (2 mins) and run `tools/wasm-build/BORROWED-PC-CHECKLIST.md` **once** on Hector's brother's x64 PC for £0 Cloudflare Pages hosting.

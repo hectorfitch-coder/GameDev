@@ -1,19 +1,21 @@
-# Handover Note
+# Handover Note — Pileup Lab
 
-**Last updated:** 30 December 2026 (UE 5.9.0 compiled cleanly & live `-dx11` Editor running!)  
-**Repository:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)
+**Last updated:** 30 December 2026 (Milestone 1 playable & pushed to `hectorfitch-coder/GameDev`)  
+**Local repo:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)  
+**GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (private)
 
 ## Where Things Stand
 
-- **Unreal Engine 5.9.0 (`++UE5+Release-5.9`, CL `61469031`)** installed at `C:\Users\hecto\Epic Games\UE_5.9`.
-- **Toolchain complete on this laptop:** Epic Games Launcher, `emsdk 6.0.10` (`C:\emsdk`, `WASM_EMSDK_ROOT`, `EMSDK_ARCH=x86_64`), `.NET 10 SDK 10.0.405` (ARM64), `.NET Framework 4.8.1 Developer Pack`, VS 2022 Build Tools `14.44`.
-- **All 5 custom C++ modules compiled & loaded in real UE 5.9.0 (`Result: Succeeded`):** `VDSCore`, `VDSDeformation`, `VDSVehicles`, `VDSScenarioEditor`, `VDSReplay`.
-- **Live GUI Editor verified running (`-dx11`):** `PID 2824`, `932 MB` RAM, title `Unreal Editor - VehicleDestructionSandbox`.
-- **Both standalone test suites passing:** MSVC ARM64 (`18/18`) and Emscripten `6.0.10` SIMD128 (`18/18`).
-- **Confirmed Launcher Wasm status:** `Engine\Platforms\Wasm` contains only `AutomationScripts\net10.0\` — no Wasm runtime libs. Per `ADR-008`, develop locally in `-dx11` Editor, then have Hector's brother run `tools/wasm-build/build_ue59_wasm.ps1` **once** for the browser export.
+- **Playable right now:** Double-click `Play-Pileup-Lab.bat` at repo root → opens UE 5.9.0 Editor (`-dx11`, lightweight `Template_Default` map) → press **Play (`Alt+P`)**.
+- **All 5 UE 5.9.0 modules compile cleanly (`Result: Succeeded`):** `VDSCore`, `VDSDeformation`, `VDSVehicles`, `VDSScenarioEditor`, `VDSReplay`.
+- **Milestone 1 features included:**
+  - Fictional 600 m 4-lane highway arena with Jersey barriers, gantries, destructible barrels, and live weather (`Clear`/`Overcast`/`Rain`/`Fog` + road grip).
+  - 5 sculpted deformable vehicle categories (`Car`, `SUV`, `Van`, `Bus`, `Lorry`), 4-corner raycast suspension, detachable bumpers/bonnets/doors/wheels + shattering glass shards, AI traffic yielding to Chaos physics on hit.
+  - Scenario Editor (`Tab`, `1–5`, LMB place, RMB delete), `10/25/50` presets (`G`), 1P/3P/Exterior cameras (`C`), free spectator (`V`), slow-mo (`T`), pause (`P`), instant reset (`R`), JSON save/load (`F5/F9`), Replay (`F6/F7`), and live fictional property-damage Canvas HUD.
+- **Standalone test suites passing:** MSVC ARM64 (`18/18`) & Emscripten `6.0.10` SIMD128 (`18/18`).
 
 ## First Action Next Session
 
-1. Import free **`City Sample Vehicles`** (or placeholder boxy car/SUV/van/bus/lorry meshes) + Poly Haven CC0 asphalt/barrier textures into `ue5/VehicleDestructionSandbox/Content/`.
-2. Create the fictional highway testbed map (`/Game/Maps/HighwayTestbed`) and set up Blueprint subclasses of `AVDSGameMode`, `AVDSPlayerController`, `AVDSVehiclePawn`, and `AVDSHighwayAIController`.
-3. Play-test in Editor (`-dx11`), verify visible crumpling + detached parts + spectator camera + reset, then hand `BORROWED-PC-CHECKLIST.md` to Hector's brother for the single Wasm/WebGPU export.
+1. Collect Hector's playtest notes from `Play-Pileup-Lab.bat` (handling, crumple intensity, FPS on Snapdragon X).
+2. Import free Fab **`City Sample Vehicles`** + **Poly Haven** CC0 textures to upgrade visual fidelity, add **Niagara** sparks/dust and **MetaSounds** impact audio.
+3. Once Milestone 1/2 is tuned, run `tools/wasm-build/build_ue59_wasm.ps1` **once** on Hector's brother's x64 PC for £0 Cloudflare Pages browser hosting (`ADR-008`).

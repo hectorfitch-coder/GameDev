@@ -10,7 +10,8 @@ public class VDSVehicles : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
 			"Core", "CoreUObject", "Engine", "InputCore", "AIModule",
-			"EnhancedInput", "ChaosVehicles", "VDSCore", "VDSDeformation"
+			"EnhancedInput", "ChaosVehicles", "ProceduralMeshComponent",
+			"VDSCore", "VDSDeformation"
 		});
 	}
 }

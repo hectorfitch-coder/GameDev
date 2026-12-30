@@ -2,7 +2,7 @@
 	"FileVersion": 3,
 	"EngineAssociation": "5.9",
 	"Category": "Simulation",
-	"Description": "Vehicle Destruction Sandbox — fictional highway-style physics-based vehicle destruction sandbox targeting Unreal Engine 5.9 (primary browser target: native WebAssembly + WebGPU).",
+	"Description": "Pileup Lab — fictional highway-style physics-based vehicle destruction sandbox targeting Unreal Engine 5.9 (primary browser target: native WebAssembly + WebGPU).",
 	"Modules": [
 		{
 			"Name": "VDSCore",
