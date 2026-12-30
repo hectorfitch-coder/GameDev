@@ -19,3 +19,10 @@
 - Upgraded `tools/browser-feasibility/` (`server.mjs` + `index.html`) with COOP/COEP headers, `/api/wasm-readiness`, WebAssembly SIMD128 validation, and live readiness verdict banner.
 - Verified `build_ue59_wasm.ps1 -DryRun` & `-MakeInstalledBuild -IncludeRmc -DryRun` (exit 0), browser probe (`HTTP 200`, `COOP: same-origin`, `COEP: require-corp`, `emsdk: 6.0.10`), and native `vds_tests.exe` (`18 passed, 0 failed`).
 - Zero software installed on this laptop (awaiting Hector's explicit yes for Epic Games Launcher + `emsdk 6.0.10`).
+
+## 2026-12-30 (Path A Toolchain Install & WebAssembly SIMD128 Verification)
+
+- **Installed Epic Games Launcher** via `winget` (`WINGET_EXIT=0`, `C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe`).
+- **Installed & activated pinned Emscripten SDK `6.0.10`** at `C:\emsdk` using `EMSDK_ARCH=x86_64` (upstream precompiled Windows x64 binaries running via Prism on ARM64); persisted `WASM_EMSDK_ROOT=C:\emsdk` and `EMSDK_ARCH=x86_64` user env vars.
+- Added `tools/native-bench/build_and_run_wasm.ps1` and verified clean compile under `em++ 6.0.10 -std=c++17 -O2 -Wall -Wextra -Werror -msimd128` (**0 warnings, 0 errors**).
+- Verified **`vds_tests_wasm.js`: `18 passed, 0 failed`** and measured **10/25/50/100-vehicle WebAssembly SIMD128 benchmarks** (`0.008–0.023 ms/frame` avg, `90.9–379.9 KB` mem, exact parity with native ARM64). Updated `docs/benchmarks/initial-deformation-benchmark.md`.

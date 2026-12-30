@@ -44,6 +44,13 @@ All gameplay controls remain behind `FVDSCommandEnvelope` (`Source/VDSCore/Publi
 - `vehicle.select`, `camera.setMode` (`FirstPerson`, `ThirdPerson`, `ExteriorOrbit`, `FreeSpectator`)
 - `replay.setSlowMo`, `replay.scrub`, `replay.togglePause`
 
+## Verified WebAssembly SIMD128 Core Compilation (`em++ 6.0.10`)
+
+The pure C++17 simulation core (`DeformationLattice`, `ChainReactionScorer`, `ScenarioModel`, `TrafficLODSimulator`) was compiled cleanly on **30 December 2026** via [`tools/native-bench/build_and_run_wasm.ps1`](../tools/native-bench/build_and_run_wasm.ps1) using pinned **Emscripten `6.0.10`** (`-std=c++17 -O2 -Wall -Wextra -Werror -msimd128`, `EMSDK_ARCH=x86_64` on ARM64 host):
+
+- **Unit tests (`vds_tests_wasm.js`):** **`18 passed, 0 failed`**, zero compiler warnings.
+- **100-vehicle core benchmark (`vds_benchmark_wasm.js`):** **`0.023 ms/frame` avg** (`0.035 ms` p95), **`379.9 KB`** memory, bit-for-bit matching native MSVC ARM64 collision/damage results. Full table in [`benchmarks/initial-deformation-benchmark.md`](benchmarks/initial-deformation-benchmark.md).
+
 ## Remaining Browser Verification (Once First Wasm Export Exists)
 
 - Open the real exported `C:\VDS-WebBuild` bundle from Cloudflare Pages in Chrome/Edge on this Snapdragon X laptop and measure load size, FPS, memory ceiling (`~4 GB`), WebGPU adapter behaviour, and multi-threaded Chaos Physics performance across 10/25/50/100 vehicles.

@@ -8,7 +8,7 @@ An original, visually realistic, physics-based vehicle destruction sandbox targe
 
 | Track | Status | Notes |
 |---|---|---|
-| **Unreal Engine 5.9 Editor & Cook** | **Blocked locally** | Host PC is Windows 11 ARM64 (`Snapdragon X`, `Adreno X1-45` 128 MB dedicated VRAM, `15.6 GB` RAM). See [`docs/environment-blockers.md`](docs/environment-blockers.md). |
+| **Toolchain (Local)** | **Installed** | **Epic Games Launcher** installed (`winget`, pending interactive sign-in to install UE 5.9) + **Emscripten SDK `6.0.10`** (`C:\emsdk`, `WASM_EMSDK_ROOT` & `EMSDK_ARCH=x86_64` set). |
 | **UE 5.9 C++ Modular Project Scaffold** | **Ready** | `.uproject`, target rules, INI configs, and 5 C++ modules (`VDSCore`, `VDSDeformation`, `VDSVehicles`, `VDSScenarioEditor`, `VDSReplay`) ready to open on an x64 DX12 UE 5.9 workstation. |
 | **Engine-Independent C++17 Core** | **Built & Verified** | Hybrid 3D plastic crumple lattice, detachable parts/glass/debris, JSON scenario model, chain-reaction property-damage scorer, and 3-tier LOD simulator compiled and tested locally with MSVC 14.44 ARM64 (`/W4`). |
 | **10 / 25 / 50 / 100-Vehicle Benchmark** | **Measured** | See [`docs/benchmarks/initial-deformation-benchmark.md`](docs/benchmarks/initial-deformation-benchmark.md). |
@@ -50,13 +50,14 @@ vehicle-destruction-sandbox/
 
 ## Quick Start (Current Local Machine)
 
-### 1. Run Native C++17 Unit Tests & 10/25/50/100-Vehicle Benchmarks
+### 1. Run Native C++17 & WebAssembly SIMD128 Tests and Benchmarks
 
 ```powershell
 pwsh -File tools/native-bench/build_and_run.ps1
+pwsh -File tools/native-bench/build_and_run_wasm.ps1
 ```
 
-Requires Visual Studio 2022 Build Tools (`vcvarsall.bat arm64`) and Windows SDK `10.0.26100.0` (already installed).
+Requires Visual Studio 2022 Build Tools (`vcvarsall.bat arm64`) for native, and Emscripten `6.0.10` (`C:\emsdk`, `EMSDK_ARCH=x86_64` on ARM64) for WebAssembly — both already installed.
 
 ### 2. Run Browser Feasibility & Pixel Streaming Protocol Probe
 
