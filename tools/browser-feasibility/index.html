@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vehicle Destruction Sandbox — Browser Feasibility Probe</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 24px auto; max-width: 900px; padding: 0 16px; background: #0f1115; color: #e6e8ec; }
+    h1 { margin-bottom: 4px; font-size: 1.5rem; }
+    .sub { color: #9aa3b2; margin-top: 0; }
+    .card { background: #181c24; border: 1px solid #2b3140; border-radius: 10px; padding: 16px; margin: 16px 0; }
+    button { background: #2d6cdf; color: #fff; border: 0; border-radius: 6px; padding: 8px 12px; cursor: pointer; margin: 4px 6px 4px 0; }
+    button:hover { background: #3b7bf0; }
+    pre { background: #0b0d11; border-radius: 6px; padding: 12px; overflow: auto; font-size: 0.85rem; }
+    .ok { color: #5cd68d; font-weight: 600; }
+    .warn { color: #f6c453; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>Vehicle Destruction Sandbox — Browser Feasibility Probe</h1>
+  <p class="sub">Tests live browser capabilities for <strong>UE 5.9 Pixel Streaming (WebRTC)</strong> vs <strong>experimental WebAssembly / WebGPU</strong>.</p>
+
+  <div class="card">
+    <h2>1. Live Client Capabilities</h2>
+    <pre id="caps">Probing...</pre>
+  </div>
+
+  <div class="card">
+    <h2>2. Transport-Agnostic UI-Interaction Commands</h2>
+    <p class="sub">Mirrors <code>emitUIInteraction</code> JSON envelopes sent to UE 5.9.</p>
+    <div>
+      <button onclick="sendCmd('camera.setMode', { mode: 'FreeSpectator' })">Free Spectator Cam</button>
+      <button onclick="sendCmd('camera.setMode', { mode: 'FirstPerson' })">1P Cam</button>
+      <button onclick="sendCmd('replay.setSlowMo', { scale: 0.25 })">Slow-Mo 0.25x</button>
+      <button onclick="sendCmd('replay.togglePause', {})">Toggle Pause</button>
+      <button onclick="sendCmd('scenario.setWeather', { weather: 'Rain' })">Set Rain</button>
+      <button onclick="sendCmd('scenario.reset', {})">Instant Reset</button>
+    </div>
+    <pre id="cmdOut">Waiting for command...</pre>
+  </div>
+
+  <script>
+    async function probe() {
+      const report = {
+        userAgent: navigator.userAgent,
+        crossOriginIsolated: Boolean(self.crossOriginIsolated),
+        sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
+        webAssembly: typeof WebAssembly !== 'undefined',
+        pointerLock: typeof document.body.requestPointerLock === 'function',
+        gamepadApi: typeof navigator.getGamepads === 'function',
+        webGPU: { supported: Boolean(navigator.gpu) },
+        webRTC: { supported: typeof RTCPeerConnection !== 'undefined', videoCodecs: [] },
+      };
+
+      if (navigator.gpu) {
+        try {
+          const adapter = await navigator.gpu.requestAdapter();
+          if (adapter) {
+            report.webGPU.adapterAvailable = true;
+            report.webGPU.maxBufferSizeMB = Math.round(adapter.limits.maxBufferSize / (1024 * 1024));
+            report.webGPU.maxStorageBufferMB = Math.round(adapter.limits.maxStorageBufferBindingSize / (1024 * 1024));
+          } else {
+            report.webGPU.adapterAvailable = false;
+          }
+        } catch (err) {
+          report.webGPU.error = String(err);
+        }
+      }
+
+      if (typeof RTCRtpReceiver !== 'undefined' && RTCRtpReceiver.getCapabilities) {
+        const caps = RTCRtpReceiver.getCapabilities('video');
+        report.webRTC.videoCodecs = [...new Set((caps?.codecs || []).map((c) => c.mimeType))];
+      }
+
+      if (typeof WebAssembly !== 'undefined') {
+        try {
+          // Minimal valid Wasm module testing instantiation and 64 MB growth.
+          const mem = new WebAssembly.Memory({ initial: 1, maximum: 1024 });
+          report.webAssemblyMemoryProbe = { initialPages: 1, maxPagesRequested: 1024, ok: mem.buffer.byteLength === 65536 };
+        } catch (err) {
+          report.webAssemblyMemoryProbe = { ok: false, error: String(err) };
+        }
+      }
+
+      document.getElementById('caps').textContent = JSON.stringify(report, null, 2);
+    }
+
+    async function sendCmd(command, payload) {
+      const res = await fetch('/api/protocol', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command, payload }),
+      });
+      const json = await res.json();
+      document.getElementById('cmdOut').textContent = JSON.stringify(json, null, 2);
+    }
+
+    probe();
+  </script>
+</body>
+</html>

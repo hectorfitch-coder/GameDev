@@ -1,0 +1,46 @@
+# Dependencies & Licence Audit
+
+Audited on **30 December 2026**. All adopted dependencies are permissively licensed (MIT / CC0) or free first-party Epic/Fab UE-Only content. **No GPL code and no paid plugins have been incorporated or purchased.**
+
+## Prompt-Specified Components
+
+| Component | Source | Licence | Engine Compatibility | Maintenance / Fit | Verdict |
+|---|---|---|---|---|---|
+| **City Sample** | [Fab `4898e707-7855-404b-af0e-a505ee690e68`](https://www.fab.com/listings/4898e707-7855-404b-af0e-a505ee690e68) | Free **Fab UE-Only** commercial licence (Personal `<$100k` / Pro `>$100k` annual revenue; no export to non-UE engines; no standalone asset redistribution). | Officially updated by Epic to **UE 5.8** (native PCG & Mass traffic). Requires verification/upgrade check in UE 5.9 on x64 host. | High quality benchmark for Mass Entity traffic, modular highways, lighting. Large download. | **Adopt (pending interactive Fab login)** — extract highway road kit & Mass traffic patterns only; keep scenario maps fictional. |
+| **City Sample Vehicles** | [Fab `2909157b-ddfa-4cef-a925-69dc2467021f`](https://www.fab.com/listings/2909157b-ddfa-4cef-a925-69dc2467021f) | Free **Fab UE-Only** commercial licence (same terms as City Sample). | UE 5.x (extractable for UE 5.9 Chaos Vehicles / Modular Vehicles). | Drivable car, SUV, and van/utility base meshes. Does **not** cover full articulated buses/heavy lorries on its own. | **Adopt (pending interactive Fab login)** — supplement buses and lorries from free Fab / CC0 packs later. |
+| **Realtime Mesh Component (RMC)** | [`TriAxis-Games/RealtimeMeshComponent`](https://github.com/TriAxis-Games/RealtimeMeshComponent) | **Core Edition: MIT** (Pro Edition on Fab uses Fab EULA). | Supports **UE 5.5 – 5.9**. | Active C++/BP plugin for fast runtime mesh buffer creation and partial updates — strong match for permanent lattice-driven deformation. | **Adopt Core Edition (MIT)** — integrate into `ue5/.../Plugins/` once verified on UE 5.9 x64 build. |
+| **Soft Mesh** | [`JohannHotzel/soft-mesh`](https://github.com/JohannHotzel/soft-mesh) | **MIT** | **Unity only** (C# + HLSL compute shader). Not compatible with Unreal Engine directly. | Useful design reference: separates GPU elastic spring simulation (`SoftMesh`) from lightweight permanent denting + async collider update (`SoftMeshLight`). | **Reference only** — do not vendor Unity code. |
+| **MallangPhysics** | [`wjsekrud/MallangPhysics`](https://github.com/wjsekrud/MallangPhysics) | **MIT** | **UE 5.6 – 5.8** (UE 5.9 compatibility not yet confirmed). | GPU soft-body plugin aimed at **elastic flesh/skin jiggle and inertia**, not plastic sheet-metal crumpling or fracture. | **Reference only** — wrong constitutive model for metal crashes; revisit only for rubber tyres/soft cargo if updated to UE 5.9. |
+| **Rigs of Rods** | [`RigsOfRods/rigs-of-rods`](https://github.com/RigsOfRods/rigs-of-rods) | **GPL-3.0 (Copyleft)** | N/A (custom Ogre/C++ engine). | **INCOMPATIBLE** with Unreal Engine EULA and proprietary commercial distribution. | **DO NOT COPY OR LINK CODE.** High-level published node-beam engineering concepts only (clean-room implementation). |
+| **Poly Haven** | [`polyhaven.com`](https://polyhaven.com/) | **CC0 1.0 Universal (Public Domain)** | Engine-agnostic (HDRIs, PBR textures, glTF/FBX meshes). | Actively maintained, zero attribution required, commercial safe. | **Adopt** — highway asphalt, weathered concrete Jersey barriers, signage PBR sets, HDRI skies, roadside props. |
+| **Pixel Streaming Infrastructure** | [`EpicGames/PixelStreamingInfrastructure`](https://github.com/EpicGames/PixelStreamingInfrastructure) | **MIT** | Official Epic signalling server & web frontend for UE 5.x (including UE 5.9 Pixel Streaming / PixelStreaming2). | Actively maintained by Epic Games. | **Adopt** as primary browser delivery stack. |
+
+## Built-In Unreal Engine 5.9 Subsystems (UE EULA)
+
+Standard Epic Games Unreal Engine EULA (5% royalty on gross game revenue above USD 1M lifetime; confirm latest terms before commercial release):
+
+- **Chaos Vehicles** & **Chaos Modular Vehicles** (cluster unions, skeletal/modular assembly, two-way ground interaction)
+- **Chaos Destruction** (Geometry Collections for glass shatter, breakable barriers, rigid debris)
+- **Mass Entity** / **Mass Gameplay** (high-density background traffic promoted to Chaos physics on proximity/impact)
+- **Niagara** (sparks, dust, broken glass bursts, smoke plumes, persistent debris pooling)
+- **Lumen** & **Nanite** (desktop / Pixel Streaming high-fidelity lighting & geometry)
+- **MetaSounds** (procedural engine/tyre/impact/glass audio)
+- **Unreal Replay System** (`DemoNetDriver` recording, scrubbing, slow motion, alternate cameras)
+- **Enhanced Input** (keyboard, mouse, controller bindings)
+
+## Paid Fab Alternatives (Evaluated — NOT Purchased)
+
+Purchasing any paid plugin requires **explicit approval from Hector** before checkout.
+
+| Plugin | Capabilities | Why Consider | Recommendation |
+|---|---|---|---|
+| **Crushform** (Fab) | Lattice-based vehicle deformation using Delta-V, WPO dents, paint scraping, detachable doors/hoods, glass shatter, multiplayer replication | Closest off-the-shelf match to our target feature set; potentially saves weeks of technical-art/shader polish. | **Defer purchase.** Benchmark our MIT/custom `VDSDeformation` + `RMC` core inside UE 5.9 first. Re-evaluate only if shader/art fidelity lags behind schedule. |
+| **ADADS** (Advanced Damage & Deformation System, Fab) | Velocity-based real-time dents and "jelly" deformation for static/skeletal meshes | Broad prop/vehicle coverage. | **Skip for now** — less specialised for automotive crumple zones & detachable cluster panels. |
+| **Car Deformation & Damage Plugin** (by `janidem2`, Fab) | Constraint-based mesh deformers + collision mesh updates | Offers physical collider updates alongside visual dents. | **Skip for now** — evaluate alongside Crushform only after UE 5.9 x64 vertical slice. |
+
+## Clean-Room & Legal Hygiene Rules
+
+1. Never copy source code, shaders, or data tables from `RigsOfRods/rigs-of-rods` (GPL-3.0).
+2. Never redistribute raw Fab / City Sample assets outside a packaged Unreal Engine build.
+3. Keep `docs/dependencies-and-licenses.md` updated whenever any plugin, pack, or audio asset is added.
+4. No paid purchases without Hector's explicit sign-off.

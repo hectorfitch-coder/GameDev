@@ -1,0 +1,36 @@
+# Architecture Decision Records (ADRs)
+
+Append-only. Never edit existing accepted decisions; supersede them with a new ADR if needed.
+
+## ADR-001 — Lock Target Engine to Unreal Engine 5.9 (No Silent Substitution)
+- **Date:** 2026-12-30
+- **Status:** Accepted
+- **Context:** Local workstation is Windows 11 ARM64 (`Snapdragon X`, `Adreno X1-45` 128 MB dedicated VRAM, `15.6 GB` RAM), which cannot run UE 5.9 Editor reliably.
+- **Decision:** Keep **Unreal Engine 5.9** as the locked target engine. Document exact local blockers, build the UE 5.9 C++ scaffold and pure C++17 testable core immediately, and wait for Hector's sign-off on an x64 DX12 host (cloud or local) rather than switching engines.
+
+## ADR-002 — Hybrid Rigid-Body + 3D Plastic Lattice Deformation Architecture
+- **Date:** 2026-12-30
+- **Status:** Accepted
+- **Context:** Full node-beam/soft-body simulation per vehicle conflicts with scaling toward 50–100 concurrent vehicles alongside Lumen, Nanite, and Chaos Destruction. `RigsOfRods` is GPL-3.0 (incompatible). `MallangPhysics` targets elastic skin/flesh, not plastic sheet metal. `soft-mesh` is Unity-only.
+- **Decision:** Use a clean-room three-layer hybrid:
+  1. **Chaos Modular Vehicles** (Cluster Unions + breakable joints) for rigid chassis physics and panel/wheel detachment.
+  2. **`VDS::DeformationLattice`** (`4×3×6` plastic crumple lattice with zone stiffness, strain hardening, lateral bulge, and dirty-flagged trilinear evaluation) feeding **`RealtimeMeshComponent` (MIT Core)**.
+  3. **Chaos Destruction + Niagara + MetaSounds** for shattering glass, pooled debris, and impact audio.
+
+## ADR-003 — Strict Content Guardrail: Fictional Highways, Zero Human Injury Modelling
+- **Date:** 2026-12-30
+- **Status:** Accepted
+- **Context:** Project objective explicitly excludes human injuries/fatalities and real-world road locations.
+- **Decision:** All scenarios use fictional closed-course highway presets, and `VDSCore` / `ChainReactionScorer` model strictly fictional property damage, detached components, shattered glass, debris, and chain-reaction combo multipliers.
+
+## ADR-004 — Pixel Streaming (WebRTC) as Primary Browser Delivery Path
+- **Date:** 2026-12-30
+- **Status:** Accepted
+- **Context:** UE 5.9's experimental WebAssembly/WebGPU target requires a source-built engine and disables Lumen, Nanite, Virtual Shadow Maps, and hardware ray tracing under a `~4 GB` client memory ceiling.
+- **Decision:** Adopt **Unreal Pixel Streaming (`PixelStreaming2` + MIT `EpicGames/PixelStreamingInfrastructure`)** as the primary browser deployment method to preserve visual fidelity and 100-vehicle physics scale. Keep gameplay behind the transport-agnostic `FVDSCommandEnvelope` boundary so a stripped-down Wasm/WebGPU target remains feasible later.
+
+## ADR-005 — Engine-Independent C++17 Core for Automated Local Testing & Benchmarking
+- **Date:** 2026-12-30
+- **Status:** Accepted
+- **Context:** No UE 5.9 Editor is currently available on this ARM64 laptop, but MSVC `14.44.35207` ARM64 + Windows SDK `10.0.26100.0` are installed.
+- **Decision:** Keep deformation lattice, scoring, scenario JSON serialisation, and 3-tier LOD traffic core free of `#include "CoreMinimal.h"` under `Source/VDSDeformation/{Public,Private}/Core/` so they compile and test both inside UE 5.9 and standalone via `tools/native-bench/build_and_run.ps1`.

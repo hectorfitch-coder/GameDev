@@ -1,0 +1,488 @@
+#include "Core/DeformationLattice.h"
+
+#include <cstring>
+
+namespace VDS
+{
+	namespace
+	{
+		const char* const kCategoryNames[] = { "Car", "SUV", "Van", "Bus", "Lorry" };
+		const char* const kPartNames[] = {
+			"FrontBumper", "RearBumper", "Bonnet",
+			"DoorFrontLeft", "DoorFrontRight", "DoorRearLeft", "DoorRearRight",
+			"WheelFrontLeft", "WheelFrontRight", "WheelRearLeft", "WheelRearRight"
+		};
+		const char* const kGlassNames[] = {
+			"Windscreen", "RearWindow", "SideLeft", "SideRight"
+		};
+	}
+
+	const char* VehicleCategoryName(VehicleCategory Category)
+	{
+		const size_t Idx = static_cast<size_t>(Category);
+		return (Idx < 5) ? kCategoryNames[Idx] : "Car";
+	}
+
+	VehicleCategory ParseVehicleCategory(const char* Name, bool* bOk)
+	{
+		if (bOk) *bOk = true;
+		if (!Name)
+		{
+			if (bOk) *bOk = false;
+			return VehicleCategory::Car;
+		}
+		for (size_t i = 0; i < 5; ++i)
+		{
+			if (std::strcmp(Name, kCategoryNames[i]) == 0)
+			{
+				return static_cast<VehicleCategory>(i);
+			}
+		}
+		if (bOk) *bOk = false;
+		return VehicleCategory::Car;
+	}
+
+	const char* DetachablePartName(DetachablePartId Part)
+	{
+		const size_t Idx = static_cast<size_t>(Part);
+		return (Idx < static_cast<size_t>(DetachablePartId::Count)) ? kPartNames[Idx] : "Unknown";
+	}
+
+	const char* GlassPaneName(GlassPaneId Pane)
+	{
+		const size_t Idx = static_cast<size_t>(Pane);
+		return (Idx < static_cast<size_t>(GlassPaneId::Count)) ? kGlassNames[Idx] : "Unknown";
+	}
+
+	VehicleSpec GetVehicleSpec(VehicleCategory Category)
+	{
+		VehicleSpec S;
+		S.Category = Category;
+		switch (Category)
+		{
+		case VehicleCategory::Car:
+			S.DimensionsMeters = { 1.85f, 1.45f, 4.50f };
+			S.MassKg = 1450.0f;
+			S.BasePropertyValue = 28000.0;
+			S.FrontCrumpleStiffness = 0.55f;
+			S.RearCrumpleStiffness = 0.62f;
+			S.SafetyCellStiffness = 2.00f;
+			S.ChassisRailStiffness = 2.50f;
+			S.MaxCrushFraction = 0.34f;
+			S.DetachImpulseScale = 1.0f;
+			break;
+		case VehicleCategory::SUV:
+			S.DimensionsMeters = { 2.05f, 1.80f, 4.90f };
+			S.MassKg = 2250.0f;
+			S.BasePropertyValue = 46000.0;
+			S.FrontCrumpleStiffness = 0.68f;
+			S.RearCrumpleStiffness = 0.72f;
+			S.SafetyCellStiffness = 2.25f;
+			S.ChassisRailStiffness = 2.85f;
+			S.MaxCrushFraction = 0.30f;
+			S.DetachImpulseScale = 1.25f;
+			break;
+		case VehicleCategory::Van:
+			S.DimensionsMeters = { 2.10f, 2.35f, 5.60f };
+			S.MassKg = 2900.0f;
+			S.BasePropertyValue = 42000.0;
+			S.FrontCrumpleStiffness = 0.58f;
+			S.RearCrumpleStiffness = 0.78f;
+			S.SafetyCellStiffness = 2.10f;
+			S.ChassisRailStiffness = 2.95f;
+			S.MaxCrushFraction = 0.28f;
+			S.DetachImpulseScale = 1.35f;
+			break;
+		case VehicleCategory::Bus:
+			S.DimensionsMeters = { 2.55f, 3.20f, 12.00f };
+			S.MassKg = 12500.0f;
+			S.BasePropertyValue = 185000.0;
+			S.FrontCrumpleStiffness = 0.85f;
+			S.RearCrumpleStiffness = 0.95f;
+			S.SafetyCellStiffness = 2.60f;
+			S.ChassisRailStiffness = 3.80f;
+			S.MaxCrushFraction = 0.22f;
+			S.DetachImpulseScale = 2.20f;
+			break;
+		case VehicleCategory::Lorry:
+			S.DimensionsMeters = { 2.55f, 3.70f, 16.50f };
+			S.MassKg = 22000.0f;
+			S.BasePropertyValue = 240000.0;
+			S.FrontCrumpleStiffness = 0.78f;
+			S.RearCrumpleStiffness = 1.65f;
+			S.SafetyCellStiffness = 2.85f;
+			S.ChassisRailStiffness = 4.60f;
+			S.MaxCrushFraction = 0.20f;
+			S.DetachImpulseScale = 2.60f;
+			break;
+		}
+		return S;
+	}
+
+	DeformationLattice::DeformationLattice(VehicleCategory Category, int InNx, int InNy, int InNz)
+		: Spec(GetVehicleSpec(Category))
+		, Nx(InNx < 2 ? 2 : InNx)
+		, Ny(InNy < 2 ? 2 : InNy)
+		, Nz(InNz < 2 ? 2 : InNz)
+	{
+		BuildLattice();
+		BuildPartAndGlassSlots();
+	}
+
+	size_t DeformationLattice::NodeIndex(int Ix, int Iy, int Iz) const
+	{
+		return static_cast<size_t>((Iz * Ny + Iy) * Nx + Ix);
+	}
+
+	void DeformationLattice::BuildLattice()
+	{
+		Nodes.clear();
+		Nodes.resize(static_cast<size_t>(Nx * Ny * Nz));
+
+		const Vec3 Half = Spec.DimensionsMeters * 0.5f;
+		for (int Iz = 0; Iz < Nz; ++Iz)
+		{
+			const float Uz = static_cast<float>(Iz) / static_cast<float>(Nz - 1);
+			const float Z = Lerp(-Half.z, Half.z, Uz);
+
+			for (int Iy = 0; Iy < Ny; ++Iy)
+			{
+				const float Uy = static_cast<float>(Iy) / static_cast<float>(Ny - 1);
+				const float Y = Lerp(-Half.y, Half.y, Uy);
+
+				for (int Ix = 0; Ix < Nx; ++Ix)
+				{
+					const float Ux = static_cast<float>(Ix) / static_cast<float>(Nx - 1);
+					const float X = Lerp(-Half.x, Half.x, Ux);
+
+					// Longitudinal structural zoning: soft nose/tail crumple zones, stiffer safety cell.
+					float Stiffness = Spec.SafetyCellStiffness;
+					if (Uz >= 0.78f)
+					{
+						Stiffness = Spec.FrontCrumpleStiffness;
+					}
+					else if (Uz <= 0.22f)
+					{
+						Stiffness = Spec.RearCrumpleStiffness;
+					}
+					else if (Uz > 0.65f)
+					{
+						Stiffness = Lerp(Spec.SafetyCellStiffness, Spec.FrontCrumpleStiffness, (Uz - 0.65f) / 0.13f);
+					}
+					else if (Uz < 0.35f)
+					{
+						Stiffness = Lerp(Spec.RearCrumpleStiffness, Spec.SafetyCellStiffness, (Uz - 0.22f) / 0.13f);
+					}
+
+					// Lower chassis rails resist bending more than upper sheet metal.
+					if (Uy <= 0.15f)
+					{
+						Stiffness = std::max(Stiffness, Spec.ChassisRailStiffness);
+					}
+					else if (Uy >= 0.85f)
+					{
+						Stiffness *= 0.90f;
+					}
+
+					LatticeNode& Node = Nodes[NodeIndex(Ix, Iy, Iz)];
+					Node.RestLocalPos = { X, Y, Z };
+					Node.Displacement = { 0.0f, 0.0f, 0.0f };
+					Node.Stiffness = Stiffness;
+					Node.PlasticStrain = 0.0f;
+				}
+			}
+		}
+	}
+
+	void DeformationLattice::BuildPartAndGlassSlots()
+	{
+		const Vec3 H = Spec.DimensionsMeters * 0.5f;
+		const float S = Spec.DetachImpulseScale;
+
+		auto SetPart = [&](DetachablePartId Id, Vec3 Anchor, float Threshold)
+		{
+			PartSlot& Slot = Parts[static_cast<size_t>(Id)];
+			Slot.LocalAnchor = Anchor;
+			Slot.AccumulatedStress = 0.0f;
+			Slot.BreakThreshold = Threshold * S;
+			Slot.bDetached = false;
+		};
+
+		SetPart(DetachablePartId::FrontBumper,     { 0.0f,     -H.y * 0.45f,  H.z },         8500.0f);
+		SetPart(DetachablePartId::RearBumper,      { 0.0f,     -H.y * 0.45f, -H.z },         9500.0f);
+		SetPart(DetachablePartId::Bonnet,          { 0.0f,      H.y * 0.25f,  H.z * 0.72f }, 12000.0f);
+		SetPart(DetachablePartId::DoorFrontLeft,   { -H.x,      0.0f,         H.z * 0.22f }, 14500.0f);
+		SetPart(DetachablePartId::DoorFrontRight,  {  H.x,      0.0f,         H.z * 0.22f }, 14500.0f);
+		SetPart(DetachablePartId::DoorRearLeft,    { -H.x,      0.0f,        -H.z * 0.28f }, 15500.0f);
+		SetPart(DetachablePartId::DoorRearRight,   {  H.x,      0.0f,        -H.z * 0.28f }, 15500.0f);
+		SetPart(DetachablePartId::WheelFrontLeft,  { -H.x * 0.92f, -H.y * 0.70f,  H.z * 0.62f }, 22000.0f);
+		SetPart(DetachablePartId::WheelFrontRight, {  H.x * 0.92f, -H.y * 0.70f,  H.z * 0.62f }, 22000.0f);
+		SetPart(DetachablePartId::WheelRearLeft,   { -H.x * 0.92f, -H.y * 0.70f, -H.z * 0.60f }, 24000.0f);
+		SetPart(DetachablePartId::WheelRearRight,  {  H.x * 0.92f, -H.y * 0.70f, -H.z * 0.60f }, 24000.0f);
+
+		auto SetGlass = [&](GlassPaneId Id, Vec3 Centre, float Threshold)
+		{
+			GlassSlot& Slot = Glass[static_cast<size_t>(Id)];
+			Slot.LocalCentre = Centre;
+			Slot.AccumulatedStress = 0.0f;
+			Slot.ShatterThreshold = Threshold * S;
+			Slot.bShattered = false;
+		};
+
+		SetGlass(GlassPaneId::Windscreen, { 0.0f,  H.y * 0.55f,  H.z * 0.36f }, 7500.0f);
+		SetGlass(GlassPaneId::RearWindow, { 0.0f,  H.y * 0.55f, -H.z * 0.44f }, 8000.0f);
+		SetGlass(GlassPaneId::SideLeft,   { -H.x * 0.95f, H.y * 0.45f, 0.0f },  6500.0f);
+		SetGlass(GlassPaneId::SideRight,  {  H.x * 0.95f, H.y * 0.45f, 0.0f },  6500.0f);
+	}
+
+	bool DeformationLattice::IsPartDetached(DetachablePartId Part) const
+	{
+		return Parts[static_cast<size_t>(Part)].bDetached;
+	}
+
+	bool DeformationLattice::IsGlassShattered(GlassPaneId Pane) const
+	{
+		return Glass[static_cast<size_t>(Pane)].bShattered;
+	}
+
+	size_t DeformationLattice::GetDetachedPartCount() const
+	{
+		size_t Count = 0;
+		for (const auto& P : Parts) if (P.bDetached) ++Count;
+		return Count;
+	}
+
+	size_t DeformationLattice::GetShatteredGlassCount() const
+	{
+		size_t Count = 0;
+		for (const auto& G : Glass) if (G.bShattered) ++Count;
+		return Count;
+	}
+
+	ImpactResult DeformationLattice::ApplyImpact(const ImpactEvent& Event)
+	{
+		ImpactResult Result;
+		if (Event.ImpulseNs <= 1.0f)
+		{
+			return Result;
+		}
+
+		const Vec3 Dir = Normalized(Event.LocalDirection, { 0.0f, 0.0f, -1.0f });
+		const float Radius = std::max(Event.ContactRadius, 0.25f);
+		const float RadiusSq = Radius * Radius;
+		const float EffectiveMass = std::max(Spec.MassKg, 250.0f);
+		const float DeltaV = Event.ImpulseNs / EffectiveMass; // m/s equivalent
+
+		// Ignore tiny scrapes below plastic yield threshold (0.45 m/s).
+		if (DeltaV < 0.45f)
+		{
+			return Result;
+		}
+
+		const float YieldDeltaV = DeltaV - 0.45f;
+		const Vec3 MaxDispAxis = {
+			Spec.DimensionsMeters.x * Spec.MaxCrushFraction,
+			Spec.DimensionsMeters.y * Spec.MaxCrushFraction,
+			Spec.DimensionsMeters.z * Spec.MaxCrushFraction
+		};
+		const float MaxTotalDisp = std::max({ MaxDispAxis.x, MaxDispAxis.y, MaxDispAxis.z });
+
+		float SumAddedStrain = 0.0f;
+
+		for (LatticeNode& Node : Nodes)
+		{
+			const Vec3 Offset = Node.RestLocalPos - Event.LocalPoint;
+			const float DistSq = LengthSq(Offset);
+			if (DistSq > RadiusSq)
+			{
+				continue;
+			}
+
+			const float Dist = std::sqrt(DistSq);
+			const float Falloff = 1.0f - (Dist / Radius);
+			const float SmoothFalloff = Falloff * Falloff * (3.0f - 2.0f * Falloff);
+
+			// Strain hardening: already-compressed nodes progressively resist further crush.
+			const float HardeningFactor = 1.0f / (1.0f + 2.8f * Node.PlasticStrain);
+			const float RawCrush = (YieldDeltaV * 0.085f * SmoothFalloff * HardeningFactor) / Node.Stiffness;
+
+			if (RawCrush <= 1e-5f)
+			{
+				continue;
+			}
+
+			// Primary inward crush plus subtle volume-conserving lateral bulge.
+			Vec3 Delta = Dir * RawCrush;
+			const Vec3 Tangential = Offset - Dir * Dot(Offset, Dir);
+			const float TangentialLen = Length(Tangential);
+			if (TangentialLen > 1e-4f)
+			{
+				const Vec3 BulgeDir = Tangential / TangentialLen;
+				Delta += BulgeDir * (RawCrush * 0.18f * (1.0f - Falloff));
+			}
+
+			Vec3 NewDisp = Node.Displacement + Delta;
+			NewDisp.x = Clamp(NewDisp.x, -MaxDispAxis.x, MaxDispAxis.x);
+			NewDisp.y = Clamp(NewDisp.y, -MaxDispAxis.y, MaxDispAxis.y);
+			NewDisp.z = Clamp(NewDisp.z, -MaxDispAxis.z, MaxDispAxis.z);
+
+			const float AppliedMag = Length(NewDisp - Node.Displacement);
+			if (AppliedMag > 1e-5f)
+			{
+				Node.Displacement = NewDisp;
+				const float DispMag = Length(Node.Displacement);
+				const float NewStrain = Clamp(DispMag / std::max(MaxTotalDisp * 0.45f, 0.25f), 0.0f, 1.0f);
+				const float DeltaStrain = std::max(0.0f, NewStrain - Node.PlasticStrain);
+				Node.PlasticStrain = NewStrain;
+
+				SumAddedStrain += DeltaStrain;
+				MaxDisplacementMeters = std::max(MaxDisplacementMeters, DispMag);
+				++Result.AffectedNodes;
+				bDirty = true;
+			}
+		}
+
+		// Accumulate stress on detachable panels & wheels using proximity-weighted impulse.
+		const float StressRadius = std::max(Radius * 1.9f, 1.65f);
+		for (size_t i = 0; i < Parts.size(); ++i)
+		{
+			PartSlot& Slot = Parts[i];
+			if (Slot.bDetached) continue;
+
+			const float Dist = Length(Slot.LocalAnchor - Event.LocalPoint);
+			const float Weight = (Dist < StressRadius) ? (1.0f - 0.65f * (Dist / StressRadius)) : 0.08f;
+			Slot.AccumulatedStress += Event.ImpulseNs * Weight;
+
+			if (Slot.AccumulatedStress >= Slot.BreakThreshold)
+			{
+				Slot.bDetached = true;
+				DetachedPartEvent Ev;
+				Ev.Part = static_cast<DetachablePartId>(i);
+				Ev.LocalReleasePos = Slot.LocalAnchor;
+				Ev.ImpulseVelocity = Dir * Clamp(DeltaV * 0.65f, 2.0f, 18.0f) + Vec3(0.0f, 2.8f, 0.0f);
+				Ev.TimeSeconds = Event.TimeSeconds;
+				Result.DetachedParts.push_back(Ev);
+			}
+		}
+
+		// Accumulate stress on glass panes (global shockwave also transfers stress).
+		const float GlassRadius = std::max(Radius * 2.5f, 2.6f);
+		for (size_t i = 0; i < Glass.size(); ++i)
+		{
+			GlassSlot& Slot = Glass[i];
+			if (Slot.bShattered) continue;
+
+			const float Dist = Length(Slot.LocalCentre - Event.LocalPoint);
+			const float Weight = (Dist < GlassRadius) ? (1.0f - 0.55f * (Dist / GlassRadius)) : 0.25f;
+			Slot.AccumulatedStress += Event.ImpulseNs * Weight;
+
+			if (Slot.AccumulatedStress >= Slot.ShatterThreshold)
+			{
+				Slot.bShattered = true;
+				GlassShatterEvent Ev;
+				Ev.Pane = static_cast<GlassPaneId>(i);
+				Ev.LocalCentre = Slot.LocalCentre;
+				Ev.TimeSeconds = Event.TimeSeconds;
+				Result.ShatteredGlass.push_back(Ev);
+			}
+		}
+
+		// Emit debris descriptor for significant impacts.
+		const uint32_t DebrisCount = static_cast<uint32_t>(
+			Clamp(YieldDeltaV * 1.4f + static_cast<float>(Result.DetachedParts.size() * 6 + Result.ShatteredGlass.size() * 14),
+			      0.0f, 48.0f));
+		if (DebrisCount > 0)
+		{
+			DebrisSpawnEvent Debris;
+			Debris.LocalOrigin = Event.LocalPoint;
+			Debris.LocalVelocity = Dir * Clamp(DeltaV * 0.8f, 1.5f, 22.0f) + Vec3(0.0f, 2.0f, 0.0f);
+			Debris.PieceCount = DebrisCount;
+			Debris.EnergyJoules = 0.5f * EffectiveMass * DeltaV * DeltaV;
+			Result.DebrisSpawns.push_back(Debris);
+		}
+
+		const float AddedRatio = Clamp(SumAddedStrain / std::max(static_cast<float>(Nodes.size()) * 0.35f, 1.0f), 0.0f, 1.0f);
+		const float PrevDamage = TotalDamageRatio;
+		TotalDamageRatio = Clamp(TotalDamageRatio + AddedRatio, 0.0f, 1.0f);
+		Result.AddedDamageRatio = TotalDamageRatio - PrevDamage;
+		Result.TotalDamageRatio = TotalDamageRatio;
+		Result.PeakDisplacementMeters = MaxDisplacementMeters;
+		return Result;
+	}
+
+	Vec3 DeformationLattice::EvaluateVertexDisplacement(const Vec3& RestLocalPos) const
+	{
+		const Vec3 Half = Spec.DimensionsMeters * 0.5f;
+		const float Ux = Clamp((RestLocalPos.x + Half.x) / std::max(Spec.DimensionsMeters.x, 1e-4f), 0.0f, 1.0f);
+		const float Uy = Clamp((RestLocalPos.y + Half.y) / std::max(Spec.DimensionsMeters.y, 1e-4f), 0.0f, 1.0f);
+		const float Uz = Clamp((RestLocalPos.z + Half.z) / std::max(Spec.DimensionsMeters.z, 1e-4f), 0.0f, 1.0f);
+
+		const float Fx = Ux * static_cast<float>(Nx - 1);
+		const float Fy = Uy * static_cast<float>(Ny - 1);
+		const float Fz = Uz * static_cast<float>(Nz - 1);
+
+		const int Ix0 = std::min(static_cast<int>(Fx), Nx - 2);
+		const int Iy0 = std::min(static_cast<int>(Fy), Ny - 2);
+		const int Iz0 = std::min(static_cast<int>(Fz), Nz - 2);
+
+		const float Tx = Fx - static_cast<float>(Ix0);
+		const float Ty = Fy - static_cast<float>(Iy0);
+		const float Tz = Fz - static_cast<float>(Iz0);
+
+		const Vec3& C000 = Nodes[NodeIndex(Ix0,     Iy0,     Iz0)].Displacement;
+		const Vec3& C100 = Nodes[NodeIndex(Ix0 + 1, Iy0,     Iz0)].Displacement;
+		const Vec3& C010 = Nodes[NodeIndex(Ix0,     Iy0 + 1, Iz0)].Displacement;
+		const Vec3& C110 = Nodes[NodeIndex(Ix0 + 1, Iy0 + 1, Iz0)].Displacement;
+		const Vec3& C001 = Nodes[NodeIndex(Ix0,     Iy0,     Iz0 + 1)].Displacement;
+		const Vec3& C101 = Nodes[NodeIndex(Ix0 + 1, Iy0,     Iz0 + 1)].Displacement;
+		const Vec3& C011 = Nodes[NodeIndex(Ix0,     Iy0 + 1, Iz0 + 1)].Displacement;
+		const Vec3& C111 = Nodes[NodeIndex(Ix0 + 1, Iy0 + 1, Iz0 + 1)].Displacement;
+
+		const Vec3 X00 = Lerp(C000, C100, Tx);
+		const Vec3 X10 = Lerp(C010, C110, Tx);
+		const Vec3 X01 = Lerp(C001, C101, Tx);
+		const Vec3 X11 = Lerp(C011, C111, Tx);
+
+		const Vec3 Y0 = Lerp(X00, X10, Ty);
+		const Vec3 Y1 = Lerp(X01, X11, Ty);
+
+		return Lerp(Y0, Y1, Tz);
+	}
+
+	void DeformationLattice::EvaluateMeshDisplacements(const std::vector<Vec3>& RestPositions,
+	                                                   std::vector<Vec3>& OutDisplacements) const
+	{
+		OutDisplacements.resize(RestPositions.size());
+		for (size_t i = 0; i < RestPositions.size(); ++i)
+		{
+			OutDisplacements[i] = EvaluateVertexDisplacement(RestPositions[i]);
+		}
+	}
+
+	void DeformationLattice::Reset()
+	{
+		for (LatticeNode& Node : Nodes)
+		{
+			Node.Displacement = { 0.0f, 0.0f, 0.0f };
+			Node.PlasticStrain = 0.0f;
+		}
+		for (PartSlot& Slot : Parts)
+		{
+			Slot.AccumulatedStress = 0.0f;
+			Slot.bDetached = false;
+		}
+		for (GlassSlot& Slot : Glass)
+		{
+			Slot.AccumulatedStress = 0.0f;
+			Slot.bShattered = false;
+		}
+		TotalDamageRatio = 0.0f;
+		MaxDisplacementMeters = 0.0f;
+		bDirty = false;
+	}
+
+	size_t DeformationLattice::EstimateMemoryBytes() const
+	{
+		return sizeof(*this) + Nodes.capacity() * sizeof(LatticeNode);
+	}
+}

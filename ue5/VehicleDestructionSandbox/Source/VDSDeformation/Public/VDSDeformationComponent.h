@@ -1,0 +1,69 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "VDSTypes.h"
+#include "Core/DeformationLattice.h"
+#include "VDSDeformationComponent.generated.h"
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnVDSPanelDetached, FName, PartName, FVector, LocalReleasePos, FVector, ImpulseVel);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnVDSGlassShattered, FName, PaneName, FVector, LocalCentre);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnVDSDamageUpdated, float, TotalDamageRatio, float, PeakDisplacementMeters);
+
+/**
+ * Unreal Engine 5.9 wrapper around the pure C++17 VDS::DeformationLattice.
+ * Binds to owner primitive hit events, accumulates permanent plastic crumpling,
+ * emits panel/glass/debris events, and exposes displaced vertex offsets for RealtimeMeshComponent.
+ */
+UCLASS(ClassGroup = (VDS), meta = (BlueprintSpawnableComponent))
+class VDSDEFORMATION_API UVDSDeformationComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UVDSDeformationComponent();
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Deformation")
+	EVDSVehicleCategory VehicleCategory = EVDSVehicleCategory::Car;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Deformation", meta = (ClampMin = "2", ClampMax = "12"))
+	int32 LatticeWidth = VDS::DeformationLattice::DefaultNx;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Deformation", meta = (ClampMin = "2", ClampMax = "8"))
+	int32 LatticeHeight = VDS::DeformationLattice::DefaultNy;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Deformation", meta = (ClampMin = "2", ClampMax = "16"))
+	int32 LatticeLength = VDS::DeformationLattice::DefaultNz;
+
+	UPROPERTY(BlueprintAssignable, Category = "VDS|Events")
+	FOnVDSPanelDetached OnPanelDetached;
+
+	UPROPERTY(BlueprintAssignable, Category = "VDS|Events")
+	FOnVDSGlassShattered OnGlassShattered;
+
+	UPROPERTY(BlueprintAssignable, Category = "VDS|Events")
+	FOnVDSDamageUpdated OnDamageUpdated;
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
+	void ResetDeformation();
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
+	void ApplyWorldImpact(const FVector& WorldPoint, const FVector& WorldNormalImpulse, float ContactRadiusMeters = 0.85f);
+
+	UFUNCTION(BlueprintPure, Category = "VDS|Deformation")
+	float GetTotalDamageRatio() const;
+
+	UFUNCTION(BlueprintPure, Category = "VDS|Deformation")
+	FVector EvaluateLocalDisplacementCm(const FVector& RestLocalPosCm) const;
+
+protected:
+	virtual void BeginPlay() override;
+
+private:
+	UFUNCTION()
+	void HandleOwnerHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit);
+
+	static VDS::VehicleCategory ToCoreCategory(EVDSVehicleCategory InCategory);
+
+	TUniquePtr<VDS::DeformationLattice> Lattice;
+};

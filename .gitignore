@@ -1,0 +1,38 @@
+# Unreal Engine 5.9 generated artifacts
+ue5/*/Binaries/
+ue5/*/Intermediate/
+ue5/*/Saved/
+ue5/*/DerivedDataCache/
+ue5/*/Build/
+ue5/*/.vs/
+ue5/*/*.sln
+ue5/*/*.vcxproj
+ue5/*/*.vcxproj.filters
+ue5/*/*.vcxproj.user
+ue5/*/.idea/
+ue5/*/.vscode/
+ue5/*/Content/ExternalActors/
+ue5/*/Content/ExternalObjects/
+
+# Native C++ benchmark and build artifacts
+tools/native-bench/out/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.res
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+*.bak
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+*.key

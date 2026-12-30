@@ -1,0 +1,45 @@
+$ErrorActionPreference = "Stop"
+
+$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
+$OutDir = Join-Path $PSScriptRoot "out"
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+
+$VcVars = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"
+if (-not (Test-Path $VcVars)) {
+    throw "vcvarsall.bat not found at $VcVars"
+}
+
+$CoreInc = Join-Path $RepoRoot "ue5\VehicleDestructionSandbox\Source\VDSDeformation\Public"
+$CoreSrc = Join-Path $RepoRoot "ue5\VehicleDestructionSandbox\Source\VDSDeformation\Private\Core"
+
+$Sources = @(
+    "$CoreSrc\DeformationLattice.cpp",
+    "$CoreSrc\ChainReactionScorer.cpp",
+    "$CoreSrc\ScenarioModel.cpp",
+    "$CoreSrc\TrafficLODSimulator.cpp"
+)
+
+$SrcArgs = ($Sources | ForEach-Object { "`"$_`"" }) -join " "
+$TestSrc = "`"$PSScriptRoot\test_vds_core.cpp`""
+$BenchSrc = "`"$PSScriptRoot\bench_vds_scale.cpp`""
+$TestExe = "`"$OutDir\vds_tests.exe`""
+$BenchExe = "`"$OutDir\vds_benchmark.exe`""
+
+Write-Host "=== Compiling VDS C++17 Unit Tests & Scale Benchmark (MSVC ARM64 /W4 /O2) ==="
+$Cmd = "`"$VcVars`" arm64 >nul && cd /d `"$OutDir`" && cl /nologo /std:c++17 /O2 /W4 /WX /EHsc /I`"$CoreInc`" $SrcArgs $TestSrc /Fe:$TestExe && cl /nologo /std:c++17 /O2 /W4 /WX /EHsc /I`"$CoreInc`" $SrcArgs $BenchSrc /Fe:$BenchExe"
+cmd /c $Cmd
+if ($LASTEXITCODE -ne 0) {
+    throw "Build failed with exit code $LASTEXITCODE"
+}
+
+Write-Host "`n=== Running Unit Tests ==="
+& (Join-Path $OutDir "vds_tests.exe")
+if ($LASTEXITCODE -ne 0) {
+    throw "Unit tests failed with exit code $LASTEXITCODE"
+}
+
+Write-Host "`n=== Running 10 / 25 / 50 / 100-Vehicle Scale Benchmark ==="
+& (Join-Path $OutDir "vds_benchmark.exe")
+if ($LASTEXITCODE -ne 0) {
+    throw "Benchmark failed with exit code $LASTEXITCODE"
+}

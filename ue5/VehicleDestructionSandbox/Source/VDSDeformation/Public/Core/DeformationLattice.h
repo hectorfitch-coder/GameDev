@@ -1,0 +1,197 @@
+// Hybrid 3D plastic crumple lattice for real-time vehicle deformation.
+// Pure C++17 (no Unreal Engine headers).
+#pragma once
+
+#include "DeformationMath.h"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace VDS
+{
+	enum class VehicleCategory : uint8_t
+	{
+		Car = 0,
+		SUV = 1,
+		Van = 2,
+		Bus = 3,
+		Lorry = 4
+	};
+
+	const char* VehicleCategoryName(VehicleCategory Category);
+	VehicleCategory ParseVehicleCategory(const char* Name, bool* bOk = nullptr);
+
+	struct VehicleSpec
+	{
+		VehicleCategory Category = VehicleCategory::Car;
+		Vec3 DimensionsMeters = { 1.85f, 1.45f, 4.50f }; // X=Width, Y=Height, Z=Length
+		float MassKg = 1450.0f;
+		double BasePropertyValue = 28000.0; // Fictional property valuation (credits/GBP)
+		float FrontCrumpleStiffness = 0.55f;
+		float RearCrumpleStiffness = 0.60f;
+		float SafetyCellStiffness = 1.85f;
+		float ChassisRailStiffness = 2.40f;
+		float MaxCrushFraction = 0.34f; // Max local crush relative to length/width axis
+		float DetachImpulseScale = 1.0f;
+	};
+
+	VehicleSpec GetVehicleSpec(VehicleCategory Category);
+
+	enum class DetachablePartId : uint8_t
+	{
+		FrontBumper = 0,
+		RearBumper,
+		Bonnet,
+		DoorFrontLeft,
+		DoorFrontRight,
+		DoorRearLeft,
+		DoorRearRight,
+		WheelFrontLeft,
+		WheelFrontRight,
+		WheelRearLeft,
+		WheelRearRight,
+		Count
+	};
+
+	enum class GlassPaneId : uint8_t
+	{
+		Windscreen = 0,
+		RearWindow,
+		SideLeft,
+		SideRight,
+		Count
+	};
+
+	const char* DetachablePartName(DetachablePartId Part);
+	const char* GlassPaneName(GlassPaneId Pane);
+
+	struct ImpactEvent
+	{
+		Vec3 LocalPoint;          // Impact point in vehicle local space (metres, origin at geometric centre)
+		Vec3 LocalDirection;      // Direction impact pushes metal into vehicle (unit vector preferred)
+		float ImpulseNs = 0.0f;   // Impulse magnitude in Newton-seconds
+		float ContactRadius = 0.85f;
+		float TimeSeconds = 0.0f;
+	};
+
+	struct DetachedPartEvent
+	{
+		DetachablePartId Part = DetachablePartId::FrontBumper;
+		Vec3 LocalReleasePos;
+		Vec3 ImpulseVelocity;
+		float TimeSeconds = 0.0f;
+	};
+
+	struct GlassShatterEvent
+	{
+		GlassPaneId Pane = GlassPaneId::Windscreen;
+		Vec3 LocalCentre;
+		float TimeSeconds = 0.0f;
+	};
+
+	struct DebrisSpawnEvent
+	{
+		Vec3 LocalOrigin;
+		Vec3 LocalVelocity;
+		uint32_t PieceCount = 0;
+		float EnergyJoules = 0.0f;
+	};
+
+	struct ImpactResult
+	{
+		float AddedDamageRatio = 0.0f;
+		float TotalDamageRatio = 0.0f;
+		float PeakDisplacementMeters = 0.0f;
+		uint32_t AffectedNodes = 0;
+		std::vector<DetachedPartEvent> DetachedParts;
+		std::vector<GlassShatterEvent> ShatteredGlass;
+		std::vector<DebrisSpawnEvent> DebrisSpawns;
+	};
+
+	struct LatticeNode
+	{
+		Vec3 RestLocalPos;
+		Vec3 Displacement;
+		float Stiffness = 1.0f;
+		float PlasticStrain = 0.0f; // 0..1 accumulated hardening factor
+	};
+
+	class DeformationLattice
+	{
+	public:
+		static constexpr int DefaultNx = 4; // Width
+		static constexpr int DefaultNy = 3; // Height
+		static constexpr int DefaultNz = 6; // Length
+
+		explicit DeformationLattice(VehicleCategory Category = VehicleCategory::Car,
+		                            int InNx = DefaultNx,
+		                            int InNy = DefaultNy,
+		                            int InNz = DefaultNz);
+
+		const VehicleSpec& GetSpec() const { return Spec; }
+		int GetNx() const { return Nx; }
+		int GetNy() const { return Ny; }
+		int GetNz() const { return Nz; }
+		size_t GetNodeCount() const { return Nodes.size(); }
+		const std::vector<LatticeNode>& GetNodes() const { return Nodes; }
+
+		bool IsDirty() const { return bDirty; }
+		void ClearDirty() { bDirty = false; }
+
+		float GetTotalDamageRatio() const { return TotalDamageRatio; }
+		float GetMaxDisplacementMeters() const { return MaxDisplacementMeters; }
+		bool IsPartDetached(DetachablePartId Part) const;
+		bool IsGlassShattered(GlassPaneId Pane) const;
+		size_t GetDetachedPartCount() const;
+		size_t GetShatteredGlassCount() const;
+
+		// Applies an impulse impact permanently deforming the lattice, checking detach/glass thresholds.
+		ImpactResult ApplyImpact(const ImpactEvent& Event);
+
+		// Trilinearly evaluates the deformed displacement offset for an arbitrary rest local-space vertex.
+		Vec3 EvaluateVertexDisplacement(const Vec3& RestLocalPos) const;
+
+		// Batch-evaluates vertex displacements for a mesh section (e.g. feeding RealtimeMeshComponent).
+		void EvaluateMeshDisplacements(const std::vector<Vec3>& RestPositions,
+		                               std::vector<Vec3>& OutDisplacements) const;
+
+		// Restores lattice displacements, strain, attachments, glass, and damage to exact factory state.
+		void Reset();
+
+		// Returns approximate heap + inline memory footprint in bytes.
+		size_t EstimateMemoryBytes() const;
+
+	private:
+		struct PartSlot
+		{
+			Vec3 LocalAnchor;
+			float AccumulatedStress = 0.0f;
+			float BreakThreshold = 1.0f;
+			bool bDetached = false;
+		};
+
+		struct GlassSlot
+		{
+			Vec3 LocalCentre;
+			float AccumulatedStress = 0.0f;
+			float ShatterThreshold = 1.0f;
+			bool bShattered = false;
+		};
+
+		void BuildLattice();
+		void BuildPartAndGlassSlots();
+		size_t NodeIndex(int Ix, int Iy, int Iz) const;
+
+		VehicleSpec Spec;
+		int Nx = DefaultNx;
+		int Ny = DefaultNy;
+		int Nz = DefaultNz;
+		std::vector<LatticeNode> Nodes;
+		std::array<PartSlot, static_cast<size_t>(DetachablePartId::Count)> Parts{};
+		std::array<GlassSlot, static_cast<size_t>(GlassPaneId::Count)> Glass{};
+		float TotalDamageRatio = 0.0f;
+		float MaxDisplacementMeters = 0.0f;
+		bool bDirty = false;
+	};
+}
