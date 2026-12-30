@@ -27,6 +27,14 @@ Standard Epic Games Unreal Engine EULA (5% royalty on gross game revenue above U
 - **MetaSounds** (procedural engine/tyre/impact/glass audio)
 - **Unreal Replay System** (`DemoNetDriver` recording, scrubbing, slow motion, alternate cameras)
 - **Enhanced Input** (keyboard, mouse, controller bindings)
+- **PixelStreaming2** (enabled in `.uproject` for WebRTC streaming from an RTX host)
+
+## Optional External Host & Networking Integrations (NOT Bundled)
+
+| Component | Source | Licence | Engine / Hardware Compatibility | Maintenance / Fit | Verdict |
+|---|---|---|---|---|---|
+| **NVIDIA DLSS 5 / Streamline UE 5.9 Plugin** | [NVIDIA Developer Portal](https://developer.nvidia.com/) (manual sign-in required) | **Proprietary NVIDIA SDK EULA** — gated behind NVIDIA Developer Portal login + EULA acceptance. **NOT bundled** in this repository or packaged zips. | Requires UE 5.9-compatible DLSS 5 / Streamline release and **NVIDIA RTX 50-series (Blackwell)** GPU for full 3D-Guided Neural Rendering / Multi Frame Generation. | Official NVIDIA plugin pack; must be kept optional (`IConsoleManager` runtime lookup / `F8` toggle) so Hector's ARM64 laptop builds cleanly without it. | **Optional external integration** — handed off via [`tools/pixel-streaming/AGENT-DLSS5-HANDOFF.md`](../tools/pixel-streaming/AGENT-DLSS5-HANDOFF.md) for Hector's brother's RTX 50-series rig. |
+| **Tailscale** | [`tailscale.com`](https://tailscale.com/) | **Free personal tier** (external networking tool; **NOT bundled** or linked into the game build). | Cross-platform (Windows x64 & ARM64). | Zero-config private mesh VPN removing router port-forwarding for Pixel Streaming between brother's RTX host and Hector's Snapdragon laptop. | **Optional (£0 personal use)** — see [`tools/pixel-streaming/PIXEL-STREAMING-GUIDE.md`](../tools/pixel-streaming/PIXEL-STREAMING-GUIDE.md). |
 
 ## Paid Fab Alternatives (Evaluated — NOT Purchased)
 

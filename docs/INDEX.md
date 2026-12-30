@@ -5,33 +5,43 @@
 
 ## Status Snapshot
 
-- **UE 5.9 Editor / Cook:** Blocked locally on Windows 11 ARM64 (`Snapdragon X`, `Adreno X1-45` 128 MB dedicated VRAM, `15.6 GB` RAM).
-- **UE 5.9 C++ Project Scaffold:** Milestone 1 gameplay classes complete (`VDSGameMode`, `UVDSScoringSubsystem`, `UVDSDeformationComponent` + built-in `ProceduralMeshComponent`, `AVDSVehiclePawn`, `AVDSHighwayAIController`, `AVDSSpectatorPawn`, `AVDSPlayerController`, `UVDSScenarioSubsystem`, `UVDSReplaySubsystem`).
+- **UE 5.9.0 Editor / Compile (Local ARM64):** Compiles all 5 C++ modules cleanly (`Result: Succeeded`, CL `61469031`) and runs locally via `-dx11` on `Snapdragon X` (`Adreno X1-45`, `128 MB` dedicated VRAM, `15.6 GB` RAM). Launcher builds omit Wasm runtime libraries (`ADR-008`).
+- **UE 5.9 C++ Project Scaffold:** Milestone 1 gameplay complete (`VDSGameMode`, `UVDSScoringSubsystem`, `UVDSDeformationComponent` + built-in `ProceduralMeshComponent`, `AVDSDestructibleVehicle`, `AVDSDebrisPiece`, `AVDSHighwayArena`, `AVDSSandboxHUD`, `AVDSSandboxPlayerController`, `UVDSScenarioSubsystem`, `UVDSReplaySubsystem`).
 - **Post-Download Checker:** `tools/wasm-build/test_local_ue59.ps1` ready (`-CheckOnly`, `-PackageWasm`, `-LaunchEditor`).
-- **MILESTONE 1 PLAYABLE ("Pileup Lab", 30 Dec 2026):** Compiled cleanly in **UE 5.9.0 (`Result: Succeeded`)**! Double-click [`Play-Pileup-Lab.bat`](../Play-Pileup-Lab.bat) and press **Play (`Alt+P`)** for the procedural 600 m 4-lane highway, 5 deformable vehicle categories, AI pile-up traffic, Scenario Editor, spectator cam, weather/slow-mo, fictional property-damage HUD, JSON save/load, and Replay.
+- **MILESTONE 1 PLAYABLE ("Pileup Lab", 30 Dec 2026):** Double-click [`Play-Pileup-Lab.bat`](../Play-Pileup-Lab.bat) and press **Play (`Alt+P`)** for the procedural 600 m 4-lane highway, 5 deformable vehicle categories, AI pile-up traffic, Scenario Editor, spectator cam, weather/slow-mo, fictional property-damage HUD, JSON save/load, and Replay.
+- **MAX RTX Defaults + Dual-Mode Win64 Package (`ADR-010`):**
+  - `Config/DefaultEngine.ini` upgraded to **MAX UE 5.9 RTX graphics** (`DX12 SM6`, Lumen GI & Reflections Hardware Ray Tracing, Nanite, Virtual Shadow Maps, Cinematic TSR `r.AntiAliasingMethod=4`), keeping `PCD3D_SM5` for Hector's Snapdragon X `-dx11` fallback.
+  - `PixelStreaming2` enabled in `VehicleDestructionSandbox.uproject`; `dist/` added to `.gitignore`.
+  - Root [`Play-Pileup-Lab-Standalone.bat`](../Play-Pileup-Lab-Standalone.bat) ready for Editor-free Snapdragon X play (`-dx11`, `1280×720`, low scalability).
+  - **`tools/pixel-streaming/` kit ready** for Hector's brother's confirmed **Windows x64 + NVIDIA RTX 50-series (Blackwell) + 32 GB RAM** PC (`Play-Pileup-Lab-MAX-RTX.bat`, `Start-Pixel-Streaming-Host.bat`, `PIXEL-STREAMING-GUIDE.md`, `README-FOR-BROTHER.txt`, `AGENT-DLSS5-HANDOFF.md`).
+  - **Win64 Packaging Status:** `BuildCookRun Win64 Development` is **currently running in the background** with `-ubtargs="-NoUBA"` (bypassing an ARM64 Prism `rc.exe` hook crash under UBA). The standalone exe and brother zip (`dist\Pileup-Lab-Win64.zip`) are **pending final completion** (size TBD).
 - **GitHub Remote:** `https://github.com/hectorfitch-coder/GameDev` (private, `main`).
-- **Primary Browser Target:** **UE 5.9 Native WebAssembly + WebGPU** (ADR-006, supersedes ADR-004). £0 static hosting with COOP/COEP `_headers`, pinned `emsdk 6.0.10`, Mobile/WebGPU + DX11 renderer alignment.
-- **One-Time Brother Build Kit:** Ready at `tools/wasm-build/` (`build_ue59_wasm.ps1` with `-UseInstalledEngine` and `-MakeInstalledBuild`, plus `BORROWED-PC-CHECKLIST.md`).
+- **Primary Browser Target (£0 Static Hosting):** **UE 5.9 Native WebAssembly + WebGPU** (`ADR-006`, `ADR-008`). £0 static hosting with COOP/COEP `_headers`, pinned `emsdk 6.0.10`. Complemented by optional zero-cost private **Pixel Streaming** (`ADR-010`) from the RTX 50-series rig.
+- **One-Time Brother Wasm Build Kit:** Ready at `tools/wasm-build/` (`build_ue59_wasm.ps1` with `-UseInstalledEngine` and `-MakeInstalledBuild`, plus `BORROWED-PC-CHECKLIST.md`).
 - **Browser Readiness Probe:** COOP/COEP + Wasm SIMD128 + WebGPU probe smoke-tested (`HTTP 200`, `COOP: same-origin`, `COEP: require-corp`).
 
 ## Document Map
 
 | File | Purpose |
 |---|---|
-| [`README.md`](../README.md) | Overview, repo layout, quick-start commands |
+| [`README.md`](../README.md) | Overview, repo layout, play options, quick-start commands |
 | [`CHANGELOG.md`](CHANGELOG.md) | Chronological summary of changes |
-| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (ADRs) |
+| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (`ADR-001`–`ADR-010`) |
 | [`open-questions.md`](open-questions.md) | Unresolved questions & sign-offs awaiting Hector |
 | [`handover.md`](handover.md) | Next-session continuity handover |
 | [`environment-blockers.md`](environment-blockers.md) | Exact local UE 5.9 hardware/software blockers & unblocking options |
-| [`dependencies-and-licenses.md`](dependencies-and-licenses.md) | Audit of all 8 prompt components + paid Fab alternatives |
+| [`dependencies-and-licenses.md`](dependencies-and-licenses.md) | Audit of all 8 prompt components, optional DLSS 5 / Tailscale, paid Fab alternatives |
 | [`architecture.md`](architecture.md) | 4-phase gameplay, hybrid destruction, 3-tier LOD, module graph |
 | [`browser-feasibility.md`](browser-feasibility.md) | UE 5.9 Native WebAssembly/WebGPU (Primary) vs Pixel Streaming & COOP/COEP probe results |
+| [`../tools/pixel-streaming/PIXEL-STREAMING-GUIDE.md`](../tools/pixel-streaming/PIXEL-STREAMING-GUIDE.md) | Free Tailscale + brother RTX PC streaming & managed cloud host guide |
+| [`../tools/pixel-streaming/README-FOR-BROTHER.txt`](../tools/pixel-streaming/README-FOR-BROTHER.txt) | Plain-text extract-and-play guide shipped inside the brother zip |
+| [`../tools/pixel-streaming/AGENT-DLSS5-HANDOFF.md`](../tools/pixel-streaming/AGENT-DLSS5-HANDOFF.md) | Antigravity handoff for optional NVIDIA DLSS 5 on RTX 50-series (Blackwell) |
 | [`../tools/wasm-build/BORROWED-PC-CHECKLIST.md`](../tools/wasm-build/BORROWED-PC-CHECKLIST.md) | "Compile Once, Create Forever" checklist for Path A (local Launcher) & Path B (brother's x64 PC) |
 | [`benchmarks/initial-deformation-benchmark.md`](benchmarks/initial-deformation-benchmark.md) | Measured 10/25/50/100-vehicle native C++17 core results |
 
 ## Recommended Next Steps
 
-1. Approve **installing Epic Games Launcher + `emsdk 6.0.10`** on this laptop to test **Path A** (Launcher UE 5.9 + `-dx11` editor + `VerifySdk -platform=Wasm`).
-2. Link **`hectorfitch-coder`** to Epic Games (free, 2 mins) as insurance if **Path B** (brother compiles UE 5.9 once) is needed.
-3. Keep scenarios runtime JSON-driven so unlimited new highway crashes can be authored in-browser without recompiling C++.
+1. Wait for the background **`BuildCookRun Win64 Development` (`-ubtargs="-NoUBA"`)** job to complete, then verify `dist\Win64\Windows\VehicleDestructionSandbox.exe` and produce `dist\Pileup-Lab-Win64.zip`.
+2. Smoke-test **[`Play-Pileup-Lab-Standalone.bat`](../Play-Pileup-Lab-Standalone.bat)** (`-dx11`, `1280×720`, zero Editor overhead) on Hector's Snapdragon X laptop and gather driving/crumple feedback.
+3. Share the brother zip with the **Windows x64 + RTX 50-series (Blackwell) + 32 GB RAM** rig for MAX RTX testing, optional free Tailscale Pixel Streaming, and optional Antigravity **`AGENT-DLSS5-HANDOFF.md`** integration.
+4. Keep scenarios runtime JSON-driven so unlimited new highway crashes can be authored without recompiling C++.

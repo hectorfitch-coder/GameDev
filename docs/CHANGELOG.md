@@ -57,3 +57,13 @@
 - Added one-click root launcher [`Play-Pileup-Lab.bat`](../Play-Pileup-Lab.bat).
 - **Compiled cleanly against UE 5.9.0 (`Result: Succeeded`, final incremental link `17.45 s`).** Fixed 3 minor Unreal C++ issues (`SpectatorPawn` shadow, `FRandRange(float)` overload ambiguity, `Player` shadow).
 - Wired `origin` to private GitHub repo `https://github.com/hectorfitch-coder/GameDev.git` and pushed `main`.
+
+## 2026-12-30 (MAX RTX Defaults, Dual-Mode Standalone Package, Pixel Streaming & DLSS 5 Handoff)
+
+- **Decision (`ADR-010`):** Adopted dual-mode Win64 packaging with MAX UE 5.9 RTX defaults, retained `-dx11` / `SM5` fallback for Snapdragon X ARM64, re-enabled `PixelStreaming2` for optional private streaming, and documented the Antigravity DLSS 5 handoff for Hector's brother's confirmed **Windows x64 + NVIDIA RTX 50-series (Blackwell) + 32 GB RAM** PC.
+- Upgraded `ue5/VehicleDestructionSandbox/Config/DefaultEngine.ini` to **MAX UE 5.9 RTX graphics defaults**: `DefaultGraphicsRHI_DX12`, `PCD3D_SM6`, `r.DynamicGlobalIlluminationMethod=1`, `r.ReflectionMethod=1`, `r.Lumen.HardwareRayTracing=True`, `r.Lumen.Reflections.HardwareRayTracing=True`, `r.Nanite=True`, `r.Shadow.Virtual.Enable=1`, `r.RayTracing=True`, and Cinematic TSR (`r.AntiAliasingMethod=4`), while keeping `PCD3D_SM5` so `-dx11` fallback still works.
+- Enabled **`PixelStreaming2`** in `ue5/VehicleDestructionSandbox/VehicleDestructionSandbox.uproject` and added `dist/` to `.gitignore`.
+- Added root **[`Play-Pileup-Lab-Standalone.bat`](../Play-Pileup-Lab-Standalone.bat)** for Editor-free Snapdragon X play (`-dx11`, `1280×720`, low scalability).
+- Added **`tools/pixel-streaming/` kit**: `Play-Pileup-Lab-MAX-RTX.bat`, `Start-Pixel-Streaming-Host.bat`, `PIXEL-STREAMING-GUIDE.md`, `README-FOR-BROTHER.txt`, and `AGENT-DLSS5-HANDOFF.md` (tailored for RTX 50-series Blackwell; dynamic `IConsoleManager` / `F8` toggle design keeps zero hard C++ link dependency on ARM64).
+- Started background **`BuildCookRun Win64 Development`** packaging with **`-ubtargs="-NoUBA"`** to bypass an ARM64 Prism `rc.exe` hook crash under UBA. Final exe verification and brother zip (`dist\Pileup-Lab-Win64.zip`) are **pending completion** (zip size not yet measured).
+- Updated `docs/dependencies-and-licenses.md` with optional unbundled entries for **NVIDIA DLSS 5 / Streamline UE 5.9 plugin** (proprietary Developer Portal licence, gated behind login + EULA) and free **Tailscale** for private Pixel Streaming.

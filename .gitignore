@@ -4,6 +4,7 @@ ue5/*/Intermediate/
 ue5/*/Saved/
 ue5/*/DerivedDataCache/
 ue5/*/Build/
+ue5/*/Samples/
 ue5/*/.vs/
 ue5/*/*.sln
 ue5/*/*.vcxproj
@@ -23,6 +24,9 @@ tools/native-bench/out/
 *.exp
 *.lib
 *.res
+
+# Packaged game builds
+dist/
 
 # OS & editor files
 .DS_Store

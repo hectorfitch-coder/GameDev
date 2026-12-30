@@ -4,10 +4,26 @@ An original, visually realistic, physics-based vehicle destruction sandbox built
 
 > **Content guardrail:** Strictly fictional closed-course highway environments. Zero human injury or fatality modelling.
 
-## How to Play Milestone 1 (Right Now)
+## How to Play Milestone 1
+
+### Option A — Local Snapdragon X Laptop (Editor, Works Right Now)
 
 1. Double-click **[`Play-Pileup-Lab.bat`](Play-Pileup-Lab.bat)** (opens UE 5.9.0 Editor with `-dx11`).
 2. Click the green **▶ Play** button (or press **`Alt + P`**).
+
+### Option B — Local Snapdragon X Laptop (Standalone, Zero Editor Overhead)
+
+Once the background `BuildCookRun Win64 Development` package finishes:
+
+1. Double-click **[`Play-Pileup-Lab-Standalone.bat`](Play-Pileup-Lab-Standalone.bat)** (auto-detects `dist\Win64\Windows\VehicleDestructionSandbox.exe` or `WindowsNoEditor\`, launches `-dx11` at `1280×720` with low scalability settings).
+
+### Option C — Brother's RTX 50-Series Rig (MAX RTX, Pixel Streaming & Optional DLSS 5)
+
+One packaged `Win64 Development` build (`dist\Win64\Windows\`, zipped as `dist\Pileup-Lab-Win64.zip` — **pending final `BuildCookRun` completion**) targets **MAX UE 5.9 RTX graphics** by default (`DX12 SM6`, Lumen Hardware Ray Tracing, Nanite, Virtual Shadow Maps, Cinematic TSR) while retaining `SM5` (`-dx11`) for Hector's laptop:
+
+- **Direct MAX RTX play:** Extract the zip and double-click **`Play-Pileup-Lab-MAX-RTX.bat`**.
+- **60 FPS private browser streaming (£0):** Follow **[`tools/pixel-streaming/PIXEL-STREAMING-GUIDE.md`](tools/pixel-streaming/PIXEL-STREAMING-GUIDE.md)** using free Tailscale + **`tools/pixel-streaming/Start-Pixel-Streaming-Host.bat`**.
+- **Optional NVIDIA DLSS 5 (Blackwell):** Open **[`tools/pixel-streaming/AGENT-DLSS5-HANDOFF.md`](tools/pixel-streaming/AGENT-DLSS5-HANDOFF.md)** with an Antigravity agent on the RTX 50-series PC (not bundled; gated behind NVIDIA Developer Portal login + EULA).
 
 ### Controls
 
@@ -34,6 +50,7 @@ An original, visually realistic, physics-based vehicle destruction sandbox built
 ```text
 vehicle-destruction-sandbox/
 ├── Play-Pileup-Lab.bat                      # One-click UE 5.9.0 -dx11 Editor launcher
+├── Play-Pileup-Lab-Standalone.bat           # Editor-free Snapdragon X -dx11 standalone launcher
 ├── docs/                                    # Architecture, ADRs, licences, blockers, benchmarks
 ├── ue5/VehicleDestructionSandbox/           # Compiled UE 5.9.0 C++ project (5 modules)
 │   └── Source/
@@ -45,6 +62,7 @@ vehicle-destruction-sandbox/
 └── tools/
     ├── native-bench/                        # Standalone MSVC ARM64 & Emscripten 6.0.10 Wasm tests
     ├── browser-feasibility/                 # Zero-dependency Node.js COOP/COEP + WebGPU/SIMD probe
+    ├── pixel-streaming/                     # MAX RTX launcher, Pixel Streaming host, brother & DLSS 5 handoff
     └── wasm-build/                          # One-time brother x64 Wasm/WebGPU build kit + _headers
 ```
 
