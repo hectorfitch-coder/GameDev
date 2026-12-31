@@ -304,35 +304,24 @@ def level_loop(x, strength=0.9):
     return x * (floor / np.maximum(power, floor * 0.05)) ** (0.5 * strength)
 
 
-def periodicity(x, low_hz, high_hz):
-    """The frequency in a range at which the signal best repeats."""
-    x = x[:SR * 8] - np.mean(x[:SR * 8])
-    size = fft_size(2 * len(x))
-    ac = np.fft.irfft(np.abs(np.fft.rfft(x, size)) ** 2, size)
-    first = max(2, int(SR / high_hz))
-    last = min(len(x) // 2, int(math.ceil(SR / low_hz)))
-    if last <= first + 1:
-        raise RecipeError("cut is too short to find the firing frequency")
-    lags = np.arange(first, last + 1)
-    score = ac[lags] / (len(x) - lags)  # otherwise long lags are marked down
-    i = int(np.argmax(score))
-    lag = float(lags[i])
-    if 0 < i < len(score) - 1:  # parabola through the peak, for a fraction of a sample
-        a, b, c = score[i - 1], score[i], score[i + 1]
-        if a - 2 * b + c < 0:
-            lag += 0.5 * (a - c) / (a - 2 * b + c)
-    return SR / lag
+def tone_near(x, low_hz, high_hz):
+    """The strongest tone in a range. An engine's firing shows as one even when its cylinders are uneven."""
+    size = 1 << 18
+    x = x[:size]
+    power = np.abs(np.fft.rfft((x - np.mean(x)) * np.hanning(len(x)), size))
+    first, last = int(low_hz * size / SR), int(math.ceil(high_hz * size / SR)) + 1
+    return (first + int(np.argmax(power[first:last]))) * SR / size
 
 
 def steady_revs(x, given, target):
     """Resamples an engine whose revs drift so that it fires at `target` Hz throughout."""
     window, hop = min(n_of(0.4), len(x)), n_of(0.1)
     centres, rates = [], []
-    guess = periodicity(x, given * 0.9, given * 1.1)
+    guess = tone_near(x, given * 0.9, given * 1.1)
     for start in range(0, len(x) - window + 1, hop):
         centres.append(start + window / 2)
-        rates.append(periodicity(x[start:start + window], guess * 0.9, guess * 1.1))
-    padded = np.pad(rates, 2, mode="edge")  # a median drops the odd window that locks on to the wrong lag
+        rates.append(tone_near(x[start:start + window], guess * 0.9, guess * 1.1))
+    padded = np.pad(rates, 2, mode="edge")  # a median drops the odd window that finds another tone
     rates = np.median(np.lib.stride_tricks.sliding_window_view(padded, 5), axis=1)
     fired = np.cumsum(np.interp(np.arange(len(x)), centres, rates)) / SR
     count = int((fired[-1] - fired[0]) * SR / target)

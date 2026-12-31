@@ -83,6 +83,67 @@ namespace VDS
 		return Mix;
 	}
 
+	void SelectLoopVoices(const float* Loudness, const bool* bHasVoice, int Count, int Voices, bool* bOutChosen)
+	{
+		for (int i = 0; i < Count; ++i)
+		{
+			bOutChosen[i] = false;
+		}
+		for (int Voice = 0; Voice < Voices; ++Voice)
+		{
+			int Best = -1;
+			float BestScore = 0.0f;
+			for (int i = 0; i < Count; ++i)
+			{
+				if (bOutChosen[i])
+				{
+					continue;
+				}
+				const float Score = bHasVoice[i] ? 1.4f * Loudness[i] : Loudness[i];
+				// At exactly 1.4 times as loud, the newcomer wins.
+				if (Best < 0 || Score > BestScore || (Score == BestScore && bHasVoice[Best] && !bHasVoice[i]))
+				{
+					Best = i;
+					BestScore = Score;
+				}
+			}
+			if (Best < 0)
+			{
+				return;
+			}
+			bOutChosen[Best] = true;
+		}
+	}
+
+	int ChooseDebrisToStop(const DebrisCandidate* Pieces, int Count, int Limit, int* OutIndices)
+	{
+		const int Need = Count - (Limit > 0 ? Limit : 0);
+		uint64_t Previous = 0;
+		int Chosen = 0;
+		while (Chosen < Need)
+		{
+			int Best = -1;
+			uint64_t BestKey = 0;
+			for (int i = 0; i < Count; ++i)
+			{
+				const uint64_t Rank = (Pieces[i].bProtected ? 2u : 0u) + (Pieces[i].bSmall ? 0u : 1u);
+				const uint64_t Key = (Rank << 32) | Pieces[i].Sequence;
+				if ((Chosen == 0 || Key > Previous) && (Best < 0 || Key < BestKey))
+				{
+					Best = i;
+					BestKey = Key;
+				}
+			}
+			if (Best < 0)
+			{
+				break;
+			}
+			OutIndices[Chosen++] = Best;
+			Previous = BestKey;
+		}
+		return Chosen;
+	}
+
 	bool ImpactGate::Accept(double Now, float DeltaVMps)
 	{
 		if (Now < LastSeen)
@@ -101,14 +162,17 @@ namespace VDS
 		if (bHasAccepted)
 		{
 			// A contact that carries on holds its level. One that has ended or grown much weaker lets go of it.
-			const bool bHeld = bContinuing && DeltaVMps >= 0.6f * Envelope;
+			// Half is below what noise of 30% either way can span (0.54).
+			const bool bHeld = bContinuing && DeltaVMps >= 0.5f * Envelope;
 			Level = bHeld ? Envelope : Envelope * static_cast<float>(std::exp(-(Now - EnvelopeTime) / 0.25));
 		}
 
+		// Early in a contact its level is poorly known, and noise of 30% either way can reach 1.86 times the first report.
+		const float Margin = !bContinuing ? 1.15f : (Reports < 6 ? 1.9f : 1.4f);
 		if (!bContinuing || DeltaVMps > 1.15f * PreviousDeltaV)
 		{
 			const double Since = Now - LastAccept;
-			const bool bNewBlow = !bHasAccepted || (Since >= 0.07 && DeltaVMps > 1.15f * Level);
+			const bool bNewBlow = !bHasAccepted || (Since >= 0.07 && DeltaVMps > Margin * Level);
 			const bool bMuchHarder = bHasAccepted && Since >= 0.02 && DeltaVMps > 2.0f * Level;
 			if (bNewBlow || bMuchHarder)
 			{
@@ -117,14 +181,16 @@ namespace VDS
 				LastAccept = Now;
 				PreviousTime = Now;
 				PreviousDeltaV = DeltaVMps;
+				Reports = 1;
 				bHasAccepted = true;
 				return true;
 			}
-			if (DeltaVMps > 1.15f * Level)
+			if (DeltaVMps > Margin * Level)
 			{
 				return false; // too soon after the last one: it may pass with its next report
 			}
 		}
+		Reports = !bContinuing ? 1 : (Reports < 1000 ? Reports + 1 : Reports);
 		Envelope = DeltaVMps > Level ? DeltaVMps : Level;
 		EnvelopeTime = Now;
 		PreviousTime = Now;
@@ -140,6 +206,7 @@ namespace VDS
 		LastSeen = 0.0;
 		PreviousTime = 0.0;
 		PreviousDeltaV = 0.0f;
+		Reports = 0;
 		bHasAccepted = false;
 	}
 

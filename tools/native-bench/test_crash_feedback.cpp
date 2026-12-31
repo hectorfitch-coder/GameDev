@@ -37,8 +37,8 @@ namespace
 
 		VDS::ImpactGate Fast;
 		Check(Fast.Accept(1.0, 3.0f), "Gate passes the first hit");
-		Check(!Fast.Accept(1.03, 4.0f), "Gate holds a slightly bigger hit that comes too soon");
-		Check(Fast.Accept(1.08, 4.0f), "Gate passes it once enough time has gone by");
+		Check(!Fast.Accept(1.03, 5.8f), "Gate holds a bigger hit that comes too soon");
+		Check(Fast.Accept(1.08, 5.8f), "Gate passes it once enough time has gone by");
 		Check(Fast.Accept(1.11, 12.0f), "Gate passes a much harder hit straight away");
 		Check(!Fast.Accept(1.12, 40.0f), "Gate never passes two hits within 0.02 s");
 		Check(!Fast.Accept(5.0, 0.9f), "Gate ignores touches below 1 m/s");
@@ -109,6 +109,91 @@ namespace
 			Scrape.Accept(i / 60.0, 2.0f);
 		}
 		Check(Scrape.Accept(1.0, 8.0f), "A weak scrape after a hard hit does not hide the next blow");
+	}
+
+	void TestImpactGateWithHeavyNoise()
+	{
+		const float Speeds[] = { 1.5f, 3.0f, 8.0f, 20.0f };
+		bool bQuiet = true;
+		bool bEarlyBlow = true;
+		bool bLateBlow = true;
+		for (const float Speed : Speeds)
+		{
+			for (int Rate = 15; Rate <= 120; ++Rate)
+			{
+				for (unsigned Seed = 1; Seed <= 20; ++Seed)
+				{
+					VDS::ImpactGate Steady;
+					VDS::ImpactGate Early;
+					VDS::ImpactGate Late;
+					unsigned State = Seed;
+					int Accepted = 0;
+					bool bEarlyDone = false;
+					bool bLateDone = false;
+					for (int i = 0; i < 5 * Rate; ++i)
+					{
+						const double Now = static_cast<double>(i) / Rate;
+						const float DeltaV = Speed * (1.0f + 0.3f * Noise(State));
+						Accepted += Steady.Accept(Now, DeltaV) ? 1 : 0;
+
+						const bool bHitEarly = !bEarlyDone && Now >= 0.2;
+						const bool bEarlyResult = Early.Accept(Now, bHitEarly ? 3.0f * Speed : DeltaV);
+						if (bHitEarly)
+						{
+							bEarlyDone = true;
+							bEarlyBlow = bEarlyBlow && bEarlyResult;
+						}
+
+						const bool bHitLate = !bLateDone && Now >= 2.5;
+						const bool bLateResult = Late.Accept(Now, bHitLate ? 2.0f * Speed : DeltaV);
+						if (bHitLate)
+						{
+							bLateDone = true;
+							bLateBlow = bLateBlow && bLateResult;
+						}
+					}
+					bQuiet = bQuiet && Accepted == 1;
+				}
+			}
+		}
+		Check(bQuiet, "A contact with 30% noise passes once in 5 s at every rate from 15 to 120 a second");
+		Check(bEarlyBlow, "A blow 3 times as hard passes early in a noisy contact");
+		Check(bLateBlow, "A blow twice as hard passes in the middle of a noisy contact");
+	}
+
+	void TestLoopVoiceChoice()
+	{
+		bool bChosen[4] = {};
+		const float Close[] = { 0.50f, 0.60f };
+		const bool First[] = { true, false };
+		VDS::SelectLoopVoices(Close, First, 2, 1, bChosen);
+		Check(bChosen[0] && !bChosen[1], "A voice keeps its owner against a slightly louder newcomer");
+
+		const float Louder[] = { 0.50f, 0.71f };
+		VDS::SelectLoopVoices(Louder, First, 2, 1, bChosen);
+		Check(!bChosen[0] && bChosen[1], "A newcomer 1.4 times as loud takes the voice");
+
+		const float Mixed[] = { 0.2f, 0.9f, 0.5f, 0.4f };
+		const bool Held[] = { true, false, false, false };
+		VDS::SelectLoopVoices(Mixed, Held, 4, 3, bChosen);
+		Check(!bChosen[0] && bChosen[1] && bChosen[2] && bChosen[3], "The loudest newcomers take the voices from a much quieter owner");
+
+		VDS::SelectLoopVoices(Mixed, Held, 2, 8, bChosen);
+		Check(bChosen[0] && bChosen[1], "With voices to spare everything plays");
+	}
+
+	void TestDebrisChoice()
+	{
+		// Sequence, small, protected.
+		const VDS::DebrisCandidate Pieces[] = {
+			{ 1, false, false }, { 5, true, false }, { 3, true, false }, { 2, true, true }, { 4, false, false }, { 0, false, true } };
+		int Chosen[6] = {};
+		Check(VDS::ChooseDebrisToStop(Pieces, 6, 6, Chosen) == 0, "Nothing is stopped within the limit");
+		Check(VDS::ChooseDebrisToStop(Pieces, 6, 4, Chosen) == 2 && Chosen[0] == 2 && Chosen[1] == 1, "Shards stop first, oldest first");
+		Check(VDS::ChooseDebrisToStop(Pieces, 6, 2, Chosen) == 4 && Chosen[2] == 0 && Chosen[3] == 4,
+			"Larger pieces stop next, before anything protected");
+		Check(VDS::ChooseDebrisToStop(Pieces, 6, 0, Chosen) == 6 && Chosen[4] == 3 && Chosen[5] == 5,
+			"Protected pieces stop only when nothing else is left");
 	}
 
 	float LayerVolume(const VDS::CrashMix& Mix, VDS::CrashLayerKind Kind)
@@ -312,6 +397,9 @@ int main()
 	std::cout << "=== Crash feedback core tests ===\n";
 	TestImpactGate();
 	TestImpactGateAtFrameRates();
+	TestImpactGateWithHeavyNoise();
+	TestLoopVoiceChoice();
+	TestDebrisChoice();
 	TestPlan();
 	TestVoiceBudget();
 	TestEngine();

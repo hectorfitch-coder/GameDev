@@ -185,12 +185,12 @@
     ]},
     "EngineLow": {"loudness": -20, "loop": true, "engine": {"rpm": 2600, "cylinders": 4}, "variants": [
       [
-        {"source": 391671, "start": 61.8, "length": 3.2, "firing_hz": 97, "highpass": 25}
+        {"source": 391671, "start": 55.2, "length": 2.8, "firing_hz": 63, "highpass": 25}
       ]
     ]},
     "EngineHigh": {"loudness": -20, "loop": true, "engine": {"rpm": 5000, "cylinders": 4}, "variants": [
       [
-        {"source": 391671, "start": 60.4, "length": 2.1, "firing_hz": 94, "highpass": 30}
+        {"source": 391671, "start": 11.3, "length": 2.7, "firing_hz": 100, "highpass": 30}
       ]
     ]},
     "TruckIdle": {"loudness": -20, "loop": true, "variants": [
