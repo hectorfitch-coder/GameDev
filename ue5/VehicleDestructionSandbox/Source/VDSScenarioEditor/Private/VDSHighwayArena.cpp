@@ -1301,7 +1301,17 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		FLinearColor(0.23f, 0.22f, 0.20f), FLinearColor(0.09f, 0.13f, 0.17f), FLinearColor(0.16f, 0.16f, 0.17f),
 		FLinearColor(0.12f, 0.17f, 0.18f), FLinearColor(0.27f, 0.25f, 0.23f) };
 	TArray<UMaterialInstanceDynamic*> BoxMaterials;
-	if (bCheap && BoxBase)
+	// The wall made by tools/unreal/import_scenery.py, if it has been, so that the boxes look like the towers.
+	FacadeMaterials.Reset();
+	UMaterialInterface* Facade = nullptr;
+	if (bCheap && FPackageName::DoesPackageExist(TEXT("/Game/Scenery/M_VDS_Facade")))
+	{
+		Facade = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Scenery/M_VDS_Facade.M_VDS_Facade"));
+	}
+	const FLinearColor FacadeTints[] = {
+		FLinearColor(1.0f, 0.96f, 0.90f), FLinearColor(0.72f, 0.84f, 1.0f), FLinearColor(0.82f, 0.82f, 0.85f),
+		FLinearColor(0.78f, 0.95f, 0.94f), FLinearColor(1.15f, 1.08f, 1.0f) };
+	if (bCheap && !Facade && BoxBase)
 	{
 		for (const FLinearColor& Colour : BoxColours)
 		{
@@ -1332,7 +1342,18 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		Box->SetRelativeScale3D(FVector(Size.X * 0.94, Size.Y * 0.94, Size.Z) / 100.0);
 		Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		MakeCheapToDraw(*Box);
-		if (BoxMaterials.Num() > 0) Box->SetMaterial(0, BoxMaterials[SkylineBoxes.Num() % BoxMaterials.Num()]);
+		const int32 Index = SkylineBoxes.Num();
+		if (Facade)
+		{
+			// Each tower has its own shade of the wall and starts it at its own window.
+			UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Facade, this);
+			Material->SetVectorParameterValue(TEXT("Tint"), FacadeTints[Index % static_cast<int32>(UE_ARRAY_COUNT(FacadeTints))]);
+			Material->SetVectorParameterValue(TEXT("Offset"), FLinearColor((Index * 3 % 8) / 8.0f, ((Index * 5 + Index / 8) % 8) / 8.0f, 0.0f));
+			Material->SetScalarParameterValue(TEXT("Glow"), FacadeGlow);
+			Box->SetMaterial(0, Material);
+			FacadeMaterials.Add(Material);
+		}
+		else if (BoxMaterials.Num() > 0) Box->SetMaterial(0, BoxMaterials[Index % BoxMaterials.Num()]);
 		// The view distance setting does not touch minimum draw distances.
 		Box->MinDrawDistance = MinDrawCm;
 		Box->RegisterComponent();
@@ -2852,20 +2873,22 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 	float SkyIntensity = 1.0f;
 	float FogDensity = 0.012f;
 	float GantryIntensity = 18000.0f;
+	// The lit windows of the far-off towers.
+	float Glow = 0.0f;
 
 	switch (ActiveTimeOfDay)
 	{
 	case EVDSTimeOfDay::Noon:
-		Pitch = -56.0f; Yaw = -28.0f; SunIntensity = 5.4f; SunCol = FLinearColor(1.0f, 0.98f, 0.94f); SkyIntensity = 1.15f; FogDensity = 0.0032f; GantryIntensity = 0.0f;
+		Pitch = -56.0f; Yaw = -28.0f; SunIntensity = 5.4f; SunCol = FLinearColor(1.0f, 0.98f, 0.94f); SkyIntensity = 1.15f; FogDensity = 0.0032f; GantryIntensity = 0.0f; Glow = 0.0f;
 		break;
 	case EVDSTimeOfDay::GoldenHour:
-		Pitch = -17.0f; Yaw = -38.0f; SunIntensity = 3.45f; SunCol = FLinearColor(1.0f, 0.84f, 0.66f); SkyIntensity = 0.88f; FogDensity = 0.0040f; GantryIntensity = 0.0f;
+		Pitch = -17.0f; Yaw = -38.0f; SunIntensity = 3.45f; SunCol = FLinearColor(1.0f, 0.84f, 0.66f); SkyIntensity = 0.88f; FogDensity = 0.0040f; GantryIntensity = 0.0f; Glow = 0.08f;
 		break;
 	case EVDSTimeOfDay::Dusk:
-		Pitch = -4.5f; Yaw = -45.0f; SunIntensity = 1.5f; SunCol = FLinearColor(0.98f, 0.48f, 0.30f); SkyIntensity = 0.48f; FogDensity = 0.011f; GantryIntensity = 65000.0f;
+		Pitch = -4.5f; Yaw = -45.0f; SunIntensity = 1.5f; SunCol = FLinearColor(0.98f, 0.48f, 0.30f); SkyIntensity = 0.48f; FogDensity = 0.011f; GantryIntensity = 65000.0f; Glow = 0.7f;
 		break;
 	case EVDSTimeOfDay::Midnight:
-		Pitch = 35.0f; Yaw = -45.0f; SunIntensity = 0.28f; SunCol = FLinearColor(0.45f, 0.58f, 0.92f); SkyIntensity = 0.22f; FogDensity = 0.012f; GantryIntensity = 115000.0f;
+		Pitch = 35.0f; Yaw = -45.0f; SunIntensity = 0.28f; SunCol = FLinearColor(0.45f, 0.58f, 0.92f); SkyIntensity = 0.22f; FogDensity = 0.012f; GantryIntensity = 115000.0f; Glow = 1.2f;
 		break;
 	}
 
@@ -2890,6 +2913,12 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 	if (AsphaltMID)
 	{
 		AsphaltMID->SetScalarParameterValue(TEXT("Wetness"), AsphaltWetness);
+	}
+
+	FacadeGlow = Glow;
+	for (UMaterialInstanceDynamic* Material : FacadeMaterials)
+	{
+		if (Material) Material->SetScalarParameterValue(TEXT("Glow"), FacadeGlow);
 	}
 
 	if (SunLight.IsValid())

@@ -21,7 +21,8 @@ and layouts that make sense (no ramp facing the wrong way, ramps on the ground).
   the camera and sits at the nearest lamp columns.
 - **City:** the present buildings stay near the start. Buildings that would stand on the longer road move beyond its ends. Two smaller groups stand further along.
   `vds.CityDetail` sets what the towers cost, from the next layout build or restart: 2 draws them in full; 1, the default, stops drawing small parts
-  at a distance (under about 5 pixels, and the walls at 500 m, whatever the view distance setting), puts a plain box for each tower beyond that, turns off most of their shadows and builds three towers a side in each further group;
+  at a distance (under about 5 pixels, and the walls at 500 m, whatever the view distance setting), puts a box for each tower beyond that (with
+  the wall from `tools/unreal/import_scenery.py`, its windows lit from dusk, or plain without it), turns off most of their shadows and builds three towers a side in each further group;
   0 builds none.
 - **Signs:** the gantry boards name invented places, with distances in km to match the gantry's place on the road. The exit is on the board at the
   driver's left.

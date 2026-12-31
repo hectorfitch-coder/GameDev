@@ -410,6 +410,11 @@ private:
 	/** One plain box for each tower in the cheap city, drawn only from far off. */
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> SkylineBoxes;
+	/** One wall material for each box, when /Game/Scenery has the wall. */
+	UPROPERTY()
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> FacadeMaterials;
+	/** How brightly the boxes' windows are lit at the present time of day. */
+	float FacadeGlow = 0.0f;
 	TArray<FTowerPart> SkylineParts;
 	/** The r.ViewDistanceScale that the parts' draw distances were last divided by. */
 	float SkylineViewScale = 1.0f;
