@@ -602,17 +602,18 @@ float UVDSDeformationComponent::GetPartStressRatioByName(FName PartName) const
 		return 0.0f;
 	}
 	using EPart = VDS::DetachablePartId;
-	static const TPair<FName, EPart> Parts[] = {
+	struct FNamedPart { FName Name; EPart Part; };
+	static const FNamedPart Parts[] = {
 		{ TEXT("FrontBumper"),    EPart::FrontBumper },
 		{ TEXT("RearBumper"),     EPart::RearBumper },
 		{ TEXT("Bonnet"),         EPart::Bonnet },
 		{ TEXT("DoorFrontLeft"),  EPart::DoorFrontLeft },
 		{ TEXT("DoorFrontRight"), EPart::DoorFrontRight } };
-	for (const TPair<FName, EPart>& Part : Parts)
+	for (const FNamedPart& Part : Parts)
 	{
-		if (Part.Key == PartName)
+		if (Part.Name == PartName)
 		{
-			return Lattice->GetPartStressRatio(Part.Value);
+			return Lattice->GetPartStressRatio(Part.Part);
 		}
 	}
 	return 0.0f;

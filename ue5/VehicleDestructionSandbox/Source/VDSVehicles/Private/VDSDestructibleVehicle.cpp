@@ -36,7 +36,7 @@ static TAutoConsoleVariable<int32> CVarVDSIntactMeshes(
 
 static TAutoConsoleVariable<int32> CVarVDSTrimTraffic(
 	TEXT("vds.TrimTraffic"), 1,
-	TEXT("1: cameras, sounds and overlay panels of traffic leave the scene. Read when a car is configured."));
+	TEXT("1: cameras and sounds of traffic leave the scene. Read when a car is configured."));
 
 AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 {
@@ -1340,6 +1340,7 @@ void AVDSDestructibleVehicle::ShowIntactBody()
 	IntactBody->SetVisibility(true);
 
 	IntactGlass->SetStaticMesh(GlassAsset);
+	IntactGlass->EmptyOverrideMaterials(); // no cracks left from an earlier crash
 	IntactGlass->SetRelativeTransform(Fit);
 	IntactGlass->SetVisibility(GlassAsset != nullptr);
 	bIntactBodyShown = true;
@@ -1409,6 +1410,7 @@ void AVDSDestructibleVehicle::ShowDeformableWheel(int32 WheelIndex)
 void AVDSDestructibleVehicle::HideIntactMeshes()
 {
 	bIntactBodyShown = false;
+	BodyMesh->SetVisibility(true);
 	IntactBody->SetVisibility(false);
 	IntactGlass->SetVisibility(false);
 	for (int32 i = 0; i < 4; ++i)
@@ -1453,6 +1455,12 @@ void AVDSDestructibleVehicle::SetPlayerPartsActive(bool bActive)
 		{
 			bActive ? Camera->RegisterComponent() : Camera->UnregisterComponent();
 		}
+	}
+	if (bActive) // registering a camera switches it on
+	{
+		ChaseCamera->SetActive(ActiveCameraMode == EVDSCameraMode::ThirdPerson);
+		FirstPersonCamera->SetActive(ActiveCameraMode == EVDSCameraMode::FirstPerson);
+		ExteriorCamera->SetActive(ActiveCameraMode == EVDSCameraMode::ExteriorOrbit);
 	}
 	TInlineComponentArray<UAudioComponent*> Sounds(this);
 	for (UAudioComponent* Sound : Sounds)
@@ -2940,6 +2948,13 @@ void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector L
 		for (int32 GlassSec : GlassSectionIndices)
 		{
 			BodyMesh->SetMaterial(GlassSec, CrackedMat);
+		}
+		if (bIntactBodyShown)
+		{
+			for (int32 Slot = 0; Slot < IntactGlass->GetNumMaterials(); ++Slot)
+			{
+				IntactGlass->SetMaterial(Slot, CrackedMat);
+			}
 		}
 	}
 
