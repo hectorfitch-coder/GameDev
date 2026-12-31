@@ -120,4 +120,5 @@ private:
 	int32 AutoShowcaseStageFrames = 0;
 	int32 AutoShowcaseStage = 0;
 	bool bShowcaseImpactSeen = false;
+	bool bShowcaseFirstPerson = false;
 };

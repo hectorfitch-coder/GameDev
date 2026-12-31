@@ -204,27 +204,51 @@ def build_skid_mark():
 
 
 def build_cracked_glass():
+    """Broken glass you can still see through: nearly clear, with a web of thin pale cracks fixed to the car."""
     mat_name = "M_VDS_CrackedGlass"
     mat = create_or_reset_material(mat_name)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
-    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
     mat.set_editor_property("two_sided", True)
 
     col = make_expr(mat, unreal.MaterialExpressionConstant3Vector, -400, -100)
-    col.set_editor_property("constant", unreal.LinearColor(0.44, 0.52, 0.58, 1.0))
+    col.set_editor_property("constant", unreal.LinearColor(0.70, 0.78, 0.82, 1.0))
     MAT_LIB.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
 
     rough = make_expr(mat, unreal.MaterialExpressionConstant, -400, 20)
-    rough.set_editor_property("r", 0.36)
+    rough.set_editor_property("r", 0.25)
     MAT_LIB.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
 
-    spec = make_expr(mat, unreal.MaterialExpressionConstant, -400, 100)
-    spec.set_editor_property("r", 0.88)
-    MAT_LIB.connect_material_property(spec, "", unreal.MaterialProperty.MP_SPECULAR)
+    # Local space, so the cracks stay on the glass while the car moves.
+    pos = make_expr(mat, unreal.MaterialExpressionWorldPosition, -1300, 260)
+    local = make_expr(mat, unreal.MaterialExpressionTransformPosition, -1100, 260)
+    local.set_editor_property("transform_source_type", unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD)
+    local.set_editor_property("transform_type", unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL)
+    MAT_LIB.connect_material_expressions(pos, "", local, "")
+    # Voronoi noise is highest along the borders between cells, which is where the cracks go.
+    cells = make_expr(mat, unreal.MaterialExpressionNoise, -900, 260)
+    cells.set_editor_property("noise_function", unreal.NoiseFunction.NOISEFUNCTION_VORONOI_ALU)
+    cells.set_editor_property("scale", 0.07)
+    cells.set_editor_property("quality", 1)
+    cells.set_editor_property("levels", 1)
+    cells.set_editor_property("turbulence", False)
+    cells.set_editor_property("output_min", 0.0)
+    cells.set_editor_property("output_max", 1.0)
+    MAT_LIB.connect_material_expressions(local, "", cells, "Position")
+    lines = make_expr(mat, unreal.MaterialExpressionSmoothStep, -650, 260)
+    lines.set_editor_property("const_min", 0.62)
+    lines.set_editor_property("const_max", 0.80)
+    MAT_LIB.connect_material_expressions(cells, "", lines, "Value")
 
-    metal = make_expr(mat, unreal.MaterialExpressionConstant, -400, 180)
-    metal.set_editor_property("r", 0.20)
-    MAT_LIB.connect_material_property(metal, "", unreal.MaterialProperty.MP_METALLIC)
+    clear = make_expr(mat, unreal.MaterialExpressionConstant, -650, 420)
+    clear.set_editor_property("r", 0.05)
+    crack = make_expr(mat, unreal.MaterialExpressionConstant, -650, 500)
+    crack.set_editor_property("r", 0.38)
+    opacity = make_expr(mat, unreal.MaterialExpressionLinearInterpolate, -400, 300)
+    MAT_LIB.connect_material_expressions(clear, "", opacity, "A")
+    MAT_LIB.connect_material_expressions(crack, "", opacity, "B")
+    MAT_LIB.connect_material_expressions(lines, "", opacity, "Alpha")
+    MAT_LIB.connect_material_property(opacity, "", unreal.MaterialProperty.MP_OPACITY)
 
     return finalize_material(mat, mat_name)
 

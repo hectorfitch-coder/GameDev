@@ -2321,7 +2321,11 @@ void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector L
 	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
 	{
 		FX->PlayGlassShatterSound(BaseLoc);
-		FX->SpawnSmokePuff(BaseLoc, FVector(0, 0, 95), FLinearColor(0.88f, 0.92f, 0.96f, 0.52f), 32.0f, 130.0f, 1.0f);
+		// From the driver's seat this puff would fill the view.
+		if (!(IsPlayerControlled() && ActiveCameraMode == EVDSCameraMode::FirstPerson))
+		{
+			FX->SpawnSmokePuff(BaseLoc, FVector(0, 0, 95), FLinearColor(0.88f, 0.92f, 0.96f, 0.52f), 32.0f, 130.0f, 1.0f);
+		}
 	}
 
 	// Each shard is a physics actor, so limit how many a multi-car hit can spawn in one frame.
