@@ -191,6 +191,31 @@ namespace VDS
 		return Hold;
 	}
 
+	bool IsClearOfOpenings(int Layout, float X0, float X1, float Y)
+	{
+		if (Y > 0.0f) return true;
+		float Min = 0.0f;
+		float Max = 0.0f;
+		if (Layout == Layouts::TBone)
+		{
+			Min = Road::SideRoadCentreX - Road::SideRoadGapHalfW;
+			Max = Road::SideRoadCentreX + Road::SideRoadGapHalfW;
+		}
+		else if (Layout == Layouts::SlipRoad)
+		{
+			// The slip road comes in at a slant, so where it crosses depends on how far out this is.
+			const float Angle = Road::SlipYawDeg * 3.14159265f / 180.0f;
+			const float Centre = Road::MergeX - std::max(0.0f, -Y - Road::HalfW) / std::tan(Angle);
+			Min = Centre - Road::SlipHalfW / std::sin(Angle);
+			Max = Centre + Road::SlipHalfW / std::sin(Angle);
+		}
+		else
+		{
+			return true;
+		}
+		return std::max(X0, X1) < Min - Road::PersonOpeningSpareCm || std::min(X0, X1) > Max + Road::PersonOpeningSpareCm;
+	}
+
 	Size2 GetPropHalfSize(LayoutPropType Type)
 	{
 		return Type == LayoutPropType::Ramp ? Size2{ 370.0f, 220.0f }

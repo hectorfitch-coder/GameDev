@@ -266,6 +266,23 @@ namespace
 			"The Set Piece budget holds for a loaded scene, and only in Set Piece");
 	}
 
+	void TestOpenings()
+	{
+		using namespace VDS;
+		auto Shoulder = [](int Layout, int i)
+		{
+			const float X = Road::ShoulderPeopleX[i];
+			return IsClearOfOpenings(Layout, X, X, (i % 2 == 0 ? -1.0f : 1.0f) * Road::ShoulderPeopleY);
+		};
+		Check(!Shoulder(Layouts::TBone, 2) && !Shoulder(Layouts::SlipRoad, 2), "Nobody stands on the shoulder in a side or slip road's mouth");
+		Check(Shoulder(Layouts::TBone, 0) && Shoulder(Layouts::TBone, 1) && Shoulder(Layouts::TBone, 3) && Shoulder(Layouts::Pileup, 2),
+			"Everyone else on the shoulders stays");
+		const float Left = Road::SideRoadCentreX - Road::SideRoadGapHalfW;
+		Check(!IsClearOfOpenings(Layouts::TBone, Left - 299.0f, Left - 299.0f, -740.0f)
+			&& IsClearOfOpenings(Layouts::TBone, Left - 301.0f, Left - 301.0f, -740.0f)
+			&& !IsClearOfOpenings(Layouts::TBone, Left - 1000.0f, Left + 100.0f, -1300.0f), "People keep 3 m from an opening, walkers too");
+	}
+
 	void TestScenarioJsonRoundTrip()
 	{
 		VDS::ScenarioData Original;
@@ -1448,6 +1465,7 @@ int main()
 	TestVehicleParts();
 	TestScenarioJsonRoundTrip();
 	TestSavedScene();
+	TestOpenings();
 	TestChainReactionScoringAndSimulator();
 	TestStrainStressAndDeformedBounds();
 	TestInjuryModel();

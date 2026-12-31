@@ -57,7 +57,7 @@ namespace
 	using VDS::Road::TBoneHeroX;
 	constexpr float HighwayHalfW = VDS::Road::HalfW;
 	using VDS::EmbankmentToeY;
-	constexpr float SideRoadGapHalfW = 600.0f;
+	constexpr float SideRoadGapHalfW = VDS::Road::SideRoadGapHalfW;
 	constexpr float MergeTaperCm = 2600.0f;
 
 	constexpr float MaxAimCm = 22000.0f;
@@ -1688,10 +1688,10 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 
 	auto SpawnPed = [&](const FVector& Pos, float YawDeg, bool bWalk, const FVector& EndPos)
 	{
-		// Nobody stands or walks where the side or slip road crosses the near footway.
-		float GapMin = 0.0f, GapMax = 0.0f;
-		if (Pos.Y < -HalfW && Pos.Z < 100.0f && GetNearSideGap(RoadLayoutPreset, HalfW + 220.0f, HalfW + 370.0f, GapMin, GapMax)
-			&& FMath::Max(Pos.X, bWalk ? EndPos.X : Pos.X) > GapMin - 60.0f && Pos.X < GapMax + 60.0f) return;
+		// Nobody stands or walks in or near the mouth of the side or slip road.
+		const double NearY = bWalk ? FMath::Min(Pos.Y, EndPos.Y) : Pos.Y;
+		if (Pos.Z < 100.0f && !VDS::IsClearOfOpenings(LayoutOf(RoadLayoutPreset), static_cast<float>(Pos.X),
+			static_cast<float>(bWalk ? EndPos.X : Pos.X), static_cast<float>(NearY))) return;
 
 		FPedestrianSpawn Spawn;
 		Spawn.Start = Pos;
@@ -1741,7 +1741,10 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 	// Automated test: one person in the path of the car leaving the junction.
 	if (FParse::Param(FCommandLine::Get(), TEXT("VDSPersonTest")))
 	{
-		SpawnPed(FVector(8000.0f, -950.0f, 0.0f), 0.0f, false, FVector::ZeroVector);
+		// Put in by hand, as this one is meant to be in the mouth of the side road.
+		const FVector Pos(8000.0f, -950.0f, 0.0f);
+		PedestrianSpawns.Add({ Pos, FVector::ZeroVector, 0.0f, Seed++, 0.0f, false });
+		UrbanPedestrians.Add(SpawnPedestrian(PedestrianSpawns.Num() - 1));
 	}
 
 	RoadPeopleSpawned = CVarVDSRoadPeople.GetValueOnGameThread();

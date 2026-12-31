@@ -41,6 +41,7 @@ namespace VDS
 		constexpr float TBoneHeroY = -3200.0f;
 		constexpr float SideRoadCentreX = TBoneHeroX - 250.0f;
 		constexpr float SideRoadHalfW = 500.0f;
+		constexpr float SideRoadGapHalfW = 600.0f; // the break in the barrier and footway
 
 		// Slip-Road Merge: a single-lane on-ramp whose centreline crosses the highway edge at MergeX.
 		constexpr float MergeX = 7000.0f;
@@ -57,6 +58,7 @@ namespace VDS
 		constexpr float ShoulderPeopleY = 740.0f;
 		constexpr float ShoulderPeopleX[4] = { 1200.0f, 4200.0f, 7400.0f, 11800.0f };
 		constexpr float ShoulderPersonHalf = 40.0f;
+		constexpr float PersonOpeningSpareCm = 300.0f; // kept between people and the mouth of a joining road
 
 		// Along the road: one of each is at the X given, and the rest repeat at the spacing.
 		constexpr float GantryX = 4500.0f;
@@ -179,6 +181,9 @@ namespace VDS
 	 * the end, and each of the others a gap short of where the one in front that is stopped or stopping comes to rest.
 	 */
 	VDS_CORE_API std::vector<bool> PlanEndQueue(const std::vector<EndQueueVehicle>& Lane);
+
+	/** True when somebody at road level on the near side, anywhere from X0 to X1 at Y, is well clear of a joining road. */
+	VDS_CORE_API bool IsClearOfOpenings(int Layout, float X0, float X1, float Y);
 
 	VDS_CORE_API Size2 GetPropHalfSize(LayoutPropType Type);
 	VDS_CORE_API LayoutVehicle GetHeroStart(int Layout);

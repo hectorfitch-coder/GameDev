@@ -324,3 +324,4 @@
 
 - `F5` in staging saves the mode, layout, traffic speed and number, player vehicle, time of day, weather and every placed object; `F9` restores them under the usual placement rules and Set Piece budget. A missing or damaged file changes nothing. Test runs do not save.
 - In the modes the top-right panel is titled DAMAGE and no longer shows a second score.
+- People keep 3 m clear of the mouths of the side road and slip road.
