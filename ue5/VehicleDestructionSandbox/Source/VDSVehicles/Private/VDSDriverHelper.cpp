@@ -12,7 +12,8 @@
 
 UVDSDriverMeshComponent::UVDSDriverMeshComponent()
 {
-	PrimaryComponentTick.bCanEverTick = false;
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false; // only while slumping
 	SetMobility(EComponentMobility::Movable);
 }
 
@@ -89,6 +90,15 @@ void UVDSDriverMeshComponent::ConfigureForVehicleCategory(EVDSVehicleCategory Ca
 	case EVDSVehicleCategory::Lorry: Scale = 0.88f; break;
 	}
 	SetRelativeScale3D(FVector(Scale));
+	SeatedLocation = GetRelativeLocation();
+	SeatedRotation = GetRelativeRotation();
+	SlumpAlpha = 0.0f;
+	SetComponentTickEnabled(false);
+
+	VDS::BodyProfile Profile;
+	Profile.bFemale = (VariantSeed & 1) != 0;
+	Profile.MassKg = Profile.bFemale ? 65.0f : 80.0f;
+	Injuries.Reset(Profile);
 
 	if (!bVisualsBuilt)
 	{
@@ -239,4 +249,30 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 void UVDSDriverMeshComponent::SetFirstPersonHidden(bool bHidden)
 {
 	SetVisibility(!bHidden, true);
+}
+
+void UVDSDriverMeshComponent::ApplyCrash(float DeltaVMps, float CabinCrushM)
+{
+	Injuries.ApplyBeltedCrash(DeltaVMps, CabinCrushM);
+	const VDS::Consciousness Status = Injuries.Status();
+	if (SlumpAlpha < 1.0f && (Status == VDS::Consciousness::Unconscious || Status == VDS::Consciousness::Dead))
+	{
+		SetComponentTickEnabled(true);
+	}
+}
+
+void UVDSDriverMeshComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	SlumpAlpha = FMath::Min(1.0f, SlumpAlpha + DeltaTime / 0.4f);
+	// Held by the belt: the body folds forwards and sideways about the hips. No ragdoll in the cabin.
+	const FVector Pivot = SeatedLocation + FVector(0.0f, 0.0f, 90.0f * GetRelativeScale3D().Z);
+	const FQuat Tilt = FQuat(FVector::ForwardVector, FMath::DegreesToRadians(12.0f * SlumpAlpha))
+		* FQuat(FVector::RightVector, FMath::DegreesToRadians(28.0f * SlumpAlpha));
+	SetRelativeLocationAndRotation(Pivot + Tilt.RotateVector(SeatedLocation - Pivot), Tilt * SeatedRotation.Quaternion());
+	if (SlumpAlpha >= 1.0f)
+	{
+		SetComponentTickEnabled(false);
+	}
 }

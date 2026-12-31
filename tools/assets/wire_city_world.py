@@ -91,6 +91,7 @@ EXTRA_MATERIALS = [
     "/Game/Materials/M_VDS_Asphalt",
     "/Game/Materials/M_VDS_Sidewalk",
     "/Game/Materials/M_VDS_SkinTone",
+    "/Game/Materials/M_VDS_BloodDecal",
     "/Game/Materials/M_VDS_LampGlow",
 ]
 

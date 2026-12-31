@@ -45,6 +45,10 @@ public:
 
 	void ApplyMaterialOverride(const TCHAR* AssetPath);
 
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 private:
 	void BuildBoxMesh(const FVector& HalfExtentsCm, const FLinearColor& Colour);
 	void BuildCylinderMesh(float RadiusCm, float WidthCm, const FLinearColor& Colour, int32 Segments = 12);

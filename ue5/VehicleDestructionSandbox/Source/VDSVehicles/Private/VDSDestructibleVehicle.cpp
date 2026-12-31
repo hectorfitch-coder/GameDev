@@ -1,4 +1,6 @@
 #include "VDSDestructibleVehicle.h"
+#include "VDSInjurySubsystem.h"
+#include "VDSRagdollComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
@@ -162,6 +164,118 @@ void AVDSDestructibleVehicle::BeginPlay()
 	}
 
 	ConfigureVehicle(VehicleCategory, BodyPaintColour, bAIControlled, TargetCruiseSpeedMps, LaneCenterYCm);
+
+	// People are pushed by the person hull, not by this flat-sided box. Set here because the profile applies late.
+	ChassisBox->SetCollisionResponseToChannel(ECC_VDSPerson, ECR_Ignore);
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->RegisterMover(ChassisBox, this);
+	}
+}
+
+void AVDSDestructibleVehicle::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->UnregisterMover(ChassisBox);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+bool AVDSDestructibleVehicle::GetWheelPatch(int32 Index, FVector& OutWorld, float& OutHalfWidthCm, float& OutRadiusCm, float& OutLoadN) const
+{
+	if (Index < 0 || Index >= 4 || !bWheelAttached[Index] || !WheelMeshes.IsValidIndex(Index) || !WheelMeshes[Index])
+	{
+		return false;
+	}
+	OutWorld = WheelMeshes[Index]->GetComponentLocation() - GetActorUpVector() * WheelRadiusCm;
+	OutHalfWidthCm = WheelWidthCm * 0.5f;
+	OutRadiusCm = WheelRadiusCm;
+	OutLoadN = ChassisMassKg * 9.81f * 0.25f;
+	return true;
+}
+
+void AVDSDestructibleVehicle::SetPersonHullActive(bool bActive)
+{
+	if (bActive == bPersonHullActive)
+	{
+		return;
+	}
+	bPersonHullActive = bActive;
+	if (bActive && PersonHullBoxes.Num() == 0)
+	{
+		auto AddHull = [this](const FVector& Centre, const FVector& Half)
+		{
+			UBoxComponent* Box = NewObject<UBoxComponent>(this);
+			Box->SetupAttachment(ChassisBox);
+			Box->BodyInstance.bAutoWeld = false; // mass and handling must not change
+			Box->SetBoxExtent(Half, false);
+			Box->SetRelativeLocation(Centre);
+			Box->SetCollisionObjectType(ECC_WorldDynamic);
+			Box->SetCollisionResponseToAllChannels(ECR_Ignore);
+			Box->SetCollisionResponseToChannel(ECC_VDSPerson, ECR_Block);
+			Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Box->SetGenerateOverlapEvents(false);
+			Box->ComponentTags.Add(TEXT("VDSPersonHull"));
+			Box->RegisterComponent();
+			PersonHullBoxes.Add(Box);
+		};
+		// Underside 30 cm above the road, so a lying body goes under it to the wheels.
+		const float GroundRest = WheelLocalOffsets[0].Z - (SuspensionRestLengthCm - 980.0f / 88.0f) - WheelRadiusCm;
+		const float Bottom = GroundRest + 30.0f;
+		const float Height = RestChassisHalfCm.Z / 0.42f;
+		const float Roof = GroundRest + Height;
+		const float HalfL = RestChassisHalfCm.X;
+		const float HalfW = RestChassisHalfCm.Y;
+		if (VehicleCategory == EVDSVehicleCategory::Car || VehicleCategory == EVDSVehicleCategory::SUV)
+		{
+			const float Waist = GroundRest + 0.52f * Height;
+			AddHull(FVector(0.0f, 0.0f, (Bottom + Waist) * 0.5f), FVector(HalfL, HalfW, FMath::Max(5.0f, (Waist - Bottom) * 0.5f)));
+			// Cabin from 0.42 of the length behind the middle to 0.18 ahead of it.
+			AddHull(FVector(-0.24f * HalfL, 0.0f, (Waist + Roof) * 0.5f), FVector(0.6f * HalfL, HalfW * 0.88f, FMath::Max(5.0f, (Roof - Waist) * 0.5f)));
+		}
+		else
+		{
+			AddHull(FVector(0.0f, 0.0f, (Bottom + Roof) * 0.5f), FVector(HalfL, HalfW, (Roof - Bottom) * 0.5f));
+		}
+	}
+	for (UBoxComponent* Box : PersonHullBoxes)
+	{
+		Box->SetCollisionEnabled(bActive ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+		Box->SetAllUseCCD(bActive);
+		if (bActive)
+		{
+			Box->SetNotifyRigidBodyCollision(true);
+		}
+	}
+}
+
+void AVDSDestructibleVehicle::UpdateDriverCrash(float DeltaSeconds)
+{
+	const FVector Velocity = ChassisBox->GetPhysicsLinearVelocity();
+	if (CrashWindowLeft > 0.0f)
+	{
+		PeakDeltaVCm = FMath::Max(PeakDeltaVCm, static_cast<float>((Velocity - PreCrashVelocity).Size()));
+		CrashWindowLeft -= DeltaSeconds;
+		if (CrashWindowLeft <= 0.0f)
+		{
+			if (UVDSDriverMeshComponent* Driver = FindComponentByClass<UVDSDriverMeshComponent>())
+			{
+				float CrushM = 0.0f;
+				if (DeformationComponent)
+				{
+					const FVector Seat = Driver->GetRelativeLocation() + FVector(0.0f, 0.0f, 80.0f * Driver->GetRelativeScale3D().Z);
+					CrushM = static_cast<float>(DeformationComponent->EvaluateLocalDisplacementCm(Seat).Size()) * 0.01f;
+				}
+				Driver->ApplyCrash(PeakDeltaVCm * 0.01f, CrushM);
+				if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+				{
+					Injury->ReportDriver(this, Driver);
+				}
+			}
+		}
+	}
+	LastTickVelocity = Velocity;
 }
 
 namespace
@@ -270,6 +384,15 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	TargetCruiseSpeedMps = InCruiseSpeedMps;
 	LaneCenterYCm = InLaneYCm;
 	bYieldedToPhysics = false;
+	CrashWindowLeft = 0.0f;
+	LastTickVelocity = FVector::ZeroVector;
+	// The hull is shaped for the old body.
+	SetPersonHullActive(false);
+	for (UBoxComponent* Box : PersonHullBoxes)
+	{
+		if (Box) Box->DestroyComponent();
+	}
+	PersonHullBoxes.Reset();
 
 	// Shadow-casting headlights on every car are very expensive: only the player's cast shadows.
 	for (USpotLightComponent* Light : { LeftHeadlight.Get(), RightHeadlight.Get() })
@@ -1474,6 +1597,8 @@ void AVDSDestructibleVehicle::Tick(float DeltaSeconds)
 		return;
 	}
 
+	UpdateDriverCrash(DeltaSeconds);
+
 	if (bAIControlled)
 	{
 		UpdateAICruise();
@@ -1962,6 +2087,12 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 	if (ImpulseNs > FMath::Max(1300.0f, ChassisMassKg * 0.45f))
 	{
 		bYieldedToPhysics = true;
+		if (CrashWindowLeft <= 0.0f)
+		{
+			CrashWindowLeft = 0.15f;
+			PreCrashVelocity = LastTickVelocity;
+			PeakDeltaVCm = 0.0f;
+		}
 		if (DeformationComponent)
 		{
 			DeformationComponent->ApplyWorldImpact(Hit.ImpactPoint, NormalImpulse, 1.15f);
@@ -2214,6 +2345,11 @@ void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector L
 			Shard->CollisionBox->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
 			Shard->CollisionBox->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
 			Shard->CollisionBox->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+			Shard->CollisionBox->SetCollisionResponseToChannel(ECC_VDSPerson, ECR_Ignore);
+			if (UVDSInjurySubsystem* Injury = World->GetSubsystem<UVDSInjurySubsystem>())
+			{
+				Injury->UnregisterMover(Shard->CollisionBox);
+			}
 			Shard->VisualMesh->SetCastShadow(false);
 			Shard->ApplyMaterialOverride(TEXT("/Game/Materials/M_VDS_CrackedGlass.M_VDS_CrackedGlass"));
 			OnDebrisSpawned.Broadcast(Shard);
@@ -2234,6 +2370,7 @@ void AVDSDestructibleVehicle::ResetVehicle(
 	{
 		ChassisBox->SetPhysicsLinearVelocity(ResetTransform.GetRotation().GetForwardVector() * (InitialSpeedMps * 100.0f));
 		ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		LastTickVelocity = ResetTransform.GetRotation().GetForwardVector() * (InitialSpeedMps * 100.0f);
 	}
 	ThrottleInput = 0.0f;
 	SteerInput = 0.0f;
