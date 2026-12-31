@@ -297,6 +297,8 @@ private:
 	/** The contraflow's yellow line and works barrier. */
 	void BuildContraflow();
 	void BuildUrbanSkyline();
+	/** Names and distances on the gantry signs. */
+	void BuildSignText();
 	void BuildStreetFurniture();
 	void SpawnUrbanPedestrians();
 	/** Puts struck pedestrians back where they started; those still standing are left alone. */

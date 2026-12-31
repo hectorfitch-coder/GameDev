@@ -22,6 +22,7 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/TextRenderComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/DirectionalLight.h"
@@ -70,6 +71,7 @@ namespace
 	constexpr float BridgeHalfY = (FarHalfW + HighwayHalfW) * 0.5f + 520.0f;
 	constexpr int32 DetailsPerStretch = 3;
 	constexpr float DetailCullCm = 30000.0f;
+	constexpr float SignTextCullCm = 25000.0f;
 	constexpr int32 LightColumns = 5;
 	// Past these the eye gains little for the cost.
 	constexpr float LightMaxDrawCm = 25000.0f;
@@ -107,6 +109,11 @@ namespace
 	TArray<float> BridgeXs()
 	{
 		return RoadPositions(VDS::Road::BridgeX, VDS::Road::BridgeSpacing, VDS::Road::MinX + 5000.0f, VDS::Road::MaxX - 5000.0f);
+	}
+
+	TArray<float> GantryXs()
+	{
+		return RoadPositions(VDS::Road::GantryX, VDS::Road::GantrySpacing, VDS::Road::MinX + 3000.0f, VDS::Road::MaxX - 3000.0f);
 	}
 
 	VDS::LayoutBox WorksBarrierBox()
@@ -468,6 +475,7 @@ void AVDSHighwayArena::BeginPlay()
 	RoadLayoutPreset = ActivePreset;
 	BuildHighwayGeometry();
 	BuildUrbanSkyline();
+	BuildSignText();
 	BuildStreetFurniture();
 	SpawnUrbanPedestrians();
 	EnsureLightingActors();
@@ -983,7 +991,7 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 	// Section 4: Steel overhead gantries. Section 5: Green motorway signs with white borders.
 	const FLinearColor SignGreen(0.04f, 0.30f, 0.14f);
 	const FLinearColor SignBorder(0.90f, 0.92f, 0.94f);
-	for (const float X : RoadPositions(VDS::Road::GantryX, VDS::Road::GantrySpacing, VDS::Road::MinX + 3000.0f, VDS::Road::MaxX - 3000.0f))
+	for (const float X : GantryXs())
 	{
 		if (X < X0 || X >= X1) continue;
 		Mesh.AddBox(4, FVector(X, -HalfW - 120.0f, 410.0f), FVector(45.0f, 45.0f, 410.0f), SteelCol, 0.004f);
@@ -1339,6 +1347,57 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		SkylineBuildings.Num(), LoadedClasses.Num());
 	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] City detail %d: %d mesh components, %d instances, %d boxes."),
 		CityDetailBuilt, TotalComponents, TotalInstances, SkylineBoxes.Num());
+}
+
+void AVDSHighwayArena::BuildSignText()
+{
+	// Invented places. Each is a whole number of gantry spacings from the signs, so the distances agree along the road.
+	struct FDestination
+	{
+		const TCHAR* Exit;
+		const TCHAR* Through;
+		float ExitX;
+		float ThroughX;
+	};
+	const FDestination Ahead = { TEXT("Exit 4<br>Quillford"), TEXT("Brackenmere"), VDS::Road::GantryX + 7 * VDS::Road::GantrySpacing,
+		VDS::Road::GantryX + 8 * VDS::Road::GantrySpacing };
+	const FDestination Behind = { TEXT("Exit 3<br>Vellacombe"), TEXT("Tarnwick"), VDS::Road::GantryX - 4 * VDS::Road::GantrySpacing,
+		VDS::Road::GantryX - 5 * VDS::Road::GantrySpacing };
+
+	// The board's place matches the gantries in BuildRoadStretch.
+	auto AddText = [this](const FVector& Place, float YawDeg, const FString& Text)
+	{
+		UTextRenderComponent* Label = NewObject<UTextRenderComponent>(this);
+		Label->SetupAttachment(RoadVisualMesh);
+		Label->SetRelativeLocation(Place - FVector(CentreStretchX, 0.0f, 0.0f));
+		Label->SetRelativeRotation(FRotator(0.0f, YawDeg, 0.0f));
+		Label->SetHorizontalAlignment(EHTA_Center);
+		Label->SetVerticalAlignment(EVRTA_TextCenter);
+		Label->SetWorldSize(52.0f);
+		Label->SetTextRenderColor(FColor::White);
+		Label->SetText(FText::FromString(Text));
+		Label->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Label->SetCastShadow(false);
+		Label->LDMaxDrawDistance = SignTextCullCm;
+		Label->RegisterComponent();
+		Label->SetCullDistance(SignTextCullCm);
+	};
+
+	for (const float X : GantryXs())
+	{
+		for (const float CentreY : { 0.0f, VDS::Road::FarCentreY })
+		{
+			// The near carriageway drives towards +X. Traffic keeps left, so the exit is on the driver's left board.
+			const float Face = CentreY == 0.0f ? -1.0f : 1.0f;
+			const FDestination& To = CentreY == 0.0f ? Ahead : Behind;
+			const float ExitKm = FMath::Abs(To.ExitX - X) / 100000.0f;
+			const float ThroughKm = FMath::Abs(To.ThroughX - X) / 100000.0f;
+			// Text reads from the side its X axis points to, which is towards the oncoming driver.
+			const float Yaw = Face < 0.0f ? 180.0f : 0.0f;
+			AddText(FVector(X + Face * 69.0f, CentreY + Face * 280.0f, 720.0f), Yaw, FString::Printf(TEXT("%s<br>%.1f km"), To.Exit, ExitKm));
+			AddText(FVector(X + Face * 69.0f, CentreY - Face * 280.0f, 720.0f), Yaw, FString::Printf(TEXT("%s<br>%.1f km"), To.Through, ThroughKm));
+		}
+	}
 }
 
 void AVDSHighwayArena::BuildStreetFurniture()

@@ -23,6 +23,8 @@ and layouts that make sense (no ramp facing the wrong way, ramps on the ground).
   `vds.CityDetail` sets what the towers cost, from the next layout build or restart: 2 draws them in full; 1, the default, stops drawing small parts
   at a distance, puts a plain box for each tower beyond that, turns off most of their shadows and builds three towers a side in each further group;
   0 builds none.
+- **Signs:** the gantry boards name invented places, with distances in km to match the gantry's place on the road. The exit is on the board at the
+  driver's left.
 - **Roadside:** the breakable lamp posts and barrels stand next to the barriers, clear of the edge lines and the hard shoulder's traffic.
 - **Cost:** one mesh component for each 600 m stretch, so stretches out of view are not drawn. Small parts (railing posts, kerb seams, marker posts)
   stop drawing at a distance. Road collision is one box per 600 m; barriers and banks may use one long box for each extension.
