@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Runs the game's own checks in a packaged build: the layout check, one short run of each game mode, the crash effects test and a crash for its sound.
+  Runs the game's own checks in a packaged build: the layout check, one short run of each game mode, frame times 1.5 km along the road and looking back at the city, the crash effects test and a crash for its sound.
 .DESCRIPTION
   Needs exclusive use of the PC. Saves the logs and summary.md in a new folder under dist\checks, with the
   effects pictures, sound recordings (WAV) and their logs in its for-sounds folder. The game plays its sound aloud. Exits with 1 if anything failed.
@@ -23,6 +23,18 @@ $Checks = @(
     @{ Id = 'rushhour'; Args = '-VDSModeBot=rushhour,tbone,human,1,1'; Pass = '\[VDSModeBot\] rushhour,tbone,'; Show = '\[VDSModeBot\] rushhour' }
     @{ Id = 'roadblock'; Args = '-VDSModeBot=roadblock,sliproad,human,1,1'; Pass = '\[VDSModeBot\] roadblock,sliproad,'; Show = '\[VDSModeBot\] roadblock' }
     @{ Id = 'setpiece'; Args = '-VDSModeBot=setpiece,pileup15,human,1,1'; Pass = '\[VDSModeBot\] setpiece,pileup15,'; Show = '\[VDSModeBot\] setpiece' }
+    # The city is built before -ExecCmds runs, so its detail is set on the launch line. The game closes itself after the last frame.
+    foreach ($Detail in 2, 1, 0) {
+        @{ Id = "far-road-city$Detail"; Args = "-ini:Engine:[ConsoleVariables]:vds.CityDetail=$Detail"; Csv = $true
+            Commands = ",r.VSync 0,t.MaxFPS 0,BugItGo 150000 900 900 -10 5 0,csv.CompressionMode 0,csvprofile exitoncompletion,csvprofile frames=$(if ($Detail -eq 2) { 160 } else { 1500 })"
+            Pass = $(if ($Detail) { "City detail ${Detail}:" } else { 'BugItGo to' }); Show = 'City detail|BugItGo to' }
+    }
+    # 700 m along, looking back at the city, at each view distance quality.
+    foreach ($Far in 3, 2, 1) {
+        @{ Id = "city-view$Far"; Args = '-ini:Engine:[ConsoleVariables]:vds.CityDetail=1'; Csv = $true
+            Commands = ",r.VSync 0,t.MaxFPS 0,sg.ViewDistanceQuality $Far,BugItGo 70000 900 900 -5 180 0,csv.CompressionMode 0,csvprofile exitoncompletion,csvprofile frames=$(if ($Far -eq 3) { 160 } else { 600 })"
+            Pass = 'City detail 1:'; Show = 'City detail|BugItGo to' }
+    }
     @{ Id = 'effects'; Args = $Heard; Commands = ',t.MaxFPS 60,VDS.RecordAudio 28.5 fx_test,VDS.FXTest quit'; Wav = 'fx_test'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]' }
     # Recording starts at launch. On the laptop the wreck settles about 14 s later, and the game closes at about 18 s.
     @{ Id = 'crash-sound'; Args = "$Heard -VDSAutoShowcase -VDSSoftSUVTest"; Commands = ',t.MaxFPS 60,VDS.RecordAudio 14 crash_test'; Wav = 'crash_test'; Pass = 'All 4 shots captured'; Show = 'Final Damage Summary' }
@@ -55,11 +67,30 @@ foreach ($Check in $Checks) {
         $Wav = $New | Where-Object Name -like "$($Check.Wav)*.wav" | Select-Object -First 1
         $Sound = if ($Wav) { $Peak = Get-Peak $Wav.FullName; "$($Wav.Name): $([math]::Round($Wav.Length / 1MB, 1)) MB, loudest sample $Peak$(if (-not $Peak) { ', SILENT' })" } else { 'NO RECORDING' }
     }
-    $Passed = $Sound -notmatch 'SILENT|NO RECORDING' -and [bool]($Lines -match $Check.Pass) -and -not $Late -and -not $Errors.Count -and [bool]($Lines -match 'LogExit: Exiting')
+    $Frames = $null
+    if ($Check.Csv) {
+        $File = Get-ChildItem (Join-Path $BuildDir 'VehicleDestructionSandbox\Saved\Profiling\CSV') -Filter '*.csv' -ErrorAction SilentlyContinue | Where-Object LastWriteTime -ge $Began | Select-Object -Last 1
+        $Frames = 'NO FRAME TIMES'
+        if ($File) {
+            Copy-Item -LiteralPath $File.FullName "$Out\$($Check.Id).csv"
+            $Rows = @([IO.File]::ReadAllLines($File.FullName)); $Head = ($Rows | Where-Object { $_ -match '(^|,)FrameTime(,|$)' } | Select-Object -Last 1) -split ','
+            $T = [Array]::IndexOf($Head, 'FrameTime'); $D = [Array]::IndexOf($Head, 'RHI/DrawCalls'); $Inv = [Globalization.CultureInfo]::InvariantCulture; $V = 0.0
+            $Data = @($Rows | ForEach-Object { , ($_ -split ',') } | Where-Object { $_.Count -gt $T -and [double]::TryParse($_[$T], 'Float', $Inv, [ref]$V) -and $V -gt 0 })
+            # The first half holds loading and warm-up. Draw calls show whether the camera really was out on the far road.
+            $Late2 = @($Data | Select-Object -Skip ([int]($Data.Count / 2)))
+            if ($Late2.Count -ge 20) {
+                $Ms = @($Late2 | ForEach-Object { [double]::Parse($_[$T], $Inv) } | Sort-Object); $Mean = ($Ms | Measure-Object -Average).Average
+                $Calls = if ($D -ge 0) { [int]($Late2 | Where-Object { $_.Count -gt $D -and $_[$D] } | ForEach-Object { [double]::Parse($_[$D], $Inv) } | Measure-Object -Average).Average }
+                $Frames = "Frame time: average $([math]::Round($Mean, 1)) ms ($([math]::Round(1000 / $Mean, 1)) fps), middle $([math]::Round($Ms[[int]($Ms.Count / 2)], 1)) ms, worst $([math]::Round($Ms[-1], 1)) ms, $($Ms.Count) frames, $Calls draw calls"
+            }
+        }
+    }
+    $Passed = $Frames -ne 'NO FRAME TIMES' -and $Sound -notmatch 'SILENT|NO RECORDING' -and [bool]($Lines -match $Check.Pass) -and -not $Late -and -not $Errors.Count -and [bool]($Lines -match 'LogExit: Exiting')
     if (-not $Passed) { $Failed++ }
     $Text += "## $($Check.Id): $(if ($Passed) { 'passed' } else { 'FAILED' }) in $([int]$Age) s$(if ($Late) { ', closed at the time limit' })", ''
     if ($Sound) { $Text += "- Sound: $Sound" }
-    $Text += @($Lines -match $Check.Show | ForEach-Object { "- $($_ -replace '^.*?(\[VDS)', '$1')" }) + @($Errors | ForEach-Object { "- ERROR $_" }) + ''
+    if ($Frames) { $Text += "- $Frames" }
+    $Text += @($Lines -match $Check.Show | ForEach-Object { "- $($_ -replace '^\[.*?\]\[.*?\]')" }) + @($Errors | ForEach-Object { "- ERROR $_" }) + ''
     $Text | Set-Content -LiteralPath "$Out\summary.md" -Encoding utf8
 }
 $Text; Write-Host "Results: $Out"
