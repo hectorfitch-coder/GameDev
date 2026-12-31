@@ -193,7 +193,7 @@ namespace
 		Data.Scene.Hero = 3;
 		Data.Scene.TimeOfDay = 2;
 		Data.Scene.Weather = 1;
-		Data.Scene.Objects = { { 2, 12000.0f, -180.0f, 90.0f }, { 7, 12600.0f, 180.0f, 0.0f }, { 5, 3000.0f, -540.0f, -180.0f } };
+		Data.Scene.Objects = { { 2, 12000.0f, -180.0f, 90.0f, 3 }, { 7, 12600.0f, 180.0f, 0.0f }, { 5, 3000.0f, -540.0f, -180.0f } };
 		return Data;
 	}
 
@@ -210,7 +210,7 @@ namespace
 		{
 			const VDS::SceneObject& A = Original.Scene.Objects[i];
 			const VDS::SceneObject& B = Read.Scene.Objects[i];
-			bSame = A.Brush == B.Brush && A.X == B.X && A.Y == B.Y && A.YawDeg == B.YawDeg;
+			bSame = A.Brush == B.Brush && A.X == B.X && A.Y == B.Y && A.YawDeg == B.YawDeg && A.Variant == B.Variant;
 		}
 		Check(bSame && VDS::CheckScene(Read.Scene).empty(), "A saved scene reads back as it was");
 
@@ -245,6 +245,17 @@ namespace
 			&& !VDS::DeserializeScenarioFromJson("{\"a\": " + std::string(100000, '['), Out)
 			&& !VDS::DeserializeScenarioFromJson(std::string(2000000, ' ') + Json, Out), "Junk, deep nesting and huge files are refused");
 
+		Check(Refused("\"variant\": 3", "\"variant\": -1") && Refused("\"variant\": 3", "\"variant\": 1.5")
+			&& Refused("\"schemaVersion\": 2", "\"schemaVersion\": 3"), "A model or version that is not one is refused");
+		auto Loads = [](const std::string& Text)
+		{
+			VDS::ScenarioData Data;
+			return VDS::DeserializeScenarioFromJson(Text, Data);
+		};
+		Check(!Loads("{}") && !Loads("{\"foo\":1}") && !Loads("{\"schemaVersion\":2}")
+			&& !Loads("{\"schemaVersion\":2,\"environment\":{\"weather\":\"Rain\"}}") && !Loads("{\"environment\":{\"weather\":\"Snow\"}}")
+			&& Loads("{\"environment\":{\"weather\":\"Rain\"}}"), "Only a file with a known weather or a scene is one of ours");
+
 		auto Bad = [](auto Change)
 		{
 			VDS::SavedScene Scene = SceneScenario().Scene;
@@ -257,13 +268,47 @@ namespace
 			&& Bad([](Scene& S) { S.Vehicles = 4; }) && Bad([](Scene& S) { S.Vehicles = 151; })
 			&& Bad([](Scene& S) { S.Hero = 6; }) && Bad([](Scene& S) { S.TimeOfDay = 4; }) && Bad([](Scene& S) { S.Weather = -1; }),
 			"Settings outside their limits are refused");
-		Check(Bad([](Scene& S) { S.Objects[0].Brush = 8; }) && Bad([](Scene& S) { S.Objects[0].X = 500000.0f; })
+		Check(Bad([](Scene& S) { S.Objects[0].Brush = 8; }) && Bad([](Scene& S) { S.Objects[0].Variant = 64; }) && Bad([](Scene& S) { S.Objects[0].X = 500000.0f; })
 			&& Bad([](Scene& S) { S.Objects[0].Y = -5000.0f; }) && Bad([](Scene& S) { S.Objects[0].Y = 4000.0f; })
 			&& Bad([](Scene& S) { S.Objects[0].YawDeg = 720.0f; }) && Bad([](Scene& S) { S.Objects[0].X = std::nanf(""); })
 			&& Bad([](Scene& S) { S.Objects.assign(301, S.Objects[0]); S.Mode = 0; }), "Objects outside their limits are refused");
 		Check(Bad([](Scene& S) { S.Objects.assign(40, { 4, 12000.0f, 0.0f, 0.0f }); })
 			&& !Bad([](Scene& S) { S.Objects.assign(40, { 4, 12000.0f, 0.0f, 0.0f }); S.Mode = 0; }),
 			"The Set Piece budget holds for a loaded scene, and only in Set Piece");
+	}
+
+	// Whatever placing can produce must be saved and loaded again.
+	void TestPlacedSceneLoads()
+	{
+		using namespace VDS;
+		const Size2 Halves[8] = { { 225.0f, 95.0f }, { 240.0f, 105.0f }, { 270.0f, 110.0f }, { 600.0f, 130.0f }, { 850.0f, 135.0f },
+			{ 370.0f, 220.0f }, { 60.0f, 210.0f }, { 95.0f, 95.0f } };
+		std::mt19937 Random(99);
+		auto Between = [&Random](float Min, float Max) { return std::uniform_real_distribution<float>(Min, Max)(Random); };
+		int Refused = 0;
+		for (int Layout = 0; Layout < Layouts::Count; ++Layout)
+		{
+			for (int i = 0; i < 40000; ++i)
+			{
+				const int Brush = static_cast<int>(Between(0.0f, 7.99f));
+				LayoutBox Box;
+				Box.Half = Halves[Brush];
+				// Half the aims are about the joining roads.
+				Box.X = i % 2 == 0 ? Between(-200000.0f, 420000.0f) : Between(-10000.0f, 12000.0f);
+				Box.Y = Between(-8000.0f, 5000.0f);
+				FitPlacement(Layout, Between(-180.0f, 180.0f), Box);
+				SavedScene Scene;
+				Scene.Layout = Layout;
+				Scene.Objects = { { Brush, Box.X, Box.Y, Box.YawDeg } };
+				ScenarioData Data;
+				Data.bHasScene = true;
+				Data.Scene = Scene;
+				ScenarioData Read;
+				if (!CheckScene(Scene).empty() || (i % 100 == 0
+					&& (!DeserializeScenarioFromJson(SerializeScenarioToJson(Data), Read) || !CheckScene(Read.Scene).empty()))) ++Refused;
+			}
+		}
+		Check(Refused == 0, "Every place that placing allows can be saved and loaded", std::to_string(Refused).c_str());
 	}
 
 	void TestOpenings()
@@ -281,6 +326,12 @@ namespace
 		Check(!IsClearOfOpenings(Layouts::TBone, Left - 299.0f, Left - 299.0f, -740.0f)
 			&& IsClearOfOpenings(Layouts::TBone, Left - 301.0f, Left - 301.0f, -740.0f)
 			&& !IsClearOfOpenings(Layouts::TBone, Left - 1000.0f, Left + 100.0f, -1300.0f), "People keep 3 m from an opening, walkers too");
+		// 3 m at right angles to the slip road, which is more along the road.
+		const float Angle = Road::SlipYawDeg * 3.14159265f / 180.0f;
+		const float Edge = Road::MergeX + Road::SlipHalfW / std::sin(Angle);
+		const float Spare = Road::PersonOpeningSpareCm / std::sin(Angle);
+		Check(!IsClearOfOpenings(Layouts::SlipRoad, Edge + Spare - 2.0f, Edge + Spare - 2.0f, -Road::HalfW)
+			&& IsClearOfOpenings(Layouts::SlipRoad, Edge + Spare + 2.0f, Edge + Spare + 2.0f, -Road::HalfW), "3 m from the slip road itself");
 	}
 
 	void TestScenarioJsonRoundTrip()
@@ -1465,6 +1516,7 @@ int main()
 	TestVehicleParts();
 	TestScenarioJsonRoundTrip();
 	TestSavedScene();
+	TestPlacedSceneLoads();
 	TestOpenings();
 	TestChainReactionScoringAndSimulator();
 	TestStrainStressAndDeformedBounds();

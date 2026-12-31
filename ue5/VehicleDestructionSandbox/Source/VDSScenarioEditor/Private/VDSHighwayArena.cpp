@@ -325,6 +325,12 @@ namespace
 	{
 		return AVDSDestructibleVehicle::PickTrafficMeshVariant(Category, FRandomStream(31 * SpawnedCount + 3));
 	}
+
+	/** The model asked for, or if none is (below zero), the next in the usual order. */
+	int32 PlacedVariant(EVDSVehicleCategory Category, int32 Wanted, int32 SpawnedCount)
+	{
+		return Wanted >= 0 ? AVDSDestructibleVehicle::ResolveMeshVariant(Category, Wanted) : PickPlacedVariant(Category, SpawnedCount);
+	}
 }
 
 static TAutoConsoleVariable<int32> CVarVDSRoadPeople(
@@ -1979,13 +1985,13 @@ VDS::LayoutSettings AVDSHighwayArena::GetLayoutSettings(EVDSCrashPreset Preset)
 	return LayoutChoices.Add(Preset, Settings);
 }
 
-void AVDSHighwayArena::SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings)
+void AVDSHighwayArena::SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings, bool bSave)
 {
 	VDS::LayoutSettings Clamped;
 	Clamped.SpeedKmh = VDS::ClampTrafficSpeed(Settings.SpeedKmh);
 	Clamped.Vehicles = VDS::ClampVehicleCount(Settings.Vehicles);
 	LayoutChoices.Add(Preset, Clamped);
-	if (!IsTestRun())
+	if (bSave && !IsTestRun())
 	{
 		UVDSPlayerSettings::Get()->SetLayoutChoice(LayoutOf(Preset), Clamped);
 		VDSGraphics::Save();
@@ -2530,7 +2536,7 @@ void AVDSHighwayArena::ResetAllVehiclesAndDebris()
 	RebuildFromStagedLayout(bIsStagingFrozen);
 }
 
-AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& WorldLoc, float YawDeg, EVDSVehicleCategory Category)
+AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& WorldLoc, float YawDeg, EVDSVehicleCategory Category, int32 Variant)
 {
 	UWorld* World = GetWorld();
 	if (!World) return nullptr;
@@ -2545,7 +2551,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& W
 	const float SpeedFactor = bForwardOrOncoming ? 1.0f : 0.0f;
 	const FVector SpawnLoc = FVector(WorldLoc.X, WorldLoc.Y, AVDSDestructibleVehicle::GetRideHeightCm(Category));
 	const FLinearColor Paint = PaintColourForIndex(SpawnedVehicles.Num() + 1);
-	const int32 Variant = PickPlacedVariant(Category, SpawnedVehicles.Num());
+	Variant = PlacedVariant(Category, Variant, SpawnedVehicles.Num());
 
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
@@ -2647,7 +2653,7 @@ bool AVDSHighwayArena::PlaceStagedObject(EVDSStagingBrush Brush, const FVector& 
 	return true;
 }
 
-bool AVDSHighwayArena::PlaceAt(EVDSStagingBrush Brush, float X, float Y, float YawDeg)
+bool AVDSHighwayArena::PlaceAt(EVDSStagingBrush Brush, float X, float Y, float YawDeg, int32 Variant)
 {
 	ApplyWaitingRelayout();
 	const bool bVehicle = Brush < EVDSStagingBrush::LaunchRamp;
@@ -2656,7 +2662,7 @@ bool AVDSHighwayArena::PlaceAt(EVDSStagingBrush Brush, float X, float Y, float Y
 		bVehicle ? 0 : static_cast<uint8>(Brush) - static_cast<uint8>(EVDSStagingBrush::LaunchRamp));
 
 	VDS::LayoutBox Box;
-	Box.Half = bVehicle ? VehicleHalfSize(Category, PickPlacedVariant(Category, SpawnedVehicles.Num()))
+	Box.Half = bVehicle ? VehicleHalfSize(Category, PlacedVariant(Category, Variant, SpawnedVehicles.Num()))
 		: VDS::GetPropHalfSize(static_cast<VDS::LayoutPropType>(PropType));
 	Box.X = X;
 	Box.Y = Y;
@@ -2698,7 +2704,7 @@ bool AVDSHighwayArena::PlaceAt(EVDSStagingBrush Brush, float X, float Y, float Y
 	if (bTaken) return false;
 
 	const FVector Place(Box.X, Box.Y, 0.0f);
-	if (bVehicle) return SpawnEditorVehicleAt(Place, Box.YawDeg, Category) != nullptr;
+	if (bVehicle) return SpawnEditorVehicleAt(Place, Box.YawDeg, Category, Variant) != nullptr;
 	return SpawnEditorPropAt(Place, Box.YawDeg, PropType) != nullptr;
 }
 
@@ -2957,18 +2963,18 @@ VDS::SavedScene AVDSHighwayArena::CaptureScene(int32 Mode)
 	Scene.Hero = GetHeroChoice();
 	Scene.TimeOfDay = static_cast<int32>(ActiveTimeOfDay);
 	Scene.Weather = static_cast<int32>(ActiveWeather);
-	auto Add = [&Scene](int32 Brush, const FVector& Location, float YawDeg)
+	auto Add = [&Scene](int32 Brush, const FVector& Location, float YawDeg, int32 Variant)
 	{
 		Scene.Objects.push_back({ Brush, static_cast<float>(Location.X), static_cast<float>(Location.Y),
-			static_cast<float>(FRotator::NormalizeAxis(YawDeg)) });
+			static_cast<float>(FRotator::NormalizeAxis(YawDeg)), Variant });
 	};
 	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
 	{
-		if (Def.bPlaced) Add(static_cast<int32>(Def.Category), Def.Location, Def.YawDeg);
+		if (Def.bPlaced) Add(static_cast<int32>(Def.Category), Def.Location, Def.YawDeg, Def.MeshVariant);
 	}
 	for (const FVDSStagedPropDef& Def : StagedProps)
 	{
-		if (Def.bPlaced) Add(static_cast<int32>(EVDSStagingBrush::LaunchRamp) + static_cast<int32>(Def.PropType), Def.Location, Def.YawDeg);
+		if (Def.bPlaced) Add(static_cast<int32>(EVDSStagingBrush::LaunchRamp) + static_cast<int32>(Def.PropType), Def.Location, Def.YawDeg, -1);
 	}
 	return Scene;
 }
@@ -2980,13 +2986,13 @@ bool AVDSHighwayArena::PlaceSavedObject(const VDS::SceneObject& Object)
 	const EVDSVehicleCategory Category = static_cast<EVDSVehicleCategory>(Object.Brush);
 
 	VDS::LayoutBox Box;
-	Box.Half = bVehicle ? VehicleHalfSize(Category, PickPlacedVariant(Category, SpawnedVehicles.Num()))
+	Box.Half = bVehicle ? VehicleHalfSize(Category, PlacedVariant(Category, Object.Variant, SpawnedVehicles.Num()))
 		: VDS::GetPropHalfSize(static_cast<VDS::LayoutPropType>(Object.Brush - static_cast<int32>(EVDSStagingBrush::LaunchRamp)));
 	Box.X = Object.X;
 	Box.Y = Object.Y;
 	Box.YawDeg = Object.YawDeg;
 	VDS::MoveOntoRoad(LayoutOf(ActivePreset), Box);
-	return PlaceAt(Brush, Box.X, Box.Y, Object.YawDeg);
+	return PlaceAt(Brush, Box.X, Box.Y, Object.YawDeg, Object.Variant);
 }
 
 int32 AVDSHighwayArena::PlaceSavedObjects(const std::vector<VDS::SceneObject>& Objects)

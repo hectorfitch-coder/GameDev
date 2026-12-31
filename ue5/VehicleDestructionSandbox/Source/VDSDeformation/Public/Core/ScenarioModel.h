@@ -69,6 +69,7 @@ namespace VDS
 		float X = 0.0f; // cm, as in TrafficLayout.h
 		float Y = 0.0f;
 		float YawDeg = 0.0f;
+		int Variant = -1;  // the model of a vehicle; below zero: not recorded
 	};
 
 	/** What F5 saves and F9 restores. */
@@ -87,6 +88,9 @@ namespace VDS
 	constexpr int SceneBrushCount = 8;
 	constexpr int SceneHeroCount = 6;
 	constexpr int MaxSceneObjects = 300;
+	constexpr int MaxSceneVariant = 63;
+	/** Longer files are not read. */
+	constexpr int MaxScenarioFileBytes = 1 << 20;
 
 	struct ScenarioData
 	{

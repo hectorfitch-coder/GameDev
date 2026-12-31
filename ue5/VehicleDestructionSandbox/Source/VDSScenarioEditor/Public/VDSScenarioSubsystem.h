@@ -26,7 +26,7 @@ public:
 	bool LoadScenarioFromFile(const FString& SlotName);
 
 	/** Writes a staged scene to the slot, in the scenario format. */
-	bool SaveSceneToFile(const FString& SlotName, const VDS::SavedScene& Scene);
+	bool SaveSceneToFile(const FString& SlotName, const VDS::SavedScene& Scene, FString& OutError);
 	/** Reads and checks a slot. False, with OutError saying why, if it is missing or damaged. */
 	bool ReadSceneFile(const FString& SlotName, VDS::ScenarioData& OutData, FString& OutError) const;
 

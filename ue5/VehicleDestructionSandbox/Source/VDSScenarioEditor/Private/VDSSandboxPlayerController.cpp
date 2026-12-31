@@ -876,9 +876,10 @@ void AVDSSandboxPlayerController::SaveScenario()
 	}
 	const VDS::SavedScene Scene = Arena->CaptureScene(static_cast<int32>(GetChallengeMode()));
 	const int32 Count = static_cast<int32>(Scene.Objects.size());
-	SetToast(Scenario->SaveSceneToFile(TEXT("quick"), Scene)
+	FString Error;
+	SetToast(Scenario->SaveSceneToFile(TEXT("quick"), Scene, Error)
 		? FString::Printf(TEXT("Scene saved: %d object%s"), Count, Count == 1 ? TEXT("") : TEXT("s"))
-		: FString(TEXT("Could not save the scene")));
+		: Error);
 }
 
 void AVDSSandboxPlayerController::LoadScenario()
@@ -912,7 +913,8 @@ void AVDSSandboxPlayerController::LoadScenario()
 	VDS::LayoutSettings Settings;
 	Settings.SpeedKmh = Scene.SpeedKmh;
 	Settings.Vehicles = Scene.Vehicles;
-	Arena->SetLayoutSettings(Preset, Settings);
+	// For this session only: loading a scene does not change the player's saved choices.
+	Arena->SetLayoutSettings(Preset, Settings, false);
 	Arena->BuildPreset(Preset, true);
 	const int32 Placed = Arena->PlaceSavedObjects(Scene.Objects);
 	Arena->ApplyTimeOfDay(static_cast<EVDSTimeOfDay>(Scene.TimeOfDay));

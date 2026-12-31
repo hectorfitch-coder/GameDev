@@ -196,6 +196,7 @@ namespace VDS
 		if (Y > 0.0f) return true;
 		float Min = 0.0f;
 		float Max = 0.0f;
+		float Spare = Road::PersonOpeningSpareCm; // along the road
 		if (Layout == Layouts::TBone)
 		{
 			Min = Road::SideRoadCentreX - Road::SideRoadGapHalfW;
@@ -208,12 +209,13 @@ namespace VDS
 			const float Centre = Road::MergeX - std::max(0.0f, -Y - Road::HalfW) / std::tan(Angle);
 			Min = Centre - Road::SlipHalfW / std::sin(Angle);
 			Max = Centre + Road::SlipHalfW / std::sin(Angle);
+			Spare /= std::sin(Angle); // so that it is the full distance at right angles to the slip road
 		}
 		else
 		{
 			return true;
 		}
-		return std::max(X0, X1) < Min - Road::PersonOpeningSpareCm || std::min(X0, X1) > Max + Road::PersonOpeningSpareCm;
+		return std::max(X0, X1) < Min - Spare || std::min(X0, X1) > Max + Spare;
 	}
 
 	Size2 GetPropHalfSize(LayoutPropType Type)

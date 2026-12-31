@@ -150,8 +150,8 @@ public:
 
 	/** Speed and number of vehicles chosen for a layout. */
 	VDS::LayoutSettings GetLayoutSettings(EVDSCrashPreset Preset);
-	/** A new speed takes effect at once; a new number at the next rebuild. Saved unless this is a test run. */
-	void SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings);
+	/** A new speed takes effect at once; a new number at the next rebuild. bSave is ignored in a test run, which saves nothing. */
+	void SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings, bool bSave = true);
 
 	/** Rebuilds once the traffic keys have been quiet for a moment. */
 	void RebuildSoon();
@@ -178,7 +178,7 @@ public:
 	bool PlaceStagedObject(EVDSStagingBrush Brush, const FVector& ViewLocation, const FVector& ViewDirection, float TurnDeg, FString& OutMessage);
 
 	/** Puts an object of a staging brush's kind at this place on the road, unless the place is taken. */
-	bool PlaceAt(EVDSStagingBrush Brush, float X, float Y, float YawDeg);
+	bool PlaceAt(EVDSStagingBrush Brush, float X, float Y, float YawDeg, int32 Variant = -1);
 	/** The furthest any traffic reaches along the road, as staged. */
 	float GetTrafficFrontX() const;
 	/** True when the box comes within Gap of a drum, or of a prop the player placed. */
@@ -224,7 +224,7 @@ public:
 	void ResetAllVehiclesAndDebris();
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
-	AVDSDestructibleVehicle* SpawnEditorVehicleAt(const FVector& WorldLoc, float YawDeg, EVDSVehicleCategory Category);
+	AVDSDestructibleVehicle* SpawnEditorVehicleAt(const FVector& WorldLoc, float YawDeg, EVDSVehicleCategory Category, int32 Variant = -1);
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
 	AVDSCrashProp* SpawnEditorPropAt(const FVector& WorldLoc, float YawDeg, EVDSCrashPropType PropType);

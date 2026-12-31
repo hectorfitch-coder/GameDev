@@ -1,4 +1,5 @@
 #include "VDSScenarioSubsystem.h"
+#include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
@@ -38,15 +39,34 @@ bool UVDSScenarioSubsystem::LoadScenarioFromFile(const FString& SlotName)
 	return true;
 }
 
-bool UVDSScenarioSubsystem::SaveSceneToFile(const FString& SlotName, const VDS::SavedScene& Scene)
+bool UVDSScenarioSubsystem::SaveSceneToFile(const FString& SlotName, const VDS::SavedScene& Scene, FString& OutError)
 {
+	// Nothing is written that could not be loaded again.
+	const std::string Why = VDS::CheckScene(Scene);
+	if (!Why.empty())
+	{
+		OutError = FString::Printf(TEXT("Scene not saved: %s"), UTF8_TO_TCHAR(Why.c_str()));
+		return false;
+	}
 	VDS::ScenarioData Data;
 	Data.Name = "Saved scene";
 	Data.Environment.Weather = static_cast<VDS::WeatherCondition>(Scene.Weather);
 	Data.bHasScene = true;
 	Data.Scene = Scene;
-	const std::string Json = VDS::SerializeScenarioToJson(Data);
-	return FFileHelper::SaveStringToFile(UTF8_TO_TCHAR(Json.c_str()), *ResolveScenarioPath(SlotName));
+	const FString Text = UTF8_TO_TCHAR(VDS::SerializeScenarioToJson(Data).c_str());
+
+	// Written beside the old file and moved over it, so that a failed write leaves the old one whole.
+	const FString Path = ResolveScenarioPath(SlotName);
+	const FString Temp = Path + TEXT(".tmp");
+	FString Written;
+	if (!FFileHelper::SaveStringToFile(Text, *Temp) || !FFileHelper::LoadFileToString(Written, *Temp) || Written != Text
+		|| !IFileManager::Get().Move(*Path, *Temp, true))
+	{
+		IFileManager::Get().Delete(*Temp);
+		OutError = TEXT("Could not save the scene");
+		return false;
+	}
+	return true;
 }
 
 bool UVDSScenarioSubsystem::ReadSceneFile(const FString& SlotName, VDS::ScenarioData& OutData, FString& OutError) const
@@ -55,6 +75,11 @@ bool UVDSScenarioSubsystem::ReadSceneFile(const FString& SlotName, VDS::Scenario
 	if (!FPaths::FileExists(Path))
 	{
 		OutError = TEXT("No saved scene");
+		return false;
+	}
+	if (IFileManager::Get().FileSize(*Path) > VDS::MaxScenarioFileBytes)
+	{
+		OutError = TEXT("Saved scene not loaded: file too large");
 		return false;
 	}
 	FString FileText;

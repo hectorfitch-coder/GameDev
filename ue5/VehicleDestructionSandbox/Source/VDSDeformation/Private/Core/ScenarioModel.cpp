@@ -20,7 +20,6 @@ namespace VDS
 
 		const char* const kModeNames[] = { "FreePlay", "PileUp", "RushHour", "Roadblock", "SetPiece" };
 		const char* const kBrushNames[] = { "Car", "SUV", "Van", "Bus", "Lorry", "LaunchRamp", "ConcreteBlockade", "HazardDrumCluster" };
-		constexpr size_t MaxJsonBytes = 1 << 20;
 		constexpr int MaxSkipDepth = 32;
 
 		std::string EscapeJson(const std::string& Input)
@@ -201,6 +200,7 @@ namespace VDS
 				if (Key == "x") { Seen |= 2u; return ParseFinite(P, Out.X); }
 				if (Key == "y") { Seen |= 4u; return ParseFinite(P, Out.Y); }
 				if (Key == "yawDeg") { Seen |= 8u; return ParseFinite(P, Out.YawDeg); }
+				if (Key == "variant") return ParseWhole(P, Out.Variant) && Out.Variant >= 0;
 				return P.SkipValue();
 			});
 			return bRead && Seen == 15u;
@@ -330,7 +330,9 @@ namespace VDS
 				const SceneObject& O = Scene.Objects[i];
 				const bool bKnown = O.Brush >= 0 && O.Brush < SceneBrushCount;
 				Os << "      {\"type\": \"" << kBrushNames[bKnown ? O.Brush : 0] << "\", \"x\": " << O.X << ", \"y\": " << O.Y
-				   << ", \"yawDeg\": " << O.YawDeg << "}" << (i + 1 < Scene.Objects.size() ? "," : "") << "\n";
+				   << ", \"yawDeg\": " << O.YawDeg;
+				if (O.Variant >= 0) Os << ", \"variant\": " << O.Variant;
+				Os << "}" << (i + 1 < Scene.Objects.size() ? "," : "") << "\n";
 			}
 			Os << "    ]\n";
 			Os << "  }\n";
@@ -349,8 +351,11 @@ namespace VDS
 			return false;
 		};
 
-		if (Json.size() > MaxJsonBytes) return Fail("File too large");
+		if (Json.size() > static_cast<size_t>(MaxScenarioFileBytes)) return Fail("File too large");
 		if (!P.Consume('{')) return Fail("Expected root '{'");
+		// What tells a scenario file from any other JSON.
+		int Version = 1;
+		bool bHasWeather = false;
 		if (!P.Consume('}'))
 		{
 			while (true)
@@ -381,6 +386,7 @@ namespace VDS
 								std::string W;
 								if (!P.ParseString(W)) return Fail("Invalid weather string");
 								Result.Environment.Weather = ParseEnum(W, kWeatherNames, 4, WeatherCondition::Clear);
+								bHasWeather = W == WeatherConditionName(Result.Environment.Weather);
 							}
 							else if (EKey == "timeOfDayHours")
 							{
@@ -470,6 +476,10 @@ namespace VDS
 						}
 					}
 				}
+				else if (Key == "schemaVersion")
+				{
+					if (!ParseWhole(P, Version) || Version < 1 || Version > 2) return Fail("Unknown file version");
+				}
 				else if (Key == "scene")
 				{
 					if (!ParseScene(P, Result.Scene)) return Fail("Invalid scene");
@@ -486,6 +496,8 @@ namespace VDS
 
 		P.SkipWs();
 		if (P.Pos != Json.size()) return Fail("Text after the end");
+		if (Version == 2 && !Result.bHasScene) return Fail("The scene is missing");
+		if (!Result.bHasScene && !bHasWeather) return Fail("Not a scenario file");
 
 		OutScenario = std::move(Result);
 		return true;
@@ -509,10 +521,18 @@ namespace VDS
 		for (const SceneObject& Object : Scene.Objects)
 		{
 			if (Object.Brush < 0 || Object.Brush >= SceneBrushCount) return "Unknown object";
-			if (!Within(Object.X, Road::MinX, Road::MaxX) || !Within(Object.Y, Road::SideRoadEndY, Road::FarMaxY))
+			// On the road means where placing would leave it. Sizes are not saved, so its middle is what is checked.
+			// The first test also keeps out what is not a number.
+			if (!Within(Object.X, Road::MinX, Road::MaxX) || !Within(Object.Y, 2.0f * Road::SideRoadEndY, Road::FarMaxY))
 			{
 				return "An object is off the road";
 			}
+			LayoutBox Middle;
+			Middle.X = Object.X;
+			Middle.Y = Object.Y;
+			MoveOntoRoad(Scene.Layout, Middle);
+			if (std::fabs(Middle.X - Object.X) > 5.0f || std::fabs(Middle.Y - Object.Y) > 5.0f) return "An object is off the road";
+			if (Object.Variant > MaxSceneVariant) return "Unknown vehicle model";
 			if (!Within(Object.YawDeg, -360.0f, 360.0f)) return "A heading is out of range";
 			Cost += SetPieceCost(Object.Brush);
 		}
