@@ -1,23 +1,18 @@
 # Handover Note — Pileup Lab
 
-**Last updated:** 31 December 2026 (**REAL-CRASH OVERHAUL `ADR-015`!** Buckling, flopping bonnet, axle damage, sparks/smoke/skids, 8 WAVs, breakable poles, camera shake + Auto Slow-Mo; `dist\Pileup-Lab-Win64.zip` = `572.51 MB`, `60` files)  
+**Last updated:** 31 December 2026 (**GTA 6 / RAGE 9 PACK + CITY SAMPLE BRIDGE `ADR-016`!** `dist\Pileup-Lab-Win64.zip` = `572.7 MB`, `60` files; `Wire-City-Sample-Vehicles.bat` ready)  
 **Local repo:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)  
 **GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (private)  
 **Engine:** Unreal Engine `5.9.0` (`++UE5+Release-5.9`, CL `61469031`)
 
 ## Where Things Stand
 
-- **Editor playable right now:** Double-click `Play-Pileup-Lab.bat` at repo root → opens UE 5.9.0 Editor (`-dx11`, lightweight `Template_Default` map) → press **Play (`Alt+P`)**.
+- **Play right now:** Double-click `Play-Pileup-Lab-Standalone.bat` (`-dx11`, `1280×720`, **sound ON!**).
+- **GTA 6 / RAGE 9 Pack (`ADR-016`):** Tyre blowouts down to sparking bare alloy rims (`SFX_Tyre_Blowout`), spreading reflective oil/coolant puddles with real `60%` hydroplaning grip loss (`M_VDS_FluidPuddle`), engine-bay fire (`M_VDS_Fire`, `SFX_Fire_Loop`), independent flickering/dead headlights, hinged swinging front doors, glossy light-catching debris (`M_VDS_CrackedGlass`, `M_VDS_Alloy`), HUD alerts (`ON FIRE!`, `TYRE BLOWN`, `OIL LEAK`).
+- **City Sample Vehicles Auto-Wire Bridge READY:** Once Hector adds free **City Sample Vehicles** (`https://www.fab.com/listings/2909157b-ddfa-4cef-a925-69dc2467021f`) in Epic Games Launcher → **Add to Project (`VehicleDestructionSandbox`)**, run `Wire-City-Sample-Vehicles.bat` to auto-extract CPU-accessible meshes into Git-ignored `/Game/VDSVehicles/SM_VDS_<Category>`. `AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh` auto-mounts and deforms them seamlessly.
 - **All 5 UE 5.9.0 modules compile cleanly (`Result: Succeeded`):** `VDSCore`, `VDSDeformation`, `VDSVehicles`, `VDSScenarioEditor`, `VDSReplay`.
-- **Real-Crash Engineering Overhaul complete (31 Dec 2026, `ADR-015`):**
-  - 8 original procedural crash/engine/screech WAVs (`tools/assets/generate_crash_audio.py`, `/Game/Audio/`) + 4 new standard-node VFX/glass materials (`M_VDS_Spark`, `M_VDS_Smoke`, `M_VDS_SkidMark`, `M_VDS_CrackedGlass`).
-  - `7×4×11` deformation lattice with hood/boot **V-buckling**, **roof-crush compliance**, **bare-metal paint scraping**, **hinged flopping bonnet & sagging bumpers**, **real collider shrink**, `UVDSCrashFXSubsystem` (220 sparks, 150 smoke puffs, 500 skid segments, throttled 3D audio), corner **camber/toe/wobble/wheel-lock** + steering pull, Pacejka-style tyre slip, **engine steam/smoke/stall**, **12 breakable highway lamp-posts**, camera shake/FOV punch, and toggleable **Auto Impact Slow-Mo (`[K]`)**.
-- **Visual Overhaul complete (31 Dec 2026, `ADR-014`):**
-  - 4K CC0 Poly Haven textures (`asphalt_02`, `concrete_wall_008`, `corrugated_iron`, `aerial_grass_rock`) in Git-ignored `Content/RawTextures/` (`tools/assets/download_4k_pbr.ps1`).
-  - 14 compiled UE 5.9 PBR/VFX `.uasset` materials under `/Game/Materials/` (`SM5` + `SM6`).
-  - Multi-section `UVDSDeformationComponent::BindAllDeformableProceduralMeshSections`, removed `Template_Default` checkerboard `Floor`/`SkySphere`, 6-section highway, 4-section vehicle bodies (Clear-Coat Paint, Glass/CrackedGlass, Rubber, Emissive), 2-section wheels (Rubber + Alloy), PBR props/debris, balanced sun/exposure/headlights, non-overlapping `1280×720` HUD.
-- **Win64 packaging status (COMPLETE, 31 Dec 2026, `ADR-015`):** `VehicleDestructionSandboxEditor` compiled cleanly (`23/23`, `69.52 s`), `BuildCookRun Win64 Development` succeeded (`ExitCode=0`, `2m 59s`, `593` cooked packages). Rebuilt brother zip **`dist\Pileup-Lab-Win64.zip`** verified (**`572.51 MB`**, **`60` files**, all 4 helper scripts/guides at root).
-- **Standalone test suites passing:** MSVC ARM64 (`21/21`, `0.010 ms/frame` @ 100) & Emscripten `6.0.10` SIMD128 (`21/21`, `0.022 ms/frame` @ 100).
+- **Win64 packaging status (COMPLETE, 31 Dec 2026, `ADR-016`):** `VehicleDestructionSandboxEditor` compiled cleanly (`17/17`, `97.17 s`), `BuildCookRun Win64 Development` succeeded (`ExitCode=0`, `2m 35s`, `597` packages, 16 `M_VDS_*` materials in `SM5`+`SM6`, 10 `SFX_*` WAVs). Rebuilt brother zip **`dist\Pileup-Lab-Win64.zip`** verified (**`572.7 MB`**, **`60` files**).
+- **Standalone test suites passing:** MSVC ARM64 (`21/21`, `0.011 ms/frame` @ 100) & Emscripten `6.0.10` SIMD128 (`21/21`, `0.023 ms/frame` @ 100).
 
 ## First Action Next Session
 

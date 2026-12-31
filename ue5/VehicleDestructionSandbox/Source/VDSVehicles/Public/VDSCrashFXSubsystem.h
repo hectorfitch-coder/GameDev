@@ -31,9 +31,18 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
 	TObjectPtr<UProceduralMeshComponent> SkidMesh;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
+	TObjectPtr<UProceduralMeshComponent> PuddleMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
+	TObjectPtr<UProceduralMeshComponent> FireMesh;
+
 	void AddSpark(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float Lifetime);
 	void AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime);
 	void AddSkid(const FVector& StartWorld, const FVector& EndWorld, float WidthCm, float Alpha);
+	void AddFluidPuddle(const FVector& WorldPos, const FLinearColor& Tint, float MaxRadiusCm);
+	void AddFire(const FVector& Pos, const FVector& Vel, float StartSizeCm, float EndSizeCm, float Lifetime);
+	bool IsPointOnPuddle(const FVector& WorldPos) const;
 	void ClearAll();
 
 protected:
@@ -69,20 +78,46 @@ private:
 		float Alpha = 0.75f;
 	};
 
+	struct FFluidPuddle
+	{
+		FVector Center = FVector::ZeroVector;
+		FLinearColor Tint = FLinearColor(0.015f, 0.015f, 0.02f, 0.88f);
+		float CurrentRadiusCm = 28.0f;
+		float MaxRadiusCm = 145.0f;
+	};
+
+	struct FFireParticle
+	{
+		FVector Pos = FVector::ZeroVector;
+		FVector Vel = FVector::ZeroVector;
+		float StartSizeCm = 34.0f;
+		float EndSizeCm = 95.0f;
+		float Age = 0.0f;
+		float Lifetime = 0.55f;
+	};
+
 	void ApplyMaterials();
 	void RebuildSparksMesh();
 	void RebuildSmokeMesh();
 	void RebuildSkidsMesh();
+	void RebuildPuddlesMesh();
+	void RebuildFireMesh();
 
 	static constexpr int32 MaxSparks = 220;
 	static constexpr int32 MaxSmoke = 150;
 	static constexpr int32 MaxSkids = 500;
+	static constexpr int32 MaxPuddles = 180;
+	static constexpr int32 MaxFire = 110;
 
 	TArray<FSparkParticle> Sparks;
 	TArray<FSmokeParticle> Smoke;
 	TArray<FSkidSegment> Skids;
+	TArray<FFluidPuddle> Puddles;
+	TArray<FFireParticle> Fire;
 	int32 SkidWriteIndex = 0;
+	int32 PuddleWriteIndex = 0;
 	bool bSkidsDirty = false;
+	bool bPuddlesDirty = false;
 	bool bMaterialsApplied = false;
 };
 
@@ -120,6 +155,23 @@ public:
 		float WidthCm = 26.0f,
 		float Alpha = 0.78f);
 
+	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
+	void SpawnFluidPuddle(
+		const FVector& WorldPos,
+		const FLinearColor& Tint,
+		float MaxRadiusCm = 145.0f);
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
+	void SpawnFirePuff(
+		const FVector& WorldPos,
+		const FVector& InitialVel,
+		float StartSizeCm = 34.0f,
+		float EndSizeCm = 95.0f,
+		float Lifetime = 0.55f);
+
+	UFUNCTION(BlueprintPure, Category = "VDS|FX")
+	bool IsPointOnFluidPuddle(const FVector& WorldPos) const;
+
 	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
 	void PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps);
 
@@ -128,6 +180,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
 	void PlayShockwaveSound(const FVector& WorldPos);
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
+	void PlayTyreBlowoutSound(const FVector& WorldPos);
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
 	void ClearAllFX();
@@ -153,6 +208,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<USoundBase> ShockwaveBoomSound;
+
+	UPROPERTY()
+	TObjectPtr<USoundBase> TyreBlowoutSound;
 
 	bool bAudioLoaded = false;
 	double LastCrashSoundTime = -10.0;

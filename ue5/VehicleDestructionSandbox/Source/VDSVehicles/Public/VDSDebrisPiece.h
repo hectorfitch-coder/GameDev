@@ -43,6 +43,8 @@ public:
 		const FVector& InitialVelocityCmPerSec,
 		const FVector& AngularImpulseDegPerSec);
 
+	void ApplyMaterialOverride(const TCHAR* AssetPath);
+
 private:
 	void BuildBoxMesh(const FVector& HalfExtentsCm, const FLinearColor& Colour);
 	void BuildCylinderMesh(float RadiusCm, float WidthCm, const FLinearColor& Colour, int32 Segments = 12);

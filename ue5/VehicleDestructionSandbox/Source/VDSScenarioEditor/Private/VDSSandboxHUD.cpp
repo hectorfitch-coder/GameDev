@@ -46,9 +46,12 @@ void AVDSSandboxHUD::DrawHUD()
 		AVDSDestructibleVehicle* PV = Arena->GetPlayerVehicle();
 		SpeedKmh = PV->GetSpeedKmh();
 		DamagePct = PV->GetDamagePercent();
-		if (PV->EngineHealth <= 0.12f) { MechStr = TEXT("Engine: STALLED"); MechCol = FLinearColor(1.0f, 0.25f, 0.22f); }
+		if (PV->bEngineOnFire) { MechStr = TEXT("Engine: ON FIRE!"); MechCol = FLinearColor(1.0f, 0.28f, 0.08f); }
+		else if (PV->EngineHealth <= 0.12f) { MechStr = TEXT("Engine: STALLED"); MechCol = FLinearColor(1.0f, 0.25f, 0.22f); }
 		else if (PV->EngineHealth < 0.35f) { MechStr = TEXT("Engine: SMOKING"); MechCol = FLinearColor(1.0f, 0.52f, 0.18f); }
 		else if (PV->EngineHealth < 0.65f) { MechStr = TEXT("Engine: STEAMING"); MechCol = FLinearColor(1.0f, 0.85f, 0.32f); }
+		if (PV->bHasBlownTyre) { MechStr += TEXT(" | TYRE BLOWN"); }
+		if (PV->bFluidLeaking) { MechStr += TEXT(" | OIL LEAK"); }
 		if (PV->bHasBentAxle) { MechStr += TEXT(" | AXLE BENT"); }
 		switch (PV->ActiveCameraMode)
 		{

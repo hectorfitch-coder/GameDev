@@ -314,9 +314,11 @@ float UVDSDeformationComponent::GetPartStressRatioByName(FName PartName) const
 		return 0.0f;
 	}
 	const FString NameStr = PartName.ToString();
-	if (NameStr.Contains(TEXT("FrontBumper"))) return Lattice->GetPartStressRatio(VDS::DetachablePartId::FrontBumper);
-	if (NameStr.Contains(TEXT("RearBumper")))  return Lattice->GetPartStressRatio(VDS::DetachablePartId::RearBumper);
-	if (NameStr.Contains(TEXT("Bonnet")))      return Lattice->GetPartStressRatio(VDS::DetachablePartId::Bonnet);
+	if (NameStr.Contains(TEXT("FrontBumper")))    return Lattice->GetPartStressRatio(VDS::DetachablePartId::FrontBumper);
+	if (NameStr.Contains(TEXT("RearBumper")))     return Lattice->GetPartStressRatio(VDS::DetachablePartId::RearBumper);
+	if (NameStr.Contains(TEXT("Bonnet")))         return Lattice->GetPartStressRatio(VDS::DetachablePartId::Bonnet);
+	if (NameStr.Contains(TEXT("DoorFrontLeft")))  return Lattice->GetPartStressRatio(VDS::DetachablePartId::DoorFrontLeft);
+	if (NameStr.Contains(TEXT("DoorFrontRight"))) return Lattice->GetPartStressRatio(VDS::DetachablePartId::DoorFrontRight);
 	return 0.0f;
 }
 

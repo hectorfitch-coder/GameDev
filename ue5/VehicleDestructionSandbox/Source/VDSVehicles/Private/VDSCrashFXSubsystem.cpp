@@ -42,6 +42,18 @@ AVDSCrashFXActor::AVDSCrashFXActor()
 	SkidMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SkidMesh->SetCastShadow(false);
 	SkidMesh->bUseAsyncCooking = false;
+
+	PuddleMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("PuddleMesh"));
+	PuddleMesh->SetupAttachment(Root);
+	PuddleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PuddleMesh->SetCastShadow(false);
+	PuddleMesh->bUseAsyncCooking = false;
+
+	FireMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("FireMesh"));
+	FireMesh->SetupAttachment(Root);
+	FireMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FireMesh->SetCastShadow(false);
+	FireMesh->bUseAsyncCooking = false;
 }
 
 void AVDSCrashFXActor::BeginPlay()
@@ -69,6 +81,14 @@ void AVDSCrashFXActor::ApplyMaterials()
 	if (SkidMesh)
 	{
 		SkidMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_SkidMark.M_VDS_SkidMark"), Fallback));
+	}
+	if (PuddleMesh)
+	{
+		PuddleMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_FluidPuddle.M_VDS_FluidPuddle"), Fallback));
+	}
+	if (FireMesh)
+	{
+		FireMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_Fire.M_VDS_Fire"), Fallback));
 	}
 }
 
@@ -131,16 +151,72 @@ void AVDSCrashFXActor::AddSkid(const FVector& StartWorld, const FVector& EndWorl
 	bSkidsDirty = true;
 }
 
+void AVDSCrashFXActor::AddFluidPuddle(const FVector& WorldPos, const FLinearColor& Tint, float MaxRadiusCm)
+{
+	ApplyMaterials();
+	FFluidPuddle P;
+	P.Center = FVector(WorldPos.X, WorldPos.Y, 1.9f);
+	P.Tint = Tint;
+	P.CurrentRadiusCm = 28.0f;
+	P.MaxRadiusCm = FMath::Max(45.0f, MaxRadiusCm);
+
+	if (Puddles.Num() < MaxPuddles)
+	{
+		Puddles.Add(P);
+	}
+	else
+	{
+		Puddles[PuddleWriteIndex] = P;
+		PuddleWriteIndex = (PuddleWriteIndex + 1) % MaxPuddles;
+	}
+	bPuddlesDirty = true;
+}
+
+void AVDSCrashFXActor::AddFire(const FVector& Pos, const FVector& Vel, float StartSizeCm, float EndSizeCm, float Lifetime)
+{
+	ApplyMaterials();
+	if (Fire.Num() >= MaxFire)
+	{
+		Fire.RemoveAtSwap(0);
+	}
+	FFireParticle F;
+	F.Pos = Pos;
+	F.Vel = Vel;
+	F.StartSizeCm = StartSizeCm;
+	F.EndSizeCm = EndSizeCm;
+	F.Age = 0.0f;
+	F.Lifetime = FMath::Max(0.18f, Lifetime);
+	Fire.Add(F);
+}
+
+bool AVDSCrashFXActor::IsPointOnPuddle(const FVector& WorldPos) const
+{
+	for (const FFluidPuddle& P : Puddles)
+	{
+		if (FVector::DistSquared2D(WorldPos, P.Center) <= (P.CurrentRadiusCm * P.CurrentRadiusCm))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void AVDSCrashFXActor::ClearAll()
 {
 	Sparks.Reset();
 	Smoke.Reset();
 	Skids.Reset();
+	Puddles.Reset();
+	Fire.Reset();
 	SkidWriteIndex = 0;
+	PuddleWriteIndex = 0;
 	bSkidsDirty = false;
+	bPuddlesDirty = false;
 	if (SparksMesh) SparksMesh->ClearAllMeshSections();
 	if (SmokeMesh) SmokeMesh->ClearAllMeshSections();
 	if (SkidMesh) SkidMesh->ClearAllMeshSections();
+	if (PuddleMesh) PuddleMesh->ClearAllMeshSections();
+	if (FireMesh) FireMesh->ClearAllMeshSections();
 }
 
 void AVDSCrashFXActor::Tick(float DeltaSeconds)
@@ -184,12 +260,42 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 		P.Pos += P.Vel * Dt;
 	}
 
+	// Smoothly spread reflective oil/coolant puddles until settled.
+	for (FFluidPuddle& P : Puddles)
+	{
+		if (P.CurrentRadiusCm < P.MaxRadiusCm)
+		{
+			P.CurrentRadiusCm = FMath::Min(P.MaxRadiusCm, P.CurrentRadiusCm + 42.0f * Dt);
+			bPuddlesDirty = true;
+		}
+	}
+
+	// Update rising additive engine-bay fire tongues.
+	for (int32 i = Fire.Num() - 1; i >= 0; --i)
+	{
+		FFireParticle& F = Fire[i];
+		F.Age += Dt;
+		if (F.Age >= F.Lifetime)
+		{
+			Fire.RemoveAtSwap(i);
+			continue;
+		}
+		F.Vel.Z += 180.0f * Dt;
+		F.Pos += F.Vel * Dt;
+	}
+
 	RebuildSparksMesh();
 	RebuildSmokeMesh();
+	RebuildFireMesh();
 	if (bSkidsDirty)
 	{
 		RebuildSkidsMesh();
 		bSkidsDirty = false;
+	}
+	if (bPuddlesDirty)
+	{
+		RebuildPuddlesMesh();
+		bPuddlesDirty = false;
 	}
 }
 
@@ -388,6 +494,128 @@ void AVDSCrashFXActor::RebuildSkidsMesh()
 	SkidMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_SkidMark.M_VDS_SkidMark"), TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")));
 }
 
+void AVDSCrashFXActor::RebuildPuddlesMesh()
+{
+	if (!PuddleMesh)
+	{
+		return;
+	}
+	if (Puddles.Num() == 0)
+	{
+		PuddleMesh->ClearMeshSection(0);
+		return;
+	}
+
+	TArray<FVector> Verts;
+	TArray<int32> Tris;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UVs;
+	TArray<FLinearColor> Colors;
+	TArray<FProcMeshTangent> Tangents;
+
+	const int32 N = Puddles.Num();
+	Verts.Reserve(N * 4);
+	Tris.Reserve(N * 6);
+	Normals.Reserve(N * 4);
+	UVs.Reserve(N * 4);
+	Colors.Reserve(N * 4);
+	Tangents.Reserve(N * 4);
+
+	for (const FFluidPuddle& P : Puddles)
+	{
+		const float R = P.CurrentRadiusCm;
+		const int32 Base = Verts.Num();
+		Verts.Add(P.Center + FVector(-R, -R, 0.0f));
+		Verts.Add(P.Center + FVector( R, -R, 0.0f));
+		Verts.Add(P.Center + FVector( R,  R, 0.0f));
+		Verts.Add(P.Center + FVector(-R,  R, 0.0f));
+		for (int32 k = 0; k < 4; ++k)
+		{
+			Normals.Add(FVector::UpVector);
+			Colors.Add(P.Tint);
+			Tangents.Add(FProcMeshTangent(1, 0, 0));
+		}
+		UVs.Add(FVector2D(0, 0)); UVs.Add(FVector2D(1, 0)); UVs.Add(FVector2D(1, 1)); UVs.Add(FVector2D(0, 1));
+		Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
+		Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
+	}
+
+	PuddleMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
+	PuddleMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_FluidPuddle.M_VDS_FluidPuddle"), TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")));
+}
+
+void AVDSCrashFXActor::RebuildFireMesh()
+{
+	if (!FireMesh)
+	{
+		return;
+	}
+	if (Fire.Num() == 0)
+	{
+		FireMesh->ClearMeshSection(0);
+		return;
+	}
+
+	FVector CamLoc = FVector::ZeroVector;
+	FRotator CamRot = FRotator::ZeroRotator;
+	if (UWorld* World = GetWorld())
+	{
+		if (APlayerController* PC = World->GetFirstPlayerController())
+		{
+			PC->GetPlayerViewPoint(CamLoc, CamRot);
+		}
+	}
+	const FVector Right = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Y);
+	const FVector Up = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
+	const FVector Facing = -FRotationMatrix(CamRot).GetUnitAxis(EAxis::X);
+
+	TArray<FVector> Verts;
+	TArray<int32> Tris;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UVs;
+	TArray<FLinearColor> Colors;
+	TArray<FProcMeshTangent> Tangents;
+
+	const int32 N = Fire.Num();
+	Verts.Reserve(N * 4);
+	Tris.Reserve(N * 6);
+	Normals.Reserve(N * 4);
+	UVs.Reserve(N * 4);
+	Colors.Reserve(N * 4);
+	Tangents.Reserve(N * 4);
+
+	for (const FFireParticle& F : Fire)
+	{
+		const float T = F.Age / F.Lifetime;
+		const float HalfSize = FMath::Lerp(F.StartSizeCm, F.EndSizeCm, FMath::Sqrt(T)) * 0.5f;
+		// Shift hot yellow-white -> vivid orange -> deep ember as flame climbs.
+		const FLinearColor HotCol(1.0f, 0.92f, 0.35f, 1.0f);
+		const FLinearColor MidCol(1.0f, 0.38f, 0.04f, 0.85f);
+		const FLinearColor EmberCol(0.55f, 0.08f, 0.01f, 0.0f);
+		const FLinearColor Col = (T < 0.4f)
+			? FMath::Lerp(HotCol, MidCol, T / 0.4f)
+			: FMath::Lerp(MidCol, EmberCol, (T - 0.4f) / 0.6f);
+
+		const int32 Base = Verts.Num();
+		Verts.Add(F.Pos - Right * HalfSize - Up * HalfSize);
+		Verts.Add(F.Pos + Right * HalfSize - Up * HalfSize);
+		Verts.Add(F.Pos + Right * HalfSize + Up * HalfSize);
+		Verts.Add(F.Pos - Right * HalfSize + Up * HalfSize);
+		for (int32 k = 0; k < 4; ++k)
+		{
+			Normals.Add(Facing);
+			Colors.Add(Col);
+			Tangents.Add(FProcMeshTangent(Right, false));
+		}
+		UVs.Add(FVector2D(0, 0)); UVs.Add(FVector2D(1, 0)); UVs.Add(FVector2D(1, 1)); UVs.Add(FVector2D(0, 1));
+		Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
+		Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
+	}
+
+	FireMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
+	FireMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_Fire.M_VDS_Fire"), TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")));
+}
+
 AVDSCrashFXActor* UVDSCrashFXSubsystem::GetOrCreateFXActor()
 {
 	if (FXActor.IsValid())
@@ -417,6 +645,7 @@ void UVDSCrashFXSubsystem::EnsureAudioLoaded()
 	CrashHeavySound    = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX_Crash_Heavy.SFX_Crash_Heavy"));
 	GlassShatterSound  = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX_Glass_Shatter.SFX_Glass_Shatter"));
 	ShockwaveBoomSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX_Shockwave_Boom.SFX_Shockwave_Boom"));
+	TyreBlowoutSound   = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX_Tyre_Blowout.SFX_Tyre_Blowout"));
 }
 
 void UVDSCrashFXSubsystem::SpawnSparkBurst(const FVector& WorldPos, const FVector& ImpactNormal, const FVector& BaseVel, int32 Count, float SpeedScale)
@@ -450,6 +679,38 @@ void UVDSCrashFXSubsystem::AddSkidSegment(const FVector& StartWorld, const FVect
 	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
 	{
 		Actor->AddSkid(StartWorld, EndWorld, WidthCm, Alpha);
+	}
+}
+
+void UVDSCrashFXSubsystem::SpawnFluidPuddle(const FVector& WorldPos, const FLinearColor& Tint, float MaxRadiusCm)
+{
+	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
+	{
+		Actor->AddFluidPuddle(WorldPos, Tint, MaxRadiusCm);
+	}
+}
+
+void UVDSCrashFXSubsystem::SpawnFirePuff(const FVector& WorldPos, const FVector& InitialVel, float StartSizeCm, float EndSizeCm, float Lifetime)
+{
+	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
+	{
+		Actor->AddFire(WorldPos, InitialVel, StartSizeCm, EndSizeCm, Lifetime);
+	}
+}
+
+bool UVDSCrashFXSubsystem::IsPointOnFluidPuddle(const FVector& WorldPos) const
+{
+	return FXActor.IsValid() && FXActor->IsPointOnPuddle(WorldPos);
+}
+
+void UVDSCrashFXSubsystem::PlayTyreBlowoutSound(const FVector& WorldPos)
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+	EnsureAudioLoaded();
+	if (TyreBlowoutSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(World, TyreBlowoutSound, WorldPos, 1.05f, FMath::FRandRange(0.92f, 1.12f));
 	}
 }
 

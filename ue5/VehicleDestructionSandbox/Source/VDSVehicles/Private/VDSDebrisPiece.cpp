@@ -44,6 +44,18 @@ void AVDSDebrisPiece::ApplyDefaultMaterial()
 	}
 }
 
+void AVDSDebrisPiece::ApplyMaterialOverride(const TCHAR* AssetPath)
+{
+	if (!VisualMesh || !AssetPath)
+	{
+		return;
+	}
+	if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, AssetPath))
+	{
+		VisualMesh->SetMaterial(0, Mat);
+	}
+}
+
 void AVDSDebrisPiece::InitialiseDebris(
 	const FVector& HalfExtentsCm,
 	const FLinearColor& PaintColour,

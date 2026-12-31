@@ -31,6 +31,8 @@ WAV_LIST = [
     ("SFX_Metal_Scrape", True),
     ("SFX_Engine_Loop", True),
     ("SFX_Shockwave_Boom", False),
+    ("SFX_Tyre_Blowout", False),
+    ("SFX_Fire_Loop", True),
 ]
 
 
@@ -224,6 +226,97 @@ def build_cracked_glass():
     return finalize_material(mat, mat_name)
 
 
+def make_radial_mask(mat, exponent: float, x_base=-1100, y_base=120):
+    tc = make_expr(mat, unreal.MaterialExpressionTextureCoordinate, x_base, y_base)
+    half = make_expr(mat, unreal.MaterialExpressionConstant2Vector, x_base, y_base + 140)
+    half.set_editor_property("r", 0.5)
+    half.set_editor_property("g", 0.5)
+
+    sub = make_expr(mat, unreal.MaterialExpressionSubtract, x_base + 200, y_base + 20)
+    MAT_LIB.connect_material_expressions(tc, "", sub, "A")
+    MAT_LIB.connect_material_expressions(half, "", sub, "B")
+
+    dot = make_expr(mat, unreal.MaterialExpressionDotProduct, x_base + 360, y_base + 20)
+    MAT_LIB.connect_material_expressions(sub, "", dot, "A")
+    MAT_LIB.connect_material_expressions(sub, "", dot, "B")
+
+    four = make_expr(mat, unreal.MaterialExpressionConstant, x_base + 360, y_base + 160)
+    four.set_editor_property("r", 4.0)
+    mul4 = make_expr(mat, unreal.MaterialExpressionMultiply, x_base + 520, y_base + 20)
+    MAT_LIB.connect_material_expressions(dot, "", mul4, "A")
+    MAT_LIB.connect_material_expressions(four, "", mul4, "B")
+
+    oneminus = make_expr(mat, unreal.MaterialExpressionOneMinus, x_base + 680, y_base + 20)
+    MAT_LIB.connect_material_expressions(mul4, "", oneminus, "")
+
+    clamp = make_expr(mat, unreal.MaterialExpressionClamp, x_base + 820, y_base + 20)
+    clamp.set_editor_property("min_default", 0.0)
+    clamp.set_editor_property("max_default", 1.0)
+    MAT_LIB.connect_material_expressions(oneminus, "", clamp, "")
+
+    exp_c = make_expr(mat, unreal.MaterialExpressionConstant, x_base + 820, y_base + 160)
+    exp_c.set_editor_property("r", exponent)
+    power = make_expr(mat, unreal.MaterialExpressionPower, x_base + 980, y_base + 20)
+    MAT_LIB.connect_material_expressions(clamp, "", power, "Base")
+    MAT_LIB.connect_material_expressions(exp_c, "", power, "Exp")
+    return power
+
+
+def build_fluid_puddle():
+    mat_name = "M_VDS_FluidPuddle"
+    mat = create_or_reset_material(mat_name)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property("two_sided", True)
+
+    vc = make_expr(mat, unreal.MaterialExpressionVertexColor, -500, -240)
+    MAT_LIB.connect_material_property(vc, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
+
+    rough = make_expr(mat, unreal.MaterialExpressionConstant, -500, -100)
+    rough.set_editor_property("r", 0.06)
+    MAT_LIB.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+
+    spec = make_expr(mat, unreal.MaterialExpressionConstant, -500, -20)
+    spec.set_editor_property("r", 0.98)
+    MAT_LIB.connect_material_property(spec, "", unreal.MaterialProperty.MP_SPECULAR)
+
+    metal = make_expr(mat, unreal.MaterialExpressionConstant, -500, 60)
+    metal.set_editor_property("r", 0.15)
+    MAT_LIB.connect_material_property(metal, "", unreal.MaterialProperty.MP_METALLIC)
+
+    mask = make_radial_mask(mat, 1.3, -1100, 140)
+    op_mul = make_expr(mat, unreal.MaterialExpressionMultiply, 40, 80)
+    MAT_LIB.connect_material_expressions(mask, "", op_mul, "A")
+    MAT_LIB.connect_material_expressions(vc, "A", op_mul, "B")
+    MAT_LIB.connect_material_property(op_mul, "", unreal.MaterialProperty.MP_OPACITY)
+
+    return finalize_material(mat, mat_name)
+
+
+def build_fire():
+    mat_name = "M_VDS_Fire"
+    mat = create_or_reset_material(mat_name)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    mat.set_editor_property("two_sided", True)
+
+    vc = make_expr(mat, unreal.MaterialExpressionVertexColor, -500, -180)
+    boost = make_expr(mat, unreal.MaterialExpressionConstant, -500, -40)
+    boost.set_editor_property("r", 14.0)
+    em_mul = make_expr(mat, unreal.MaterialExpressionMultiply, -240, -120)
+    MAT_LIB.connect_material_expressions(vc, "RGB", em_mul, "A")
+    MAT_LIB.connect_material_expressions(boost, "", em_mul, "B")
+    MAT_LIB.connect_material_property(em_mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+
+    mask = make_radial_mask(mat, 1.6, -1100, 120)
+    op_mul = make_expr(mat, unreal.MaterialExpressionMultiply, 40, 80)
+    MAT_LIB.connect_material_expressions(mask, "", op_mul, "A")
+    MAT_LIB.connect_material_expressions(vc, "A", op_mul, "B")
+    MAT_LIB.connect_material_property(op_mul, "", unreal.MaterialProperty.MP_OPACITY)
+
+    return finalize_material(mat, mat_name)
+
+
 def main():
     ensure_dir(AUDIO_DEST)
     ensure_dir(MAT_DEST)
@@ -240,11 +333,13 @@ def main():
         build_smoke(),
         build_skid_mark(),
         build_cracked_glass(),
+        build_fluid_puddle(),
+        build_fire(),
     ])
     if not ok_mats:
         raise RuntimeError("[VDS] One or more crash VFX materials failed to save!")
 
-    unreal.log("[VDS] Successfully imported 8 crash WAVs and saved 4 VFX materials!")
+    unreal.log("[VDS] Successfully imported 10 crash WAVs and saved 6 VFX materials!")
 
 
 if __name__ == "__main__":

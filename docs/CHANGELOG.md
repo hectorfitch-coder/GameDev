@@ -174,3 +174,24 @@
   - `BuildCookRun Win64 Development`: **`BUILD SUCCESSFUL`**, **`ExitCode=0`** (`2m 59s`, `593` packages); verified all 4 new `M_VDS_*` materials compiled for `PCD3D_SM5` + `PCD3D_SM6` and all 8 `SFX_*` WAVs in `FinalCopyWin64_UFSFiles.txt`.
   - Reverted UE 5.9 auto-appended `AndroidFileServerRuntimeSettings` token block from `DefaultEngine.ini`.
   - Rebuilt **`dist\Pileup-Lab-Win64.zip`**: **`572.51 MB`**, **`60` files**.
+
+## 2026-12-31 (GTA 6 / RAGE 9 Crash Realism Pack & City Sample Vehicles Bridge — `ADR-016`)
+
+- **2 new procedural audio WAVs & 2 new VFX materials:** Added `SFX_Tyre_Blowout` (`0.04 MB`), `SFX_Fire_Loop` (`0.15 MB`), `M_VDS_FluidPuddle` (`0.01 MB`, glossy reflective translucent radial mask), and `M_VDS_Fire` (`0.01 MB`, additive unlit flame tongues) — total **10 original WAVs & 16 compiled UE 5.9 materials** (`SM5`/`SM6`/`WebGPU` safe).
+- **GTA 6 / RAGE 9 vehicle destruction mechanics (`VDSCrashFXSubsystem`, `VDSDestructibleVehicle`, `VDSDebrisPiece`, `VDSSandboxHUD`):**
+  - **Tyre blowouts down to sparking bare alloy rims** (`WheelDamage >= 0.48` strips rubber section 0, exposes silver alloy rim section 1, cuts grip 55%, plays `SFX_Tyre_Blowout`, grinds sparks + `SFX_Metal_Scrape`).
+  - **Spreading reflective oil/coolant puddles with real hydroplaning** (`MaxPuddles = 180` ring buffer; wheels on puddles lose `60%` lateral & drive grip).
+  - **Catastrophic engine-bay fire** (`EngineHealth <= 0.12 && DeltaV > 9 m/s` ignites `MaxFire = 110` additive rising flame tongues, thick black smoke, and `SFX_Fire_Loop`).
+  - **Independent flickering / dead headlights** (left/right electrical short-circuit damage on front impacts).
+  - **Hinged swinging front doors** (`LeftDoorMesh`/`RightDoorMesh`, swing on yaw velocity when `DoorFrontLeft`/`DoorFrontRight` stress `>= 0.40`, detach on break).
+  - **Glossy reflective debris** (`ApplyMaterialOverride`: `M_VDS_CrackedGlass` shards, `M_VDS_Alloy`/`M_VDS_Rubber` wheels).
+  - HUD updated to display `ON FIRE!`, `TYRE BLOWN`, and `OIL LEAK`.
+- **City Sample Vehicles Auto-Wire Bridge (ready for Hector's Epic Games download):**
+  - Git-ignored Fab EULA asset paths (`ue5/*/Content/Vehicles/`, `CitySampleVehicles/`, `VDSVehicles/`, `Fab/`).
+  - Added `tools/assets/wire_city_sample_vehicles.py` + `Wire-City-Sample-Vehicles.bat` and `AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh` (auto-mounts CPU-accessible `/Game/VDSVehicles/SM_VDS_<Category>` meshes into our multi-section deformation pipeline, falling back cleanly to procedural bodies until downloaded).
+- **Verification:**
+  - Native MSVC ARM64 **`21/21`** (`0.011 ms/frame` @ 100) & Emscripten `6.0.10` Wasm SIMD128 **`21/21`** (`0.023 ms/frame` @ 100, `-Werror` clean).
+  - `VehicleDestructionSandboxEditor Win64 Development -NoUBA`: **`Result: Succeeded`** (`17/17`, `97.17 s`).
+  - `BuildCookRun Win64 Development`: **`BUILD SUCCESSFUL`**, **`ExitCode=0`** (`2m 35s`, `597` packages); verified `M_VDS_FluidPuddle`, `M_VDS_Fire` (`PCD3D_SM5` + `PCD3D_SM6`) and `SFX_Tyre_Blowout`, `SFX_Fire_Loop` in `FinalCopyWin64_UFSFiles.txt`.
+  - Reverted UE 5.9 auto-appended `AndroidFileServerRuntimeSettings` token block from `DefaultEngine.ini`.
+  - Rebuilt **`dist\Pileup-Lab-Win64.zip`**: **`572.7 MB`**, **`60` files**.

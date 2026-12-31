@@ -49,6 +49,12 @@ public:
 	TObjectPtr<UProceduralMeshComponent> RearBumperMesh;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Visuals")
+	TObjectPtr<UProceduralMeshComponent> LeftDoorMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Visuals")
+	TObjectPtr<UProceduralMeshComponent> RightDoorMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Visuals")
 	TArray<TObjectPtr<UProceduralMeshComponent>> WheelMeshes;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
@@ -59,6 +65,9 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
 	TObjectPtr<UAudioComponent> ScrapeAudioComp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> FireAudioComp;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Deformation")
 	TObjectPtr<UVDSDeformationComponent> DeformationComponent;
@@ -129,6 +138,15 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "VDS|Mechanical")
 	bool bHasBentAxle = false;
 
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|Mechanical")
+	bool bHasBlownTyre = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|Mechanical")
+	bool bFluidLeaking = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|Mechanical")
+	bool bEngineOnFire = false;
+
 	// Live driving inputs (set by AVDSSandboxPlayerController or AI controller).
 	float ThrottleInput = 0.0f;
 	float SteerInput = 0.0f;
@@ -194,6 +212,7 @@ private:
 	void HandleGlassShattered(FName PaneName, FVector LocalCentre);
 
 	void RebuildBodyAndWheelMeshes();
+	bool TryBuildBodyFromStaticMesh();
 	void BuildSubdividedBoxSections(const FVector& DimensionsCm);
 	void BuildHingedBonnetAndBumpers(const FVector& DimensionsCm);
 	void BuildWheelCylinder(UProceduralMeshComponent* WheelComp, float RadiusCm, float WidthCm);
@@ -219,6 +238,21 @@ private:
 	float WheelCamberDeg[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	float WheelToeDeg[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	bool bWheelLocked[4] = { false, false, false, false };
+	bool bTyreBlown[4] = { false, false, false, false };
+	float HeadlightHealth[2] = { 1.0f, 1.0f };
+	bool bLightsGloballyWanted = false;
+	float DesiredHeadlightIntensity = 24000.0f;
+	int32 PuddlesSpawned = 0;
+	float FluidLeakAccum = 0.0f;
+	float FireAccum = 0.0f;
+	bool bUsingImportedStaticMesh = false;
+	bool bLeftDoorAttached = true;
+	bool bRightDoorAttached = true;
+	float LeftDoorSwingDeg = 0.0f;
+	float RightDoorSwingDeg = 0.0f;
+	float LeftDoorSwingVel = 0.0f;
+	float RightDoorSwingVel = 0.0f;
+	float LastYawDeg = 0.0f;
 	FVector LastSkidPos[4];
 	bool bHadLastSkid[4] = { false, false, false, false };
 	float WheelWobblePhase = 0.0f;

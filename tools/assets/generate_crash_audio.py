@@ -269,6 +269,47 @@ def make_shockwave_boom():
     write_wav("SFX_Shockwave_Boom.wav", samples)
 
 
+def make_tyre_blowout():
+    rng = random.Random(909)
+    n = int(SR * 0.45)
+    noise = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    bang_lp = one_pole_lp(noise, 1400.0)
+    hiss_hp = one_pole_hp(noise, 2600.0)
+    samples = [0.0] * n
+    phase = 0.0
+    for i in range(n):
+        t = i / SR
+        f = 52.0 + 180.0 * math.exp(-t * 28.0)
+        phase += 2.0 * math.pi * f / SR
+        pop = math.sin(phase) * math.exp(-t * 18.0) * 1.2
+        bang = bang_lp[i] * math.exp(-t * 16.0) * 1.35
+        hiss = hiss_hp[i] * math.exp(-t * 6.5) * 0.55
+        samples[i] = (pop + bang + hiss) * (1.0 - math.exp(-t * 900.0))
+    write_wav("SFX_Tyre_Blowout.wav", samples)
+
+
+def make_fire_loop():
+    rng = random.Random(1010)
+    n = int(SR * 1.88)
+    raw = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    roar = one_pole_lp(raw, 280.0)
+    whoosh = one_pole_lp(one_pole_hp(raw, 260.0), 1100.0)
+    samples = [0.0] * n
+    for i in range(n):
+        t = i / SR
+        swell = 0.72 + 0.28 * math.sin(2.0 * math.pi * 2.1 * t) + 0.14 * math.sin(2.0 * math.pi * 5.7 * t + 0.6)
+        samples[i] = (roar[i] * 1.35 + whoosh[i] * 0.62) * swell
+    # Organic crackle pops.
+    for _ in range(38):
+        onset = rng.randint(0, n - int(SR * 0.02))
+        amp = rng.uniform(0.25, 0.85)
+        dur = rng.randint(int(SR * 0.002), int(SR * 0.009))
+        for j in range(dur):
+            tj = j / dur
+            samples[onset + j] += rng.uniform(-1.0, 1.0) * (1.0 - tj) * amp
+    write_wav("SFX_Fire_Loop.wav", crossfade_loop(samples, 80.0))
+
+
 if __name__ == "__main__":
     make_crash_light()
     make_crash_medium()
@@ -278,4 +319,6 @@ if __name__ == "__main__":
     make_metal_scrape()
     make_engine_loop()
     make_shockwave_boom()
-    print("[audio] Done generating 8 WAV files in", OUT_DIR)
+    make_tyre_blowout()
+    make_fire_loop()
+    print("[audio] Done generating 10 WAV files in", OUT_DIR)

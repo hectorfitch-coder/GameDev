@@ -129,3 +129,21 @@ Append-only. Never edit existing accepted decisions; supersede them with a new A
   4. **Pooled VFX, skid marks & throttled audio (`UVDSCrashFXSubsystem`):** Single lightweight `AVDSCrashFXActor` rendering capped `220` bouncing sparks, `150` camera-facing smoke/steam/tyre-smoke puffs, and `500` persistent asphalt skid segments, plus globally throttled (`0.055 s`) 3D crash/glass/shockwave audio.
   5. **Mechanical damage, multi-part vehicles, breakable lamp-posts & cinematic impact (`VDSVehicles` / `VDSScenarioEditor`):** Dedicated hinged `BonnetMesh` + detachable `FrontBumperMesh`/`RearBumperMesh`; wheel-arch cutouts & dark radiator grille; corner **camber/toe/wobble/wheel-lock** + steering pull; Pacejka-style tyre slip + skid marks + screech; radiator steam → dark smoke → **engine stall**; 12 breakable steel highway lamp-posts; camera shake + FOV punch + toggleable **Auto Impact Slow-Mo (`[K]`)**.
 - **Consequences:** Crashes now look, deform, break, spark, smoke, skid, sound, and drive like real physical wrecks while staying 100% clean-room, GPL-free, and fast on both Snapdragon X `-dx11` and RTX 50-series DX12. Photoreal real-world car bodies remain the next visual leap (via free Fab **City Sample Vehicles**).
+
+## ADR-016 — GTA 6 / RAGE 9 Crash Realism Pack & City Sample Vehicles Auto-Wire Bridge
+- **Date:** 2026-12-31
+- **Status:** Accepted
+- **Context:** Hector asked to target **`gta 6 not 5`** for crash realism and confirmed **`yes add the free city sample vehicles`** (Fab `2909157b-ddfa-4cef-a925-69dc2467021f`).
+- **Decision:**
+  1. **GTA 6 / RAGE 9 clean-room crash systems:**
+     - **2 new procedural audio WAVs** (`SFX_Tyre_Blowout`, `SFX_Fire_Loop`) + **2 new standard-node VFX materials** (`M_VDS_FluidPuddle` glossy reflective translucent, `M_VDS_Fire` additive rising flame tongues).
+     - **Tyre blowouts down to sparking bare alloy rims** (`WheelDamage >= 0.48` strips rubber section 0, exposes silver alloy rim section 1, cuts grip 55%, grinds sparks + blowout pop + scrape loop).
+     - **Spreading reflective oil/coolant puddles with real hydroplaning** (`MaxPuddles = 180` ring buffer; wheels on a puddle lose 60% lateral/drive grip).
+     - **Catastrophic engine-bay fire** (`EngineHealth <= 0.12 && DeltaV > 9 m/s` ignites additive flame tongues, thick black smoke, and `SFX_Fire_Loop`).
+     - **Independent flickering / dead headlights** (left/right short-circuit damage on frontal impacts).
+     - **Hinged swinging front doors** (`LeftDoorMesh` / `RightDoorMesh`, swing on yaw velocity when stress `>= 0.40`, detach on break).
+     - **Glossy light-catching debris** (`M_VDS_CrackedGlass` shards, `M_VDS_Alloy`/`M_VDS_Rubber` wheels).
+  2. **City Sample Vehicles Auto-Wire Bridge (`Wire-City-Sample-Vehicles.bat` + `wire_city_sample_vehicles.py`):**
+     - Local Fab/City Sample asset folders are Git-ignored per Fab UE-Only EULA (`ue5/*/Content/Vehicles/`, `CitySampleVehicles/`, `VDSVehicles/`, `Fab/`).
+     - Running `Wire-City-Sample-Vehicles.bat` after adding City Sample Vehicles via Epic Games Launcher duplicates the best match for each of the 5 categories into `/Game/VDSVehicles/SM_VDS_<Category>` with `AllowCPUAccess=True`; `AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh` auto-mounts and deforms every section seamlessly (falling back cleanly to procedural bodies until downloaded).
+- **Consequences:** Pileup Lab matches key next-gen **GTA 6 / RAGE 9** crash mechanics on both Snapdragon X `-dx11` and RTX 50-series DX12 while remaining 100% clean-room, GPL-free, and legally compliant with Fab's EULA.
