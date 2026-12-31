@@ -260,5 +260,5 @@
 
 ## 2026-12-31 — Repeatable build check
 
-- `tools/build-check/Test-Build.ps1` runs the same three crashes in a packaged build and saves frame times, speed, loose parts, errors and screenshots to one results file. Use `-Baseline` to compare with an earlier build. Tested on saved logs and a made-up profile; not yet run against the game.
-- `tools/dlss/Build-DLSS.ps1` now packages into a new dated folder and stops if the folder exists.
+- `tools/build-check/Test-Build.ps1` runs the same three crashes in a packaged build and saves frame times, speed, loose parts, errors and screenshots to one results file. It makes three runs of each and compares medians. Use `-Baseline` to compare with an earlier build. Tested on saved logs, made-up profiles and a stand-in program; not yet run against the game.
+- `tools/dlss/Build-DLSS.ps1` now packages into a new dated folder and stops if the folder exists. The folder ends in `.partial` until the build is complete.
