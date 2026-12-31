@@ -295,6 +295,8 @@ private:
 	void BuildRoadStretch(int32 Stretch);
 	/** The hills beside one stretch. They are the same for every layout. */
 	void BuildHills(int32 Stretch);
+	/** Trees from /Game/Scenery, if any have been imported. */
+	void BuildTrees();
 	/** Spawns the runaway wave a vehicle at a time, a few frames apart. */
 	void SpawnNextWaveVehicle();
 	void CancelRunawayWave();
@@ -366,6 +368,9 @@ private:
 	/** Low hills beside each stretch, behind the embankments and the city. */
 	UPROPERTY()
 	TArray<TObjectPtr<UProceduralMeshComponent>> Hills;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> TreeISMs;
 
 	UPROPERTY()
 	TObjectPtr<UProceduralMeshComponent> ContraflowMesh;

@@ -24,6 +24,18 @@ namespace VDS
 			return T * T * (3.0f - 2.0f * T);
 		}
 
+		/** A fixed sequence of numbers from 0 to 1. */
+		struct FixedRandom
+		{
+			uint32_t State;
+			float Next()
+			{
+				State = State * 1664525u + 1013904223u;
+				return static_cast<float>(State >> 8) / 16777216.0f;
+			}
+			float Between(float Min, float Max) { return Min + (Max - Min) * Next(); }
+		};
+
 		float SmoothNoise(float X, float Y, uint32_t Seed)
 		{
 			const float FloorX = std::floor(X);
@@ -62,6 +74,55 @@ namespace VDS
 		const float Roll = 0.7f * SmoothNoise(X / 30000.0f, Y / 20000.0f, Seed) + 0.3f * SmoothNoise(X / 11000.0f, Y / 11000.0f, Seed + 1u);
 		const float Crest = HillMinCrestCm + (HillMaxCrestCm - HillMinCrestCm) * Roll;
 		return Ease(std::min(Out / HillRiseCm, 1.0f)) * Crest;
+	}
+
+	std::vector<SceneryTree> PlanTrees()
+	{
+		// Each band is cut into as many lengths as it has clumps, with one clump somewhere in each, which leaves gaps.
+		struct Band
+		{
+			bool bOnHill;
+			int Trees;  // on each side
+			int Clumps; // on each side
+			float HalfAlong;
+		};
+		constexpr Band Bands[] = { { false, 200, 30, 3000.0f }, { true, 400, 40, 3500.0f } };
+		constexpr float SinkCm = 20.0f;
+		const float Start = Road::MinX + 1000.0f;
+		const float Length = Road::MaxX - Road::MinX - 2000.0f;
+
+		std::vector<SceneryTree> Out;
+		Out.reserve(TreeCount);
+		FixedRandom Random{ 77031u };
+		for (const Band& In : Bands)
+		{
+			for (const float Side : { -1.0f, 1.0f })
+			{
+				const float Cell = Length / static_cast<float>(In.Clumps);
+				for (int Clump = 0; Clump < In.Clumps; ++Clump)
+				{
+					const float CentreX = Start + Cell * (static_cast<float>(Clump) + Random.Between(0.2f, 0.8f));
+					const float CentreY = In.bOnHill ? HillInnerY + Random.Between(3000.0f, 8000.0f)
+						: Random.Between(EmbankmentTopMinY + 300.0f, EmbankmentTopMaxY - 300.0f);
+					const float HalfAcross = In.bOnHill ? 2500.0f : 200.0f;
+					const int Main = static_cast<int>(Random.Next() * TreeKinds) % TreeKinds;
+					const int InClump = In.Trees / In.Clumps + (Clump < In.Trees % In.Clumps ? 1 : 0);
+					for (int i = 0; i < InClump; ++i)
+					{
+						SceneryTree Tree;
+						Tree.X = std::clamp(CentreX + Random.Between(-In.HalfAlong, In.HalfAlong), Start, Start + Length);
+						Tree.Y = Side * (CentreY + Random.Between(-HalfAcross, HalfAcross));
+						Tree.Z = (In.bOnHill ? HillSurfaceCm(Tree.X, Tree.Y) : EmbankmentTopZ) - SinkCm;
+						Tree.YawDeg = Random.Between(0.0f, 360.0f);
+						Tree.Scale = Random.Between(0.8f, 1.25f);
+						// Mostly one kind to a clump.
+						Tree.Kind = Random.Next() < 0.75f ? Main : static_cast<int>(Random.Next() * TreeKinds) % TreeKinds;
+						Out.push_back(Tree);
+					}
+				}
+			}
+		}
+		return Out;
 	}
 
 	float HillSurfaceCm(float X, float Y)

@@ -318,3 +318,4 @@
 - Low rolling hills, 15 to 60 m, run along both sides of the whole road from 240 m out, hiding the sea horizon.
 - The ornate city lamps stand only along the original stretch. Elsewhere plain columns, instanced, with no shadows or collision, drawn to 500 m.
 - `vds.SkyFill` (default 1) multiplies the sky light at noon and golden hour, applied as soon as it is changed.
+- Up to 1,200 trees in clumps on the bank tops and lower hill slopes, once `tools/unreal/import_scenery.py` has made their meshes from pictures with alpha. Without them there are none.

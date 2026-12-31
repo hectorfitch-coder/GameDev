@@ -1219,6 +1219,52 @@ namespace
 		Check(Road::LampSpacing <= 5000.0f, "They are no more than 50 m apart");
 	}
 
+	void TestTrees()
+	{
+		using namespace VDS;
+		const std::vector<SceneryTree> Trees = PlanTrees();
+		const std::vector<SceneryTree> Again = PlanTrees();
+		bool bSame = Again.size() == Trees.size();
+		for (size_t i = 0; bSame && i < Trees.size(); ++i) bSame = Trees[i].X == Again[i].X && Trees[i].Y == Again[i].Y && Trees[i].Kind == Again[i].Kind;
+		Check(static_cast<int>(Trees.size()) == TreeCount && bSame, "1,200 trees, the same every time");
+
+		bool bSizes = true;
+		bool bClear = true;
+		bool bGround = true;
+		int Kinds[TreeKinds] = {};
+		int OnBank = 0;
+		std::vector<float> Along;
+		for (const SceneryTree& Tree : Trees)
+		{
+			const float Out = std::fabs(Tree.Y);
+			bSizes &= Tree.Scale >= 0.8f && Tree.Scale <= 1.25f && Tree.YawDeg >= 0.0f && Tree.YawDeg <= 360.0f && Tree.Kind >= 0 && Tree.Kind < TreeKinds;
+			if (Tree.Kind >= 0 && Tree.Kind < TreeKinds) ++Kinds[Tree.Kind];
+			// Outside the banks' toes, so beyond 12 m from the outer barriers, clear of the side and slip roads, and never
+			// between a driver and a gantry sign, both of which are inside them.
+			bClear &= Out - TreeMaxReachCm > EmbankmentToeY && Out - TreeMaxReachCm > -Road::SideRoadEndY
+				&& Out - TreeMaxReachCm > Road::OuterBarrierY + 1200.0f && Tree.X >= Road::MinX && Tree.X <= Road::MaxX;
+			if (Out <= EmbankmentTopMaxY)
+			{
+				++OnBank;
+				bGround &= Out >= EmbankmentTopMinY && std::fabs(Tree.Z - (EmbankmentTopZ - 20.0f)) < 0.1f;
+				if (Tree.Y < 0.0f) Along.push_back(Tree.X);
+			}
+			else
+			{
+				// Past the towers, on the lower part of the rise.
+				bClear &= Out - TreeMaxReachCm > 21000.0f;
+				bGround &= Out < HillInnerY + 0.7f * HillRiseCm && std::fabs(Tree.Z - (HillSurfaceCm(Tree.X, Tree.Y) - 20.0f)) < 0.1f;
+			}
+		}
+		Check(bSizes && Kinds[0] > 200 && Kinds[1] > 200 && Kinds[2] > 200, "Three kinds, turned and sized at random");
+		Check(bClear, "No tree stands near the road, on a joining road, among the towers or before a sign");
+		Check(bGround && OnBank == 400, "Each stands on the bank top or the hill");
+		std::sort(Along.begin(), Along.end());
+		int Gaps = 0;
+		for (size_t i = 1; i < Along.size(); ++i) Gaps += Along[i] - Along[i - 1] > 4000.0f ? 1 : 0;
+		Check(Gaps >= 20, "They grow in clumps with gaps between");
+	}
+
 	void TestRandomRebuildsAndPlacements()
 	{
 		using namespace VDS;
@@ -1315,6 +1361,7 @@ int main()
 	TestRandomRebuildsAndPlacements();
 	TestHills();
 	TestLampColumns();
+	TestTrees();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

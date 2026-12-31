@@ -39,6 +39,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
+#include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
@@ -55,7 +56,7 @@ namespace
 	using VDS::Road::SlipYawDeg;
 	using VDS::Road::TBoneHeroX;
 	constexpr float HighwayHalfW = VDS::Road::HalfW;
-	constexpr float EmbankmentToeY = 4500.0f;
+	using VDS::EmbankmentToeY;
 	constexpr float SideRoadGapHalfW = 600.0f;
 	constexpr float MergeTaperCm = 2600.0f;
 
@@ -81,6 +82,8 @@ namespace
 	constexpr int32 LampCullEndCm = 40000;
 	constexpr int32 ColumnCullStartCm = 45000;
 	constexpr int32 ColumnCullEndCm = 50000;
+	constexpr int32 TreeCullStartCm = 85000;
+	constexpr int32 TreeCullEndCm = 90000;
 	constexpr float WaveSpeedMps = 36.0f; // ~130 km/h runaway convoy
 	constexpr int32 WaveFrameGap = 3;
 
@@ -499,6 +502,7 @@ void AVDSHighwayArena::BeginPlay()
 	BuildUrbanSkyline();
 	BuildSignText();
 	BuildStreetFurniture();
+	BuildTrees();
 	SpawnUrbanPedestrians();
 	EnsureLightingActors();
 	ApplyEnvironmentLighting();
@@ -893,10 +897,13 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 	Mesh.AddRun(0, GrassX0, GrassX1, 0.0f, -10.0f, 32000.0f, 6.0f, GrassCol, 0.0012f);
 	for (float Side = -1.0f; Side <= 1.0f; Side += 2.0f)
 	{
+		const float TopIn = Side * VDS::EmbankmentTopMinY;
+		const float TopOut = Side * VDS::EmbankmentTopMaxY;
+		const float TopZ = VDS::EmbankmentTopZ;
 		Mesh.AddSlab(0, FVector(X0, Side * EmbankmentToeY, 0.0f), FVector(X1, Side * EmbankmentToeY, 0.0f),
-			FVector(X1, Side * 5600.0f, 450.0f), FVector(X0, Side * 5600.0f, 450.0f), -10.0f, GrassCol, 0.0012f);
-		Mesh.AddSlab(0, FVector(X0, Side * 5600.0f, 450.0f), FVector(X1, Side * 5600.0f, 450.0f),
-			FVector(X1, Side * 6600.0f, 450.0f), FVector(X0, Side * 6600.0f, 450.0f), -10.0f, GrassCol, 0.0012f);
+			FVector(X1, TopIn, TopZ), FVector(X0, TopIn, TopZ), -10.0f, GrassCol, 0.0012f);
+		Mesh.AddSlab(0, FVector(X0, TopIn, TopZ), FVector(X1, TopIn, TopZ),
+			FVector(X1, TopOut, TopZ), FVector(X0, TopOut, TopZ), -10.0f, GrassCol, 0.0012f);
 	}
 
 	// Section 1: Asphalt motorway surface (top at Z=0), both carriageways.
@@ -1158,6 +1165,48 @@ void AVDSHighwayArena::BuildHills(int32 Stretch)
 	UMaterialInterface* Grass = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Grass.M_VDS_Grass"));
 	if (!Grass) Grass = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	Mesh->SetMaterial(0, Grass);
+}
+
+void AVDSHighwayArena::BuildTrees()
+{
+	// The pictures are imported by tools/unreal/import_scenery.py. Whichever meshes are there are used.
+	TArray<UStaticMesh*> Meshes;
+	for (const TCHAR* Name : { TEXT("SM_VDS_Tree_A"), TEXT("SM_VDS_Tree_B"), TEXT("SM_VDS_Tree_C") })
+	{
+		const FString Package = FString::Printf(TEXT("/Game/Scenery/%s"), Name);
+		if (!FPackageName::DoesPackageExist(Package)) continue;
+		if (UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("%s.%s"), *Package, Name)))
+		{
+			Meshes.Add(Mesh);
+		}
+	}
+	if (Meshes.Num() == 0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] No tree meshes under /Game/Scenery, so no trees."));
+		return;
+	}
+
+	// One set of instances for each mesh in each stretch, so that those out of view are not drawn.
+	TArray<UInstancedStaticMeshComponent*> Sets;
+	Sets.Init(nullptr, VDS::Road::StretchCount * Meshes.Num());
+	for (const VDS::SceneryTree& Tree : VDS::PlanTrees())
+	{
+		const int32 Stretch = FMath::Clamp(FMath::FloorToInt32((Tree.X - VDS::Road::MinX) / VDS::Road::StretchLength), 0, VDS::Road::StretchCount - 1);
+		const int32 Kind = Tree.Kind % Meshes.Num();
+		UInstancedStaticMeshComponent*& Set = Sets[Stretch * Meshes.Num() + Kind];
+		if (!Set)
+		{
+			Set = NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
+			Set->SetupAttachment(GetRootComponent());
+			Set->SetStaticMesh(Meshes[Kind]);
+			Set->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			MakeCheapToDraw(*Set);
+			Set->SetCullDistances(TreeCullStartCm, TreeCullEndCm);
+			Set->RegisterComponent();
+			TreeISMs.Add(Set);
+		}
+		Set->AddInstance(FTransform(FRotator(0.0f, Tree.YawDeg, 0.0f), FVector(Tree.X, Tree.Y, Tree.Z), FVector(Tree.Scale)), true);
+	}
 }
 
 void AVDSHighwayArena::BuildUrbanSkyline()
