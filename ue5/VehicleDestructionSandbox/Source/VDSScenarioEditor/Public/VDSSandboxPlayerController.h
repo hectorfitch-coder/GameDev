@@ -62,6 +62,8 @@ private:
 	void TickAutoShowcase(float RealDt);
 	void SetToast(const FString& Msg);
 	void ToggleSpectator();
+	void ToggleDLSS();
+	void ToggleNeuralRendering();
 	void ToggleStagingOrDrive();
 	void CycleCamera();
 	void CycleTrafficCount();

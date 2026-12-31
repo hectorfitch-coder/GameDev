@@ -1,0 +1,49 @@
+<#
+.SYNOPSIS
+  Packages the optional DLSS test build into dist\Win64-DLSS. The normal build is unchanged.
+  It overwrites this checkout's editor binaries: rebuild normally before using it for the normal game.
+#>
+param([string]$EngineDir = "$HOME\Epic Games\UE_5.9")
+
+$ErrorActionPreference = 'Stop'
+$Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$Project = Join-Path $Root 'ue5\VehicleDestructionSandbox\VehicleDestructionSandbox.uproject'
+$RunUat = Join-Path $EngineDir 'Engine\Build\BatchFiles\RunUAT.bat'
+$Nvidia = Join-Path $Root 'ue5\VehicleDestructionSandbox\Plugins\NVIDIA\DLSS\DLSS.uplugin'
+if (-not (Test-Path -LiteralPath $RunUat)) { throw "RunUAT.bat not found at $RunUat (pass -EngineDir)." }
+if (-not (Test-Path -LiteralPath $Nvidia)) { throw 'NVIDIA plugins not installed. Run tools\dlss\Setup-DLSS.ps1 first.' }
+
+$Plugins = 'DLSS', 'StreamlineCore', 'StreamlineDLSSG', 'StreamlineReflex', 'StreamlineNGXCommon', 'VDSNeuralRendering'
+$Archive = Join-Path $Root 'dist\Win64-DLSS'
+
+# The .uproject leaves these plugins off. UnrealBuildTool reads -EnablePlugin, the cooker reads -EnablePlugins.
+# -ubtargs reaches only the game target, so build the editor (the cooker) with the plugins first,
+# then stop BuildCookRun rebuilding it without them (-nocompileeditor).
+$BuildBat = Join-Path $EngineDir 'Engine\Build\BatchFiles\Build.bat'
+& $BuildBat VehicleDestructionSandboxEditor Win64 Development "-Project=$Project" -NoUBA "-EnablePlugin=$($Plugins -join '+')"
+if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)." }
+
+& $RunUat BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development `
+    -cook -build -nocompileeditor -stage -pak -archive `
+    "-stagingdirectory=$(Join-Path $Root 'dist\Staged-DLSS')" "-archivedirectory=$Archive" `
+    "-ubtargs=-NoUBA -EnablePlugin=$($Plugins -join '+')" `
+    "-EnablePlugins=$($Plugins -join ',')"
+if ($LASTEXITCODE -ne 0) { throw "BuildCookRun failed ($LASTEXITCODE)." }
+
+# Licence texts and notices travel with the build (see tools\dlss\LICENSING.md).
+$Exe = Get-ChildItem -LiteralPath $Archive -Recurse -Filter 'VehicleDestructionSandbox.exe' | Select-Object -First 1
+if (-not $Exe) { throw "Packaged executable not found under $Archive." }
+$Licences = Join-Path $Exe.DirectoryName 'Licences'
+New-Item -ItemType Directory -Force $Licences | Out-Null
+$NeuralPlugin = Join-Path $Root 'ue5\VehicleDestructionSandbox\Plugins\VDSNeuralRendering'
+Copy-Item (Join-Path $Root 'ue5\VehicleDestructionSandbox\Plugins\NVIDIA\DLSS\Source\ThirdParty\NGX\LICENSE.txt') (Join-Path $Licences 'NVIDIA-DLSS-LICENSE.txt') -Force
+Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') $Licences -Force
+Copy-Item (Join-Path $NeuralPlugin 'LICENSE') (Join-Path $Licences 'DLSS5ForUE5-MIT-LICENSE.txt') -Force
+Copy-Item (Join-Path $NeuralPlugin 'NOTICE.md') (Join-Path $Licences 'DLSS5ForUE5-NOTICE.md') -Force
+
+# The launcher goes next to the exe, so a copy of that folder starts on another PC.
+Copy-Item (Join-Path $Root 'Play-Pileup-Lab-DLSS.bat') $Exe.DirectoryName -Force
+
+$Forbidden = Get-ChildItem -LiteralPath $Archive -Recurse -Filter 'nvngx_dlssnr.dll'
+if ($Forbidden) { throw "nvngx_dlssnr.dll must not be in the build: $($Forbidden.FullName -join ', ')" }
+Write-Host "DLSS build: $Archive. Start it with Play-Pileup-Lab-DLSS.bat (also copied to $($Exe.DirectoryName))."

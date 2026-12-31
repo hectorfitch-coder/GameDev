@@ -10,7 +10,7 @@ public class VDSScenarioEditor : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
 			"Core", "CoreUObject", "Engine", "InputCore",
-			"ProceduralMeshComponent",
+			"ProceduralMeshComponent", "RHI",
 			"VDSCore", "VDSDeformation", "VDSVehicles", "VDSReplay"
 		});
 	}

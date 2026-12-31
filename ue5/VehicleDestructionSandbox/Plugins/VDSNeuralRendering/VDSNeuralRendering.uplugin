@@ -1,0 +1,23 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0",
+	"FriendlyName": "Pileup Lab Neural Rendering gate",
+	"Description": "Optional, off by default. Port of parts of DLSS5ForUE5 (MIT) that waits for NVIDIA's official Neural Rendering release. DLSS test build only.",
+	"Category": "Rendering",
+	"CreatedBy": "Pileup Lab; original code by Praveen Kumar",
+	"CanContainContent": false,
+	"EnabledByDefault": false,
+	"SupportedTargetPlatforms": [ "Win64" ],
+	"Modules": [
+		{
+			"Name": "VDSNeuralRendering",
+			"Type": "Runtime",
+			"LoadingPhase": "PostConfigInit",
+			"PlatformAllowList": [ "Win64" ]
+		}
+	],
+	"Plugins": [
+		{ "Name": "DLSS", "Enabled": true }
+	]
+}

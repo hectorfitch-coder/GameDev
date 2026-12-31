@@ -73,6 +73,36 @@
 			"TargetAllowList": [
 				"Editor"
 			]
+		},
+		{
+			"Name": "DLSS",
+			"Enabled": false,
+			"Optional": true
+		},
+		{
+			"Name": "StreamlineCore",
+			"Enabled": false,
+			"Optional": true
+		},
+		{
+			"Name": "StreamlineDLSSG",
+			"Enabled": false,
+			"Optional": true
+		},
+		{
+			"Name": "StreamlineReflex",
+			"Enabled": false,
+			"Optional": true
+		},
+		{
+			"Name": "StreamlineNGXCommon",
+			"Enabled": false,
+			"Optional": true
+		},
+		{
+			"Name": "VDSNeuralRendering",
+			"Enabled": false,
+			"Optional": true
 		}
 	],
 	"TargetPlatforms": [

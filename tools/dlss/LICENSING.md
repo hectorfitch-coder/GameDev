@@ -1,0 +1,36 @@
+# DLSS test build: what ships, what is credited
+
+Based on the `LICENSE.txt` in NVIDIA's plugin zip (dated 14 March 2024) and the older, separate RTX SDKs
+EULA. Follow the stricter term where they differ. This is a reading of them, not legal advice; read them
+before giving the build to anyone.
+
+## Ship
+
+- The built game.
+- `Play-Pileup-Lab-DLSS.bat`, next to the exe (added by `Build-DLSS.ps1`).
+- Exactly these NVIDIA DLLs:
+  - `DLSS/Binaries/ThirdParty/Win64/`: `nvngx_dlss.dll`, `nvngx_dlssd.dll`
+  - `StreamlineCore/Binaries/ThirdParty/Win64/`: `sl.interposer.dll`, `sl.common.dll`, `sl.reflex.dll`,
+    `sl.pcl.dll`, `sl.dlss_g.dll`, `nvngx_dlssg.dll`, `sl.deepdvc.dll`, `nvngx_deepdvc.dll`
+- `Licences/` (added by `Build-DLSS.ps1`): NVIDIA's licence text, `THIRD-PARTY-NOTICES.txt`,
+  the DLSS5ForUE5 MIT licence and notice.
+
+## Do not ship or commit
+
+Plugin source, `.lib` files, development (watermarked) DLLs, `.pdb` files, NVIDIA documents, and any
+`nvngx_dlssnr.dll`. NVIDIA plugin files never go into Git: the repository is public.
+
+## Credit and conditions
+
+- Attribute the DLSS/NGX SDK and show NVIDIA's marks on the splash screen, in any about box and in the
+  credits. **The game has no splash, about or credits screen yet, so this is not done.**
+- NVIDIA must approve each use of its marks first: send samples two weeks ahead. No reply within ten
+  business days means **not approved**.
+- If modified NVIDIA source is ever distributed, it must carry:
+  "This software contains source code provided by NVIDIA Corporation."
+- Whoever gets the download must be bound by terms at least as protective of NVIDIA as its licence.
+  Do not imply endorsement, and do not put NVIDIA's files under an open-source licence.
+- Before a commercial release, notify NVIDIA: https://developer.nvidia.com/sw-notification
+- Cloud or Pixel Streaming with DLSS is allowed only on NVIDIA vGPU software: keep DLSS out of the
+  streaming build.
+- DLSS may be updated over the air; both plugins allow this by default.

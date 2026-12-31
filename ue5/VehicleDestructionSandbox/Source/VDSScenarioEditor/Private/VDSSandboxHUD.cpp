@@ -1,5 +1,6 @@
 #include "VDSSandboxHUD.h"
 #include "VDSDestructibleVehicle.h"
+#include "VDSDLSSStatus.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxGameMode.h"
 #include "VDSSandboxPlayerController.h"
@@ -25,7 +26,7 @@ void AVDSSandboxHUD::DrawHUD()
 	const float LeftSideW = 355.0f;
 	const float RightSideW = 295.0f;
 	const float LeftX = 16.0f;
-	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.86f), LeftX, 16.0f, LeftSideW, 186.0f);
+	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.86f), LeftX, 16.0f, LeftSideW, 246.0f);
 	DrawText(TEXT("PILEUP LAB"), FLinearColor(0.98f, 0.62f, 0.14f), LeftX + 12.0f, 24.0f, MedFont, 1.0f);
 
 	FString PhaseStr = TEXT("DRIVING TIME");
@@ -93,9 +94,16 @@ void AVDSSandboxHUD::DrawHUD()
 	DrawText(FString::Printf(TEXT("%s / %s (%.2f) | %.2fx"), *ToDStr, *WeatherStr, Friction, UGameplayStatics::GetGlobalTimeDilation(World)), FLinearColor(0.82f, 0.85f, 0.90f), LeftX + 12.0f, 132.0f, Font, 1.0f);
 	DrawText(FString::Printf(TEXT("%s | Auto Slow-Mo [K]: %s"), *MechStr, (PC && PC->bAutoImpactSlowMo) ? TEXT("ON") : TEXT("OFF")), MechCol, LeftX + 12.0f, 150.0f, Font, 1.0f);
 
+	const VDSDLSS::FStatus& DLSS = VDSDLSS::GetStatus();
+	const FLinearColor ActiveCol(0.46f, 0.73f, 0.0f);
+	const FLinearColor InactiveCol(0.62f, 0.66f, 0.72f);
+	DrawText(DLSS.DLSSLine, DLSS.bDLSSActive ? ActiveCol : InactiveCol, LeftX + 12.0f, 168.0f, Font, 1.0f);
+	DrawText(DLSS.FrameGenLine, DLSS.bFrameGenActive ? ActiveCol : InactiveCol, LeftX + 12.0f, 188.0f, Font, 1.0f);
+	DrawText(DLSS.NeuralLine, InactiveCol, LeftX + 12.0f, 208.0f, Font, 1.0f);
+
 	if (PC && !PC->StatusToast.IsEmpty())
 	{
-		DrawText(PC->StatusToast, FLinearColor(0.45f, 0.96f, 0.62f), LeftX + 12.0f, 168.0f, Font, 1.0f);
+		DrawText(PC->StatusToast, FLinearColor(0.45f, 0.96f, 0.62f), LeftX + 12.0f, 228.0f, Font, 1.0f);
 	}
 
 	// --- Top-centre unmistakable Phase Banner (guaranteed non-overlapping gap on 1280x720) ---
@@ -158,5 +166,7 @@ void AVDSSandboxHUD::DrawHUD()
 	const FString BarText = (PC && PC->bInStagingMode)
 		? TEXT("ENTER/Tab Start Driving  |  WASD/Space/Ctrl Fly  |  1-5 Vehicles  |  6 Ramp  |  7 Blockade  |  8 Hazard Drums  |  LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] AI Speed  |  G Preset  |  L Time  |  E Weather")
 		: TEXT("WASD Drive  |  Shift Nitro Ram  |  Space Handbrake  |  N Runaway Wave  |  C Cam  |  V Spectator  |  Tab/ENTER Staging  |  G Preset  |  L Time  |  E Weather  |  T Slow-Mo  |  P Pause  |  R Reset  |  F5/F9 Save/Load  |  F6/F7 Replay");
-	DrawText(BarText, FLinearColor(0.88f, 0.90f, 0.94f), 32.0f, Canvas->ClipY - 38.0f, Font, 1.0f);
+	// Only the DLSS test build advertises the extra keys, at the front so they are not clipped.
+	const FString KeyPrefix = (DLSS.bDLSSPlugin || DLSS.bNeuralPlugin) ? TEXT("F8 DLSS  |  F10 NR  |  ") : TEXT("");
+	DrawText(KeyPrefix + BarText, FLinearColor(0.88f, 0.90f, 0.94f), 32.0f, Canvas->ClipY - 38.0f, Font, 1.0f);
 }

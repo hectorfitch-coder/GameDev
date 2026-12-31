@@ -1,5 +1,6 @@
 #include "VDSSandboxPlayerController.h"
 #include "VDSDestructibleVehicle.h"
+#include "VDSDLSSStatus.h"
 #include "VDSDriverHelper.h"
 #include "VDSHighwayArena.h"
 #include "VDSReplaySubsystem.h"
@@ -61,6 +62,10 @@ void AVDSSandboxPlayerController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::F6, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleReplayRecord);
 	InputComponent->BindKey(EKeys::F7, IE_Pressed, this, &AVDSSandboxPlayerController::PlayLastReplay);
 
+	// Optional NVIDIA features (DLSS test build only; harmless toasts otherwise).
+	InputComponent->BindKey(EKeys::F8, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleDLSS).bExecuteWhenPaused = true;
+	InputComponent->BindKey(EKeys::F10, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleNeuralRendering).bExecuteWhenPaused = true;
+
 	// Staging placement & rotation.
 	InputComponent->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &AVDSSandboxPlayerController::EditorPlaceVehicle);
 	InputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &AVDSSandboxPlayerController::EditorDeleteVehicle);
@@ -89,6 +94,16 @@ void AVDSSandboxPlayerController::SetToast(const FString& Msg)
 {
 	StatusToast = Msg;
 	ToastTimer = 2.8f;
+}
+
+void AVDSSandboxPlayerController::ToggleDLSS()
+{
+	SetToast(VDSDLSS::ToggleDLSS());
+}
+
+void AVDSSandboxPlayerController::ToggleNeuralRendering()
+{
+	SetToast(VDSDLSS::ToggleNeuralRendering());
 }
 
 void AVDSSandboxPlayerController::SelectBrush(EVDSStagingBrush Brush)

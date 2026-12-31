@@ -37,6 +37,11 @@ tools/native-bench/out/
 *.lib
 *.res
 
+# NVIDIA's DLSS plugins (extracted by tools/dlss/Setup-DLSS.ps1; never commit) and plugin build output
+ue5/*/Plugins/NVIDIA/
+ue5/*/Plugins/*/Binaries/
+ue5/*/Plugins/*/Intermediate/
+
 # Packaged game builds
 dist/
 

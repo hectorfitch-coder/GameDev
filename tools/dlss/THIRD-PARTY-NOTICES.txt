@@ -1,0 +1,20 @@
+Third-party notices: Pileup Lab DLSS test build
+
+NVIDIA DLSS / NGX SDK and NVIDIA Streamline
+(c) NVIDIA Corporation. All rights reserved. Used under NVIDIA's licence (NVIDIA-DLSS-LICENSE.txt).
+NVIDIA, GeForce, RTX, DLSS, NGX and Reflex are trademarks and/or registered trademarks of NVIDIA
+Corporation. This is not an NVIDIA product and NVIDIA does not endorse it.
+
+DLSS5ForUE5 (parts, modified)
+Copyright (c) 2026 Praveen Kumar. MIT licence (DLSS5ForUE5-MIT-LICENSE.txt).
+
+Unreal Engine
+Pileup Lab uses Unreal(R) Engine. Unreal(R) is a trademark or registered trademark of Epic Games, Inc.
+in the United States of America and elsewhere. Unreal(R) Engine, Copyright 1998 - 2026, Epic Games, Inc.
+All rights reserved.
+
+Terms for the NVIDIA files
+The NVIDIA files in this build are licensed only for use as part of this game. You may not copy them into
+other software, redistribute them on their own, reverse engineer, modify or bypass any limitation in them,
+or use them in any way NVIDIA's licence forbids. They are provided without any warranty from NVIDIA, and
+NVIDIA accepts no liability for their use in this game, to the extent the law allows.
