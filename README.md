@@ -5,6 +5,8 @@ An original, visually realistic, physics-based vehicle destruction sandbox built
 > **Setting:** fictional closed-course highway environments.
 
 > **Cloning this repository does not give you the full game.** The city, City Sample cars and people come from Fab, whose licence does not allow the raw files here, so a clone shows simple fallback cars and no city. The full game is the packaged Windows build.
+>
+> **To play the full game,** use the [Releases page](https://github.com/hectorfitch-coder/GameDev/releases). Agents updating a player's PC should follow [`AGENT-UPDATE.md`](AGENT-UPDATE.md).
 
 ## How to Play Milestone 1
 

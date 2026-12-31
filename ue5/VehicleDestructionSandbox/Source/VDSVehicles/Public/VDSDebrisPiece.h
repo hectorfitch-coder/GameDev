@@ -71,6 +71,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	void SetUpBody(const FVector& HalfExtentsCm, float MassKg, const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec);

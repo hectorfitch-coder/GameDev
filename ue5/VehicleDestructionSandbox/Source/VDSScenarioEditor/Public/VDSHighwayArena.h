@@ -36,6 +36,9 @@ struct FVDSStagedVehicleDef
 	EVDSVehicleCategory Category = EVDSVehicleCategory::Car;
 
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	int32 MeshVariant = 0;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	float SpeedFactor = 1.0f;
 
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
@@ -203,6 +206,9 @@ private:
 	void BuildUrbanSkyline();
 	void BuildStreetFurniture();
 	void SpawnUrbanPedestrians();
+	/** Puts struck pedestrians back where they started; those still standing are left alone. */
+	void RespawnStruckPedestrians();
+	AVDSUrbanPedestrian* SpawnPedestrian(int32 SpawnIndex);
 	void BuildRoadsideBarrels();
 	void EnsureLightingActors();
 	void ApplyEnvironmentLighting();
@@ -213,7 +219,7 @@ private:
 	void SpawnFleetFromSubsystem();
 	void PopulatePresetLayout(EVDSCrashPreset Preset);
 
-	static FLinearColor PaintColourForIndex(int32 Index, EVDSVehicleCategory Category);
+	static FLinearColor PaintColourForIndex(int32 Index);
 
 	static constexpr float RoadLengthCm = 60000.0f; // 600 m fictional closed-course urban motorway
 	static constexpr float RoadWidthCm = 2000.0f;   // 4 lanes x 3.6 m + 2.8 m hard shoulders
@@ -240,6 +246,22 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSUrbanPedestrian>> UrbanPedestrians;
+
+	struct FPedestrianSpawn
+	{
+		FVector Start = FVector::ZeroVector;
+		FVector End = FVector::ZeroVector;
+		float YawDeg = 0.0f;
+		int32 Seed = 0;
+		float WalkSpeedCm = 0.0f;
+		bool bWalk = false;
+	};
+	TArray<FPedestrianSpawn> PedestrianSpawns; // same order as UrbanPedestrians
+	int32 RoadPeopleSpawned = 0;
+
+	/** Pavements, footbridge decks and parapets: solid to people only, so cars behave as before. */
+	UPROPERTY()
+	TArray<TObjectPtr<UBoxComponent>> PersonOnlyColliders;
 
 	UPROPERTY()
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> StreetPropISMs;

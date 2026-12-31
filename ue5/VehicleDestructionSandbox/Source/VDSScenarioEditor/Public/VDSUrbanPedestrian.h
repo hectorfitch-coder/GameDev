@@ -7,13 +7,15 @@
 class USceneComponent;
 class USkeletalMeshComponent;
 class UStaticMeshComponent;
+class UVDSRagdollComponent;
 
 /**
  * Lightweight animated urban pedestrian placed strictly on elevated sidewalks
  * and overhead pedestrian footbridges behind the concrete highway barriers.
  * Uses CitySampleCrowd clothed bodies + Helmet_LOD5 static hair + civilian
  * idle/phone/walk animations (zero 87 MB Groom heads, DX11 SM5 safe), with
- * AnimStarterPack SK_Mannequin fallback. Zero vehicle collision (no gore/injury).
+ * AnimStarterPack SK_Mannequin fallback. No collision until struck, when
+ * UVDSRagdollComponent makes the body an injured ragdoll.
  */
 UCLASS()
 class VDSSCENARIOEDITOR_API AVDSUrbanPedestrian : public AActor
@@ -30,6 +32,9 @@ public:
 		const FVector& InPatrolStart,
 		const FVector& InPatrolEnd,
 		float InWalkSpeedCmPerSec = 128.0f);
+
+	/** False once struck: the person is lying in the road, not where they were placed. */
+	bool IsStandingPerson() const;
 
 protected:
 	virtual void Tick(float DeltaSeconds) override;
@@ -55,6 +60,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> HairHelmetComp;
+
+	UPROPERTY()
+	TObjectPtr<UVDSRagdollComponent> RagdollComp;
 
 	bool bIsWalking = false;
 	FVector PatrolStart = FVector::ZeroVector;

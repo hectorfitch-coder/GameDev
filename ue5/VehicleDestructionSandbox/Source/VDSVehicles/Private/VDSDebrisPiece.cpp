@@ -1,4 +1,6 @@
 #include "VDSDebrisPiece.h"
+#include "VDSInjurySubsystem.h"
+#include "Engine/World.h"
 #include "Components/BoxComponent.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
@@ -29,6 +31,25 @@ AVDSDebrisPiece::AVDSDebrisPiece()
 	VisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	VisualMesh->bUseAsyncCooking = false;
 	ApplyDefaultMaterial();
+}
+
+void AVDSDebrisPiece::BeginPlay()
+{
+	Super::BeginPlay();
+	CollisionBox->SetPhysMaterialOverride(GetCrashMaterial(ESurface::Debris));
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->RegisterMover(CollisionBox, nullptr);
+	}
+}
+
+void AVDSDebrisPiece::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->UnregisterMover(CollisionBox);
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void AVDSDebrisPiece::ApplyDefaultMaterial()
@@ -106,12 +127,6 @@ UPhysicalMaterial* AVDSDebrisPiece::GetCrashMaterial(ESurface Surface)
 		}
 	}
 	return Material;
-}
-
-void AVDSDebrisPiece::BeginPlay()
-{
-	Super::BeginPlay();
-	CollisionBox->SetPhysMaterialOverride(GetCrashMaterial(ESurface::Debris));
 }
 
 void AVDSDebrisPiece::SetUpBody(const FVector& HalfExtentsCm, float MassKg, const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec)

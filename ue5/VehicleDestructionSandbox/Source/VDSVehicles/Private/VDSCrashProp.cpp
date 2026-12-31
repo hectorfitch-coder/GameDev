@@ -1,4 +1,5 @@
 #include "VDSCrashProp.h"
+#include "VDSInjurySubsystem.h"
 #include "VDSCrashFXSubsystem.h"
 #include "VDSDebrisPiece.h"
 #include "VDSDeformationComponent.h"
@@ -31,6 +32,10 @@ void AVDSCrashProp::BeginPlay()
 {
 	Super::BeginPlay();
 	CollisionBox->SetPhysMaterialOverride(AVDSDebrisPiece::GetCrashMaterial(AVDSDebrisPiece::ESurface::Debris));
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->RegisterMover(CollisionBox, nullptr);
+	}
 	CollisionBox->OnComponentHit.AddDynamic(this, &AVDSCrashProp::HandlePropHit);
 	if (!bInitialised)
 	{
@@ -485,6 +490,15 @@ void AVDSCrashProp::HandlePropHit(
 	}
 }
 
+void AVDSCrashProp::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->UnregisterMover(CollisionBox);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
 void AVDSCrashProp::TriggerHazardShockwave()
 {
 	UWorld* World = GetWorld();
@@ -507,6 +521,11 @@ void AVDSCrashProp::TriggerHazardShockwave()
 				: FLinearColor(0.18f, 0.18f, 0.20f, 0.80f);
 			FX->SpawnSmokePuff(MyLoc + Jitter, Vel, SmokeTint, 65.0f, 340.0f, FMath::FRandRange(1.6f, 2.8f));
 		}
+	}
+
+	if (UVDSInjurySubsystem* Injury = World->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->ApplyShockwave(MyLoc, ShockRadiusCm, 1350.0f);
 	}
 
 	// The blast shoves nearby vehicles outwards and crumples them. It lifts them about 30 cm at most, and heavy ones less.
