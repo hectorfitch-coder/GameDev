@@ -278,7 +278,7 @@ namespace
 		{
 			static const TCHAR* const Names[] = { TEXT("Nothing"), TEXT("Light"), TEXT("Medium"), TEXT("Heavy"), TEXT("Glass"), TEXT("Skids"),
 				TEXT("Scrape"), TEXT("Fire"), TEXT("Blowout"), TEXT("Explosion"), TEXT("Parts"), TEXT("Pileup"), TEXT("After") };
-			return Index >= 0 && Index < UE_ARRAY_COUNT(Names) ? Names[Index] : nullptr;
+			return Index >= 0 && Index < static_cast<int32>(UE_ARRAY_COUNT(Names)) ? Names[Index] : nullptr;
 		}
 
 		void Hit(UVDSCrashFXSubsystem* FX, const FVector& Pos, float DeltaVMps) const
