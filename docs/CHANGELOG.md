@@ -223,3 +223,5 @@
 - **Ramp and drum fixes (compiled, not play-tested):** cars now drive up launch ramps instead of crashing into the front edge (solid wedge collision, slippery surface, suspension that follows slopes). Traffic no longer drives into the explosive drums in the first seconds.
 - **Ramp and drum test (packaged build):** the SUV drove up and off the launch ramp at 135 km/h undamaged, and no traffic was damaged before the player arrived. That run flew over the traffic, so crash damage was not exercised.
 - **Highway and junction (compiled, not play-tested):** open motorway setting with hard shoulders and grass banks, plus two start layouts: Junction T-Bone (new default) and Slip-Road Merge.
+- **Junction test (packaged build):** the SUV left the side road at 84 km/h and hit crossing traffic side-on; 3 vehicles damaged, no early explosions, no crash or graphics error. Frame rate on an RTX card is still unmeasured.
+- **Downloads:** packaged games are published as GitHub releases (`test-1`, then `test-2` with the ramp, drum, denting and junction changes).
