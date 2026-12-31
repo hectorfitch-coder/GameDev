@@ -1,0 +1,71 @@
+#include "Core/Scenery.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace VDS
+{
+	namespace
+	{
+		constexpr uint32_t HillSeed = 2031u;
+
+		/** 0 to 1, fixed for each corner of a grid. */
+		float CornerNoise(int X, int Y, uint32_t Seed)
+		{
+			uint32_t Hash = static_cast<uint32_t>(X) * 374761393u + static_cast<uint32_t>(Y) * 668265263u + Seed * 2246822519u;
+			Hash = (Hash ^ (Hash >> 13)) * 1274126177u;
+			Hash ^= Hash >> 16;
+			return static_cast<float>(Hash & 0xFFFFFFu) / 16777215.0f;
+		}
+
+		float Ease(float T)
+		{
+			return T * T * (3.0f - 2.0f * T);
+		}
+
+		float SmoothNoise(float X, float Y, uint32_t Seed)
+		{
+			const float FloorX = std::floor(X);
+			const float FloorY = std::floor(Y);
+			const int CellX = static_cast<int>(FloorX);
+			const int CellY = static_cast<int>(FloorY);
+			const float U = Ease(X - FloorX);
+			const float V = Ease(Y - FloorY);
+			const float Near = CornerNoise(CellX, CellY, Seed) * (1.0f - U) + CornerNoise(CellX + 1, CellY, Seed) * U;
+			const float Far = CornerNoise(CellX, CellY + 1, Seed) * (1.0f - U) + CornerNoise(CellX + 1, CellY + 1, Seed) * U;
+			return Near * (1.0f - V) + Far * V;
+		}
+	}
+
+	float HillHeightCm(float X, float Y)
+	{
+		const float Out = std::fabs(Y) - HillInnerY;
+		if (Out <= 0.0f) return 0.0f;
+		// The two sides differ.
+		const uint32_t Seed = Y < 0.0f ? HillSeed : HillSeed + 7u;
+		const float Roll = 0.7f * SmoothNoise(X / 30000.0f, Y / 20000.0f, Seed) + 0.3f * SmoothNoise(X / 11000.0f, Y / 11000.0f, Seed + 1u);
+		const float Crest = HillMinCrestCm + (HillMaxCrestCm - HillMinCrestCm) * Roll;
+		return Ease(std::min(Out / HillRiseCm, 1.0f)) * Crest;
+	}
+
+	float HillSurfaceCm(float X, float Y)
+	{
+		// The grid runs from the near end of the road along X, and from the inner edge out on each side.
+		const float GridX = (X - Road::MinX) / HillCellCm;
+		const float GridY = (std::fabs(Y) - HillInnerY) / HillCellCm;
+		if (GridY <= 0.0f) return 0.0f;
+		const float Side = Y < 0.0f ? -1.0f : 1.0f;
+		const float X0 = Road::MinX + std::floor(GridX) * HillCellCm;
+		const float In = HillInnerY + std::floor(GridY) * HillCellCm;
+		// Corners in order of rising X and Y, as the mesh has them.
+		const float Y0 = Side > 0.0f ? In : -(In + HillCellCm);
+		const float U = (X - X0) / HillCellCm;
+		const float V = (Y - Y0) / HillCellCm;
+		const float A = HillHeightCm(X0, Y0);
+		const float B = HillHeightCm(X0 + HillCellCm, Y0);
+		const float C = HillHeightCm(X0 + HillCellCm, Y0 + HillCellCm);
+		const float D = HillHeightCm(X0, Y0 + HillCellCm);
+		return U >= V ? A + U * (B - A) + V * (C - B) : A + V * (D - A) + U * (C - D);
+	}
+}

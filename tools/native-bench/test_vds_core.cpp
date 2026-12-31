@@ -7,6 +7,7 @@
 #include "Core/ScenarioModel.h"
 #include "Core/TrafficLODSimulator.h"
 #include "Core/TrafficLayout.h"
+#include "Core/Scenery.h"
 #include "Core/VehicleParts.h"
 
 #include <algorithm>
@@ -1129,6 +1130,71 @@ namespace
 		Check(CityComponentDrawDistanceCm(CityMaxDrawDistanceCm, Radius) < 130000.0f, "The walls of a very tall tower are off at 1.3 km");
 	}
 
+	void TestHills()
+	{
+		using namespace VDS;
+		bool bFlatInside = true;
+		bool bInLimits = true;
+		bool bCrest = true;
+		bool bSmooth = true;
+		float Lowest = 1e9f;
+		float Highest = 0.0f;
+		for (float X = Road::MinX - HillPastEndCm; X <= Road::MaxX + HillPastEndCm; X += 970.0f)
+		{
+			for (const float Side : { -1.0f, 1.0f })
+			{
+				bFlatInside &= HillHeightCm(X, Side * HillInnerY) == 0.0f && HillSurfaceCm(X, Side * HillInnerY) == 0.0f
+					&& HillHeightCm(X, Side * 15000.0f) == 0.0f && HillHeightCm(X, 0.0f) == 0.0f;
+				float Before = 0.0f;
+				for (float Y = HillInnerY; Y <= HillOuterY; Y += 500.0f)
+				{
+					const float Height = HillHeightCm(X, Side * Y);
+					bInLimits &= Height >= 0.0f && Height <= HillMaxCrestCm;
+					// No steeper than one in one.
+					bSmooth &= std::fabs(Height - Before) < 500.0f;
+					Before = Height;
+					if (Y >= HillInnerY + HillRiseCm)
+					{
+						bCrest &= Height >= HillMinCrestCm;
+						Lowest = std::min(Lowest, Height);
+						Highest = std::max(Highest, Height);
+					}
+				}
+			}
+		}
+		Check(bFlatInside, "The hills are flat up to their inner edge");
+		Check(bInLimits && bCrest && bSmooth, "They rise smoothly to between 15 and 60 m");
+		Check(Highest - Lowest > 1500.0f, "Their crest rolls");
+
+		bool bSeams = true;
+		for (int Stretch = 1; Stretch < Road::StretchCount; ++Stretch)
+		{
+			const float Seam = Road::MinX + Stretch * Road::StretchLength;
+			for (float Y = -HillOuterY; Y <= HillOuterY; Y += 1700.0f)
+			{
+				bSeams &= std::fabs(HillHeightCm(Seam - 1.0f, Y) - HillHeightCm(Seam + 1.0f, Y)) < 2.0f
+					&& std::fabs(HillSurfaceCm(Seam - 1.0f, Y) - HillSurfaceCm(Seam + 1.0f, Y)) < 2.0f;
+			}
+		}
+		Check(bSeams && std::fmod(Road::StretchLength, HillCellCm) == 0.0f && std::fmod(HillPastEndCm, HillCellCm) == 0.0f
+			&& std::fmod(HillOuterY - HillInnerY, HillCellCm) == 0.0f, "Neighbouring stretches meet");
+
+		bool bCorners = true;
+		bool bContinuous = true;
+		for (int i = 0; i < 2000; ++i)
+		{
+			const float X = Road::MinX + (i % 150) * HillCellCm;
+			const float Y = ((i & 1) ? 1.0f : -1.0f) * (HillInnerY + (i % 11) * HillCellCm);
+			bCorners &= std::fabs(HillSurfaceCm(X, Y) - HillHeightCm(X, Y)) < 1.0f;
+			const float Px = X + (i % 37) * 107.0f;
+			const float Py = Y + (i % 31) * 119.0f;
+			bContinuous &= std::fabs(HillSurfaceCm(Px, Py) - HillSurfaceCm(Px + 1.0f, Py + 1.0f)) < 3.0f;
+		}
+		Check(bCorners && bContinuous, "The drawn surface passes through the hill's corners without steps");
+		// The second row of towers stands to about 150 m out, and is taken to be no more than 60 m deep.
+		Check(HillInnerY >= 21000.0f, "The hills begin beyond the towers");
+	}
+
 	void TestRandomRebuildsAndPlacements()
 	{
 		using namespace VDS;
@@ -1223,6 +1289,7 @@ int main()
 	TestShoulderDrums();
 	TestCityDetail();
 	TestRandomRebuildsAndPlacements();
+	TestHills();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

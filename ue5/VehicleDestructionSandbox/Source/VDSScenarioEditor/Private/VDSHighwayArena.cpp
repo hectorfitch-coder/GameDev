@@ -1,6 +1,7 @@
 #include "VDSHighwayArena.h"
 #include "VDSChallengeSubsystem.h"
 #include "Core/CityDetail.h"
+#include "Core/Scenery.h"
 #include "VDSCrashFXSubsystem.h"
 #include "VDSCrashProp.h"
 #include "VDSDebrisPiece.h"
@@ -421,6 +422,11 @@ AVDSHighwayArena::AVDSHighwayArena()
 		MakeCheapToDraw(*RoadPaint.Last());
 	}
 	ContraflowMesh = MakeMesh(TEXT("ContraflowMesh"));
+	for (int32 i = 0; i < VDS::Road::StretchCount; ++i)
+	{
+		Hills.Add(MakeMesh(FName(*FString::Printf(TEXT("Hills%d"), i))));
+		MakeCheapToDraw(*Hills.Last());
+	}
 
 	// The same places and sizes as the visuals in BuildRoadStretch.
 	{
@@ -782,6 +788,7 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 		{
 			BuildRoadStretch(i);
 		}
+		if (!bRoadBuilt) BuildHills(i);
 	}
 	bRoadBuilt = true;
 	BuildContraflow();
@@ -1087,6 +1094,59 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 		Small.Apply(Detail, this, AsphaltMID);
 		Detail->SetCullDistance(DetailCullCm);
 	}
+}
+
+void AVDSHighwayArena::BuildHills(int32 Stretch)
+{
+	// Both sides in one section, so each stretch is one draw.
+	const float X0 = StretchStartX(Stretch) - (Stretch == 0 ? VDS::HillPastEndCm : 0.0f);
+	const float X1 = StretchStartX(Stretch) + VDS::Road::StretchLength
+		+ (Stretch == VDS::Road::StretchCount - 1 ? VDS::HillPastEndCm : 0.0f);
+	const int32 Columns = FMath::RoundToInt32((X1 - X0) / VDS::HillCellCm);
+	const int32 Rows = FMath::RoundToInt32((VDS::HillOuterY - VDS::HillInnerY) / VDS::HillCellCm);
+	const FLinearColor GrassCol(0.22f, 0.25f, 0.22f);
+	constexpr float UVScale = 0.0012f;
+	constexpr float Probe = 200.0f;
+
+	FRoadMeshBuilder::FSection Section;
+	for (const float FirstY : { -VDS::HillOuterY, VDS::HillInnerY })
+	{
+		const int32 Base = Section.Verts.Num();
+		for (int32 Row = 0; Row <= Rows; ++Row)
+		{
+			for (int32 Column = 0; Column <= Columns; ++Column)
+			{
+				const float X = X0 + Column * VDS::HillCellCm;
+				const float Y = FirstY + Row * VDS::HillCellCm;
+				const FVector Local(X - CentreStretchX, Y, VDS::HillHeightCm(X, Y));
+				Section.Verts.Add(Local);
+				Section.Normals.Add(FVector(VDS::HillHeightCm(X - Probe, Y) - VDS::HillHeightCm(X + Probe, Y),
+					VDS::HillHeightCm(X, Y - Probe) - VDS::HillHeightCm(X, Y + Probe), 2.0f * Probe).GetSafeNormal());
+				Section.UVs.Add(FVector2D(Local.X * UVScale, Local.Y * UVScale));
+				Section.Colors.Add(GrassCol);
+				Section.Tangents.Add(FProcMeshTangent(FVector::ForwardVector, false));
+			}
+		}
+		for (int32 Row = 0; Row < Rows; ++Row)
+		{
+			for (int32 Column = 0; Column < Columns; ++Column)
+			{
+				const int32 A = Base + Row * (Columns + 1) + Column;
+				const int32 B = A + 1;
+				const int32 D = A + Columns + 1;
+				const int32 C = D + 1;
+				// The same winding and diagonal as VDS::HillSurfaceCm expects.
+				Section.Tris.Append({ A, C, B, A, D, C });
+			}
+		}
+	}
+
+	UProceduralMeshComponent* Mesh = Hills[Stretch];
+	Mesh->ClearAllMeshSections();
+	Mesh->CreateMeshSection_LinearColor(0, Section.Verts, Section.Tris, Section.Normals, Section.UVs, Section.Colors, Section.Tangents, false);
+	UMaterialInterface* Grass = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Grass.M_VDS_Grass"));
+	if (!Grass) Grass = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	Mesh->SetMaterial(0, Grass);
 }
 
 void AVDSHighwayArena::BuildUrbanSkyline()

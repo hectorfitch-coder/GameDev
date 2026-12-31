@@ -293,6 +293,8 @@ private:
 	/** The first call builds the whole road; later ones only what a layout changes. */
 	void BuildHighwayGeometry();
 	void BuildRoadStretch(int32 Stretch);
+	/** The hills beside one stretch. They are the same for every layout. */
+	void BuildHills(int32 Stretch);
 	/** Spawns the runaway wave a vehicle at a time, a few frames apart. */
 	void SpawnNextWaveVehicle();
 	void CancelRunawayWave();
@@ -358,6 +360,10 @@ private:
 	/** Lane paint of each stretch, apart from the meshes that cast shadows. */
 	UPROPERTY()
 	TArray<TObjectPtr<UProceduralMeshComponent>> RoadPaint;
+
+	/** Low hills beside each stretch, behind the embankments and the city. */
+	UPROPERTY()
+	TArray<TObjectPtr<UProceduralMeshComponent>> Hills;
 
 	UPROPERTY()
 	TObjectPtr<UProceduralMeshComponent> ContraflowMesh;

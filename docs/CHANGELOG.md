@@ -312,3 +312,7 @@
 - The runaway wave arrives a vehicle every third frame, and distant vehicles are ruled out early in contact and path checks.
 - `vds.CityDetail` (default 1) stops drawing small tower parts at a distance, puts plain boxes beyond, drops most tower shadows and never spawns the further groups or the end towers, which are plain boxes even close to; 2 is the city as before.
 - The gantry boards name invented places, with distances in km and the exit on the driver's left.
+
+## 2026-12-31 (Scenery; not compiled or measured in Unreal yet)
+
+- Low rolling hills, 15 to 60 m, run along both sides of the whole road from 240 m out, hiding the sea horizon.
