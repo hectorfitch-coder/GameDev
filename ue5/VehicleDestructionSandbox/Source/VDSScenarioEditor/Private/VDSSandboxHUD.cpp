@@ -3,6 +3,7 @@
 #include "VDSDestructibleVehicle.h"
 #include "VDSDLSSStatus.h"
 #include "VDSHighwayArena.h"
+#include "VDSPlayerSettings.h"
 #include "VDSSandboxGameMode.h"
 #include "VDSSandboxPlayerController.h"
 #include "VDSScoringSubsystem.h"
@@ -10,6 +11,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
 
 void AVDSSandboxHUD::DrawHUD()
 {
@@ -20,6 +22,7 @@ void AVDSSandboxHUD::DrawHUD()
 	UFont* MedFont = GEngine->GetMediumFont();
 	UWorld* World = GetWorld();
 	AVDSSandboxPlayerController* PC = Cast<AVDSSandboxPlayerController>(GetOwningPlayerController());
+	if (PC && PC->IsPauseMenuOpen()) return;
 	AVDSSandboxGameMode* GM = World ? Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()) : nullptr;
 	AVDSHighwayArena* Arena = GM ? GM->GetArena() : nullptr;
 
@@ -193,11 +196,26 @@ void AVDSSandboxHUD::DrawHUD()
 		}
 	}
 
+	// --- FPS counter, bottom right above the key bar (the left card is left free to grow) ---
+	if (UVDSPlayerSettings::Get()->bShowFps)
+	{
+		FpsSampleSec += static_cast<float>(FApp::GetDeltaTime());
+		++FpsSampleFrames;
+		if (FpsSampleSec >= 0.5f)
+		{
+			ShownFps = FpsSampleFrames / FpsSampleSec;
+			FpsSampleSec = 0.0f;
+			FpsSampleFrames = 0;
+		}
+		DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), Canvas->ClipX - 100.0f, Canvas->ClipY - 76.0f, 80.0f, 24.0f);
+		DrawText(FString::Printf(TEXT("%.0f FPS"), ShownFps), FLinearColor::White, Canvas->ClipX - 90.0f, Canvas->ClipY - 72.0f, Font, 1.0f);
+	}
+
 	// --- Context-aware bottom keybind bar ---
 	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), 20.0f, Canvas->ClipY - 46.0f, Canvas->ClipX - 40.0f, 30.0f);
 	const FString BarText = (PC && PC->bInStagingMode)
-		? TEXT("ENTER/Tab Start Driving  |  WASD/Space/Ctrl Fly  |  1-5 Vehicles  |  6 Ramp  |  7 Blockade  |  8 Hazard Drums  |  LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] AI Speed  |  G Preset  |  L Time  |  E Weather")
-		: TEXT("WASD Drive  |  Shift Nitro Ram  |  Space Handbrake  |  N Runaway Wave  |  C Cam  |  V Spectator  |  Tab/ENTER Staging  |  G Preset  |  L Time  |  E Weather  |  T Slow-Mo  |  P Pause  |  R Reset  |  F5/F9 Save/Load  |  F6/F7 Replay");
+		? TEXT("Esc Menu  |  ENTER/Tab Start Driving  |  WASD/Space/Ctrl Fly  |  1-5 Vehicles  |  6 Ramp  |  7 Blockade  |  8 Hazard Drums  |  LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] AI Speed  |  G Preset  |  L Time  |  E Weather")
+		: TEXT("WASD Drive  |  Shift Nitro Ram  |  Space Handbrake  |  N Runaway Wave  |  C Cam  |  V Spectator  |  Tab/ENTER Staging  |  G Preset  |  L Time  |  E Weather  |  T Slow-Mo  |  Esc/P Menu  |  R Reset  |  F5/F9 Save/Load  |  F6/F7 Replay");
 	// Only the DLSS test build advertises the extra keys, at the front so they are not clipped.
 	const FString KeyPrefix = (DLSS.bDLSSPlugin || DLSS.bNeuralPlugin) ? TEXT("F8 DLSS  |  F10 NR  |  ") : TEXT("");
 	DrawText(KeyPrefix + BarText, FLinearColor(0.88f, 0.90f, 0.94f), 32.0f, Canvas->ClipY - 38.0f, Font, 1.0f);

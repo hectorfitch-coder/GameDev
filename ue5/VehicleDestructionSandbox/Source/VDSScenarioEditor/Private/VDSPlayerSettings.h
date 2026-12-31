@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GenericPlatform/GenericWindow.h"
+#include "Scalability.h"
+#include "UObject/Object.h"
+#include "VDSPlayerSettings.generated.h"
+
+/**
+ * The player's choices from the pause menu, kept in GameUserSettings.ini beside the engine's own.
+ * The engine saves the live sg.* values on exit, including ones a launch script set, so its copy
+ * cannot tell us what the player picked. This one is only written from the menu.
+ */
+UCLASS(config=GameUserSettings)
+class UVDSPlayerSettings : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(config) bool bGraphicsChosen = false;
+	UPROPERTY(config) bool bWindowChosen = false;
+	UPROPERTY(config) bool bGameplayChosen = false;
+
+	/** One level per scalability group, in the order of VDSGraphics::Groups(). */
+	UPROPERTY(config) TArray<int32> QualityLevels;
+	UPROPERTY(config) float ScreenPercentage = 0.0f;
+	UPROPERTY(config) bool bVSync = false;
+	UPROPERTY(config) float FrameLimit = 0.0f;
+	UPROPERTY(config) bool bRayTracing = true;
+	UPROPERTY(config) int32 ResolutionX = 0;
+	UPROPERTY(config) int32 ResolutionY = 0;
+	UPROPERTY(config) int32 WindowMode = 0;
+	UPROPERTY(config) bool bShowFps = false;
+
+	UPROPERTY(config) bool bGore = true;
+	UPROPERTY(config) int32 RoadPeople = 1;
+	UPROPERTY(config) bool bAutoSlowMo = true;
+	UPROPERTY(config) int32 CameraMode = 1;
+
+	static UVDSPlayerSettings* Get();
+
+	/** Sets vds.Gore and vds.RoadPeople from the saved choice. A later console or -ExecCmds value still wins. */
+	void ApplyGameplayCvars() const;
+};
+
+namespace VDSGraphics
+{
+	/** A scalability group the player can set. Label is null for groups that only follow the preset. */
+	struct FGroup
+	{
+		int32 Scalability::FQualityLevels::* Level;
+		const TCHAR* Name;
+		const TCHAR* Label;
+		const TCHAR* Hint;
+	};
+	TConstArrayView<FGroup> Groups();
+
+	struct FState
+	{
+		Scalability::FQualityLevels Levels;
+		float ScreenPercentage = 0.0f; // 0: the engine chooses
+		bool bVSync = false;
+		float FrameLimit = 0.0f;       // 0: no limit
+		bool bRayTracing = false;
+		FIntPoint Resolution = FIntPoint::ZeroValue;
+		EWindowMode::Type WindowMode = EWindowMode::Windowed;
+	};
+
+	bool CanChangeWindow();
+	bool SupportsRayTracing();
+	/** The values in force now. */
+	FState Read();
+	bool SameSettings(const FState& A, const FState& B);
+
+	/** Call once, after -ExecCmds has run: notes the launch values, then applies the player's saved choice. */
+	void StartUp(bool bShowcase);
+
+	/** Returns true if the window changed and needs KeepDisplay() or RevertDisplay(). */
+	bool Apply(const FState& Draft);
+	/** Goes back to the launch values (returned in OutTarget) and forgets the saved choice. Returns as Apply does. */
+	bool ResetToDefaults(FState& OutTarget);
+	void KeepDisplay();
+	/** Does nothing unless a window change is waiting to be confirmed. */
+	void RevertDisplay();
+
+	/** Writes both GameUserSettings and the player's choices. */
+	void Save();
+}

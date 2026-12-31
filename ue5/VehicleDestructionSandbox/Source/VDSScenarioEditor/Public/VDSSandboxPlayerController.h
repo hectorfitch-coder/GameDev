@@ -1,11 +1,28 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/EngineBaseTypes.h"
 #include "GameFramework/PlayerController.h"
 #include "VDSTypes.h"
 #include "VDSSandboxPlayerController.generated.h"
 
+class AVDSDestructibleVehicle;
+class AVDSHighwayArena;
 class AVDSSpectatorPawn;
+class SVDSPauseMenu;
+
+/** What the pause menu asks for as it closes. */
+enum class EVDSMenuExit : uint8 { Resume, Restart, Staging, Quit };
+
+/** Game setup changes that need a rebuild, held until the menu closes. */
+struct FVDSPendingSetup
+{
+	TOptional<EVDSCrashPreset> Preset;
+	TOptional<EVDSVehicleCategory> HeroCategory;
+	TOptional<int32> RoadPeople;
+
+	bool IsEmpty() const { return !Preset.IsSet() && !HeroCategory.IsSet() && !RoadPeople.IsSet(); }
+};
 
 /**
  * Ready-to-play keyboard, mouse, and gamepad controller for Pileup Lab.
@@ -54,11 +71,29 @@ public:
 
 	virtual void PlayerTick(float DeltaTime) override;
 
+	bool IsPauseMenuOpen() const { return PauseMenu.IsValid(); }
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	friend class SVDSPauseMenu;
+
+	/** The order G and the menu step through the crash layouts. */
+	static TConstArrayView<EVDSCrashPreset> PresetOrder();
+
+	AVDSHighwayArena* GetArena() const;
+	void OpenPauseMenu();
+	void ClosePauseMenu(EVDSMenuExit Action);
+	void RemovePauseMenuWidget();
+	void RunMenuExit(EVDSMenuExit Action);
+	/** Common end of a rebuild: camera, possession, impact slow-mo and toast. */
+	void FinishRebuild(AVDSDestructibleVehicle* PlayerVeh, const FString& Toast);
+	void SetPreferredCamera(EVDSCameraMode Mode);
+	void SaveGameplayChoices(int32 RoadPeople);
+
 	void TickAutoShowcase(float RealDt);
 	void SetToast(const FString& Msg);
 	void ToggleSpectator();
@@ -76,7 +111,6 @@ private:
 	void RotatePlacementCW();
 	void RotatePlacementCCW();
 	void CycleSlowMo();
-	void TogglePause();
 	void ToggleAutoSlowMo();
 	void BindPlayerImpactDelegate(class AVDSDestructibleVehicle* Veh);
 
@@ -110,6 +144,17 @@ private:
 	int32 SlowMoIndex = 0;
 	int32 PresetIndex = 0;
 	bool bRecordingReplay = false;
+
+	TSharedPtr<SVDSPauseMenu> PauseMenu;
+	FVDSPendingSetup PendingSetup;
+	bool bMenuWasPaused = false;
+	bool bMenuSavedCursor = false;
+	float MenuSavedDilation = 1.0f;
+	EMouseCaptureMode MenuSavedCapture = EMouseCaptureMode::NoCapture;
+	EMouseLockMode MenuSavedLock = EMouseLockMode::DoNotLock;
+	EVDSCameraMode PreferredCamera = EVDSCameraMode::ThirdPerson;
+	/** Saved graphics are applied on the second tick, after -ExecCmds has run. */
+	int32 StartupTicks = 0;
 	float ToastTimer = 0.0f;
 	float AutoSlowMoRemainingRealSec = 0.0f;
 	float AutoSlowMoCooldownRealSec = 0.0f;
