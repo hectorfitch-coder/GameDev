@@ -75,5 +75,9 @@ Copy-Item (Join-Path $Root 'Play-Pileup-Lab-DLSS.bat') $Exe.DirectoryName -Force
 $Forbidden = Get-ChildItem -LiteralPath $Archive -Recurse -Filter 'nvngx_dlssnr.dll'
 if ($Forbidden) { throw "nvngx_dlssnr.dll must not be in the build: $($Forbidden.FullName -join ', ')" }
 $Launcher = $Exe.DirectoryName.Replace($Archive, $Final)
-Rename-Item -LiteralPath $Archive -NewName $OutputName
+# Windows can hold new files for a moment (virus scan, indexing), so try for up to two minutes.
+foreach ($Try in 1..24) {
+    try { Rename-Item -LiteralPath $Archive -NewName $OutputName -ErrorAction Stop; break }
+    catch { if ($Try -eq 24) { throw }; Start-Sleep 5 }
+}
 Write-Host "DLSS build: $Final. Start it with the Play-Pileup-Lab-DLSS.bat in $Launcher."
