@@ -96,6 +96,18 @@ namespace
 		Out[3] = FVector2D(Left, V0);
 	}
 
+	/** The two frames showing at this age, and how far between them. The sheets are seamless loops, so they go round. */
+	float GetVDSFlipBlend(int32 StartFrame, float Age, int32 Columns, int32 Rows, bool bMirror, FVector2D (&OutA)[4], FVector2D (&OutB)[4])
+	{
+		constexpr float FramesPerSecond = 30.0f;
+		const int32 Count = Columns * Rows;
+		const float Frame = static_cast<float>(StartFrame) + FMath::Max(Age, 0.0f) * FramesPerSecond;
+		const int32 Whole = FMath::FloorToInt32(Frame);
+		GetVDSFlipUVs(Whole % Count, Columns, Rows, bMirror, OutA);
+		GetVDSFlipUVs((Whole + 1) % Count, Columns, Rows, bMirror, OutB);
+		return FMath::Clamp(Frame - static_cast<float>(Whole), 0.0f, 1.0f);
+	}
+
 	/**
 	 * Writes the quads into one section that is only re-created when it has to grow, in steps of 64 quads.
 	 * Spare quads are collapsed to a point. Capacity is the number of quads the section was created with.
@@ -358,7 +370,7 @@ void AVDSCrashFXActor::AddSmoke(const FVector& Pos, const FVector& Vel, const FL
 	P.Age = 0.0f;
 	P.Lifetime = FMath::Max(0.25f, Lifetime);
 	P.Rotation = FMath::FRandRange(0.0f, 2.0f * PI);
-	P.StartFrame = FMath::RandRange(0, VDSSmokeFlipColumns * VDSSmokeFlipRows / 2);
+	P.StartFrame = FMath::RandRange(0, VDSSmokeFlipColumns * VDSSmokeFlipRows - 1);
 	P.bMirror = FMath::RandBool();
 	Smoke.Add(P);
 }
@@ -467,6 +479,7 @@ void AVDSCrashFXActor::AddFire(const FVector& Pos, const FVector& Vel, float Sta
 	F.Age = 0.0f;
 	F.Lifetime = FMath::Max(0.18f, Lifetime);
 	F.Rotation = FMath::FRandRange(-0.4f, 0.4f); // flames stay more or less upright
+	F.StartFrame = FMath::RandRange(0, VDSFireFlipColumns * VDSFireFlipRows - 1);
 	F.bMirror = FMath::RandBool();
 	Fire.Add(F);
 }
@@ -844,7 +857,6 @@ void AVDSCrashFXActor::RebuildSmokeMesh()
 	}
 	Order.Sort([&DistanceSq](int32 A, int32 B) { return DistanceSq[A] > DistanceSq[B]; });
 
-	const int32 LastFrame = VDSSmokeFlipColumns * VDSSmokeFlipRows - 1;
 	FVDSQuadBatch Batch;
 	for (const int32 Index : Order)
 	{
@@ -872,14 +884,10 @@ void AVDSCrashFXActor::RebuildSmokeMesh()
 
 		if (bSmokeFlipbook)
 		{
-			// From its random first frame each puff plays on to the last one.
-			const float Frame = static_cast<float>(P.StartFrame) + T * static_cast<float>(LastFrame - P.StartFrame);
-			const int32 FrameA = FMath::Clamp(FMath::FloorToInt32(Frame), 0, LastFrame);
 			FVector2D UVsA[4];
 			FVector2D UVsB[4];
-			GetVDSFlipUVs(FrameA, VDSSmokeFlipColumns, VDSSmokeFlipRows, P.bMirror, UVsA);
-			GetVDSFlipUVs(FMath::Min(FrameA + 1, LastFrame), VDSSmokeFlipColumns, VDSSmokeFlipRows, P.bMirror, UVsB);
-			Batch.AddUVs(UVsA, UVsB, FMath::Clamp(Frame - static_cast<float>(FrameA), 0.0f, 1.0f));
+			const float Blend = GetVDSFlipBlend(P.StartFrame, P.Age, VDSSmokeFlipColumns, VDSSmokeFlipRows, P.bMirror, UVsA, UVsB);
+			Batch.AddUVs(UVsA, UVsB, Blend);
 		}
 		else
 		{
@@ -1280,7 +1288,6 @@ void AVDSCrashFXActor::RebuildFireMesh()
 	const FVector Up = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
 	const FVector Facing = -FRotationMatrix(CamRot).GetUnitAxis(EAxis::X);
 
-	const int32 LastFrame = VDSFireFlipColumns * VDSFireFlipRows - 1;
 	FVDSQuadBatch Batch;
 	for (const FFireParticle& F : Fire)
 	{
@@ -1303,13 +1310,10 @@ void AVDSCrashFXActor::RebuildFireMesh()
 
 		if (bFireFlipbook)
 		{
-			const float Frame = T * static_cast<float>(LastFrame);
-			const int32 FrameA = FMath::Clamp(FMath::FloorToInt32(Frame), 0, LastFrame);
 			FVector2D UVsA[4];
 			FVector2D UVsB[4];
-			GetVDSFlipUVs(FrameA, VDSFireFlipColumns, VDSFireFlipRows, F.bMirror, UVsA);
-			GetVDSFlipUVs(FMath::Min(FrameA + 1, LastFrame), VDSFireFlipColumns, VDSFireFlipRows, F.bMirror, UVsB);
-			Batch.AddUVs(UVsA, UVsB, FMath::Clamp(Frame - static_cast<float>(FrameA), 0.0f, 1.0f));
+			const float Blend = GetVDSFlipBlend(F.StartFrame, F.Age, VDSFireFlipColumns, VDSFireFlipRows, F.bMirror, UVsA, UVsB);
+			Batch.AddUVs(UVsA, UVsB, Blend);
 		}
 		else
 		{

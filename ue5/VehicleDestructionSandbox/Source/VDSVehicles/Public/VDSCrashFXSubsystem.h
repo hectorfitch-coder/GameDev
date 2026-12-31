@@ -193,6 +193,7 @@ private:
 		float Lifetime = 0.55f;
 		float Drag = 0.0f;
 		float Rotation = 0.0f;
+		int32 StartFrame = 0;
 		bool bMirror = false;
 	};
 
