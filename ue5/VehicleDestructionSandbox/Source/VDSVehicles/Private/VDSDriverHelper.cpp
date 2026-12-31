@@ -1,4 +1,5 @@
 #include "VDSDriverHelper.h"
+#include "VDSDestructibleVehicle.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
@@ -30,8 +31,7 @@ FVector UVDSDriverMeshComponent::GetCabinSeatOffsetForCategory(EVDSVehicleCatego
 	switch (Category)
 	{
 	case EVDSVehicleCategory::SUV:
-		// The hero SUV is right-hand drive.
-		return FVector(-10.0f, (!FParse::Param(FCommandLine::Get(), TEXT("VDSNoHeroSUV")) && FPackageName::DoesPackageExist(TEXT("/Game/HeroSUV/SM_VDS_SUV"))) ? 38.0f : -38.0f, -124.0f);
+		return FVector(-10.0f, -38.0f, -124.0f);
 	case EVDSVehicleCategory::Van:
 		return FVector(78.0f, -44.0f, -118.0f);
 	case EVDSVehicleCategory::Bus:
@@ -76,7 +76,12 @@ UVDSDriverMeshComponent* UVDSDriverMeshComponent::AttachDriverToVehicle(
 
 void UVDSDriverMeshComponent::ConfigureForVehicleCategory(EVDSVehicleCategory Category, int32 VariantSeed)
 {
-	SetRelativeLocation(GetCabinSeatOffsetForCategory(Category));
+	FVector Seat = GetCabinSeatOffsetForCategory(Category);
+	if (const AVDSDestructibleVehicle* Vehicle = Cast<AVDSDestructibleVehicle>(GetOwner()))
+	{
+		Vehicle->AdjustDriverSeat(Seat);
+	}
+	SetRelativeLocation(Seat);
 	// Skeletal meshes in UE face +Y by default; rotate -90 deg Yaw so driver faces +X (vehicle forward).
 	SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
 	// Slightly compact scale so torso & head tuck neatly inside vehicle cabins below the roofline.
