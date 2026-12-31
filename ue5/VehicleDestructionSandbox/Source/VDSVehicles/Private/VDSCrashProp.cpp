@@ -11,6 +11,8 @@
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "ProceduralMeshComponent.h"
 
+FOnVDSDrumsSetOff AVDSCrashProp::OnDrumsSetOff;
+
 AVDSCrashProp::AVDSCrashProp()
 {
 	PrimaryActorTick.bCanEverTick = false;
@@ -461,7 +463,7 @@ void AVDSCrashProp::BuildHazardDrumClusterMesh()
 
 void AVDSCrashProp::HandlePropHit(
 	UPrimitiveComponent* /*HitComponent*/,
-	AActor* /*OtherActor*/,
+	AActor* OtherActor,
 	UPrimitiveComponent* /*OtherComp*/,
 	FVector NormalImpulse,
 	const FHitResult& Hit)
@@ -487,6 +489,7 @@ void AVDSCrashProp::HandlePropHit(
 	}
 	if (PropType == EVDSCrashPropType::HazardDrumCluster && !bDetonated && ImpulseNs > 950.0f)
 	{
+		OnDrumsSetOff.Broadcast(GetWorld(), OtherActor);
 		TriggerHazardShockwave();
 	}
 }
@@ -500,13 +503,9 @@ void AVDSCrashProp::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-void AVDSCrashProp::TriggerHazardShockwave()
+void AVDSCrashProp::ApplyShockwave(UWorld* World, const FVector& MyLoc, const AActor* Exclude)
 {
-	UWorld* World = GetWorld();
 	if (!World) return;
-	bDetonated = true;
-
-	const FVector MyLoc = GetActorLocation();
 	constexpr float ShockRadiusCm = 1600.0f;
 
 	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
@@ -533,7 +532,7 @@ void AVDSCrashProp::TriggerHazardShockwave()
 	for (TActorIterator<AVDSDestructibleVehicle> It(World); It; ++It)
 	{
 		AVDSDestructibleVehicle* Veh = *It;
-		if (!Veh || !Veh->ChassisBox) continue;
+		if (!Veh || Veh == Exclude || !Veh->ChassisBox) continue;
 		const FVector VehLoc = Veh->GetActorLocation();
 		const float Dist = FVector::Dist(VehLoc, MyLoc);
 		if (Dist < ShockRadiusCm)
@@ -567,6 +566,16 @@ void AVDSCrashProp::TriggerHazardShockwave()
 			Piece->CollisionBox->AddImpulse(Dir * (1100.0f * Falloff), NAME_None, true);
 		}
 	}
+}
+
+void AVDSCrashProp::TriggerHazardShockwave()
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+	bDetonated = true;
+
+	const FVector MyLoc = GetActorLocation();
+	ApplyShockwave(World, MyLoc);
 
 	// Spawn 8 tumbling drum/metal shards.
 	for (int32 i = 0; i < 8; ++i)

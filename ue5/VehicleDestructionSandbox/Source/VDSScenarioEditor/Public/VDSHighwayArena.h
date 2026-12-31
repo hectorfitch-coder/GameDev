@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "VDSTypes.h"
+#include "Core/TrafficLayout.h"
 #include "VDSHighwayArena.generated.h"
 
 class ADirectionalLight;
@@ -19,6 +20,7 @@ class UBoxComponent;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UProceduralMeshComponent;
+class UStaticMeshComponent;
 class USpotLightComponent;
 
 USTRUCT(BlueprintType)
@@ -44,6 +46,13 @@ struct FVDSStagedVehicleDef
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	bool bIsPlayer = false;
 
+	/** Placed by the player rather than part of the layout. */
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	bool bPlaced = false;
+
+	/** The vehicle last spawned from this entry. */
+	TWeakObjectPtr<AActor> Actor;
+
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	FLinearColor PaintColour = FLinearColor(0.75f, 0.14f, 0.12f);
 };
@@ -61,6 +70,11 @@ struct FVDSStagedPropDef
 
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	EVDSCrashPropType PropType = EVDSCrashPropType::LaunchRamp;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	bool bPlaced = false;
+
+	TWeakObjectPtr<AActor> Actor;
 };
 
 /**
@@ -77,6 +91,7 @@ class VDSSCENARIOEDITOR_API AVDSHighwayArena : public AActor
 public:
 	AVDSHighwayArena();
 
+	/** The original 600 m stretch of road. Pavement colliders and the spotlights hang from it. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
 	TObjectPtr<UProceduralMeshComponent> RoadVisualMesh;
 
@@ -86,8 +101,13 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
 	TObjectPtr<UBoxComponent> LeftBarrierCollision;
 
+	/** The central barrier. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
 	TObjectPtr<UBoxComponent> RightBarrierCollision;
+
+	/** Closes the far carriageway in a contraflow. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
+	TObjectPtr<UBoxComponent> WorksBarrierCollision;
 
 	/** The near barrier beyond the side road or slip road; unused when there is no gap. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
@@ -123,8 +143,48 @@ public:
 	/** Takes effect at the next rebuild. */
 	void SetHeroChoice(int32 Choice);
 
+	/** Real speed of the layout's fastest traffic; slower rows keep their share of it. */
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
-	float StagedTrafficSpeedMps = 26.0f;
+	float StagedTrafficSpeedMps = 70.0f / 3.6f;
+
+	/** Speed and number of vehicles chosen for a layout. */
+	VDS::LayoutSettings GetLayoutSettings(EVDSCrashPreset Preset);
+	/** A new speed takes effect at once; a new number at the next rebuild. Saved unless this is a test run. */
+	void SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings);
+
+	/** Rebuilds once the traffic keys have been quiet for a moment. */
+	void RebuildSoon();
+	/** Does a rebuild that is still waiting now, before anything relies on the layout. */
+	void ApplyWaitingRelayout();
+
+	/** Set Piece: the traffic stands still until the player is involved, so that it cannot set off the chain. */
+	void HoldTraffic();
+	void ReleaseHeldTraffic();
+
+	/** True when a rebuild would set the traffic out differently. */
+	bool NeedsRelayout();
+	bool IsVehicleCountPending();
+	/** True at the layout's standard speed and number, the only settings that count for medals. */
+	bool IsAtStandardSettings() const;
+
+	/** A bot run, showcase or layout check, or settings given on the command line: nothing is loaded or saved. */
+	static bool IsTestRun();
+
+	/**
+	 * Puts an object on the road under the aim, facing as its traffic does, then turned by TurnDeg.
+	 * Refused, with OutMessage saying why, if the place is taken.
+	 */
+	bool PlaceStagedObject(EVDSStagingBrush Brush, const FVector& ViewLocation, const FVector& ViewDirection, float TurnDeg, FString& OutMessage);
+
+	/** Puts an object of a staging brush's kind at this place on the road, unless the place is taken. */
+	bool PlaceAt(EVDSStagingBrush Brush, float X, float Y, float YawDeg);
+	/** The furthest any traffic reaches along the road, as staged. */
+	float GetTrafficFrontX() const;
+	/** True when the box comes within Gap of a drum, or of a prop the player placed. */
+	bool TouchesSetPiece(const VDS::OrientedBox& Box, float GapCm) const;
+
+	/** The first layout rule the staged layout breaks, or nothing. For layouts as built, with nothing placed. */
+	FString ValidateStagedLayout() const;
 
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
 	bool bIsStagingFrozen = true;
@@ -157,9 +217,6 @@ public:
 	void CycleHeroVehicleCategory();
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Staging")
-	void AdjustTrafficSpeedMps(float DeltaMps);
-
-	UFUNCTION(BlueprintCallable, Category = "PileupLab|Staging")
 	void SpawnRunawayConvoyWave();
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
@@ -175,7 +232,7 @@ public:
 	bool RemoveNearestVehicle(const FVector& WorldLoc, float MaxDistanceCm = 600.0f);
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
-	bool RemoveNearestStagedActor(const FVector& WorldLoc, float MaxDistanceCm = 900.0f);
+	bool RemoveNearestStagedActor(const FVector& WorldLoc, float MaxDistanceCm = 900.0f, bool bPlacedOnly = false);
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Environment")
 	void CycleWeather();
@@ -198,6 +255,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PileupLab|Scenario")
 	AVDSDestructibleVehicle* GetPlayerVehicle() const { return PlayerVehicle.Get(); }
 
+	const TArray<TObjectPtr<AVDSDestructibleVehicle>>& GetVehicles() const { return SpawnedVehicles; }
+	const TArray<TObjectPtr<AVDSCrashProp>>& GetProps() const { return SpawnedProps; }
+
+	/** True once the player has placed or deleted anything in this layout. */
+	bool IsLayoutEdited() const { return bLayoutEdited; }
+
+	/** Credits spent on the objects the player has placed. */
+	int32 GetPlacedCost() const;
+
+	/** World X of the Roadblock line, past the junction. Junction layouts only. */
+	float GetRoadblockLineX() const;
+
 	/** Where the staging camera starts: behind the hero's start position in the current layout. */
 	void GetStagingView(FVector& OutLoc, FRotator& OutRot) const;
 
@@ -211,11 +280,31 @@ private:
 	/** Rebuilds the road, barriers and street furniture if the preset needs a different junction. */
 	void ApplyRoadLayout();
 
+	void UpdateRoad();
 	/** Junction presets only: sends traffic that has driven past back to the start of the stream. */
 	void RecycleTraffic();
+	/** Undamaged traffic reaching an end of the road goes back to the start of its lane, or stops. */
+	void WrapTrafficAtRoadEnds();
+	/** Moves the spotlights to the lamp columns nearest the camera, with shadows from the two closest. */
+	void UpdateRoadLights();
+	/** Brings in the city boxes when the view distance setting changes. */
+	void UpdateSkylineBoxStarts();
 
+	/** The first call builds the whole road; later ones only what a layout changes. */
 	void BuildHighwayGeometry();
+	void BuildRoadStretch(int32 Stretch);
+	/** The hills beside one stretch. They are the same for every layout. */
+	void BuildHills(int32 Stretch);
+	/** Trees from /Game/Scenery, if any have been imported. */
+	void BuildTrees();
+	/** Spawns the runaway wave a vehicle at a time, a few frames apart. */
+	void SpawnNextWaveVehicle();
+	void CancelRunawayWave();
+	/** The contraflow's yellow line and works barrier. */
+	void BuildContraflow();
 	void BuildUrbanSkyline();
+	/** Names and distances on the gantry signs. */
+	void BuildSignText();
 	void BuildStreetFurniture();
 	void SpawnUrbanPedestrians();
 	/** Puts struck pedestrians back where they started; those still standing are left alone. */
@@ -229,20 +318,72 @@ private:
 	void ClearProps();
 	void ClearDebris();
 	void SpawnFleetFromSubsystem();
-	void PopulatePresetLayout(EVDSCrashPreset Preset);
+	/** Sets the traffic out afresh. bKeepPlaced keeps the objects the player placed. */
+	void PopulatePresetLayout(EVDSCrashPreset Preset, bool bKeepPlaced);
+
+	/** Old vehicles are only freed by a collection, so ask for one after enough of them. */
+	void CountDestroyedVehicles(int32 Number);
+	/** Where the player's vehicle starts, moved along if something stands there now. */
+	VDS::LayoutBox ClearPlayerBox(const FVDSStagedVehicleDef& Player) const;
 
 	static FLinearColor PaintColourForIndex(int32 Index);
 
-	static constexpr float RoadLengthCm = 60000.0f; // 600 m fictional closed-course urban motorway
-	static constexpr float RoadWidthCm = 2000.0f;   // 4 lanes x 3.6 m + 2.8 m hard shoulders
 	static constexpr int32 MaxPooledDebris = 300;
 
 	/** The preset the road was last built for. */
 	EVDSCrashPreset RoadLayoutPreset = EVDSCrashPreset::JunctionTBone;
 	FTimerHandle TrafficRecycleTimer;
+	FTimerHandle RelayoutTimer;
+	int32 DestroyedSinceCollect = 0;
+	bool bTrafficHeld = false;
+	/** Vehicles stopped at an end of the road, with the speed to go on at. */
+	TMap<TWeakObjectPtr<AVDSDestructibleVehicle>, float> StoppedAtEnd;
+	TArray<TWeakObjectPtr<AVDSDebrisPiece>> RoadsideBarrels;
 
 	TArray<FVDSStagedVehicleDef> StagedVehicles;
 	TArray<FVDSStagedPropDef> StagedProps;
+	bool bLayoutEdited = false;
+	TMap<EVDSCrashPreset, VDS::LayoutSettings> LayoutChoices;
+	/** The settings the staged layout was set out with. */
+	VDS::LayoutSettings BuiltSettings;
+	/** Junction traffic goes round from LoopMinX + LoopLength back to LoopMinX. */
+	float LoopMinX = 0.0f;
+	float LoopLength = 0.0f;
+	bool bRoadBuilt = false;
+	/** The vds.SkyFill the sky light was last set with. */
+	float SkyFillApplied = 1.0f;
+
+	/** One mesh for each stretch, so that those out of view are not drawn. */
+	UPROPERTY()
+	TArray<TObjectPtr<UProceduralMeshComponent>> RoadStretches;
+
+	/** Small parts, several to a stretch, which stop drawing at a distance. */
+	UPROPERTY()
+	TArray<TObjectPtr<UProceduralMeshComponent>> RoadDetails;
+
+	/** Lane paint of each stretch, apart from the meshes that cast shadows. */
+	UPROPERTY()
+	TArray<TObjectPtr<UProceduralMeshComponent>> RoadPaint;
+
+	/** Low hills beside each stretch, behind the embankments and the city. */
+	UPROPERTY()
+	TArray<TObjectPtr<UProceduralMeshComponent>> Hills;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> TreeISMs;
+
+	UPROPERTY()
+	TObjectPtr<UProceduralMeshComponent> ContraflowMesh;
+
+	struct FWaveVehicle
+	{
+		EVDSVehicleCategory Category = EVDSVehicleCategory::Car;
+		FVector Location = FVector::ZeroVector;
+		int32 Slot = 0; // its place in the wave, which picks paint and driver
+	};
+	TArray<FWaveVehicle> PendingWave;
+	FTimerHandle WaveTimer;
+	int32 WaveFramesLeft = 0;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSDestructibleVehicle>> SpawnedVehicles;
@@ -255,6 +396,15 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<AActor>> SkylineBuildings;
+
+	/** One plain box for each tower in the cheap city, drawn only from far off. */
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> SkylineBoxes;
+	/** Where each box takes over at full view distance, and the scale applied to it. */
+	TArray<float> SkylineBoxStartCm;
+	float SkylineViewScale = 1.0f;
+	/** The vds.CityDetail the city was built with. */
+	int32 CityDetailBuilt = -1;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSUrbanPedestrian>> UrbanPedestrians;

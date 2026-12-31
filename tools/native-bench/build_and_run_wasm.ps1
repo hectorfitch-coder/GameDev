@@ -16,6 +16,9 @@ $CoreSrc = Join-Path $RepoRoot "ue5\VehicleDestructionSandbox\Source\VDSDeformat
 $Sources = @(
     "$CoreSrc\DeformationLattice.cpp",
     "$CoreSrc\ChainReactionScorer.cpp",
+    "$CoreSrc\ChallengeRules.cpp",
+    "$CoreSrc\TrafficLayout.cpp",
+    "$CoreSrc\Scenery.cpp",
     "$CoreSrc\ScenarioModel.cpp",
     "$CoreSrc\TrafficLODSimulator.cpp",
     "$CoreSrc\VehicleParts.cpp"

@@ -262,3 +262,65 @@
 
 - `tools/build-check/Test-Build.ps1` runs the same three crashes in a packaged build and saves frame times, speed, loose parts, errors and screenshots to one results file. It makes three runs of each and compares medians. Use `-Baseline` to compare with an earlier build. Tested on saved logs, made-up profiles and a stand-in program; not yet run against the game.
 - `tools/dlss/Build-DLSS.ps1` now packages into a new dated folder and stops if the folder exists. The folder ends in `.partial` until the build is complete.
+
+## 2026-12-31 (Layout Rules and Per-Layout Traffic Settings; not compiled in Unreal yet)
+
+- **Rules:** layouts are now set out by `Core/TrafficLayout`, plain C++17, and checked against the rules in `docs/highways.md`.
+- **Fixed:** ramps in oncoming lanes face the traffic that reaches them; props are spawned at their exact place, not lifted by
+  Unreal; a jackknifed convoy lorry no longer reaches into the oncoming lane.
+- **Speed and number of vehicles** are chosen for each layout and kept: pause menu, `[` `]`, and `,` `.` in staging. Speed is now the
+  real speed of the fastest traffic, so the standard speeds differ from before by up to 3 km/h. Medals and best scores count only at
+  the standard settings.
+- **Placing:** objects go on the road under the aim, facing as that lane drives; a taken place is refused.
+- **`-VDSLayoutCheck`** builds every layout, checks what was spawned and exits.
+
+## 2026-12-31 (6 km Highways; not compiled in Unreal yet)
+
+- The road is 6 km long with a second carriageway for traffic towards -X, concrete barriers across both ends, and the original 600 m where it was.
+- One mesh for each 600 m stretch; seams, railing posts and marker posts stop drawing at a distance.
+- Footbridges and gantries repeat along the road, lamps stand every 44 m on both outer sides, and the ten spotlights follow the camera.
+- Contraflow layouts have a solid yellow line between the directions and a works barrier across the far carriageway.
+- Undamaged traffic reaching an end goes back to the start of its lane when the player is far away, and otherwise stops.
+- Objects can be placed on either carriageway, and `-VDSLayoutCheck` tries a ramp in all eight lanes.
+- City groups further along the road, and the end towers moved beyond both ends.
+
+## 2026-12-31 (Highway review fixes; not compiled in Unreal yet)
+
+- Old vehicles are collected after about 100 have been destroyed, and `-VDSLayoutCheck` collects between builds, so rebuilds no longer run out of memory.
+- In staging, the traffic keys rebuild once they have been quiet for 0.3 s.
+- Set Piece traffic stands still until your car is involved, so it cannot set off your chain.
+- The runaway wave uses only the lanes driving your way and looks for a clear place in every layout.
+- Traffic stopped at an end of the road goes on once it may go back to the start of its lane.
+- Rebuilds keep clear of turned objects, and placing refuses places taken by roadside posts and barrels.
+- An object placed past the end of the side road faces the road it lands on.
+- Lamp posts and barrels stand next to the barriers.
+- The drums of the contraflow layouts stand on the hard shoulders, at least 6 m from ramps.
+- Roadblock counts an escape only for a vehicle that was still short of the junction at the first wreck, or has gone round the loop since.
+
+## 2026-12-31 (Road ends, involvement and scoring; not compiled in Unreal yet)
+
+- Traffic that has to stop at an end of the road queues up instead of running into the one ahead, and the junction loop takes it before it gets there.
+- Damage to your own car alone no longer releases held traffic or lets crashes score: you must touch a vehicle, a drum or something you placed.
+- Roadblock allows eight escapes, counted from 6 s after the first wreck, with a countdown. Both numbers are first guesses.
+- Pile-Up pays £25,000 for each vehicle first wrecked within 2 s of your blast. A first guess.
+- Changing the vehicle number, your vehicle or road people while driving in Set Piece goes back to staging.
+- The Set Piece bot places its pieces beyond the traffic by the player's rules, and stops with an error if one is refused.
+- Saved choices no longer affect any test run.
+
+## 2026-12-31 (Cheaper Rendering in the Arena; not compiled or measured in Unreal yet)
+
+- Road seams, posts, marker posts and lane paint cast no shadows and stay out of ray tracing and indirect lighting. Paint has its own meshes.
+- Lamp columns are hierarchical instances, fading from 350 m and gone at 400 m.
+- The two spotlights nearest the camera cast shadows; lights stop drawing at 250 m and move only to a new column.
+- Skyline buildings are Static once placed, with no ticking.
+- The sky light is still captured continuously, which Unreal spreads over frames; `vds.RealTimeSky 0` captures only on a weather or time change.
+- The runaway wave arrives a vehicle every third frame, and distant vehicles are ruled out early in contact and path checks.
+- `vds.CityDetail` (default 1) stops drawing small tower parts at a distance, puts plain boxes beyond, drops most tower shadows and never spawns the further groups or the end towers, which are plain boxes even close to; 2 is the city as before.
+- The gantry boards name invented places, with distances in km and the exit on the driver's left.
+
+## 2026-12-31 (Scenery; not compiled or measured in Unreal yet)
+
+- Low rolling hills, 15 to 60 m, run along both sides of the whole road from 240 m out, hiding the sea horizon.
+- The ornate city lamps stand only along the original stretch. Elsewhere plain columns, instanced, with no shadows or collision, drawn to 500 m.
+- `vds.SkyFill` (default 1) multiplies the sky light at noon and golden hour, applied as soon as it is changed.
+- Up to 1,200 trees in clumps on the bank tops and lower hill slopes, once `tools/unreal/import_scenery.py` has made their meshes from pictures with alpha. Without them there are none.

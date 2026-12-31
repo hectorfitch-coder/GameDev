@@ -42,6 +42,8 @@ One packaged `Win64 Development` build (`dist\Win64\Windows\`, zipped as `dist\P
 | **Toggle Free Spectator Cam** | `V` or Gamepad B/Circle |
 | **Toggle Scenario Editor** | `Tab` (`1–5`: Car/SUV/Van/Bus/Lorry · `LMB`: place · `RMB`: delete) |
 | **Traffic Scale Preset** | `G` (`10` → `25` → `50` vehicles) |
+| **Traffic Speed** | `[` / `]` (kept for each layout) |
+| **Number of Vehicles (staging)** | `,` / `.` (kept for each layout) |
 | **Cycle Weather & Grip** | `E` (`Clear` → `Overcast` → `Rain` → `Fog`) |
 | **Slow Motion** | `T` (`1.0x` → `0.5x` → `0.25x` → `0.1x`) |
 | **Pause / Resume** | `P` |

@@ -1,0 +1,386 @@
+#include "Core/ChallengeRules.h"
+
+namespace VDS
+{
+	namespace
+	{
+		struct MedalRow
+		{
+			ChallengeMode Mode;
+			int Layout;
+			double Medals[4];
+		};
+
+		// Placeholders until the automatic runs: replace with the output of tools/playtest/fit_medals.py.
+		const MedalRow MedalTable[] = {
+			{ ChallengeMode::PileUp, 0, { 100000.0, 200000.0, 300000.0, 450000.0 } },
+			{ ChallengeMode::PileUp, 1, { 100000.0, 200000.0, 300000.0, 450000.0 } },
+			{ ChallengeMode::PileUp, 2, { 100000.0, 200000.0, 300000.0, 450000.0 } },
+			{ ChallengeMode::PileUp, 3, { 150000.0, 300000.0, 450000.0, 600000.0 } },
+			{ ChallengeMode::PileUp, 4, { 150000.0, 300000.0, 450000.0, 600000.0 } },
+			{ ChallengeMode::PileUp, 5, { 200000.0, 400000.0, 600000.0, 800000.0 } },
+			{ ChallengeMode::PileUp, 6, { 200000.0, 400000.0, 600000.0, 800000.0 } },
+			{ ChallengeMode::RushHour, 0, { 200000.0, 400000.0, 600000.0, 900000.0 } },
+			{ ChallengeMode::RushHour, 1, { 200000.0, 400000.0, 600000.0, 900000.0 } },
+			{ ChallengeMode::Roadblock, 0, { 100000.0, 200000.0, 300000.0, 400000.0 } },
+			{ ChallengeMode::Roadblock, 1, { 100000.0, 200000.0, 300000.0, 400000.0 } },
+			{ ChallengeMode::SetPiece, 2, { 80000.0, 160000.0, 250000.0, 350000.0 } },
+			{ ChallengeMode::SetPiece, 3, { 120000.0, 240000.0, 360000.0, 500000.0 } },
+		};
+
+		constexpr double PartValue = 850.0;  // as ChainReactionScorer
+		constexpr double GlassValue = 320.0;
+		constexpr float QuietRatio = 0.001f; // less than this is resting contact, not a crash
+		constexpr float LoopJumpCm = 2000.0f;
+
+		constexpr float MovingCmPerSec = 200.0f;
+		constexpr float InboundRangeCm = 15000.0f;
+		constexpr float RollingRangeCm = 6000.0f; // a moving wreck with nothing this close ahead is left to roll
+		constexpr float PathMarginCm = 20.0f;
+		constexpr float FallenZCm = -300.0f;
+
+		/** Half the box's width along a unit axis. */
+		float Reach(const OrientedBox& Box, const Vec3& Axis)
+		{
+			return Box.Half.x * std::fabs(Dot(Box.Axis[0], Axis))
+				+ Box.Half.y * std::fabs(Dot(Box.Axis[1], Axis))
+				+ Box.Half.z * std::fabs(Dot(Box.Axis[2], Axis));
+		}
+	}
+
+	bool ModeSupportsLayout(ChallengeMode Mode, int Layout)
+	{
+		if (Layout < 0 || Layout >= ChallengeLayoutCount) return false;
+		switch (Mode)
+		{
+		case ChallengeMode::RushHour:
+		case ChallengeMode::Roadblock: return Layout <= 1;
+		case ChallengeMode::SetPiece: return Layout == 2 || Layout == 3;
+		default: return true;
+		}
+	}
+
+	ChallengeSpec GetChallengeSpec(ChallengeMode Mode, int Layout)
+	{
+		ChallengeSpec Out;
+		Out.Mode = Mode;
+		Out.Layout = Layout;
+		switch (Mode)
+		{
+		case ChallengeMode::PileUp:
+			Out.MaxBlastsPerRun = 2;
+			Out.BlastWreckBonus = 25000.0; // a first guess, to be tuned
+			break;
+		case ChallengeMode::RushHour:
+			Out.WrecksPerBlast = 4;
+			Out.MaxBlastsPerRun = -1;
+			Out.DriveSeconds = 90.0f;
+			break;
+		case ChallengeMode::Roadblock:
+			Out.MaxBlastsPerRun = 2;
+			// First guesses, to be tuned.
+			Out.EscapesAllowed = 8;
+			Out.EscapeGraceSeconds = 6.0f;
+			break;
+		case ChallengeMode::SetPiece:
+			Out.Budget = 10;
+			break;
+		default:
+			break;
+		}
+		for (const MedalRow& Row : MedalTable)
+		{
+			if (Row.Mode != Mode || Row.Layout != Layout) continue;
+			for (int i = 0; i < 4; ++i) Out.Medals[i] = Row.Medals[i];
+		}
+		return Out;
+	}
+
+	int SetPieceCost(int Brush)
+	{
+		static const int Costs[8] = { 1, 1, 2, 4, 5, 2, 1, 3 };
+		return (Brush >= 0 && Brush < 8) ? Costs[Brush] : 0;
+	}
+
+	bool BoxesWithin(const OrientedBox& A, const OrientedBox& B, float Gap)
+	{
+		const Vec3 Between = B.Centre - A.Centre;
+		const float HalfA[3] = { A.Half.x + Gap * 0.5f, A.Half.y + Gap * 0.5f, A.Half.z + Gap * 0.5f };
+		const float HalfB[3] = { B.Half.x + Gap * 0.5f, B.Half.y + Gap * 0.5f, B.Half.z + Gap * 0.5f };
+		auto Separates = [&](const Vec3& Axis)
+		{
+			float Reach = 0.0f;
+			for (int i = 0; i < 3; ++i)
+			{
+				Reach += HalfA[i] * std::fabs(Dot(A.Axis[i], Axis)) + HalfB[i] * std::fabs(Dot(B.Axis[i], Axis));
+			}
+			return std::fabs(Dot(Between, Axis)) > Reach;
+		};
+
+		// Separating axis test: the face normals of both boxes and the crosses of their edges.
+		for (int i = 0; i < 3; ++i)
+		{
+			if (Separates(A.Axis[i]) || Separates(B.Axis[i])) return false;
+			for (int j = 0; j < 3; ++j)
+			{
+				const Vec3& U = A.Axis[i];
+				const Vec3& V = B.Axis[j];
+				const Vec3 Cross(U.y * V.z - U.z * V.y, U.z * V.x - U.x * V.z, U.x * V.y - U.y * V.x);
+				if (LengthSq(Cross) > 1e-6f && Separates(Cross)) return false;
+			}
+		}
+		return true;
+	}
+
+	bool IsInPath(const ChallengeVehicle& Mover, const OrientedBox& Target, float RangeCm)
+	{
+		const Vec3 Flat(Mover.Velocity.x, Mover.Velocity.y, 0.0f);
+		if (LengthSq(Flat) < 1.0f) return false;
+		const Vec3 To = Target.Centre - Mover.Box.Centre;
+		// Most targets are too far off to be both in range and in line. The half sizes added up are never less than a box's reach.
+		const float Furthest = RangeCm + Mover.Box.Half.x + Mover.Box.Half.y + Mover.Box.Half.z
+			+ Target.Half.x + Target.Half.y + Target.Half.z + PathMarginCm;
+		if (To.x * To.x + To.y * To.y > Furthest * Furthest) return false;
+		const Vec3 Ahead = Normalized(Flat);
+		const Vec3 Side(-Ahead.y, Ahead.x, 0.0f);
+		const float Along = Dot(To, Ahead);
+		return Along > 0.0f && Along <= RangeCm
+			&& std::fabs(Dot(To, Side)) <= Reach(Mover.Box, Side) + Reach(Target, Side) + PathMarginCm;
+	}
+
+	ChallengeFacts GetChallengeFacts(const ChallengeVehicle* Vehicles, size_t Count)
+	{
+		ChallengeFacts Facts;
+		Facts.bMovingTrafficLeft = false;
+		for (size_t i = 0; i < Count; ++i)
+		{
+			const ChallengeVehicle& Mover = Vehicles[i];
+			if (Mover.Box.Centre.z < FallenZCm || LengthSq(Mover.Velocity) <= MovingCmPerSec * MovingCmPerSec) continue;
+			if (!Mover.bWreck)
+			{
+				if (Mover.bPlayer) continue;
+				Facts.bMovingTrafficLeft = true;
+			}
+			// Once a fact is known there is nothing more to look for.
+			if (Mover.bWreck ? Facts.bDamagedMoving : Facts.bTrafficInbound) continue;
+			for (size_t j = 0; j < Count; ++j)
+			{
+				const ChallengeVehicle& Other = Vehicles[j];
+				if (i == j || Other.Box.Centre.z < FallenZCm) continue;
+				if (Mover.bWreck)
+				{
+					Facts.bDamagedMoving |= IsInPath(Mover, Other.Box, RollingRangeCm);
+				}
+				else if (Other.bWreck)
+				{
+					Facts.bTrafficInbound |= IsInPath(Mover, Other.Box, InboundRangeCm);
+				}
+			}
+		}
+		return Facts;
+	}
+
+	void ChallengeRun::Start(const ChallengeSpec& InSpec)
+	{
+		Reset();
+		Spec = InSpec;
+		State = ChallengeState::Ready;
+	}
+
+	void ChallengeRun::Reset()
+	{
+		*this = ChallengeRun();
+	}
+
+	void ChallengeRun::RecordDamage(const ChallengeDamage& Damage)
+	{
+		if (!IsRunning()) return;
+		if (Damage.AddedRatio <= 0.0f && Damage.Parts == 0 && Damage.Glass == 0) return;
+		if (Damage.AddedRatio > QuietRatio || Damage.Parts > 0 || Damage.Glass > 0) QuietSeconds = 0.0f;
+
+		// The player's own damage, from a barrier or a hard landing, involves nobody.
+		if (Damage.bTouchedByPlayer && !Damage.bIsPlayer) bInvolved = true;
+		Vehicle& Hit = Vehicles[Damage.VehicleId];
+		if (Damage.bIsPlayer) return;
+
+		const float Added = std::max(0.0f, Damage.AddedRatio);
+		const float Before = Hit.Ratio;
+		Hit.Ratio = std::min(1.0f, Hit.Ratio + Added);
+		if (!bInvolved) return;
+
+		if (Spec.Mode == ChallengeMode::SetPiece && Damage.bTouchedByPlayer && !Hit.bTouched)
+		{
+			// Only what the chain reaches counts, so take back what it had already scored.
+			DamageValue -= Hit.Value;
+			if (Hit.bCounted) --Wrecks;
+			Hit.Value = 0.0;
+			Hit.bCounted = false;
+			Hit.bTouched = true;
+		}
+		if (!Hit.bTouched)
+		{
+			const double Value = Damage.BaseValue * static_cast<double>(Hit.Ratio - Before)
+				+ static_cast<double>(Damage.Parts) * PartValue + static_cast<double>(Damage.Glass) * GlassValue;
+			Hit.Value += Value;
+			DamageValue += Value;
+		}
+
+		Hit.InvolvedRatio += Added;
+		if (Hit.bWrecked || (Hit.InvolvedRatio < Spec.WreckRatio && Damage.Parts == 0)) return;
+		Hit.bWrecked = true;
+		// Even a vehicle that does not count shows that there is a crash.
+		State = ChallengeState::Live;
+		if (Hit.bTouched) return;
+		Hit.bCounted = true;
+		++Wrecks;
+		if (LastBlastAt >= 0.0f && Elapsed - LastBlastAt <= Spec.BlastWindowSeconds) ++BlastCaught;
+		const bool bMoreAllowed = Spec.MaxBlastsPerRun < 0 || BlastsUsed + BlastsHeld < Spec.MaxBlastsPerRun;
+		if (bMoreAllowed && BlastsHeld < Spec.MaxBlastsHeld && Wrecks % Spec.WrecksPerBlast == 0)
+		{
+			++BlastsHeld;
+		}
+	}
+
+	void ChallengeRun::SetInvolved()
+	{
+		if (IsRunning()) bInvolved = true;
+	}
+
+	void ChallengeRun::TrackRoadVehicle(uint32_t VehicleId, float PastJunctionCm, bool bYielded)
+	{
+		if (Spec.Mode != ChallengeMode::Roadblock || !IsRunning()) return;
+		const bool bShort = PastJunctionCm < 0.0f;
+		const auto Added = RoadVehicles.try_emplace(VehicleId);
+		RoadVehicle& Tracked = Added.first->second;
+		// Back far short of the junction after passing it: gone round the loop, so a new vehicle.
+		const bool bGoneRound = Tracked.bPastJunction && PastJunctionCm < -LoopJumpCm;
+		if (bGoneRound) Tracked = RoadVehicle();
+		if (Added.second || bGoneRound || State == ChallengeState::Ready) Tracked.bCanEscape = bShort;
+		Tracked.bPastJunction |= !bShort;
+		if (!Tracked.bPassed && PastJunctionCm > RoadblockLinePastJunctionCm)
+		{
+			Tracked.bPassed = true;
+			if (Tracked.bCanEscape) VehiclePassed(VehicleId, bYielded);
+		}
+	}
+
+	void ChallengeRun::VehiclePassed(uint32_t VehicleId, bool bYielded)
+	{
+		if (Spec.Mode != ChallengeMode::Roadblock || State != ChallengeState::Live
+			|| GetEscapeCountdown() > 0.0f || IsWreck(VehicleId, bYielded)) return;
+		if (++Escapes >= Spec.EscapesAllowed) Finish(ChallengeEnd::Escapes);
+	}
+
+	bool ChallengeRun::TryBlast()
+	{
+		if (State != ChallengeState::Live || bFinalSettle || BlastsHeld <= 0) return false;
+		--BlastsHeld;
+		++BlastsUsed;
+		LastBlastAt = Elapsed;
+		QuietSeconds = 0.0f;
+		return true;
+	}
+
+	void ChallengeRun::Tick(float DeltaSeconds, const ChallengeFacts& Facts)
+	{
+		if (!IsRunning() || DeltaSeconds <= 0.0f) return;
+		Elapsed += DeltaSeconds;
+		QuietSeconds += DeltaSeconds;
+		const bool bSettled = QuietSeconds >= Spec.SettleSeconds && !Facts.bDamagedMoving && !Facts.bTrafficInbound;
+
+		if (Spec.DriveSeconds > 0.0f)
+		{
+			if (bFinalSettle)
+			{
+				FinalElapsed += DeltaSeconds;
+				if (bSettled || FinalElapsed >= Spec.FinalSettleSeconds) Finish(ChallengeEnd::TimeUp);
+			}
+			else if (Elapsed >= Spec.DriveSeconds)
+			{
+				if (State == ChallengeState::Ready)
+				{
+					Finish(ChallengeEnd::NoCrash);
+					return;
+				}
+				bFinalSettle = true;
+				bFinalBlastPending = true;
+				QuietSeconds = 0.0f;
+			}
+			return;
+		}
+
+		if (State == ChallengeState::Ready)
+		{
+			if (Elapsed >= Spec.CommitSeconds) Finish(ChallengeEnd::NoCrash);
+			return;
+		}
+		LiveElapsed += DeltaSeconds;
+		if (Spec.Mode == ChallengeMode::Roadblock)
+		{
+			// Traffic still to come keeps the run open; once none is left the crash is allowed to finish.
+			if (!Facts.bMovingTrafficLeft && bSettled) Finish(ChallengeEnd::NoTraffic);
+		}
+		else if (bSettled)
+		{
+			Finish(ChallengeEnd::Settled);
+		}
+		if (State == ChallengeState::Live && LiveElapsed >= Spec.LiveCapSeconds) Finish(ChallengeEnd::Cap);
+	}
+
+	bool ChallengeRun::ConsumeFinalBlast()
+	{
+		const bool bFire = bFinalBlastPending;
+		bFinalBlastPending = false;
+		return bFire;
+	}
+
+	void ChallengeRun::Finish(ChallengeEnd Reason)
+	{
+		State = ChallengeState::Finished;
+		EndReason = Reason;
+		if (Spec.Mode == ChallengeMode::Roadblock && Reason != ChallengeEnd::NoCrash)
+		{
+			EndBonus = Spec.EscapeBonus * static_cast<double>(std::max(0, Spec.EscapesAllowed - Escapes));
+		}
+	}
+
+	bool ChallengeRun::IsWreck(uint32_t VehicleId, bool bYielded) const
+	{
+		const auto Found = Vehicles.find(VehicleId);
+		return Found != Vehicles.end() && (bYielded || Found->second.bWrecked);
+	}
+
+	double ChallengeRun::GetScore() const
+	{
+		if (EndReason == ChallengeEnd::NoCrash) return 0.0;
+		return DamageValue + static_cast<double>(Wrecks) * Spec.WreckBonus + GetBlastBonus() + EndBonus;
+	}
+
+	float ChallengeRun::GetEscapeCountdown() const
+	{
+		return State == ChallengeState::Live ? std::max(0.0f, Spec.EscapeGraceSeconds - LiveElapsed) : 0.0f;
+	}
+
+	float ChallengeRun::GetTimeLeft() const
+	{
+		const float Left = Spec.DriveSeconds > 0.0f ? Spec.DriveSeconds - Elapsed
+			: State == ChallengeState::Live ? Spec.LiveCapSeconds - LiveElapsed
+			: Spec.CommitSeconds - Elapsed;
+		return std::max(0.0f, Left);
+	}
+
+	ChallengeMedal ChallengeRun::GetMedal() const
+	{
+		if (EndReason == ChallengeEnd::NoCrash) return ChallengeMedal::None;
+		int Medal = 0;
+		const double Score = GetScore();
+		while (Medal < 4 && Spec.Medals[Medal] > 0.0 && Score >= Spec.Medals[Medal]) ++Medal;
+		return static_cast<ChallengeMedal>(Medal);
+	}
+
+	double ChallengeRun::GetToNextMedal() const
+	{
+		const int Next = static_cast<int>(GetMedal());
+		return Next < 4 ? std::max(0.0, Spec.Medals[Next] - GetScore()) : 0.0;
+	}
+}

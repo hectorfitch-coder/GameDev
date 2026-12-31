@@ -64,11 +64,11 @@ enum class EVDSStagingBrush : uint8
 UENUM(BlueprintType)
 enum class EVDSCrashPreset : uint8
 {
-	HighwayPileup15   UMETA(DisplayName = "Highway Pileup (15)"),
-	RushHourGridlock30 UMETA(DisplayName = "Rush-Hour Gridlock (30)"),
-	OncomingHeadOn40  UMETA(DisplayName = "Oncoming Head-On (40)"),
-	MegaConvoyRamps55 UMETA(DisplayName = "Mega Convoy & Ramps (55)"),
-	StressPileup100   UMETA(DisplayName = "Stress Pileup (100)"),
+	HighwayPileup15   UMETA(DisplayName = "Highway Pile-up"),
+	RushHourGridlock30 UMETA(DisplayName = "Rush-Hour Gridlock"),
+	OncomingHeadOn40  UMETA(DisplayName = "Head-On Contraflow"),
+	MegaConvoyRamps55 UMETA(DisplayName = "Mega Convoy & Ramps"),
+	StressPileup100   UMETA(DisplayName = "Stress Pile-up"),
 	JunctionTBone     UMETA(DisplayName = "Junction T-Bone"),
 	SlipRoadMerge     UMETA(DisplayName = "Slip-Road Merge")
 };
