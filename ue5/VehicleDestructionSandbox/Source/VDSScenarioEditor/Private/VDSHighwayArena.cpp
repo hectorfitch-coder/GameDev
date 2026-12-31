@@ -28,6 +28,7 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -55,6 +56,167 @@ namespace
 
 	constexpr float RoadblockPastJunctionCm = 6000.0f;
 	constexpr float MaxAimCm = 22000.0f;
+
+	// The road itself.
+	constexpr float RoadMidX = (VDS::Road::MinX + VDS::Road::MaxX) * 0.5f;
+	constexpr float RoadHalfLen = (VDS::Road::MaxX - VDS::Road::MinX) * 0.5f;
+	constexpr float CentreStretchX = VDS::Road::CentreMinX + VDS::Road::StretchLength * 0.5f; // X of the arena's root
+	constexpr float FarHalfW = VDS::Road::FarMaxY; // from Y = 0 to the outer edge of the far carriageway
+	constexpr float BridgeCentreY = (FarHalfW - HighwayHalfW) * 0.5f;
+	constexpr float BridgeHalfY = (FarHalfW + HighwayHalfW) * 0.5f + 520.0f;
+	constexpr int32 DetailsPerStretch = 3;
+	constexpr float DetailCullCm = 30000.0f;
+	constexpr int32 LightColumns = 5;
+
+	float StretchStartX(int32 Stretch)
+	{
+		return VDS::Road::MinX + Stretch * VDS::Road::StretchLength;
+	}
+
+	/** Every X at the spacing through Anchor, between Min and Max. */
+	TArray<float> RoadPositions(float Anchor, float Spacing, float Min, float Max)
+	{
+		TArray<float> Result;
+		for (float X = Anchor - FMath::FloorToFloat((Anchor - Min) / Spacing) * Spacing; X <= Max; X += Spacing)
+		{
+			Result.Add(X);
+		}
+		return Result;
+	}
+
+	TArray<float> BridgeXs()
+	{
+		return RoadPositions(VDS::Road::BridgeX, VDS::Road::BridgeSpacing, VDS::Road::MinX + 5000.0f, VDS::Road::MaxX - 5000.0f);
+	}
+
+	VDS::LayoutBox WorksBarrierBox()
+	{
+		return { VDS::Road::WorksBarrierX, VDS::Road::FarCentreY, 0.0f, { VDS::Road::WorksBarrierHalfLength, HighwayHalfW } };
+	}
+
+	/** Road geometry being built. Places are given in world cm; a solid's sides face outwards. */
+	struct FRoadMeshBuilder
+	{
+		struct FSection
+		{
+			TArray<FVector> Verts;
+			TArray<int32> Tris;
+			TArray<FVector> Normals;
+			TArray<FVector2D> UVs;
+			TArray<FLinearColor> Colors;
+			TArray<FProcMeshTangent> Tangents;
+		};
+
+		// 0: Urban park/verge ground, 1: Asphalt deck, 2: Lane lines, 3: Concrete barriers & retaining walls,
+		// 4: Steel gantries & pedestrian railings, 5: Motorway signs, 6: Elevated sidewalks & overpass decks,
+		// 7: Emissive lamp/overpass light strips.
+		FSection Secs[8];
+
+		// Corners are local to the road meshes, which are centred on the original stretch.
+		void AddFace(int32 SecIdx, const FVector& P0, const FVector& P1, const FVector& P2, const FVector& P3,
+			const FVector& N, const FLinearColor& Col, float UVScale)
+		{
+			FSection& S = Secs[SecIdx];
+			const int32 Base = S.Verts.Num();
+			S.Verts.Add(P0); S.Verts.Add(P1); S.Verts.Add(P2); S.Verts.Add(P3);
+			const FVector TangentDir = (P1 - P0).GetSafeNormal();
+			for (int32 i = 0; i < 4; ++i)
+			{
+				const FVector P = S.Verts[Base + i];
+				const FVector2D UV = (FMath::Abs(N.Z) > 0.5f)
+					? FVector2D(P.X * UVScale, P.Y * UVScale)
+					: (FMath::Abs(N.X) > 0.5f ? FVector2D(P.Y * UVScale, P.Z * UVScale) : FVector2D(P.X * UVScale, P.Z * UVScale));
+				S.Normals.Add(N);
+				S.Colors.Add(Col);
+				S.UVs.Add(UV);
+				S.Tangents.Add(FProcMeshTangent(TangentDir, false));
+			}
+			S.Tris.Add(Base); S.Tris.Add(Base + 2); S.Tris.Add(Base + 1);
+			S.Tris.Add(Base); S.Tris.Add(Base + 3); S.Tris.Add(Base + 2);
+		}
+
+		void AddBox(int32 SecIdx, const FVector& WorldCentre, const FVector& Half, const FLinearColor& Col, float UVScale = 0.004f)
+		{
+			const FVector Center = WorldCentre - FVector(CentreStretchX, 0.0f, 0.0f);
+			auto AddQuad = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FVector& N)
+			{
+				AddFace(SecIdx, Center + A, Center + B, Center + C, Center + D, N, Col, UVScale);
+			};
+			// UE5 front-face winding (clockwise in left-handed space): outward normal == cross(B-A, C-A).
+			AddQuad({ Half.X,-Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 1, 0, 0 });
+			AddQuad({-Half.X, Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, {-1, 0, 0 });
+			AddQuad({ Half.X, Half.Y,-Half.Z }, {-Half.X, Half.Y,-Half.Z }, {-Half.X, Half.Y, Half.Z }, { Half.X, Half.Y, Half.Z }, { 0, 1, 0 });
+			AddQuad({-Half.X,-Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, { Half.X,-Half.Y, Half.Z }, {-Half.X,-Half.Y, Half.Z }, { 0,-1, 0 });
+			AddQuad({-Half.X,-Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { Half.X, Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, { 0, 0, 1 });
+			AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, { 0, 0,-1 });
+		}
+
+		/** A straight run along the road. */
+		void AddRun(int32 SecIdx, float X0, float X1, float Y, float Z, float HalfY, float HalfZ, const FLinearColor& Col, float UVScale = 0.004f)
+		{
+			if (X1 - X0 > 1.0f)
+			{
+				AddBox(SecIdx, FVector((X0 + X1) * 0.5f, Y, Z), FVector((X1 - X0) * 0.5f, HalfY, HalfZ), Col, UVScale);
+			}
+		}
+
+		/** A solid with a sloping or angled top: four corners in world XY (Z = top), with sides down to BottomZ. */
+		void AddSlab(int32 SecIdx, FVector A, FVector B, FVector C, FVector D, float BottomZ, const FLinearColor& Col, float UVScale = 0.004f)
+		{
+			A.X -= CentreStretchX; B.X -= CentreStretchX; C.X -= CentreStretchX; D.X -= CentreStretchX;
+			if (FVector::CrossProduct(B - A, C - A).Z < 0.0)
+			{
+				Swap(B, D);
+			}
+			FVector Top = FVector::CrossProduct(B - A, C - A).GetSafeNormal();
+			if (Top.IsNearlyZero()) Top = FVector::UpVector;
+			AddFace(SecIdx, A, B, C, D, Top, Col, UVScale);
+			const FVector Corners[4] = { A, B, C, D };
+			for (int32 i = 0; i < 4; ++i)
+			{
+				const FVector P = Corners[i];
+				const FVector Q = Corners[(i + 1) % 4];
+				const FVector N = FVector(Q.Y - P.Y, P.X - Q.X, 0.0).GetSafeNormal();
+				AddFace(SecIdx, FVector(P.X, P.Y, BottomZ), FVector(Q.X, Q.Y, BottomZ), Q, P, N, Col, UVScale);
+			}
+		}
+
+		/** Replaces the mesh with what has been built. AsphaltMID is made once and shared by the stretches. */
+		void Apply(UProceduralMeshComponent* Mesh, UObject* Outer, TObjectPtr<UMaterialInstanceDynamic>& AsphaltMID)
+		{
+			Mesh->ClearAllMeshSections();
+			const TCHAR* MatPaths[8] = {
+				TEXT("/Game/Materials/M_VDS_Grass.M_VDS_Grass"),
+				TEXT("/Game/Materials/M_VDS_Asphalt.M_VDS_Asphalt"),
+				TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
+				TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
+				TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel"),
+				TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
+				TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
+				TEXT("/Game/Materials/M_VDS_LampGlow.M_VDS_LampGlow")
+			};
+			for (int32 i = 0; i < 8; ++i)
+			{
+				const FSection& S = Secs[i];
+				if (S.Verts.Num() == 0) continue;
+				Mesh->CreateMeshSection_LinearColor(i, S.Verts, S.Tris, S.Normals, S.UVs, S.Colors, S.Tangents, false);
+				UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, MatPaths[i]);
+				if (!Mat && i == 6) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"));
+				if (!Mat && i == 7) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Emissive.M_VDS_Emissive"));
+				if (!Mat) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+
+				if (i == 1 && Mat)
+				{
+					if (!AsphaltMID) AsphaltMID = UMaterialInstanceDynamic::Create(Mat, Outer);
+					Mesh->SetMaterial(i, AsphaltMID ? static_cast<UMaterialInterface*>(AsphaltMID.Get()) : Mat);
+				}
+				else
+				{
+					Mesh->SetMaterial(i, Mat);
+				}
+			}
+		}
+	};
 
 	bool HasSideRoad(EVDSCrashPreset Preset)
 	{
@@ -133,57 +295,89 @@ AVDSHighwayArena::AVDSHighwayArena()
 	PrimaryActorTick.bCanEverTick = false;
 
 	RoadCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("RoadCollision"));
-	RoadCollision->InitBoxExtent(FVector(RoadLengthCm * 0.5f, 6000.0f, 50.0f));
-	RoadCollision->SetRelativeLocation(FVector(RoadLengthCm * 0.35f, 0.0f, -50.0f));
+	RoadCollision->InitBoxExtent(FVector(VDS::Road::StretchLength * 0.5f, 6000.0f, 50.0f));
+	RoadCollision->SetRelativeLocation(FVector(CentreStretchX, 0.0f, -50.0f));
 	RoadCollision->SetCollisionProfileName(TEXT("BlockAll"));
 	SetRootComponent(RoadCollision);
 
-	LeftBarrierCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("LeftBarrierCollision"));
-	LeftBarrierCollision->SetupAttachment(RoadCollision);
-	LeftBarrierCollision->InitBoxExtent(FVector(RoadLengthCm * 0.5f, 45.0f, 80.0f));
-	LeftBarrierCollision->SetRelativeLocation(FVector(0.0f, -RoadWidthCm * 0.5f - 45.0f, 110.0f));
-	LeftBarrierCollision->SetCollisionProfileName(TEXT("BlockAll"));
+	// The other stretches of road, placed from the root.
+	const float RootZ = -50.0f;
+	for (int32 i = 0; i < VDS::Road::StretchCount; ++i)
+	{
+		if (i == VDS::Road::CentreStretch) continue;
+		UBoxComponent* Box = CreateDefaultSubobject<UBoxComponent>(FName(*FString::Printf(TEXT("RoadStretchCollision%d"), i)));
+		Box->SetupAttachment(RoadCollision);
+		Box->InitBoxExtent(FVector(VDS::Road::StretchLength * 0.5f, 6000.0f, 50.0f));
+		Box->SetRelativeLocation(FVector((i - VDS::Road::CentreStretch) * VDS::Road::StretchLength, 0.0f, 0.0f));
+		Box->SetCollisionProfileName(TEXT("BlockAll"));
+	}
 
-	RightBarrierCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("RightBarrierCollision"));
-	RightBarrierCollision->SetupAttachment(RoadCollision);
-	RightBarrierCollision->InitBoxExtent(FVector(RoadLengthCm * 0.5f, 45.0f, 80.0f));
-	RightBarrierCollision->SetRelativeLocation(FVector(0.0f, RoadWidthCm * 0.5f + 45.0f, 110.0f));
-	RightBarrierCollision->SetCollisionProfileName(TEXT("BlockAll"));
+	// Solid boxes, placed in world X and Y and in Z above the road.
+	auto MakeSolid = [this, RootZ](const TCHAR* Name, float X, float Y, float Z, const FVector& Half)
+	{
+		UBoxComponent* Box = CreateDefaultSubobject<UBoxComponent>(Name);
+		Box->SetupAttachment(RoadCollision);
+		Box->InitBoxExtent(Half);
+		Box->SetRelativeLocation(FVector(X - CentreStretchX, Y, Z - RootZ));
+		Box->SetCollisionProfileName(TEXT("BlockAll"));
+		return Box;
+	};
+	const float BarrierY = HighwayHalfW + VDS::Road::BarrierHalfW;
+	const FVector BarrierHalf(RoadHalfLen, VDS::Road::BarrierHalfW, 80.0f);
+	LeftBarrierCollision = MakeSolid(TEXT("LeftBarrierCollision"), RoadMidX, -BarrierY, 60.0f, BarrierHalf);
+	RightBarrierCollision = MakeSolid(TEXT("RightBarrierCollision"), RoadMidX, VDS::Road::CentralBarrierY, 60.0f, BarrierHalf);
+	MakeSolid(TEXT("OuterBarrierCollision"), RoadMidX, VDS::Road::OuterBarrierY, 60.0f, BarrierHalf);
 
-	LeftBarrierBeyondGapCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("LeftBarrierBeyondGapCollision"));
-	LeftBarrierBeyondGapCollision->SetupAttachment(RoadCollision);
-	LeftBarrierBeyondGapCollision->InitBoxExtent(FVector(100.0f, 45.0f, 80.0f));
-	LeftBarrierBeyondGapCollision->SetRelativeLocation(FVector(0.0f, -RoadWidthCm * 0.5f - 45.0f, 110.0f));
-	LeftBarrierBeyondGapCollision->SetCollisionProfileName(TEXT("BlockAll"));
+	LeftBarrierBeyondGapCollision = MakeSolid(TEXT("LeftBarrierBeyondGapCollision"), 0.0f, -BarrierY, 60.0f, FVector(100.0f, VDS::Road::BarrierHalfW, 80.0f));
 	LeftBarrierBeyondGapCollision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	// The foot of the drawn embankments, so nothing drives into them.
-	LeftEmbankmentCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("LeftEmbankmentCollision"));
-	RightEmbankmentCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("RightEmbankmentCollision"));
-	for (UBoxComponent* Bank : { LeftEmbankmentCollision.Get(), RightEmbankmentCollision.Get() })
+	const FVector BankHalf(RoadHalfLen, 100.0f, 80.0f);
+	LeftEmbankmentCollision = MakeSolid(TEXT("LeftEmbankmentCollision"), RoadMidX, -(EmbankmentToeY + 100.0f), 60.0f, BankHalf);
+	RightEmbankmentCollision = MakeSolid(TEXT("RightEmbankmentCollision"), RoadMidX, EmbankmentToeY + 100.0f, 60.0f, BankHalf);
+
+	// Each carriageway is closed at both ends.
+	const FVector EndHalf(VDS::Road::BarrierHalfW, HighwayHalfW, 80.0f);
+	const float NearEndX = VDS::Road::MinX + VDS::Road::BarrierHalfW;
+	const float FarEndX = VDS::Road::MaxX - VDS::Road::BarrierHalfW;
+	MakeSolid(TEXT("EndCollisionRearNear"), NearEndX, 0.0f, 60.0f, EndHalf);
+	MakeSolid(TEXT("EndCollisionRearFar"), NearEndX, VDS::Road::FarCentreY, 60.0f, EndHalf);
+	MakeSolid(TEXT("EndCollisionAheadNear"), FarEndX, 0.0f, 60.0f, EndHalf);
+	MakeSolid(TEXT("EndCollisionAheadFar"), FarEndX, VDS::Road::FarCentreY, 60.0f, EndHalf);
+
+	WorksBarrierCollision = MakeSolid(TEXT("WorksBarrierCollision"), VDS::Road::WorksBarrierX, VDS::Road::FarCentreY, 55.0f,
+		FVector(VDS::Road::WorksBarrierHalfLength, HighwayHalfW, 55.0f));
+	WorksBarrierCollision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	// Every road mesh sits at road height above the root, so that they share local coordinates.
+	auto MakeMesh = [this](const FName& Name)
 	{
-		Bank->SetupAttachment(RoadCollision);
-		Bank->InitBoxExtent(FVector(RoadLengthCm * 0.5f, 100.0f, 80.0f));
-		Bank->SetRelativeLocation(FVector(0.0f, (Bank == LeftEmbankmentCollision.Get() ? -1.0f : 1.0f) * (EmbankmentToeY + 100.0f), 110.0f));
-		Bank->SetCollisionProfileName(TEXT("BlockAll"));
+		UProceduralMeshComponent* Mesh = CreateDefaultSubobject<UProceduralMeshComponent>(Name);
+		Mesh->SetupAttachment(RoadCollision);
+		Mesh->SetRelativeLocation(FVector(0.0f, 0.0f, 50.0f));
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->bUseAsyncCooking = false;
+		return Mesh;
+	};
+	RoadVisualMesh = MakeMesh(TEXT("RoadVisualMesh"));
+	for (int32 i = 0; i < VDS::Road::StretchCount; ++i)
+	{
+		RoadStretches.Add(i == VDS::Road::CentreStretch ? RoadVisualMesh.Get() : MakeMesh(FName(*FString::Printf(TEXT("RoadStretch%d"), i))));
 	}
-
-	RoadVisualMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("RoadVisualMesh"));
-	RoadVisualMesh->SetupAttachment(RoadCollision);
-	RoadVisualMesh->SetRelativeLocation(FVector(0.0f, 0.0f, 50.0f));
-	RoadVisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	RoadVisualMesh->bUseAsyncCooking = false;
-
-	// The same places and sizes as the visuals in BuildHighwayGeometry.
+	for (int32 i = 0; i < VDS::Road::StretchCount * DetailsPerStretch; ++i)
 	{
-		const float HalfLen = RoadLengthCm * 0.5f;
-		const float HalfW = RoadWidthCm * 0.5f;
-		auto AddPersonOnly = [this](const FVector& Centre, const FVector& Half)
+		RoadDetails.Add(MakeMesh(FName(*FString::Printf(TEXT("RoadDetail%d"), i))));
+	}
+	ContraflowMesh = MakeMesh(TEXT("ContraflowMesh"));
+
+	// The same places and sizes as the visuals in BuildRoadStretch.
+	{
+		auto AddPersonOnly = [this](const FVector& WorldCentre, const FVector& Half)
 		{
 			UBoxComponent* Box = CreateDefaultSubobject<UBoxComponent>(FName(*FString::Printf(TEXT("PersonOnlyCollider%d"), PersonOnlyColliders.Num())));
 			Box->SetupAttachment(RoadVisualMesh);
 			Box->InitBoxExtent(Half);
-			Box->SetRelativeLocation(Centre);
+			Box->SetRelativeLocation(WorldCentre - FVector(CentreStretchX, 0.0f, 0.0f));
 			Box->SetCollisionObjectType(ECC_WorldStatic);
 			Box->SetCollisionResponseToAllChannels(ECR_Ignore);
 			Box->SetCollisionResponseToChannel(ECC_VDSPerson, ECR_Block);
@@ -191,27 +385,27 @@ AVDSHighwayArena::AVDSHighwayArena()
 			Box->SetGenerateOverlapEvents(false);
 			PersonOnlyColliders.Add(Box);
 		};
-		AddPersonOnly(FVector(0.0f, -HalfW - 480.0f, 8.0f), FVector(HalfLen, 395.0f, 8.0f));
-		AddPersonOnly(FVector(0.0f,  HalfW + 480.0f, 8.0f), FVector(HalfLen, 395.0f, 8.0f));
-		for (const float WorldX : { 2600.0f, 9600.0f, 17600.0f })
+		AddPersonOnly(FVector(RoadMidX, -HighwayHalfW - 480.0f, 8.0f), FVector(RoadHalfLen, 395.0f, 8.0f));
+		AddPersonOnly(FVector(RoadMidX, FarHalfW + 480.0f, 8.0f), FVector(RoadHalfLen, 395.0f, 8.0f));
+		for (const float X : BridgeXs())
 		{
-			const float LX = WorldX - RoadLengthCm * 0.35f;
-			AddPersonOnly(FVector(LX, 0.0f, 702.0f), FVector(210.0f, HalfW + 520.0f, 18.0f));
-			AddPersonOnly(FVector(LX - 196.0f, 0.0f, 756.0f), FVector(14.0f, HalfW + 520.0f, 36.0f));
-			AddPersonOnly(FVector(LX + 196.0f, 0.0f, 756.0f), FVector(14.0f, HalfW + 520.0f, 36.0f));
+			AddPersonOnly(FVector(X, BridgeCentreY, 702.0f), FVector(210.0f, BridgeHalfY, 18.0f));
+			AddPersonOnly(FVector(X - 196.0f, BridgeCentreY, 756.0f), FVector(14.0f, BridgeHalfY, 36.0f));
+			AddPersonOnly(FVector(X + 196.0f, BridgeCentreY, 756.0f), FVector(14.0f, BridgeHalfY, 36.0f));
 		}
 	}
 
-	// 10 MegaLights-ready gantry highway spotlights (5 gantries x 2 downward lamps).
-	const float GantryXs[5] = { -16500.0f, -7500.0f, 1500.0f, 10500.0f, 19500.0f };
-	for (int32 g = 0; g < 5; ++g)
+	// A pool of MegaLights-ready highway spotlights, one over each side at the lamp columns nearest the camera.
+	for (int32 g = 0; g < LightColumns; ++g)
 	{
 		for (int32 s = 0; s < 2; ++s)
 		{
 			const FName LightName(*FString::Printf(TEXT("GantryLight_%d_%d"), g, s));
 			USpotLightComponent* Spot = CreateDefaultSubobject<USpotLightComponent>(LightName);
 			Spot->SetupAttachment(RoadVisualMesh);
-			Spot->SetRelativeLocation(FVector(GantryXs[g], (s == 0) ? -420.0f : 420.0f, 750.0f));
+			Spot->SetMobility(EComponentMobility::Movable);
+			Spot->SetRelativeLocation(FVector(VDS::Road::LampX + g * VDS::Road::LampSpacing - CentreStretchX,
+				(s == 0) ? -500.0f : FarHalfW - 500.0f, 800.0f));
 			Spot->SetRelativeRotation(FRotator(-82.0f, 0.0f, 0.0f));
 			Spot->SetInnerConeAngle(28.0f);
 			Spot->SetOuterConeAngle(58.0f);
@@ -241,7 +435,7 @@ void AVDSHighwayArena::BeginPlay()
 	SpawnUrbanPedestrians();
 	EnsureLightingActors();
 	ApplyEnvironmentLighting();
-	GetWorldTimerManager().SetTimer(TrafficRecycleTimer, this, &AVDSHighwayArena::RecycleTraffic, 0.25f, true);
+	GetWorldTimerManager().SetTimer(TrafficRecycleTimer, this, &AVDSHighwayArena::UpdateRoad, 0.25f, true);
 }
 
 void AVDSHighwayArena::ApplyRoadLayout()
@@ -249,12 +443,15 @@ void AVDSHighwayArena::ApplyRoadLayout()
 	// The older presets share one road, so switching between them changes nothing.
 	const bool bSame = RoadLayoutPreset == ActivePreset || (!HasSideRoad(RoadLayoutPreset) && !HasSideRoad(ActivePreset));
 	RoadLayoutPreset = ActivePreset;
-	if (bSame) return;
+	if (bSame)
+	{
+		BuildContraflow();
+		return;
+	}
 
 	BuildHighwayGeometry();
 	BuildStreetFurniture();
 	SpawnUrbanPedestrians();
-	ApplyEnvironmentLighting(); // the asphalt material instance was recreated
 }
 
 float AVDSHighwayArena::GetRoadblockLineX() const
@@ -290,9 +487,95 @@ void AVDSHighwayArena::GetStagingView(FVector& OutLoc, FRotator& OutRot) const
 	OutRot = FRotator(-21.0f, Start.Rotator().Yaw, 0.0f);
 }
 
+void AVDSHighwayArena::UpdateRoad()
+{
+	UpdateRoadLights();
+	if (bIsStagingFrozen) return;
+
+	if (HasSideRoad(ActivePreset))
+	{
+		RecycleTraffic();
+	}
+	WrapTrafficAtRoadEnds();
+}
+
+void AVDSHighwayArena::UpdateRoadLights()
+{
+	const APlayerController* Viewer = GetWorld()->GetFirstPlayerController();
+	if (!Viewer) return;
+
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	Viewer->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	// Mostly ahead of the camera: one column behind it and three in front.
+	const int32 Nearest = FMath::RoundToInt32((ViewLocation.X - VDS::Road::LampX) / VDS::Road::LampSpacing);
+	const int32 First = ViewRotation.Vector().X >= 0.0 ? Nearest - 1 : Nearest - 3;
+	for (int32 i = 0; i < GantryLights.Num(); ++i)
+	{
+		if (USpotLightComponent* Spot = GantryLights[i])
+		{
+			FVector Location = Spot->GetRelativeLocation();
+			Location.X = VDS::Road::LampX + (First + i / 2) * VDS::Road::LampSpacing - CentreStretchX;
+			Spot->SetRelativeLocation(Location);
+		}
+	}
+}
+
+void AVDSHighwayArena::WrapTrafficAtRoadEnds()
+{
+	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
+	{
+		if (!V || !V->bAIControlled || V->bYieldedToPhysics || V->TargetCruiseSpeedMps <= 0.1f) continue;
+		const float Yaw = static_cast<float>(V->GetActorRotation().Yaw);
+		float Direction = 0.0f;
+		if (FMath::Abs(Yaw) <= 20.0f) Direction = 1.0f;
+		else if (FMath::Abs(Yaw) >= 160.0f) Direction = -1.0f;
+		else continue;
+
+		const FVector Loc = V->GetActorLocation();
+		const double ToEnd = Direction > 0.0f ? VDS::Road::MaxX - Loc.X : Loc.X - VDS::Road::MinX;
+		// Fast traffic needs more than 50 m to stop in.
+		const float StopCm = FMath::Max(5000.0f, FMath::Square(V->TargetCruiseSpeedMps) * 100.0f / 14.0f);
+		if (ToEnd > StopCm) continue;
+
+		const FVector NewLoc((Direction > 0.0f ? VDS::Road::MinX : VDS::Road::MaxX) + Direction * 2000.0f, V->LaneCenterYCm, Loc.Z);
+		const double HalfLength = AVDSDestructibleVehicle::GetBodyHalfSizeCm(V->VehicleCategory, V->MeshVariant).X;
+		bool bCanMove = !PlayerVehicle.IsValid()
+			|| (FVector::Dist2D(Loc, PlayerVehicle->GetActorLocation()) > 30000.0
+				&& FVector::Dist2D(NewLoc, PlayerVehicle->GetActorLocation()) > 30000.0);
+		for (const AVDSDestructibleVehicle* Other : SpawnedVehicles)
+		{
+			if (bCanMove && Other && Other != V && FMath::Abs(Other->GetActorLocation().Y - NewLoc.Y) < 250.0
+				&& FMath::Abs(Other->GetActorLocation().X - NewLoc.X)
+					< HalfLength + AVDSDestructibleVehicle::GetBodyHalfSizeCm(Other->VehicleCategory, Other->MeshVariant).X + 200.0)
+			{
+				bCanMove = false;
+			}
+		}
+		for (const AVDSCrashProp* Prop : SpawnedProps)
+		{
+			if (bCanMove && Prop && FMath::Abs(Prop->GetActorLocation().Y - NewLoc.Y) < 300.0
+				&& FMath::Abs(Prop->GetActorLocation().X - NewLoc.X) < HalfLength + 500.0)
+			{
+				bCanMove = false;
+			}
+		}
+
+		if (!bCanMove)
+		{
+			V->TargetCruiseSpeedMps = 0.0f;
+		}
+		else if (ToEnd <= 5000.0)
+		{
+			const float Heading = Direction > 0.0f ? 0.0f : 180.0f;
+			V->SetActorLocationAndRotation(NewLoc, FRotator(0.0f, Heading, 0.0f), false, nullptr, ETeleportType::TeleportPhysics);
+			V->SetDesiredHeading(Heading, NewLoc);
+		}
+	}
+}
+
 void AVDSHighwayArena::RecycleTraffic()
 {
-	if (bIsStagingFrozen || !HasSideRoad(ActivePreset)) return;
 
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
@@ -301,7 +584,7 @@ void AVDSHighwayArena::RecycleTraffic()
 		if (Loc.X < LoopMinX + LoopLength || FMath::Abs(Loc.Y) > HighwayHalfW
 			|| FMath::Abs(V->GetActorRotation().Yaw) > 20.0f) continue;
 		// Never take a car away near the player, unless it is about to run off the end of the road.
-		if (PlayerVehicle.IsValid() && Loc.X < VDS::Road::CentreMaxX - 3000.0f
+		if (PlayerVehicle.IsValid() && Loc.X < VDS::Road::MaxX - 3000.0f
 			&& FMath::Abs(Loc.X - PlayerVehicle->GetActorLocation().X) < 10000.0) continue;
 
 		const FVector NewLoc(Loc.X - LoopLength, V->LaneCenterYCm, Loc.Z);
@@ -324,180 +607,160 @@ void AVDSHighwayArena::RecycleTraffic()
 
 void AVDSHighwayArena::BuildHighwayGeometry()
 {
-	struct FHighwaySectionBuf
+	// Only the original stretch holds anything that differs between layouts.
+	for (int32 i = 0; i < VDS::Road::StretchCount; ++i)
 	{
-		TArray<FVector> Verts;
-		TArray<int32> Tris;
-		TArray<FVector> Normals;
-		TArray<FVector2D> UVs;
-		TArray<FLinearColor> Colors;
-		TArray<FProcMeshTangent> Tangents;
-	};
-
-	// 0: Urban park/verge ground, 1: Asphalt deck, 2: Lane lines, 3: Concrete barriers & retaining walls,
-	// 4: Steel gantries & pedestrian railings, 5: Motorway signs, 6: Elevated sidewalks & overpass decks,
-	// 7: Emissive lamp/overpass light strips.
-	FHighwaySectionBuf Secs[8];
-
-	// Corners are local to RoadVisualMesh.
-	auto AddFace = [&](int32 SecIdx, const FVector& P0, const FVector& P1, const FVector& P2, const FVector& P3,
-		const FVector& FaceNormal, const FLinearColor& Col, float UVScale)
-	{
-		FHighwaySectionBuf& S = Secs[SecIdx];
-		auto AddQuad = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FVector& N)
+		if (!bRoadBuilt || i == VDS::Road::CentreStretch)
 		{
-			const int32 Base = S.Verts.Num();
-			S.Verts.Add(A); S.Verts.Add(B); S.Verts.Add(C); S.Verts.Add(D);
-			const FVector TangentDir = (B - A).GetSafeNormal();
-			for (int32 i = 0; i < 4; ++i)
-			{
-				const FVector P = S.Verts[Base + i];
-				const FVector2D UV = (FMath::Abs(N.Z) > 0.5f)
-					? FVector2D(P.X * UVScale, P.Y * UVScale)
-					: (FMath::Abs(N.X) > 0.5f ? FVector2D(P.Y * UVScale, P.Z * UVScale) : FVector2D(P.X * UVScale, P.Z * UVScale));
-				S.Normals.Add(N);
-				S.Colors.Add(Col);
-				S.UVs.Add(UV);
-				S.Tangents.Add(FProcMeshTangent(TangentDir, false));
-			}
-			S.Tris.Add(Base); S.Tris.Add(Base + 2); S.Tris.Add(Base + 1);
-			S.Tris.Add(Base); S.Tris.Add(Base + 3); S.Tris.Add(Base + 2);
-		};
-		AddQuad(P0, P1, P2, P3, FaceNormal);
-	};
+			BuildRoadStretch(i);
+		}
+	}
+	bRoadBuilt = true;
+	BuildContraflow();
 
-	auto AddBox = [&](int32 SecIdx, const FVector& Center, const FVector& Half, const FLinearColor& Col, float UVScale = 0.004f)
+	// Barrier collision matches what is drawn, gap included.
+	auto PlaceNearBarrier = [](UBoxComponent* Box, float X0, float X1)
 	{
-		auto AddQuad = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FVector& N)
-		{
-			AddFace(SecIdx, Center + A, Center + B, Center + C, Center + D, N, Col, UVScale);
-		};
-		// UE5 front-face winding (clockwise in left-handed space): outward normal == cross(B-A, C-A).
-		AddQuad({ Half.X,-Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 1, 0, 0 });
-		AddQuad({-Half.X, Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, {-1, 0, 0 });
-		AddQuad({ Half.X, Half.Y,-Half.Z }, {-Half.X, Half.Y,-Half.Z }, {-Half.X, Half.Y, Half.Z }, { Half.X, Half.Y, Half.Z }, { 0, 1, 0 });
-		AddQuad({-Half.X,-Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, { Half.X,-Half.Y, Half.Z }, {-Half.X,-Half.Y, Half.Z }, { 0,-1, 0 });
-		AddQuad({-Half.X,-Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { Half.X, Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, { 0, 0, 1 });
-		AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, { 0, 0,-1 });
+		Box->SetBoxExtent(FVector((X1 - X0) * 0.5f, VDS::Road::BarrierHalfW, 80.0f));
+		FVector Location = Box->GetRelativeLocation();
+		Location.X = (X0 + X1) * 0.5f - CentreStretchX;
+		Box->SetRelativeLocation(Location);
+		Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	};
+	float GapMin = 0.0f, GapMax = 0.0f;
+	if (GetNearSideGap(RoadLayoutPreset, HighwayHalfW, HighwayHalfW + 90.0f, GapMin, GapMax))
+	{
+		PlaceNearBarrier(LeftBarrierCollision, VDS::Road::MinX, GapMin);
+		PlaceNearBarrier(LeftBarrierBeyondGapCollision, GapMax, VDS::Road::MaxX);
+	}
+	else
+	{
+		PlaceNearBarrier(LeftBarrierCollision, VDS::Road::MinX, VDS::Road::MaxX);
+		LeftBarrierBeyondGapCollision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+}
 
-	const float HalfLen = RoadLengthCm * 0.5f;
-	const float HalfW = RoadWidthCm * 0.5f;
-	// RoadVisualMesh is offset by RoadCollision's relative X (+21000 cm), so local X = world X - 21000 cm.
-	const float ArenaOffsetX = RoadLengthCm * 0.35f;
-	const float MinX = ArenaOffsetX - HalfLen;
-	const float MaxX = ArenaOffsetX + HalfLen;
+void AVDSHighwayArena::BuildContraflow()
+{
+	FRoadMeshBuilder Mesh;
+	float DividerY = 0.0f;
+	const bool bContraflow = VDS::GetContraflowDivider(LayoutOf(RoadLayoutPreset), DividerY);
+	if (bContraflow)
+	{
+		// Painted over the lane dashes between the two directions.
+		Mesh.AddRun(2, VDS::Road::MinX, VDS::Road::MaxX, DividerY, 1.2f, 13.0f, 0.7f, FLinearColor(0.92f, 0.72f, 0.12f));
+		// The works barrier: red and white blocks across the far carriageway.
+		for (int32 i = 0; i < 10; ++i)
+		{
+			const FLinearColor Col = (i % 2 == 0) ? FLinearColor(0.75f, 0.06f, 0.04f) : FLinearColor(0.9f, 0.9f, 0.9f);
+			Mesh.AddBox(2, FVector(VDS::Road::WorksBarrierX, VDS::Road::FarMinY + 100.0f + i * 200.0f, 55.0f),
+				FVector(VDS::Road::WorksBarrierHalfLength, 100.0f, 55.0f), Col);
+		}
+	}
+	Mesh.Apply(ContraflowMesh, this, AsphaltMID);
+	WorksBarrierCollision->SetCollisionEnabled(bContraflow ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+}
+
+void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
+{
+	FRoadMeshBuilder Mesh;
+
+	const float X0 = StretchStartX(Stretch);
+	const float X1 = X0 + VDS::Road::StretchLength;
+	const float HalfW = HighwayHalfW;
+	const bool bCentre = Stretch == VDS::Road::CentreStretch;
 	const EVDSCrashPreset Layout = RoadLayoutPreset;
-
-	// A solid with a sloping or angled top: four corners in world XY (Z = top), with sides down to BottomZ.
-	auto AddSlab = [&](int32 SecIdx, FVector A, FVector B, FVector C, FVector D, float BottomZ, const FLinearColor& Col, float UVScale = 0.004f)
-	{
-		A.X -= ArenaOffsetX; B.X -= ArenaOffsetX; C.X -= ArenaOffsetX; D.X -= ArenaOffsetX;
-		if (FVector::CrossProduct(B - A, C - A).Z < 0.0)
-		{
-			Swap(B, D);
-		}
-		FVector Top = FVector::CrossProduct(B - A, C - A).GetSafeNormal();
-		if (Top.IsNearlyZero()) Top = FVector::UpVector;
-		AddFace(SecIdx, A, B, C, D, Top, Col, UVScale);
-		const FVector Corners[4] = { A, B, C, D };
-		for (int32 i = 0; i < 4; ++i)
-		{
-			const FVector P = Corners[i];
-			const FVector Q = Corners[(i + 1) % 4];
-			const FVector N = FVector(Q.Y - P.Y, P.X - Q.X, 0.0).GetSafeNormal();
-			AddFace(SecIdx, FVector(P.X, P.Y, BottomZ), FVector(Q.X, Q.Y, BottomZ), Q, P, N, Col, UVScale);
-		}
-	};
 
 	// A painted line between two points on the road.
 	auto AddLine = [&](const FVector2D& From, const FVector2D& To, float HalfWidth, const FLinearColor& Col)
 	{
 		const FVector2D Dir = (To - From).GetSafeNormal();
 		const FVector2D Side = FVector2D(-Dir.Y, Dir.X) * HalfWidth;
-		AddSlab(2, FVector(From.X - Side.X, From.Y - Side.Y, 1.7f), FVector(To.X - Side.X, To.Y - Side.Y, 1.7f),
+		Mesh.AddSlab(2, FVector(From.X - Side.X, From.Y - Side.Y, 1.7f), FVector(To.X - Side.X, To.Y - Side.Y, 1.7f),
 			FVector(To.X + Side.X, To.Y + Side.Y, 1.7f), FVector(From.X + Side.X, From.Y + Side.Y, 1.7f), 0.3f, Col);
 	};
 
-	// A straight run along the road, given in world X.
-	auto AddRun = [&](int32 SecIdx, float X0, float X1, float Y, float Z, float HalfY, float HalfZ, const FLinearColor& Col, float UVScale = 0.004f)
+	// A run along this stretch at a world Y.
+	auto AddRun = [&](int32 SecIdx, float Y, float Z, float HalfY, float HalfZ, const FLinearColor& Col, float UVScale = 0.004f)
 	{
-		if (X1 - X0 > 1.0f)
-		{
-			AddBox(SecIdx, FVector((X0 + X1) * 0.5f - ArenaOffsetX, Y, Z), FVector((X1 - X0) * 0.5f, HalfY, HalfZ), Col, UVScale);
-		}
+		Mesh.AddRun(SecIdx, X0, X1, Y, Z, HalfY, HalfZ, Col, UVScale);
 	};
 	// The same on the near side, broken where the side or slip road passes through.
 	auto AddNearRun = [&](int32 SecIdx, float CentreY, float Z, float HalfY, float HalfZ, const FLinearColor& Col, float UVScale = 0.004f)
 	{
 		float GapMin = 0.0f, GapMax = 0.0f;
-		if (GetNearSideGap(Layout, CentreY - HalfY, CentreY + HalfY, GapMin, GapMax))
+		if (bCentre && GetNearSideGap(Layout, CentreY - HalfY, CentreY + HalfY, GapMin, GapMax))
 		{
-			AddRun(SecIdx, MinX, GapMin, -CentreY, Z, HalfY, HalfZ, Col, UVScale);
-			AddRun(SecIdx, GapMax, MaxX, -CentreY, Z, HalfY, HalfZ, Col, UVScale);
+			Mesh.AddRun(SecIdx, X0, GapMin, -CentreY, Z, HalfY, HalfZ, Col, UVScale);
+			Mesh.AddRun(SecIdx, GapMax, X1, -CentreY, Z, HalfY, HalfZ, Col, UVScale);
 		}
 		else
 		{
-			AddRun(SecIdx, MinX, MaxX, -CentreY, Z, HalfY, HalfZ, Col, UVScale);
+			AddRun(SecIdx, -CentreY, Z, HalfY, HalfZ, Col, UVScale);
 		}
 	};
-	auto InNearGap = [&](float WorldX, float InnerY, float OuterY)
-	{
-		float GapMin = 0.0f, GapMax = 0.0f;
-		return GetNearSideGap(Layout, InnerY, OuterY, GapMin, GapMax) && WorldX > GapMin - 20.0f && WorldX < GapMax + 20.0f;
-	};
 
-	// Section 0: Open grass, with embankments closing in both sides of the motorway.
+	// Section 0: Open grass, past both ends, with embankments closing in both sides of the motorway.
 	const FLinearColor GrassCol(0.22f, 0.25f, 0.22f);
-	AddBox(0, FVector(0.0f, 0.0f, -10.0f), FVector(HalfLen * 1.8f, 32000.0f, 6.0f), GrassCol, 0.0012f);
+	const float GrassX0 = X0 - (Stretch == 0 ? 24000.0f : 0.0f);
+	const float GrassX1 = X1 + (Stretch == VDS::Road::StretchCount - 1 ? 24000.0f : 0.0f);
+	Mesh.AddRun(0, GrassX0, GrassX1, 0.0f, -10.0f, 32000.0f, 6.0f, GrassCol, 0.0012f);
 	for (float Side = -1.0f; Side <= 1.0f; Side += 2.0f)
 	{
-		AddSlab(0, FVector(MinX, Side * EmbankmentToeY, 0.0f), FVector(MaxX, Side * EmbankmentToeY, 0.0f),
-			FVector(MaxX, Side * 5600.0f, 450.0f), FVector(MinX, Side * 5600.0f, 450.0f), -10.0f, GrassCol, 0.0012f);
-		AddSlab(0, FVector(MinX, Side * 5600.0f, 450.0f), FVector(MaxX, Side * 5600.0f, 450.0f),
-			FVector(MaxX, Side * 6600.0f, 450.0f), FVector(MinX, Side * 6600.0f, 450.0f), -10.0f, GrassCol, 0.0012f);
+		Mesh.AddSlab(0, FVector(X0, Side * EmbankmentToeY, 0.0f), FVector(X1, Side * EmbankmentToeY, 0.0f),
+			FVector(X1, Side * 5600.0f, 450.0f), FVector(X0, Side * 5600.0f, 450.0f), -10.0f, GrassCol, 0.0012f);
+		Mesh.AddSlab(0, FVector(X0, Side * 5600.0f, 450.0f), FVector(X1, Side * 5600.0f, 450.0f),
+			FVector(X1, Side * 6600.0f, 450.0f), FVector(X0, Side * 6600.0f, 450.0f), -10.0f, GrassCol, 0.0012f);
 	}
 
-	// Section 1: Asphalt motorway surface (top at Z=0).
-	AddBox(1, FVector(0.0f, 0.0f, -2.0f), FVector(HalfLen, HalfW, 2.0f), FLinearColor(0.08f, 0.085f, 0.095f), 0.0025f);
+	// Section 1: Asphalt motorway surface (top at Z=0), both carriageways.
+	const FLinearColor AsphaltCol(0.08f, 0.085f, 0.095f);
+	AddRun(1, 0.0f, -2.0f, HalfW, 2.0f, AsphaltCol, 0.0025f);
+	AddRun(1, VDS::Road::FarCentreY, -2.0f, HalfW, 2.0f, AsphaltCol, 0.0025f);
 
 	// Section 2: Yellow hard-shoulder lines + white dashed lane dividers (vertex-coloured PBR).
 	const FLinearColor ShoulderCol(0.92f, 0.72f, 0.12f);
 	const FLinearColor DashCol(0.92f, 0.92f, 0.94f);
-	AddBox(2, FVector(0.0f, 725.0f, 1.0f), FVector(HalfLen, 13.0f, 0.7f), ShoulderCol);
+	for (const float Y : { 725.0f, VDS::Road::FarCentreY - 725.0f, VDS::Road::FarCentreY + 725.0f })
+	{
+		AddRun(2, Y, 1.0f, 13.0f, 0.7f, ShoulderCol);
+	}
 	{
 		// The near-side line becomes a broken one across the mouth of a joining road.
 		float GapMin = 0.0f, GapMax = 0.0f;
-		if (GetNearSideGap(Layout, HalfW, HalfW, GapMin, GapMax))
+		if (bCentre && GetNearSideGap(Layout, HalfW, HalfW, GapMin, GapMax))
 		{
 			const float BrokenMax = (Layout == EVDSCrashPreset::SlipRoadMerge) ? GapMax + 2600.0f : GapMax;
-			AddRun(2, MinX, GapMin, -725.0f, 1.0f, 13.0f, 0.7f, ShoulderCol);
-			AddRun(2, BrokenMax, MaxX, -725.0f, 1.0f, 13.0f, 0.7f, ShoulderCol);
+			Mesh.AddRun(2, X0, GapMin, -725.0f, 1.0f, 13.0f, 0.7f, ShoulderCol);
+			Mesh.AddRun(2, BrokenMax, X1, -725.0f, 1.0f, 13.0f, 0.7f, ShoulderCol);
 			for (float X = GapMin; X < BrokenMax - 100.0f; X += 300.0f)
 			{
-				AddRun(2, X, X + 150.0f, -725.0f, 1.0f, 13.0f, 0.7f, DashCol);
+				Mesh.AddRun(2, X, X + 150.0f, -725.0f, 1.0f, 13.0f, 0.7f, DashCol);
 			}
 		}
 		else
 		{
-			AddRun(2, MinX, MaxX, -725.0f, 1.0f, 13.0f, 0.7f, ShoulderCol);
+			AddRun(2, -725.0f, 1.0f, 13.0f, 0.7f, ShoulderCol);
 		}
 	}
-	for (float X = -HalfLen + 400.0f; X < HalfLen - 400.0f; X += 1200.0f)
+	for (float X = X0 + 400.0f; X < X1 - 400.0f; X += 1200.0f)
 	{
-		for (float Y : { -360.0f, 0.0f, 360.0f })
+		for (const float CentreY : { 0.0f, VDS::Road::FarCentreY })
 		{
-			AddBox(2, FVector(X, Y, 1.0f), FVector(280.0f, 10.0f, 0.7f), DashCol);
+			for (const float Y : { -360.0f, 0.0f, 360.0f })
+			{
+				Mesh.AddBox(2, FVector(X, CentreY + Y, 1.0f), FVector(280.0f, 10.0f, 0.7f), DashCol);
+			}
 		}
 	}
 
-	if (Layout == EVDSCrashPreset::JunctionTBone)
+	if (bCentre && Layout == EVDSCrashPreset::JunctionTBone)
 	{
-		const float X0 = SideRoadCentreX - SideRoadHalfW;
-		const float X1 = SideRoadCentreX + SideRoadHalfW;
-		AddSlab(1, FVector(X0, SideRoadEndY, 0.0f), FVector(X1, SideRoadEndY, 0.0f),
-			FVector(X1, -HalfW, 0.0f), FVector(X0, -HalfW, 0.0f), -4.0f, FLinearColor(0.08f, 0.085f, 0.095f), 0.0025f);
-		for (float X : { X0 + 25.0f, X1 - 25.0f })
+		const float SideX0 = SideRoadCentreX - SideRoadHalfW;
+		const float SideX1 = SideRoadCentreX + SideRoadHalfW;
+		Mesh.AddSlab(1, FVector(SideX0, SideRoadEndY, 0.0f), FVector(SideX1, SideRoadEndY, 0.0f),
+			FVector(SideX1, -HalfW, 0.0f), FVector(SideX0, -HalfW, 0.0f), -4.0f, AsphaltCol, 0.0025f);
+		for (float X : { SideX0 + 25.0f, SideX1 - 25.0f })
 		{
 			AddLine(FVector2D(X, SideRoadEndY), FVector2D(X, -HalfW), 8.0f, DashCol);
 		}
@@ -508,7 +771,7 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 		// Double broken give-way line across the approach lane, and a triangle before it.
 		for (float Y : { -HalfW - 25.0f, -HalfW - 75.0f })
 		{
-			for (float X = SideRoadCentreX; X < X1 - 60.0f; X += 110.0f)
+			for (float X = SideRoadCentreX; X < SideX1 - 60.0f; X += 110.0f)
 			{
 				AddLine(FVector2D(X, Y), FVector2D(X + 70.0f, Y), 12.0f, DashCol);
 			}
@@ -520,13 +783,13 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 		AddLine(Apex, BaseR, 10.0f, DashCol);
 		AddLine(BaseL, BaseR, 10.0f, DashCol);
 	}
-	else if (Layout == EVDSCrashPreset::SlipRoadMerge)
+	else if (bCentre && Layout == EVDSCrashPreset::SlipRoadMerge)
 	{
 		const float Angle = FMath::DegreesToRadians(SlipYawDeg);
 		const float HalfAlongX = SlipHalfW / FMath::Sin(Angle);
 		const float EndX = MergeX - (-HalfW - SideRoadEndY) / FMath::Tan(Angle);
-		AddSlab(1, FVector(EndX - HalfAlongX, SideRoadEndY, 0.0f), FVector(EndX + HalfAlongX, SideRoadEndY, 0.0f),
-			FVector(MergeX + HalfAlongX, -HalfW, 0.0f), FVector(MergeX - HalfAlongX, -HalfW, 0.0f), -4.0f, FLinearColor(0.08f, 0.085f, 0.095f), 0.0025f);
+		Mesh.AddSlab(1, FVector(EndX - HalfAlongX, SideRoadEndY, 0.0f), FVector(EndX + HalfAlongX, SideRoadEndY, 0.0f),
+			FVector(MergeX + HalfAlongX, -HalfW, 0.0f), FVector(MergeX - HalfAlongX, -HalfW, 0.0f), -4.0f, AsphaltCol, 0.0025f);
 		const float Inset = HalfAlongX - 90.0f;
 		AddLine(FVector2D(EndX - Inset, SideRoadEndY), FVector2D(MergeX - Inset, -HalfW), 10.0f, DashCol);
 		AddLine(FVector2D(EndX + Inset, SideRoadEndY), FVector2D(MergeX + Inset, -HalfW), 10.0f, DashCol);
@@ -534,133 +797,124 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 		AddLine(FVector2D(MergeX + Inset, -HalfW), FVector2D(MergeX + HalfAlongX + MergeTaperCm, -725.0f), 10.0f, DashCol);
 	}
 
-	// Section 3: Concrete barriers along both hard shoulders (1.05m tall).
+	// Section 3: Concrete barriers (1.05m tall): near side, central and outer, and across both ends.
 	const FLinearColor ConcreteCol(0.46f, 0.48f, 0.51f);
 	AddNearRun(3, HalfW + 45.0f, 52.5f, 45.0f, 52.5f, ConcreteCol);
-	AddBox(3, FVector(0.0f, HalfW + 45.0f, 52.5f), FVector(HalfLen, 45.0f, 52.5f), ConcreteCol, 0.004f);
-
-	// Section 6: Narrow footways behind both barriers (top at Z = +16cm). Grass lies beyond them.
-	const FLinearColor SidewalkCol(0.28f, 0.30f, 0.33f);
-	const FLinearColor KerbStripCol(0.20f, 0.22f, 0.25f);
-	AddNearRun(6, HalfW + 255.0f, 8.0f, 165.0f, 8.0f, SidewalkCol, 0.0035f);
-	AddBox(6, FVector(0.0f, HalfW + 255.0f, 8.0f), FVector(HalfLen, 165.0f, 8.0f), SidewalkCol, 0.0035f);
-
-	// Concrete expansion seams along both footways for grounded scale.
-	for (float X = -HalfLen + 1000.0f; X < HalfLen - 1000.0f; X += 450.0f)
+	AddRun(3, VDS::Road::CentralBarrierY, 52.5f, 45.0f, 52.5f, ConcreteCol);
+	AddRun(3, VDS::Road::OuterBarrierY, 52.5f, 45.0f, 52.5f, ConcreteCol);
+	if (Stretch == 0 || Stretch == VDS::Road::StretchCount - 1)
 	{
-		if (!InNearGap(X + ArenaOffsetX, HalfW + 90.0f, HalfW + 420.0f))
+		const float EndX = Stretch == 0 ? X0 + VDS::Road::BarrierHalfW : X1 - VDS::Road::BarrierHalfW;
+		for (const float Y : { 0.0f, VDS::Road::FarCentreY })
 		{
-			AddBox(6, FVector(X, -HalfW - 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
+			Mesh.AddBox(3, FVector(EndX, Y, 52.5f), FVector(VDS::Road::BarrierHalfW, HalfW, 52.5f), ConcreteCol);
 		}
-		AddBox(6, FVector(X, HalfW + 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
 	}
+
+	// Section 6: Narrow footways behind both outer barriers (top at Z = +16cm). Grass lies beyond them.
+	const FLinearColor SidewalkCol(0.28f, 0.30f, 0.33f);
+	AddNearRun(6, HalfW + 255.0f, 8.0f, 165.0f, 8.0f, SidewalkCol, 0.0035f);
+	AddRun(6, FarHalfW + 255.0f, 8.0f, 165.0f, 8.0f, SidewalkCol, 0.0035f);
 
 	// Pedestrian safety steel guardrails along the inner edge of both footways.
 	const FLinearColor SteelCol(0.32f, 0.35f, 0.39f);
 	AddNearRun(4, HalfW + 102.0f, 112.0f, 4.0f, 4.0f, SteelCol, 0.006f);
-	AddBox(4, FVector(0.0f, HalfW + 102.0f, 112.0f), FVector(HalfLen, 4.0f, 4.0f), SteelCol, 0.006f);
-	for (float X = -HalfLen + 1000.0f; X < HalfLen - 1000.0f; X += 600.0f)
-	{
-		if (!InNearGap(X + ArenaOffsetX, HalfW + 98.0f, HalfW + 106.0f))
-		{
-			AddBox(4, FVector(X, -HalfW - 102.0f, 64.0f), FVector(4.0f, 4.0f, 48.0f), SteelCol, 0.006f);
-		}
-		AddBox(4, FVector(X, HalfW + 102.0f, 64.0f), FVector(4.0f, 4.0f, 48.0f), SteelCol, 0.006f);
-	}
+	AddRun(4, FarHalfW + 102.0f, 112.0f, 4.0f, 4.0f, SteelCol, 0.006f);
 
-	// Barrier collision matches what is drawn, gap included.
-	{
-		auto PlaceNearBarrier = [&](UBoxComponent* Box, float X0, float X1)
-		{
-			Box->SetBoxExtent(FVector((X1 - X0) * 0.5f, 45.0f, 80.0f));
-			Box->SetRelativeLocation(FVector((X0 + X1) * 0.5f - ArenaOffsetX, -HalfW - 45.0f, 110.0f));
-			Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-		};
-		float GapMin = 0.0f, GapMax = 0.0f;
-		if (GetNearSideGap(Layout, HalfW, HalfW + 90.0f, GapMin, GapMax))
-		{
-			PlaceNearBarrier(LeftBarrierCollision, MinX, GapMin);
-			PlaceNearBarrier(LeftBarrierBeyondGapCollision, GapMax, MaxX);
-		}
-		else
-		{
-			PlaceNearBarrier(LeftBarrierCollision, MinX, MaxX);
-			LeftBarrierBeyondGapCollision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		}
-	}
-
-	// 3 Architectural Urban Overpass / Pedestrian Bridges spanning the motorway (6.85m clear headroom).
-	const float OverpassWorldXs[3] = { 2600.0f, 9600.0f, 17600.0f };
+	// Footbridges spanning both carriageways (6.85m clear headroom).
 	const FLinearColor WarmLampCol(1.0f, 0.86f, 0.62f);
-	for (float WorldX : OverpassWorldXs)
+	for (const float X : BridgeXs())
 	{
-		const float LX = WorldX - ArenaOffsetX;
-		// Twin concrete support piers outside both Jersey barriers
-		AddBox(3, FVector(LX, -HalfW - 175.0f, 350.0f), FVector(85.0f, 60.0f, 350.0f), ConcreteCol, 0.003f);
-		AddBox(3, FVector(LX,  HalfW + 175.0f, 350.0f), FVector(85.0f, 60.0f, 350.0f), ConcreteCol, 0.003f);
+		if (X < X0 || X >= X1) continue;
+		// Twin concrete support piers outside both outer barriers
+		Mesh.AddBox(3, FVector(X, -HalfW - 175.0f, 350.0f), FVector(85.0f, 60.0f, 350.0f), ConcreteCol, 0.003f);
+		Mesh.AddBox(3, FVector(X, FarHalfW + 175.0f, 350.0f), FVector(85.0f, 60.0f, 350.0f), ConcreteCol, 0.003f);
 		// Main overpass girder deck (top surface at Z = 720cm for overhead pedestrians)
-		AddBox(6, FVector(LX, 0.0f, 702.0f), FVector(210.0f, HalfW + 520.0f, 18.0f), SidewalkCol, 0.003f);
+		Mesh.AddBox(6, FVector(X, BridgeCentreY, 702.0f), FVector(210.0f, BridgeHalfY, 18.0f), SidewalkCol, 0.003f);
 		// Concrete bridge parapets + upper steel pedestrian guardrails on both edges of the bridge
-		AddBox(3, FVector(LX - 196.0f, 0.0f, 756.0f), FVector(14.0f, HalfW + 520.0f, 36.0f), ConcreteCol, 0.004f);
-		AddBox(3, FVector(LX + 196.0f, 0.0f, 756.0f), FVector(14.0f, HalfW + 520.0f, 36.0f), ConcreteCol, 0.004f);
-		AddBox(4, FVector(LX - 196.0f, 0.0f, 822.0f), FVector(5.0f, HalfW + 520.0f, 4.0f), SteelCol, 0.006f);
-		AddBox(4, FVector(LX + 196.0f, 0.0f, 822.0f), FVector(5.0f, HalfW + 520.0f, 4.0f), SteelCol, 0.006f);
-		// Warm LED under-bridge illumination strip
-		AddBox(7, FVector(LX, 0.0f, 681.0f), FVector(14.0f, HalfW - 120.0f, 3.0f), WarmLampCol, 0.01f);
+		for (const float Edge : { -196.0f, 196.0f })
+		{
+			Mesh.AddBox(3, FVector(X + Edge, BridgeCentreY, 756.0f), FVector(14.0f, BridgeHalfY, 36.0f), ConcreteCol, 0.004f);
+			Mesh.AddBox(4, FVector(X + Edge, BridgeCentreY, 822.0f), FVector(5.0f, BridgeHalfY, 4.0f), SteelCol, 0.006f);
+		}
+		// Warm LED under-bridge illumination strips
+		for (const float CentreY : { 0.0f, VDS::Road::FarCentreY })
+		{
+			Mesh.AddBox(7, FVector(X, CentreY, 681.0f), FVector(14.0f, HalfW - 120.0f, 3.0f), WarmLampCol, 0.01f);
+		}
 	}
 
 	// Section 4: Steel overhead gantries. Section 5: Green motorway signs with white borders.
 	const FLinearColor SignGreen(0.04f, 0.30f, 0.14f);
 	const FLinearColor SignBorder(0.90f, 0.92f, 0.94f);
-	for (float X = -HalfLen + 4500.0f; X < HalfLen - 3000.0f; X += 9000.0f)
+	for (const float X : RoadPositions(VDS::Road::GantryX, VDS::Road::GantrySpacing, VDS::Road::MinX + 3000.0f, VDS::Road::MaxX - 3000.0f))
 	{
-		AddBox(4, FVector(X, -HalfW - 120.0f, 410.0f), FVector(45.0f, 45.0f, 410.0f), SteelCol, 0.004f);
-		AddBox(4, FVector(X,  HalfW + 120.0f, 410.0f), FVector(45.0f, 45.0f, 410.0f), SteelCol, 0.004f);
-		AddBox(4, FVector(X, 0.0f, 790.0f), FVector(40.0f, HalfW + 165.0f, 35.0f), SteelCol, 0.004f);
+		if (X < X0 || X >= X1) continue;
+		Mesh.AddBox(4, FVector(X, -HalfW - 120.0f, 410.0f), FVector(45.0f, 45.0f, 410.0f), SteelCol, 0.004f);
+		Mesh.AddBox(4, FVector(X, FarHalfW + 120.0f, 410.0f), FVector(45.0f, 45.0f, 410.0f), SteelCol, 0.004f);
+		Mesh.AddBox(4, FVector(X, BridgeCentreY, 790.0f), FVector(40.0f, (FarHalfW + HalfW) * 0.5f + 165.0f, 35.0f), SteelCol, 0.004f);
 
-		AddBox(5, FVector(X - 52.0f, -280.0f, 720.0f), FVector(10.0f, 232.0f, 105.0f), SignBorder);
-		AddBox(5, FVector(X - 57.0f, -280.0f, 720.0f), FVector(10.0f, 218.0f, 92.0f), SignGreen);
-		AddBox(5, FVector(X - 52.0f,  280.0f, 720.0f), FVector(10.0f, 232.0f, 105.0f), SignBorder);
-		AddBox(5, FVector(X - 57.0f,  280.0f, 720.0f), FVector(10.0f, 218.0f, 92.0f), SignGreen);
-
-		// Gantry luminaire strips
-		AddBox(7, FVector(X, -420.0f, 752.0f), FVector(16.0f, 85.0f, 4.0f), WarmLampCol, 0.01f);
-		AddBox(7, FVector(X,  420.0f, 752.0f), FVector(16.0f, 85.0f, 4.0f), WarmLampCol, 0.01f);
+		// Signs and luminaire strips over each carriageway, facing its traffic.
+		for (const float CentreY : { 0.0f, VDS::Road::FarCentreY })
+		{
+			const float Face = CentreY == 0.0f ? -1.0f : 1.0f;
+			for (const float Y : { -280.0f, 280.0f })
+			{
+				Mesh.AddBox(5, FVector(X + Face * 52.0f, CentreY + Y, 720.0f), FVector(10.0f, 232.0f, 105.0f), SignBorder);
+				Mesh.AddBox(5, FVector(X + Face * 57.0f, CentreY + Y, 720.0f), FVector(10.0f, 218.0f, 92.0f), SignGreen);
+			}
+			for (const float Y : { -420.0f, 420.0f })
+			{
+				Mesh.AddBox(7, FVector(X, CentreY + Y, 752.0f), FVector(16.0f, 85.0f, 4.0f), WarmLampCol, 0.01f);
+			}
+		}
 	}
+	Mesh.Apply(RoadStretches[Stretch], this, AsphaltMID);
 
-	RoadVisualMesh->ClearAllMeshSections();
-	const TCHAR* MatPaths[8] = {
-		TEXT("/Game/Materials/M_VDS_Grass.M_VDS_Grass"),
-		TEXT("/Game/Materials/M_VDS_Asphalt.M_VDS_Asphalt"),
-		TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
-		TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
-		TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel"),
-		TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
-		TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
-		TEXT("/Game/Materials/M_VDS_LampGlow.M_VDS_LampGlow")
-	};
-	UMaterialInterface* ConcreteMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"));
-	UMaterialInterface* EmissiveMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Emissive.M_VDS_Emissive"));
-	UMaterialInterface* FallbackMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-
-	for (int32 i = 0; i < 8; ++i)
+	// Small parts: footway seams, railing posts and marker posts.
+	const FLinearColor KerbStripCol(0.20f, 0.22f, 0.25f);
+	auto InNearGap = [&](float X, float InnerY, float OuterY)
 	{
-		RoadVisualMesh->CreateMeshSection_LinearColor(
-			i, Secs[i].Verts, Secs[i].Tris, Secs[i].Normals, Secs[i].UVs, Secs[i].Colors, Secs[i].Tangents, false);
-		UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, MatPaths[i]);
-		if (!Mat && i == 6) Mat = ConcreteMat;
-		if (!Mat && i == 7) Mat = EmissiveMat;
-		if (!Mat) Mat = FallbackMat;
+		float GapMin = 0.0f, GapMax = 0.0f;
+		return bCentre && GetNearSideGap(Layout, InnerY, OuterY, GapMin, GapMax) && X > GapMin - 20.0f && X < GapMax + 20.0f;
+	};
+	const float ChunkLength = VDS::Road::StretchLength / DetailsPerStretch;
+	for (int32 Chunk = 0; Chunk < DetailsPerStretch; ++Chunk)
+	{
+		FRoadMeshBuilder Small;
+		const float ChunkX0 = X0 + Chunk * ChunkLength;
+		const float ChunkX1 = ChunkX0 + ChunkLength;
 
-		if (i == 1 && Mat)
+		// Concrete expansion seams along both footways for grounded scale.
+		for (const float X : RoadPositions(VDS::Road::CentreMinX + 100.0f, 450.0f, ChunkX0, ChunkX1 - 1.0f))
 		{
-			AsphaltMID = UMaterialInstanceDynamic::Create(Mat, this);
-			RoadVisualMesh->SetMaterial(i, AsphaltMID ? static_cast<UMaterialInterface*>(AsphaltMID) : Mat);
+			if (!InNearGap(X, HalfW + 90.0f, HalfW + 420.0f))
+			{
+				Small.AddBox(6, FVector(X, -HalfW - 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
+			}
+			Small.AddBox(6, FVector(X, FarHalfW + 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
 		}
-		else
+		for (const float X : RoadPositions(VDS::Road::CentreMinX + 400.0f, 600.0f, ChunkX0, ChunkX1 - 1.0f))
 		{
-			RoadVisualMesh->SetMaterial(i, Mat);
+			if (!InNearGap(X, HalfW + 98.0f, HalfW + 106.0f))
+			{
+				Small.AddBox(4, FVector(X, -HalfW - 102.0f, 64.0f), FVector(4.0f, 4.0f, 48.0f), SteelCol, 0.006f);
+			}
+			Small.AddBox(4, FVector(X, FarHalfW + 102.0f, 64.0f), FVector(4.0f, 4.0f, 48.0f), SteelCol, 0.006f);
 		}
+		for (const float X : RoadPositions(VDS::Road::CentreMinX + 5000.0f, VDS::Road::MarkerSpacing, ChunkX0, ChunkX1 - 1.0f))
+		{
+			for (const float Y : { -HalfW - 135.0f, FarHalfW + 135.0f })
+			{
+				if (Y < 0.0f && InNearGap(X, HalfW + 130.0f, HalfW + 140.0f)) continue;
+				Small.AddBox(2, FVector(X, Y, 66.0f), FVector(6.0f, 6.0f, 50.0f), DashCol);
+				Small.AddBox(2, FVector(X, Y, 104.0f), FVector(7.0f, 7.0f, 8.0f), ShoulderCol);
+			}
+		}
+
+		UProceduralMeshComponent* Detail = RoadDetails[Stretch * DetailsPerStretch + Chunk];
+		Small.Apply(Detail, this, AsphaltMID);
+		Detail->SetCullDistance(DetailCullCm);
 	}
 }
 
@@ -706,8 +960,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		return;
 	}
 
-	const float HalfW = RoadWidthCm * 0.5f;
-	const float SidewalkOuterY = HalfW + 8000.0f; // Well back beyond the embankments, so the city reads as a distant skyline
+	const float SidewalkOuterY = HighwayHalfW + 8000.0f; // Well back beyond the embankments, so the city reads as a distant skyline
 
 	auto SpawnAlignedBuilding = [&](UClass* BldgClass, float WorldX, float TargetNearY, int32 SideSign, float YawDeg, bool bCenterOnY = false)
 	{
@@ -780,18 +1033,34 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		}
 	}
 
+	// Two smaller groups further along the road.
+	for (const float GroupX : { 140000.0f, 280000.0f })
+	{
+		for (int32 Side = -1; Side <= 1; Side += 2)
+		{
+			const float Yaw = (Side > 0) ? 180.0f : 0.0f;
+			for (int32 Bay = 0; Bay < 4; ++Bay)
+			{
+				const float NearEdgeY = Side * (SidewalkOuterY + 240.0f + ((Bay % 3) * 260.0f));
+				SpawnAlignedBuilding(LoadedClasses[PickIdx++ % LoadedClasses.Num()], GroupX + Bay * 3450.0f, NearEdgeY, Side, Yaw, false);
+			}
+			const int32 ClsIdx = TallIndices[(Side > 0 ? 3 : 1)] % LoadedClasses.Num();
+			SpawnAlignedBuilding(LoadedClasses[ClsIdx], GroupX + 5200.0f, Side * (SidewalkOuterY + 4600.0f), Side, Yaw, false);
+		}
+	}
+
 	// Horizon end-cap towers beyond both ends of the road so there is no bare horizon.
 	const float EndCapYs[5] = { -9300.0f, -4600.0f, 0.0f, 4600.0f, 9300.0f };
 	for (int32 i = 0; i < 5; ++i)
 	{
 		const int32 ClsIdx = TallIndices[i % 5] % LoadedClasses.Num();
-		SpawnAlignedBuilding(LoadedClasses[ClsIdx], 56000.0f + ((i & 1) ? 1800.0f : 0.0f), EndCapYs[i], 1, 90.0f * (i % 4), true);
+		SpawnAlignedBuilding(LoadedClasses[ClsIdx], VDS::Road::MaxX + 5000.0f + ((i & 1) ? 1800.0f : 0.0f), EndCapYs[i], 1, 90.0f * (i % 4), true);
 	}
 	const float RearCapYs[3] = { -4200.0f, 0.0f, 4200.0f };
 	for (int32 i = 0; i < 3; ++i)
 	{
 		const int32 ClsIdx = TallIndices[(i + 1) % 5] % LoadedClasses.Num();
-		SpawnAlignedBuilding(LoadedClasses[ClsIdx], -16500.0f, RearCapYs[i], -1, 90.0f * (i % 4), true);
+		SpawnAlignedBuilding(LoadedClasses[ClsIdx], VDS::Road::MinX - 7500.0f, RearCapYs[i], -1, 90.0f * (i % 4), true);
 	}
 
 	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Spawned %d CitySampleBuildings BPP_* skyline actors (%d unique lightweight classes)."),
@@ -800,7 +1069,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 
 void AVDSHighwayArena::BuildStreetFurniture()
 {
-	const float HalfW = RoadWidthCm * 0.5f;
+	const float HalfW = HighwayHalfW;
 
 	for (UInstancedStaticMeshComponent* Old : StreetPropISMs)
 	{
@@ -822,7 +1091,7 @@ void AVDSHighwayArena::BuildStreetFurniture()
 		return ISM;
 	};
 
-	// Note: RootComponent (RoadCollision) is located at (RoadLengthCm * 0.35, 0, -50).
+	// Note: RootComponent (RoadCollision) is located at (21000, 0, -50).
 	// Use AddInstance(Transform, /*bWorldSpace=*/true) so coordinates stay cleanly in world space!
 	// Keep only properly grounded freestanding CitySample streetlamps (wall-mounted Kit_PROP_NYA
 	// bracket signs were removed so zero props float or clip into skyscraper facades).
@@ -832,14 +1101,15 @@ void AVDSHighwayArena::BuildStreetFurniture()
 	{
 		const FBoxSphereBounds Bounds = LampISM->GetStaticMesh()->GetBounds();
 		const float MinZ = Bounds.Origin.Z - Bounds.BoxExtent.Z;
-		for (float X = -6000.0f; X <= 22000.0f; X += 2200.0f)
+		for (const float X : RoadPositions(VDS::Road::LampX, VDS::Road::LampSpacing, VDS::Road::MinX + 500.0f, VDS::Road::MaxX - 500.0f))
 		{
 			for (int32 Side = -1; Side <= 1; Side += 2)
 			{
 				float GapMin = 0.0f, GapMax = 0.0f;
 				if (Side < 0 && GetNearSideGap(RoadLayoutPreset, HalfW + 150.0f, HalfW + 200.0f, GapMin, GapMax)
 					&& X > GapMin - 100.0f && X < GapMax + 100.0f) continue;
-				const FVector Loc(X, Side * (HalfW + 175.0f), 16.0f - MinZ);
+				const float Edge = (Side < 0) ? HalfW : FarHalfW;
+				const FVector Loc(X, Side * (Edge + 175.0f), 16.0f - MinZ);
 				const FRotator Rot(0.0f, (Side < 0) ? 90.0f : -90.0f, 0.0f);
 				LampISM->AddInstance(FTransform(Rot, Loc, FVector(1.0f)), true);
 			}
@@ -894,7 +1164,7 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 	UrbanPedestrians.Reset();
 	PedestrianSpawns.Reset();
 
-	const float HalfW = RoadWidthCm * 0.5f;
+	const float HalfW = HighwayHalfW;
 	int32 Seed = 101;
 
 	auto SpawnPed = [&](const FVector& Pos, float YawDeg, bool bWalk, const FVector& EndPos)
@@ -921,7 +1191,7 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 	{
 		for (int32 Side = -1; Side <= 1; Side += 2)
 		{
-			const float Y = Side * (HalfW + 240.0f + ((i + (Side > 0 ? 1 : 0)) % 3) * 55.0f);
+			const float Y = Side * ((Side < 0 ? HalfW : FarHalfW) + 240.0f + ((i + (Side > 0 ? 1 : 0)) % 3) * 55.0f);
 			const FVector StartPos(SidewalkXs[i], Y, 16.0f);
 			const bool bWalk = ((i + (Side > 0 ? 1 : 0)) % 2 == 0);
 			const FVector EndPos = StartPos + FVector(1100.0f, 0.0f, 0.0f);
@@ -931,13 +1201,14 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 	}
 
 	// 10 pedestrians walking & watching safely from the 3 overhead pedestrian footbridges (Z = 720cm).
-	const float OverpassWorldXs[3] = { 2600.0f, 9600.0f, 17600.0f };
+	// The three footbridges nearest the start.
+	const float OverpassWorldXs[3] = { VDS::Road::BridgeX, VDS::Road::BridgeX + VDS::Road::BridgeSpacing, VDS::Road::BridgeX - VDS::Road::BridgeSpacing };
 	for (int32 b = 0; b < 3; ++b)
 	{
 		const float BX = OverpassWorldXs[b];
 		// Two walking commuters crossing the footbridge
-		SpawnPed(FVector(BX - 55.0f, -HalfW - 220.0f, 720.0f), 90.0f, true, FVector(BX - 55.0f, HalfW + 220.0f, 720.0f));
-		SpawnPed(FVector(BX + 55.0f,  HalfW + 220.0f, 720.0f), -90.0f, true, FVector(BX + 55.0f, -HalfW - 220.0f, 720.0f));
+		SpawnPed(FVector(BX - 55.0f, -HalfW - 220.0f, 720.0f), 90.0f, true, FVector(BX - 55.0f, FarHalfW + 220.0f, 720.0f));
+		SpawnPed(FVector(BX + 55.0f, FarHalfW + 220.0f, 720.0f), -90.0f, true, FVector(BX + 55.0f, -HalfW - 220.0f, 720.0f));
 		// Spectators looking down over the motorway from behind the bridge parapet
 		SpawnPed(FVector(BX - 135.0f, -260.0f + b * 140.0f, 720.0f), 180.0f, false, FVector::ZeroVector);
 		if (b < 2)
@@ -1550,7 +1821,7 @@ void AVDSHighwayArena::SpawnRunawayConvoyWave()
 	};
 
 	const float SpawnBaseX = PlayerVehicle.IsValid()
-		? FMath::Clamp(static_cast<float>(PlayerVehicle->GetActorLocation().X) - 3600.0f, -14000.0f, 8000.0f)
+		? FMath::Clamp(static_cast<float>(PlayerVehicle->GetActorLocation().X) - 3600.0f, VDS::Road::MinX + 3000.0f, VDS::Road::MaxX - 3000.0f)
 		: -2400.0f;
 	constexpr float WaveSpeedMps = 36.0f; // ~130 km/h runaway convoy
 
@@ -1560,8 +1831,8 @@ void AVDSHighwayArena::SpawnRunawayConvoyWave()
 		if (HasSideRoad(ActivePreset))
 		{
 			// The junction presets have traffic behind the player, so move back to a clear place in the lane.
-			// Stop while a lorry still fits on the road, which starts at X = -9000.
-			constexpr double MinSpawnX = -8300.0;
+			// Stop while a lorry still fits on the road.
+			constexpr double MinSpawnX = VDS::Road::MinX + 1000.0f;
 			const double HalfLength = AVDSDestructibleVehicle::GetBodyHalfSizeCm(WaveCats[i]).X;
 			auto IsClear = [&](double X)
 			{
@@ -1608,7 +1879,9 @@ AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& W
 
 	// Sideways vehicles act as parked roadblocks; forward/oncoming vehicles cruise along their heading.
 	// Those on a side or slip road stay parked, as they would drive off it.
-	const bool bForwardOrOncoming = FMath::Abs(WorldLoc.Y) <= HighwayHalfW
+	const bool bOnCarriageway = FMath::Abs(WorldLoc.Y) <= HighwayHalfW
+		|| (WorldLoc.Y >= VDS::Road::FarMinY && WorldLoc.Y <= VDS::Road::FarMaxY);
+	const bool bForwardOrOncoming = bOnCarriageway
 		&& (FMath::Abs(FMath::FindDeltaAngleDegrees(YawDeg, 0.0f)) <= 35.0f ||
 			FMath::Abs(FMath::FindDeltaAngleDegrees(YawDeg, 180.0f)) <= 35.0f);
 	const float SpeedFactor = bForwardOrOncoming ? 1.0f : 0.0f;
@@ -1715,9 +1988,14 @@ bool AVDSHighwayArena::PlaceStagedObject(EVDSStagingBrush Brush, const FVector& 
 	}
 
 	constexpr float GapCm = 10.0f;
-	const bool bTaken = StagedVehicles.ContainsByPredicate([this, &Box](const FVDSStagedVehicleDef& Def)
+	bool bTaken = StagedVehicles.ContainsByPredicate([this, &Box](const FVDSStagedVehicleDef& Def)
 		{ return VDS::BoxesTouch(Box, StagedBox(Def, HeroCategory), GapCm); })
 		|| StagedProps.ContainsByPredicate([&Box](const FVDSStagedPropDef& Def) { return VDS::BoxesTouch(Box, StagedBox(Def), GapCm); });
+	float DividerY = 0.0f;
+	if (VDS::GetContraflowDivider(Layout, DividerY) && VDS::BoxesTouch(Box, WorksBarrierBox(), GapCm))
+	{
+		bTaken = true;
+	}
 	if (bTaken)
 	{
 		OutMessage = TEXT("That place is taken");

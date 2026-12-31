@@ -106,8 +106,10 @@ namespace
 	FString CheckPlacing(AVDSHighwayArena& Arena, int32 Layout)
 	{
 		FString Error;
-		for (const float LaneY : VDS::Road::LaneY)
+		// The four lanes of each carriageway.
+		for (int32 Lane = 0; Lane < 8; ++Lane)
 		{
+			const float LaneY = (Lane < 4 ? 0.0f : VDS::Road::FarCentreY) + VDS::Road::LaneY[Lane % 4];
 			// Back along the lane from the far end of the old road until there is room.
 			bool bPlaced = false;
 			for (float X = 45000.0f; X > -8000.0f && !bPlaced; X -= 500.0f)

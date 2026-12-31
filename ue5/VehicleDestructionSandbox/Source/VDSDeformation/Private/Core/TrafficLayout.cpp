@@ -177,6 +177,19 @@ namespace VDS
 		return BoxesWithin(MakeRoadBox(A), MakeRoadBox(B), Gap);
 	}
 
+	bool GetContraflowDivider(int Layout, float& OutY)
+	{
+		for (int Lane = 1; Lane < 4; ++Lane)
+		{
+			if (LaneHeadingDeg(Layout, Lane) != LaneHeadingDeg(Layout, 0))
+			{
+				OutY = Road::LaneY[Lane] - Road::LaneWidth * 0.5f;
+				return true;
+			}
+		}
+		return false;
+	}
+
 	void MoveOntoRoad(int Layout, LayoutBox& Box)
 	{
 		// Half extent of the box along a direction.
@@ -204,8 +217,10 @@ namespace VDS
 
 		const float EndExtent = Extent(0.0f);
 		const float SideExtent = Extent(90.0f);
-		const float RoadX = Fit(Box.X, Road::MinX + EndExtent, Road::MaxX - EndExtent);
+		const float EndDepth = 2.0f * Road::BarrierHalfW;
+		const float RoadX = Fit(Box.X, Road::MinX + EndDepth + EndExtent, Road::MaxX - EndDepth - EndExtent);
 		Offer(RoadX, Fit(Box.Y, -Road::HalfW + SideExtent, Road::HalfW - SideExtent));
+		Offer(RoadX, Fit(Box.Y, Road::FarMinY + SideExtent, Road::FarMaxY - SideExtent));
 		if (Layout == Layouts::TBone)
 		{
 			Offer(Fit(Box.X, Road::SideRoadCentreX - Road::SideRoadHalfW + EndExtent, Road::SideRoadCentreX + Road::SideRoadHalfW - EndExtent),

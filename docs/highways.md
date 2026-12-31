@@ -85,7 +85,8 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
 ## 5. Traffic that reaches the end
 
 An undamaged vehicle within 50 m of the end it is driving towards goes back to the start of its lane if that place is clear and neither place
-is within 300 m of the player. If not, it stops. Junction layouts keep their own loop.
+is within 300 m of the player. If not, it stops. Traffic too fast to stop within 50 m is stopped from further out, and only when
+it cannot be moved. Junction layouts keep their own loop.
 
 ## 6. Placing objects
 

@@ -90,6 +90,7 @@ class VDSSCENARIOEDITOR_API AVDSHighwayArena : public AActor
 public:
 	AVDSHighwayArena();
 
+	/** The original 600 m stretch of road. Pavement colliders and the spotlights hang from it. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
 	TObjectPtr<UProceduralMeshComponent> RoadVisualMesh;
 
@@ -99,8 +100,13 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
 	TObjectPtr<UBoxComponent> LeftBarrierCollision;
 
+	/** The central barrier. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
 	TObjectPtr<UBoxComponent> RightBarrierCollision;
+
+	/** Closes the far carriageway in a contraflow. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
+	TObjectPtr<UBoxComponent> WorksBarrierCollision;
 
 	/** The near barrier beyond the side road or slip road; unused when there is no gap. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
@@ -257,10 +263,19 @@ private:
 	/** Rebuilds the road, barriers and street furniture if the preset needs a different junction. */
 	void ApplyRoadLayout();
 
+	void UpdateRoad();
 	/** Junction presets only: sends traffic that has driven past back to the start of the stream. */
 	void RecycleTraffic();
+	/** Undamaged traffic reaching an end of the road goes back to the start of its lane, or stops. */
+	void WrapTrafficAtRoadEnds();
+	/** Moves the spotlights to the lamp columns nearest the camera. */
+	void UpdateRoadLights();
 
+	/** The first call builds the whole road; later ones only what a layout changes. */
 	void BuildHighwayGeometry();
+	void BuildRoadStretch(int32 Stretch);
+	/** The contraflow's yellow line and works barrier. */
+	void BuildContraflow();
 	void BuildUrbanSkyline();
 	void BuildStreetFurniture();
 	void SpawnUrbanPedestrians();
@@ -280,8 +295,6 @@ private:
 
 	static FLinearColor PaintColourForIndex(int32 Index);
 
-	static constexpr float RoadLengthCm = 60000.0f; // 600 m fictional closed-course urban motorway
-	static constexpr float RoadWidthCm = 2000.0f;   // 4 lanes x 3.6 m + 2.8 m hard shoulders
 	static constexpr int32 MaxPooledDebris = 300;
 
 	/** The preset the road was last built for. */
@@ -297,6 +310,18 @@ private:
 	/** Junction traffic goes round from LoopMinX + LoopLength back to LoopMinX. */
 	float LoopMinX = 0.0f;
 	float LoopLength = 0.0f;
+	bool bRoadBuilt = false;
+
+	/** One mesh for each stretch, so that those out of view are not drawn. */
+	UPROPERTY()
+	TArray<TObjectPtr<UProceduralMeshComponent>> RoadStretches;
+
+	/** Small parts, several to a stretch, which stop drawing at a distance. */
+	UPROPERTY()
+	TArray<TObjectPtr<UProceduralMeshComponent>> RoadDetails;
+
+	UPROPERTY()
+	TObjectPtr<UProceduralMeshComponent> ContraflowMesh;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSDestructibleVehicle>> SpawnedVehicles;

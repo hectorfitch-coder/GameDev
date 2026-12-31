@@ -16,6 +16,10 @@ namespace VDS
 		constexpr float CentreMaxX = 51000.0f;
 		constexpr float MinX = -189000.0f;
 		constexpr float MaxX = 411000.0f;
+		// The road is drawn and collides in stretches; the original one is number CentreStretch.
+		constexpr float StretchLength = 60000.0f;
+		constexpr int StretchCount = 10;
+		constexpr int CentreStretch = 3;
 
 		constexpr float HalfW = 1000.0f; // the near carriageway, barrier face to barrier face
 		// The older layouts were laid out on a 16 m road. Their vehicles, barrels and posts keep those positions.
@@ -43,6 +47,18 @@ namespace VDS
 		constexpr float SlipYawDeg = 15.0f;
 		constexpr float SlipHalfW = 350.0f;
 		constexpr float SlipRunUp = 2500.0f;
+
+		// Along the road: one of each is at the X given, and the rest repeat at the spacing.
+		constexpr float GantryX = 4500.0f;
+		constexpr float GantrySpacing = 60000.0f;
+		constexpr float BridgeX = 17600.0f;
+		constexpr float BridgeSpacing = 65000.0f;
+		constexpr float LampX = -6000.0f;
+		constexpr float LampSpacing = 4400.0f;
+		constexpr float MarkerSpacing = 10000.0f;
+		/** Where the works barrier closes the far carriageway in a contraflow. */
+		constexpr float WorksBarrierX = 3000.0f;
+		constexpr float WorksBarrierHalfLength = 25.0f;
 	}
 
 	/** Layouts are numbered in the order G steps through them, as for the game modes. */
@@ -85,6 +101,8 @@ namespace VDS
 	/** The one rule for which way traffic drives, in degrees of yaw: 0 is +X. */
 	VDS_CORE_API float LaneHeadingDeg(int Layout, int Lane);
 	VDS_CORE_API float TrafficHeadingDeg(int Layout, float X, float Y);
+	/** True when the layout has oncoming lanes, with OutY set to the line between the two directions. */
+	VDS_CORE_API bool GetContraflowDivider(int Layout, float& OutY);
 
 	enum class LayoutPropType : uint8_t { Ramp, Blockade, Drums };
 

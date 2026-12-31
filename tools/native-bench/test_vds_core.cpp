@@ -858,6 +858,24 @@ namespace
 			MoveOntoRoad(Layouts::SlipRoad, Slip);
 			bSlipKept = std::fabs(Slip.X - Hero.X) < 0.5f && std::fabs(Slip.Y - Hero.Y) < 0.5f;
 			Check(bSlipKept, "A place on the slip road stays put");
+
+			LayoutBox Far{ 1000.0f, Road::FarCentreY + 180.0f, 0.0f, { 245.0f, 102.5f } };
+			LayoutBox Reserve{ 1000.0f, Road::CentralBarrierY + 20.0f, 0.0f, { 245.0f, 102.5f } };
+			MoveOntoRoad(Layouts::Pileup, Far);
+			MoveOntoRoad(Layouts::Pileup, Reserve);
+			Check(Far.Y == Road::FarCentreY + 180.0f && std::fabs(Reserve.Y - (Road::FarMinY + 102.5f)) < 0.1f
+				&& TrafficHeadingDeg(Layouts::Pileup, Far.X, Far.Y) == 180.0f, "The far carriageway takes placed objects, towards -X");
+
+			LayoutBox Past{ Road::MaxX + 500.0f, 0.0f, 0.0f, { 245.0f, 102.5f } };
+			MoveOntoRoad(Layouts::Pileup, Past);
+			Check(std::fabs(Past.X - (Road::MaxX - 2.0f * Road::BarrierHalfW - 245.0f)) < 0.5f, "A place past the end stops at the end barrier");
+
+			float HeadOnY = -1.0f, ConvoyY = -1.0f, NoneY = -1.0f;
+			Check(GetContraflowDivider(Layouts::HeadOn, HeadOnY) && GetContraflowDivider(Layouts::Convoy, ConvoyY)
+				&& !GetContraflowDivider(Layouts::Pileup, NoneY) && HeadOnY == 0.0f && ConvoyY == 360.0f,
+				"Contraflow layouts are divided between their two directions");
+			Check(Road::MinX + Road::CentreStretch * Road::StretchLength == Road::CentreMinX
+				&& Road::MinX + Road::StretchCount * Road::StretchLength == Road::MaxX, "The stretches cover the whole road");
 		}
 	}
 }

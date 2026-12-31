@@ -259,3 +259,13 @@
   the standard settings.
 - **Placing:** objects go on the road under the aim, facing as that lane drives; a taken place is refused.
 - **`-VDSLayoutCheck`** builds every layout, checks what was spawned and exits.
+
+## 2026-12-31 (6 km Highways; not compiled in Unreal yet)
+
+- The road is 6 km long with a second carriageway for traffic towards -X, concrete barriers across both ends, and the original 600 m where it was.
+- One mesh for each 600 m stretch; seams, railing posts and marker posts stop drawing at a distance.
+- Footbridges and gantries repeat along the road, lamps stand every 44 m on both outer sides, and the ten spotlights follow the camera.
+- Contraflow layouts have a solid yellow line between the directions and a works barrier across the far carriageway.
+- Undamaged traffic reaching an end goes back to the start of its lane when the player is far away, and otherwise stops.
+- Objects can be placed on either carriageway, and `-VDSLayoutCheck` tries a ramp in all eight lanes.
+- City groups further along the road, and the end towers moved beyond both ends.
