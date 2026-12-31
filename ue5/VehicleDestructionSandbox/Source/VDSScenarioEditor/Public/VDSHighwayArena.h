@@ -20,6 +20,7 @@ class UBoxComponent;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UProceduralMeshComponent;
+class UStaticMeshComponent;
 class USpotLightComponent;
 
 USTRUCT(BlueprintType)
@@ -378,6 +379,12 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<AActor>> SkylineBuildings;
+
+	/** One plain box for each tower in the cheap city, drawn only from far off. */
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> SkylineBoxes;
+	/** The vds.CityDetail the city was built with. */
+	int32 CityDetailBuilt = -1;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSUrbanPedestrian>> UrbanPedestrians;

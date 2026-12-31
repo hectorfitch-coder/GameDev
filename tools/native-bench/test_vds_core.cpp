@@ -1,6 +1,7 @@
 // Automated unit tests for VDS pure C++17 core (zero Unreal Engine dependencies).
 #include "Core/ChainReactionScorer.h"
 #include "Core/ChallengeRules.h"
+#include "Core/CityDetail.h"
 #include "Core/DeformationLattice.h"
 #include "Core/InjuryModel.h"
 #include "Core/ScenarioModel.h"
@@ -1088,6 +1089,18 @@ namespace
 		Check(OnPeople == 0, "Contraflow drums are clear of the people on the shoulders", std::to_string(OnPeople).c_str());
 	}
 
+	void TestCityDetail()
+	{
+		using namespace VDS;
+		Check(std::fabs(CityDrawDistanceCm(100.0f) - 42500.0f) < 0.1f, "A tower part is drawn to 425 times its radius");
+		const float PixelsAcross = 2.0f * 100.0f / CityDrawDistanceCm(100.0f) * 640.0f;
+		Check(PixelsAcross > 2.8f && PixelsAcross < 3.2f, "It is about 3 pixels across there at 1280 wide and 90 degrees");
+		Check(CityDrawDistanceCm(0.0f) == CityMinDrawDistanceCm && CityDrawDistanceCm(20.0f) == CityMinDrawDistanceCm,
+			"Small parts are drawn to 150 m");
+		Check(CityDrawDistanceCm(5000.0f) == CityMaxDrawDistanceCm, "Large parts stop at 900 m");
+		Check(CityBoxStartCm(90000.0f) < 90000.0f && CityBoxStartCm(90000.0f) > 80000.0f, "The box starts a little before the walls stop");
+	}
+
 	void TestRandomRebuildsAndPlacements()
 	{
 		using namespace VDS;
@@ -1180,6 +1193,7 @@ int main()
 	TestTrafficSettingsAndHeadings();
 	TestTrafficValidatorAndPlacing();
 	TestShoulderDrums();
+	TestCityDetail();
 	TestRandomRebuildsAndPlacements();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;

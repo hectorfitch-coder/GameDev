@@ -309,3 +309,4 @@
 - Skyline buildings are Static once placed, with no ticking.
 - The sky light is still captured continuously, which Unreal spreads over frames; `vds.RealTimeSky 0` captures only on a weather or time change.
 - The runaway wave arrives a vehicle every third frame, and distant vehicles are ruled out early in contact and path checks.
+- `vds.CityDetail` (default 1) stops drawing small tower parts at a distance, puts plain boxes beyond, drops most tower shadows and thins the further groups; 2 is the city as before.
