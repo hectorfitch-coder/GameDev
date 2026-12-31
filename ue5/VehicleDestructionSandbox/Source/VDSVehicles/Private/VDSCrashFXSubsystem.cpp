@@ -209,6 +209,19 @@ void AVDSCrashFXActor::ClearAll()
 	if (FireMesh) FireMesh->ClearAllMeshSections();
 }
 
+namespace
+{
+	// Clearing marks the whole component for re-creation, so do it only when there is something to clear.
+	void ClearIfUsed(UProceduralMeshComponent* Mesh)
+	{
+		const FProcMeshSection* Section = Mesh->GetProcMeshSection(0);
+		if (Section && Section->ProcVertexBuffer.Num() > 0)
+		{
+			Mesh->ClearMeshSection(0);
+		}
+	}
+}
+
 void AVDSCrashFXActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -277,15 +290,21 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 	RebuildSparksMesh();
 	RebuildSmokeMesh();
 	RebuildFireMesh();
-	if (bSkidsDirty)
+	// Ground marks change slowly, and each rebuild re-creates the whole mesh.
+	GroundFXAccum += DeltaSeconds;
+	if (GroundFXAccum >= 0.07f)
 	{
-		RebuildSkidsMesh();
-		bSkidsDirty = false;
-	}
-	if (bPuddlesDirty)
-	{
-		RebuildPuddlesMesh();
-		bPuddlesDirty = false;
+		GroundFXAccum = 0.0f;
+		if (bSkidsDirty)
+		{
+			RebuildSkidsMesh();
+			bSkidsDirty = false;
+		}
+		if (bPuddlesDirty)
+		{
+			RebuildPuddlesMesh();
+			bPuddlesDirty = false;
+		}
 	}
 }
 
@@ -297,7 +316,7 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 	}
 	if (Sparks.Num() == 0)
 	{
-		SparksMesh->ClearMeshSection(0);
+		ClearIfUsed(SparksMesh);
 		return;
 	}
 
@@ -369,7 +388,7 @@ void AVDSCrashFXActor::RebuildSmokeMesh()
 	}
 	if (Smoke.Num() == 0)
 	{
-		SmokeMesh->ClearMeshSection(0);
+		ClearIfUsed(SmokeMesh);
 		return;
 	}
 
@@ -438,7 +457,7 @@ void AVDSCrashFXActor::RebuildSkidsMesh()
 	}
 	if (Skids.Num() == 0)
 	{
-		SkidMesh->ClearMeshSection(0);
+		ClearIfUsed(SkidMesh);
 		return;
 	}
 
@@ -492,7 +511,7 @@ void AVDSCrashFXActor::RebuildPuddlesMesh()
 	}
 	if (Puddles.Num() == 0)
 	{
-		PuddleMesh->ClearMeshSection(0);
+		ClearIfUsed(PuddleMesh);
 		return;
 	}
 
@@ -542,7 +561,7 @@ void AVDSCrashFXActor::RebuildFireMesh()
 	}
 	if (Fire.Num() == 0)
 	{
-		FireMesh->ClearMeshSection(0);
+		ClearIfUsed(FireMesh);
 		return;
 	}
 

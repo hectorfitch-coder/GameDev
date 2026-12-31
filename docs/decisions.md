@@ -157,3 +157,26 @@ Append-only. Never edit existing accepted decisions; supersede them with a new A
   2. Keep every raw Fab asset, and the copies made from them in `Content/VDSVehicles/` and `Content/VDSWorld/`, out of Git (Fab UE-Only licence). Commit only our code, scripts, docs and `M_VDS_*` materials.
   3. Use `-VDSAutoShowcase` screenshots for visual checks.
 - **Consequences:** A fresh clone needs the Fab packs added and both wiring scripts run to look the same. The packaged zip grows to about 3.8 GB.
+
+## ADR-018 — Hector's Own SUV Replaces the City Sample SUV
+- **Date:** 2026-12-31
+- **Status:** Accepted
+- **Context:** Hector asked for the hyperrealistic SUV from the "Hyper realistic 3D SUV model" chat to be built into the game.
+- **Decision:**
+  1. Merge the SUV into the four meshes the game already expects (body, glass, front wheel, rear wheel) and load them from `/Game/HeroSUV`. Every SUV in the game uses it; if the folder is missing, the City Sample SUV is used.
+  2. Use the medium-detail bodywork (LOD1) with the low-detail cabin (LOD2), about 73k triangles plus 13.5k per wheel, because the game bends every vertex on the CPU.
+  3. Keep the game's own crash system for now. The SUV chat's separate `SUVDamage` plugin (bending parts, airbags, bullet holes, real glass pieces) is still being developed there and is not included.
+  4. Commit the SUV's source meshes and Unreal assets: they are Hector's own work, not Fab content.
+- **Consequences:** The SUV is right-hand drive, so its driver and cockpit camera sit on the right. To update it, re-run `tools/assets/hero_suv/merge_suv.py` in Blender, then `Wire-Hero-SUV.bat`.
+
+## ADR-019 — Trade a Little Detail for Speed
+- **Date:** 2026-12-31
+- **Status:** Accepted
+- **Context:** Hector reported the game as very laggy on an RTX 50-series PC. A code review found the costs below; none had been profiled.
+- **Decision:**
+  1. Rebuild a damaged car's mesh at most 20 times a second, at most 3 AI cars per frame, in parallel. Turn the model's own normals instead of recalculating them.
+  2. Let stopped wrecks sleep. Limit glass shards to 8 per window and 16 per frame. Stop cameras, animation and overlap checks nobody sees.
+  3. Only the player's headlights cast shadows.
+  4. Default to Epic (3), not Cinematic (4), quality with 67% upscaling, no Lumen hit lighting, a 3 GB texture pool and at most 3 physics steps per frame.
+  5. Give each vehicle type its own crush model. Before this, every type crumpled as a small car.
+- **Consequences:** Reflections and fine detail are slightly softer, there are fewer loose shards, and buses and lorries dent much less. Below 20 fps a crash plays in slight slow motion.

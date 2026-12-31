@@ -5,6 +5,7 @@
 
 ## Status Snapshot
 
+- **Own SUV and Speed Fixes (31 Dec 2026 — `ADR-018`, `ADR-019`):** on `main`; packaged build, speed test and visual check still to do.
 - **City Sample World (31 Dec 2026 — `ADR-017`):** 5 wired vehicle types, 40 buildings, 29 pedestrians, seated drivers and a `-VDSAutoShowcase` screenshot run. Fab assets are local only. The size and package figures further down are from before this change.
 
 - **UE 5.9.0 Editor / Compile (Local ARM64):** Compiles all 5 C++ modules cleanly (`Result: Succeeded`, CL `61469031`) and runs locally via `-dx11` on `Snapdragon X` (`Adreno X1-45`, `128 MB` dedicated VRAM, `15.6 GB` RAM). Launcher builds omit Wasm runtime libraries (`ADR-008`).
@@ -23,7 +24,7 @@
 - **LIVE IN BROWSER (£0/mo always-free tier, `ADR-012`, `ADR-013`):** **[`https://d1vqyslcwi8mm5.cloudfront.net/`](https://d1vqyslcwi8mm5.cloudfront.net/)** — UE 5.9.0 Shipping WebAssembly + WebGPU served from private S3 `pileup-lab-web-821421640982` (`eu-west-2` London) + CloudFront (`E38R4EQ6C3T51C`, Brotli pre-compressed `64.73 MB` wire size, `.wasm` = `26.47 MB`, `COOP`/`COEP`/`CORP` verified `200 OK`). Redeploy anytime via `tools/wasm-build/deploy_cloudfront.ps1`.
 - **AWS Virtual GPU Quotas (`eu-west-2`, `PENDING`):** `L-3819A6DF` (Spot G/VT `0`→`8` vCPUs, ID `347c72c234b0479b974257272e98fab979Hy1mKe`) & `L-DB2E81BA` (On-Demand G/VT `0`→`8` vCPUs, ID `5661e905b96b44ca8550274e3e3c447dvXAIz0mp`) — unlocks `g5.xlarge` (`$0.31/hr`), `g6.xlarge`, and **`g7e.2xlarge` (RTX PRO 6000 Blackwell 96 GB GDDR7, `$1.44/hr` Windows Spot)**.
 - **Peak UE 5.9 + 8K Texture Pipeline (`ADR-011`):** MegaLights, Lumen HWRT Hit Lighting (`LightingMode=2`), deformed normal/tangent recomputation, `16×8×6` vehicles with metre-scaled world UVs, `ASkyAtmosphere` + `AVolumetricCloud` + Volumetric Fog + ACES PostProcess + gantry spotlights + headlights, and `MaxLODSize=8192` Virtual Texturing live now. See [`docs/peak-graphics-8k-guide.md`](peak-graphics-8k-guide.md) and `tools/assets/fetch_polyhaven_8k.ps1`.
-- **GitHub Remote:** `https://github.com/hectorfitch-coder/GameDev` (private, `main`).
+- **GitHub Remote:** `https://github.com/hectorfitch-coder/GameDev` (**public**, `main`).
 - **Primary Browser Target (£0 Static Hosting):** **UE 5.9 Native WebAssembly + WebGPU** (`ADR-006`, `ADR-008`). £0 static hosting with COOP/COEP `_headers`, pinned `emsdk 6.0.10`. Complemented by optional zero-cost private **Pixel Streaming** (`ADR-010`) from the RTX 50-series rig.
 - **One-Time Brother Wasm Build Kit:** Ready at `tools/wasm-build/` (`build_ue59_wasm.ps1` with `-UseInstalledEngine` and `-MakeInstalledBuild`, plus `BORROWED-PC-CHECKLIST.md`).
 - **Browser Readiness Probe:** COOP/COEP + Wasm SIMD128 + WebGPU probe smoke-tested (`HTTP 200`, `COOP: same-origin`, `COEP: require-corp`).
@@ -34,7 +35,7 @@
 |---|---|
 | [`README.md`](../README.md) | Overview, repo layout, play options, quick-start commands |
 | [`CHANGELOG.md`](CHANGELOG.md) | Chronological summary of changes |
-| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (`ADR-001`–`ADR-017`) |
+| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (`ADR-001`–`ADR-019`) |
 | [`open-questions.md`](open-questions.md) | Unresolved questions & sign-offs awaiting Hector |
 | [`handover.md`](handover.md) | Next-session continuity handover |
 | [`environment-blockers.md`](environment-blockers.md) | Exact local UE 5.9 hardware/software blockers & unblocking options |

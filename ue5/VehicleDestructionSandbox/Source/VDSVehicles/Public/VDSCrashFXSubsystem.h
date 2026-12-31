@@ -119,6 +119,7 @@ private:
 	int32 PuddleWriteIndex = 0;
 	bool bSkidsDirty = false;
 	bool bPuddlesDirty = false;
+	float GroundFXAccum = 0.0f;
 	bool bMaterialsApplied = false;
 
 	UPROPERTY()

@@ -10,6 +10,7 @@ AVDSDebrisPiece::AVDSDebrisPiece()
 	CollisionBox = CreateDefaultSubobject<UBoxComponent>(TEXT("CollisionBox"));
 	CollisionBox->InitBoxExtent(FVector(25.0f, 25.0f, 12.0f));
 	CollisionBox->SetCollisionProfileName(TEXT("PhysicsActor"));
+	CollisionBox->SetGenerateOverlapEvents(false);
 	CollisionBox->SetSimulatePhysics(true);
 	CollisionBox->SetEnableGravity(true);
 	CollisionBox->SetLinearDamping(0.25f);

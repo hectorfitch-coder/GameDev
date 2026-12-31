@@ -17,5 +17,5 @@ if not defined TARGET_EXE (
 )
 
 echo Launching Pileup Lab Standalone (Editor-free, low-spec -dx11 for Snapdragon X)...
-start "" "%TARGET_EXE%" -dx11 -Windowed -ResX=1280 -ResY=720 -ExecCmds="sg.ViewDistanceQuality 1, sg.AntiAliasingQuality 0, sg.ShadowQuality 0, sg.PostProcessQuality 0, sg.TextureQuality 1, sg.EffectsQuality 0, r.ScreenPercentage 75, r.MegaLights.Enable 0, r.VolumetricCloud 0, r.VolumetricFog 0, r.Streaming.PoolSize 512"
+start "" "%TARGET_EXE%" -dx11 -Windowed -ResX=1280 -ResY=720 -ExecCmds="sg.ViewDistanceQuality 1, sg.AntiAliasingQuality 0, sg.ShadowQuality 0, sg.PostProcessQuality 0, sg.TextureQuality 1, sg.EffectsQuality 0, r.ScreenPercentage 75, r.MegaLights.Enable 0, r.VolumetricCloud 0, r.VolumetricFog 0, r.Streaming.PoolSize 512, sg.GlobalIlluminationQuality 1, sg.ReflectionQuality 1, sg.ShadingQuality 1, r.AntiAliasingMethod 2, r.MaxAnisotropy 4, r.VT.MaxAnisotropy 4"
 exit /b 0

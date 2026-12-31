@@ -280,6 +280,7 @@ private:
 	float CameraFovKick = 0.0f;
 	float CurrentMaxSlip = 0.0f;
 	bool bCurrentlyScraping = false;
+	float RestTimer = 0.0f;
 	bool bAudioInitialised = false;
 	float BaseChaseArmLength = 780.0f;
 	FVector BaseChaseOffset = FVector(0.0f, 0.0f, 220.0f);

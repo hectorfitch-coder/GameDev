@@ -47,7 +47,17 @@ AVDSUrbanPedestrian::AVDSUrbanPedestrian()
 	HairHelmetComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("HairHelmet"));
 	HairHelmetComp->SetupAttachment(BodyMeshComp);
 	HairHelmetComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	HairHelmetComp->SetCastShadow(true);
+	HairHelmetComp->SetCastShadow(false);
+
+	for (USkeletalMeshComponent* C : { BodyMeshComp.Get(), TopMeshComp.Get(), BottomMeshComp.Get(), ShoesMeshComp.Get() })
+	{
+		C->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+		C->bUseScreenRenderStateForUpdate = true; // otherwise shadow passes keep off-screen pedestrians animating
+		C->bEnableUpdateRateOptimizations = true;
+		C->SetVisibleInRayTracing(false);
+	}
+	HeadMeshComp->SetVisibleInRayTracing(false);
+	HairHelmetComp->SetVisibleInRayTracing(false);
 }
 
 void AVDSUrbanPedestrian::InitialisePedestrian(
@@ -255,6 +265,13 @@ void AVDSUrbanPedestrian::InitialisePedestrian(
 	else
 	{
 		SetActorTickEnabled(false);
+	}
+
+	TArray<UPrimitiveComponent*> Prims;
+	GetComponents<UPrimitiveComponent>(Prims);
+	for (UPrimitiveComponent* P : Prims)
+	{
+		P->SetCullDistance(15000.0f);
 	}
 }
 

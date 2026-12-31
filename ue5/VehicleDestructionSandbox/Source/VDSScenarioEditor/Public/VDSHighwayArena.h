@@ -198,7 +198,7 @@ private:
 
 	static constexpr float RoadLengthCm = 60000.0f; // 600 m fictional closed-course urban motorway
 	static constexpr float RoadWidthCm = 1600.0f;   // 4 lanes x 3.6 m + shoulders
-	static constexpr int32 MaxPooledDebris = 450;
+	static constexpr int32 MaxPooledDebris = 300;
 
 	TArray<FVDSStagedVehicleDef> StagedVehicles;
 	TArray<FVDSStagedPropDef> StagedProps;

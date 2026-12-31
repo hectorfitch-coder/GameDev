@@ -82,6 +82,8 @@ public:
 	UFUNCTION(BlueprintPure, Category = "VDS|Deformation")
 	float GetPartStressRatioByName(FName PartName) const;
 
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -101,6 +103,8 @@ private:
 		TArray<FVector> RestNormals;
 		TArray<FProcMeshTangent> RestTangents;
 		TArray<FLinearColor> RestColors;
+		TArray<FVector> RestFaceNormals; // un-normalised sum of the face normals at each vertex
+		bool bPaint = false;
 	};
 
 	bool CaptureProcMeshSection(UProceduralMeshComponent* MeshComp, int32 SectionIndex, FVDSBoundMeshSection& OutSection) const;
@@ -108,4 +112,6 @@ private:
 	TUniquePtr<VDS::DeformationLattice> Lattice;
 	TWeakObjectPtr<UProceduralMeshComponent> BoundProcMesh;
 	TArray<FVDSBoundMeshSection> BoundSections;
+	double LastMeshUpdateSeconds = -1.0;
+	uint64 LastMeshUpdateFrame = 0;
 };

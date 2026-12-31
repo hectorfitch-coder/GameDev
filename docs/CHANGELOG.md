@@ -206,3 +206,11 @@
 - **Verification (from Antigravity's logs, not re-run when this entry was written):** Game and Editor targets compiled. The last showcase run logged no crashes or errors and took 3 of 4 screenshots; it hit its 180 s limit before the wreckage shot and the final damage summary. The full cook succeeded before the last code fixes; the updated `.exe` was then copied into `dist\Win64` without a recook.
 - **Zip:** `dist\Pileup-Lab-Win64.zip` rebuilt: `3808.58 MB`, `74` files (was `572.7 MB`).
 - Raw Fab assets stay local and Git-ignored.
+
+## 2026-12-31 (Own SUV & Speed Fixes — `ADR-018`, `ADR-019`)
+
+- **Own SUV:** Hector's SUV is imported to `/Game/HeroSUV` and replaces the City Sample SUV. `-VDSNoHeroSUV` turns it off for tests.
+- **Speed:** cheaper crash damage, sleeping wrecks, fewer glass shards, and no hidden cameras or off-screen animation. Lighter lights, ground marks, physics and launcher settings. `DefaultDeviceProfiles.ini` was overriding the reflection setting; fixed.
+- **Launchers:** `Play-Pileup-Lab.bat` uses DX11 only on ARM PCs.
+- **Fixes:** each vehicle type now uses its own size and weight for damage; the docs now say the GitHub repo is public.
+- **Checked so far:** the SUV and the first speed fixes compiled. The later speed fixes, speed figures and the SUV's look are not checked yet.

@@ -1,4 +1,8 @@
 #include "VDSDeformationComponent.h"
+#include "Async/ParallelFor.h"
+#include "GameFramework/Pawn.h"
+#include "Materials/MaterialInterface.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "VDSScoringSubsystem.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
@@ -8,7 +12,9 @@
 
 UVDSDeformationComponent::UVDSDeformationComponent()
 {
-	PrimaryComponentTick.bCanEverTick = false;
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false; // switched on by an impact
+	PrimaryComponentTick.bTickEvenWhenPaused = true; // finish pending rebuilds if the game is paused mid-crash
 }
 
 VDS::VehicleCategory UVDSDeformationComponent::ToCoreCategory(EVDSVehicleCategory InCategory)
@@ -48,6 +54,8 @@ bool UVDSDeformationComponent::CaptureProcMeshSection(
 	}
 
 	OutSection.SectionIndex = SectionIndex;
+	const UMaterialInterface* Material = MeshComp->GetMaterial(SectionIndex);
+	OutSection.bPaint = SectionIndex == 0 || (Material && Material->GetName().Contains(TEXT("CarPaint")));
 	const int32 NumVerts = Section->ProcVertexBuffer.Num();
 	OutSection.RestVerticesCm.SetNumUninitialized(NumVerts);
 	OutSection.DeformedVerticesCm.SetNumUninitialized(NumVerts);
@@ -106,59 +114,159 @@ void UVDSDeformationComponent::BindAllDeformableProceduralMeshSections(UProcedur
 	}
 }
 
+namespace
+{
+	void SumFaceNormals(const TArray<FVector>& Verts, const TArray<int32>& Tris, TArray<FVector>& Out)
+	{
+		Out.Init(FVector::ZeroVector, Verts.Num());
+		for (int32 t = 0; t + 2 < Tris.Num(); t += 3)
+		{
+			const int32 A = Tris[t], B = Tris[t + 1], C = Tris[t + 2];
+			const FVector N = FVector::CrossProduct(Verts[C] - Verts[A], Verts[B] - Verts[A]);
+			Out[A] += N;
+			Out[B] += N;
+			Out[C] += N;
+		}
+	}
+}
+
+void UVDSDeformationComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	if (!Lattice.IsValid() || !Lattice->IsDirty())
+	{
+		SetComponentTickEnabled(false);
+		return;
+	}
+
+	// A pile-up reports many hits per frame. Rebuild each car at most 20 times a second and few cars per frame,
+	// so the cost is spread out. A waiting car stays dirty and is rebuilt on a later frame.
+	constexpr double MinIntervalSeconds = 0.05;
+	constexpr int32 MaxCarsPerFrame = 3;
+	static uint64 BudgetFrame = 0;
+	static int32 CarsThisFrame = 0;
+	static int32 DirtyThisFrame = 0;
+	static int32 DirtyLastFrame = 0;
+	if (BudgetFrame != GFrameCounter)
+	{
+		DirtyLastFrame = (BudgetFrame + 1 == GFrameCounter) ? DirtyThisFrame : 0;
+		BudgetFrame = GFrameCounter;
+		CarsThisFrame = 0;
+		DirtyThisFrame = 0;
+	}
+	const double Now = FPlatformTime::Seconds();
+	const bool bTooSoon = Now - LastMeshUpdateSeconds < MinIntervalSeconds;
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	if (Pawn && Pawn->IsPlayerControlled())
+	{
+		if (bTooSoon)
+		{
+			return;
+		}
+	}
+	else
+	{
+		++DirtyThisFrame;
+		// A rebuilt car waits until every other dirty car has had a turn.
+		const uint64 TurnFrames = static_cast<uint64>(FMath::DivideAndRoundUp<int32>(DirtyLastFrame, MaxCarsPerFrame));
+		if (bTooSoon || CarsThisFrame >= MaxCarsPerFrame || GFrameCounter - LastMeshUpdateFrame < TurnFrames)
+		{
+			return;
+		}
+		++CarsThisFrame;
+	}
+	LastMeshUpdateFrame = GFrameCounter;
+	LastMeshUpdateSeconds = Now;
+	ApplyLatticeToProceduralMesh();
+}
+
 void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 {
 	if (!Lattice.IsValid() || !BoundProcMesh.IsValid() || BoundSections.Num() == 0)
 	{
 		return;
 	}
+	TRACE_CPUPROFILER_EVENT_SCOPE(VDS_ApplyLatticeToMesh);
 
-	UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
-	const FLinearColor ScratchedMetalCol(0.11f, 0.115f, 0.13f, 1.0f);
-	for (FVDSBoundMeshSection& Sec : BoundSections)
+	struct FSectionResult
 	{
-		const int32 NumVerts = Sec.RestVerticesCm.Num();
-		if (NumVerts == 0)
-		{
-			continue;
-		}
-		TArray<FLinearColor> UpdatedColors;
-		const bool bScrapePaint = (Sec.SectionIndex == 0 && Sec.RestColors.Num() == NumVerts);
-		if (bScrapePaint)
-		{
-			UpdatedColors.SetNumUninitialized(NumVerts);
-		}
+		TArray<FVector> Normals;
+		TArray<FProcMeshTangent> Tangents;
+		TArray<FLinearColor> Colors;
+		bool bChanged = false;
+	};
+	TArray<FSectionResult> Results;
+	Results.SetNum(BoundSections.Num());
 
+	// The lattice is only read here, and each section writes only its own arrays.
+	ParallelFor(BoundSections.Num(), [this, &Results](int32 SecIdx)
+	{
+		const FLinearColor ScratchedMetalCol(0.11f, 0.115f, 0.13f, 1.0f);
+		FVDSBoundMeshSection& Sec = BoundSections[SecIdx];
+		FSectionResult& Res = Results[SecIdx];
+		const int32 NumVerts = Sec.RestVerticesCm.Num();
 		for (int32 i = 0; i < NumVerts; ++i)
 		{
-			Sec.DeformedVerticesCm[i] = Sec.RestVerticesCm[i] + EvaluateLocalDisplacementCm(Sec.RestVerticesCm[i]);
-			if (bScrapePaint)
+			const FVector NewPos = Sec.RestVerticesCm[i] + EvaluateLocalDisplacementCm(Sec.RestVerticesCm[i]);
+			if (!NewPos.Equals(Sec.DeformedVerticesCm[i], 0.05))
 			{
-				const float Strain = EvaluateLocalStrain(Sec.RestVerticesCm[i]);
-				const float ScrapeT = FMath::SmoothStep(0.18f, 0.72f, Strain);
-				UpdatedColors[i] = FMath::Lerp(Sec.RestColors[i], ScratchedMetalCol, ScrapeT);
+				Sec.DeformedVerticesCm[i] = NewPos;
+				Res.bChanged = true;
+			}
+		}
+		if (!Res.bChanged)
+		{
+			return;
+		}
+
+		if (Sec.bPaint)
+		{
+			Res.Colors.SetNumUninitialized(NumVerts);
+			for (int32 i = 0; i < NumVerts; ++i)
+			{
+				const float ScrapeT = FMath::SmoothStep(0.18f, 0.72f, EvaluateLocalStrain(Sec.RestVerticesCm[i]));
+				Res.Colors[i] = FMath::Lerp(Sec.RestColors[i], ScratchedMetalCol, ScrapeT);
 			}
 		}
 
-		TArray<FVector> NewNormals;
-		TArray<FProcMeshTangent> NewTangents;
-		if (Sec.CachedTriangles.Num() >= 3)
+		// Turn each authored normal by as much as the faces around it turned. This keeps the model's own smooth and hard
+		// edges, and is far cheaper than working out all normals and tangents again.
+		if (Sec.RestFaceNormals.Num() != NumVerts)
 		{
-			UKismetProceduralMeshLibrary::CalculateTangentsForMesh(
-				Sec.DeformedVerticesCm,
-				Sec.CachedTriangles,
-				Sec.CachedUVs,
-				NewNormals,
-				NewTangents);
+			SumFaceNormals(Sec.RestVerticesCm, Sec.CachedTriangles, Sec.RestFaceNormals);
 		}
+		TArray<FVector> FaceNormals;
+		SumFaceNormals(Sec.DeformedVerticesCm, Sec.CachedTriangles, FaceNormals);
+		Res.Normals = Sec.RestNormals;
+		Res.Tangents = Sec.RestTangents;
+		for (int32 i = 0; i < NumVerts; ++i)
+		{
+			const FVector From = Sec.RestFaceNormals[i].GetSafeNormal();
+			const FVector To = FaceNormals[i].GetSafeNormal();
+			if (From.IsZero() || To.IsZero() || FVector::DotProduct(From, To) > 0.99999)
+			{
+				continue;
+			}
+			const FQuat Turn = FQuat::FindBetweenNormals(From, To);
+			Res.Normals[i] = Turn.RotateVector(Sec.RestNormals[i]);
+			Res.Tangents[i].TangentX = Turn.RotateVector(Sec.RestTangents[i].TangentX);
+		}
+	});
 
-		MeshComp->UpdateMeshSection_LinearColor(
-			Sec.SectionIndex,
-			Sec.DeformedVerticesCm,
-			NewNormals,
-			TArray<FVector2D>(),
-			UpdatedColors,
-			NewTangents);
+	UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
+	for (int32 SecIdx = 0; SecIdx < BoundSections.Num(); ++SecIdx)
+	{
+		const FSectionResult& Res = Results[SecIdx];
+		if (Res.bChanged)
+		{
+			MeshComp->UpdateMeshSection_LinearColor(
+				BoundSections[SecIdx].SectionIndex,
+				BoundSections[SecIdx].DeformedVerticesCm,
+				Res.Normals,
+				TArray<FVector2D>(),
+				Res.Colors,
+				Res.Tangents);
+		}
 	}
 	Lattice->ClearDirty();
 }
@@ -167,14 +275,17 @@ void UVDSDeformationComponent::ResetDeformation()
 {
 	if (Lattice.IsValid())
 	{
-		Lattice->Reset();
+		// Rebuild rather than Reset(): the category (size, mass, stiffness) may have changed since BeginPlay.
+		Lattice = MakeUnique<VDS::DeformationLattice>(
+			ToCoreCategory(VehicleCategory), LatticeWidth, LatticeHeight, LatticeLength);
 		if (BoundProcMesh.IsValid())
 		{
 			UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
-			for (const FVDSBoundMeshSection& Sec : BoundSections)
+			for (FVDSBoundMeshSection& Sec : BoundSections)
 			{
 				if (Sec.RestVerticesCm.Num() > 0)
 				{
+					Sec.DeformedVerticesCm = Sec.RestVerticesCm;
 					MeshComp->UpdateMeshSection_LinearColor(
 						Sec.SectionIndex,
 						Sec.RestVerticesCm,
@@ -233,7 +344,7 @@ void UVDSDeformationComponent::ApplyWorldImpact(const FVector& WorldPoint, const
 
 	if (Lattice->IsDirty())
 	{
-		ApplyLatticeToProceduralMesh();
+		SetComponentTickEnabled(true); // the mesh is rebuilt in TickComponent
 	}
 
 	int32 DebrisPieces = 0;

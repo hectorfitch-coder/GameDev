@@ -1,0 +1,934 @@
+{
+ "units": "cm, Unreal axes: X forward, Y right, Z up",
+ "lods": {
+  "0": {
+   "SM_Body": 61828,
+   "SM_Bonnet": 8506,
+   "SM_Bumper_F": 28755,
+   "SM_Bumper_R": 15083,
+   "SM_Caliper_FL": 7352,
+   "SM_Caliper_FR": 7273,
+   "SM_Caliper_RL": 7273,
+   "SM_Caliper_RR": 7352,
+   "SM_Door_FL": 8292,
+   "SM_Door_FR": 8111,
+   "SM_Door_RL": 9313,
+   "SM_Door_RR": 9314,
+   "SM_Glass": 2407,
+   "SM_Glass_FL": 534,
+   "SM_Glass_FR": 533,
+   "SM_Glass_QL": 891,
+   "SM_Glass_QR": 891,
+   "SM_Glass_RL": 606,
+   "SM_Glass_RR": 606,
+   "SM_Glass_Rear": 781,
+   "SM_Glass_Roof": 4485,
+   "SM_Glass_Windscreen": 3880,
+   "SM_Interior": 80512,
+   "SM_Lights": 16897,
+   "SM_Mirror_L": 9851,
+   "SM_Mirror_R": 9851,
+   "SM_SteeringWheel": 5980,
+   "SM_Tailgate": 35322,
+   "SM_Wheel_FL": 85834,
+   "SM_Wheel_FR": 85834,
+   "SM_Wheel_RL": 85834,
+   "SM_Wheel_RR": 85834
+  },
+  "1": {
+   "SM_Body": 14181,
+   "SM_Bonnet": 2046,
+   "SM_Bumper_F": 6794,
+   "SM_Bumper_R": 3486,
+   "SM_Caliper_FL": 2159,
+   "SM_Caliper_FR": 2159,
+   "SM_Caliper_RL": 2123,
+   "SM_Caliper_RR": 2115,
+   "SM_Door_FL": 2797,
+   "SM_Door_FR": 2029,
+   "SM_Door_RL": 2163,
+   "SM_Door_RR": 2161,
+   "SM_Glass": 541,
+   "SM_Glass_FL": 93,
+   "SM_Glass_FR": 46,
+   "SM_Glass_QL": 91,
+   "SM_Glass_QR": 92,
+   "SM_Glass_RL": 64,
+   "SM_Glass_RR": 64,
+   "SM_Glass_Rear": 153,
+   "SM_Glass_Roof": 552,
+   "SM_Glass_Windscreen": 495,
+   "SM_Interior": 28463,
+   "SM_Lights": 5310,
+   "SM_Mirror_L": 2694,
+   "SM_Mirror_R": 2695,
+   "SM_SteeringWheel": 2749,
+   "SM_Tailgate": 6475,
+   "SM_Wheel_FL": 13550,
+   "SM_Wheel_FR": 13550,
+   "SM_Wheel_RL": 13550,
+   "SM_Wheel_RR": 13550
+  },
+  "2": {
+   "SM_Body": 2992,
+   "SM_Bonnet": 339,
+   "SM_Bumper_F": 1549,
+   "SM_Bumper_R": 1291,
+   "SM_Caliper_FL": 395,
+   "SM_Caliper_FR": 394,
+   "SM_Caliper_RL": 394,
+   "SM_Caliper_RR": 395,
+   "SM_Door_FL": 562,
+   "SM_Door_FR": 561,
+   "SM_Door_RL": 609,
+   "SM_Door_RR": 647,
+   "SM_Glass": 226,
+   "SM_Glass_FL": 23,
+   "SM_Glass_FR": 23,
+   "SM_Glass_QL": 22,
+   "SM_Glass_QR": 23,
+   "SM_Glass_RL": 32,
+   "SM_Glass_RR": 31,
+   "SM_Glass_Rear": 37,
+   "SM_Glass_Roof": 68,
+   "SM_Glass_Windscreen": 30,
+   "SM_Interior": 8685,
+   "SM_Lights": 1874,
+   "SM_Mirror_L": 460,
+   "SM_Mirror_R": 404,
+   "SM_SteeringWheel": 650,
+   "SM_Tailgate": 1359,
+   "SM_Wheel_FL": 2624,
+   "SM_Wheel_FR": 2624,
+   "SM_Wheel_RL": 2624,
+   "SM_Wheel_RR": 2624
+  }
+ },
+ "parts": {
+  "SM_Body": {
+   "parent": "SUV",
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "materials": [
+    "M_Gloss_Black",
+    "M_Paint",
+    "M_Plastic_Black",
+    "M_Rubber",
+    "M_Underbody"
+   ]
+  },
+  "SM_Bonnet": {
+   "parent": "SUV",
+   "pivot": [
+    108.0,
+    -0.0,
+    110.0
+   ],
+   "materials": [
+    "M_Paint",
+    "M_Plastic_Black"
+   ]
+  },
+  "SM_Bumper_F": {
+   "parent": "SUV",
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "materials": [
+    "M_Gloss_Black",
+    "M_Paint",
+    "M_Plastic_Black",
+    "M_Underbody"
+   ]
+  },
+  "SM_Bumper_R": {
+   "parent": "SUV",
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "materials": [
+    "M_Gloss_Black",
+    "M_Paint",
+    "M_Plastic_Black",
+    "M_Steel",
+    "M_Underbody"
+   ]
+  },
+  "SM_Caliper_FL": {
+   "parent": "SUV",
+   "pivot": [
+    147.5,
+    -82.2,
+    38.0
+   ],
+   "materials": [
+    "M_Caliper",
+    "M_Plastic_Black",
+    "M_Steel",
+    "M_Steel_Dark"
+   ]
+  },
+  "SM_Caliper_FR": {
+   "parent": "SUV",
+   "pivot": [
+    147.5,
+    82.2,
+    38.0
+   ],
+   "materials": [
+    "M_Caliper",
+    "M_Plastic_Black",
+    "M_Steel",
+    "M_Steel_Dark"
+   ]
+  },
+  "SM_Caliper_RL": {
+   "parent": "SUV",
+   "pivot": [
+    -147.5,
+    -82.2,
+    38.0
+   ],
+   "materials": [
+    "M_Caliper",
+    "M_Plastic_Black",
+    "M_Steel",
+    "M_Steel_Dark"
+   ]
+  },
+  "SM_Caliper_RR": {
+   "parent": "SUV",
+   "pivot": [
+    -147.5,
+    82.2,
+    38.0
+   ],
+   "materials": [
+    "M_Caliper",
+    "M_Plastic_Black",
+    "M_Steel",
+    "M_Steel_Dark"
+   ]
+  },
+  "SM_Door_FL": {
+   "parent": "SUV",
+   "pivot": [
+    81.5,
+    -92.017,
+    60.0
+   ],
+   "materials": [
+    "M_Chrome_Dark",
+    "M_Gloss_Black",
+    "M_Leather_Dark",
+    "M_Leather_Light",
+    "M_Paint",
+    "M_Plastic_Black"
+   ]
+  },
+  "SM_Door_FR": {
+   "parent": "SUV",
+   "pivot": [
+    81.5,
+    92.017,
+    60.0
+   ],
+   "materials": [
+    "M_Chrome_Dark",
+    "M_Gloss_Black",
+    "M_Leather_Dark",
+    "M_Leather_Light",
+    "M_Paint",
+    "M_Plastic_Black"
+   ]
+  },
+  "SM_Door_RL": {
+   "parent": "SUV",
+   "pivot": [
+    -10.5,
+    -91.439,
+    60.0
+   ],
+   "materials": [
+    "M_Chrome_Dark",
+    "M_Gloss_Black",
+    "M_Leather_Dark",
+    "M_Leather_Light",
+    "M_Paint",
+    "M_Plastic_Black"
+   ]
+  },
+  "SM_Door_RR": {
+   "parent": "SUV",
+   "pivot": [
+    -10.5,
+    91.439,
+    60.0
+   ],
+   "materials": [
+    "M_Chrome_Dark",
+    "M_Gloss_Black",
+    "M_Leather_Dark",
+    "M_Leather_Light",
+    "M_Paint",
+    "M_Plastic_Black"
+   ]
+  },
+  "SM_Glass": {
+   "parent": "SUV",
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "materials": [
+    "M_Glass_Lamp"
+   ]
+  },
+  "SM_Glass_FL": {
+   "parent": "SM_Door_FL",
+   "pivot": [
+    81.5,
+    -92.017,
+    60.0
+   ],
+   "materials": [
+    "M_Glass_Clear"
+   ]
+  },
+  "SM_Glass_FR": {
+   "parent": "SM_Door_FR",
+   "pivot": [
+    81.5,
+    92.017,
+    60.0
+   ],
+   "materials": [
+    "M_Glass_Clear"
+   ]
+  },
+  "SM_Glass_QL": {
+   "parent": "SUV",
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "materials": [
+    "M_Glass_Tint"
+   ]
+  },
+  "SM_Glass_QR": {
+   "parent": "SUV",
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "materials": [
+    "M_Glass_Tint"
+   ]
+  },
+  "SM_Glass_RL": {
+   "parent": "SM_Door_RL",
+   "pivot": [
+    -10.5,
+    -91.439,
+    60.0
+   ],
+   "materials": [
+    "M_Glass_Tint"
+   ]
+  },
+  "SM_Glass_RR": {
+   "parent": "SM_Door_RR",
+   "pivot": [
+    -10.5,
+    91.439,
+    60.0
+   ],
+   "materials": [
+    "M_Glass_Tint"
+   ]
+  },
+  "SM_Glass_Rear": {
+   "parent": "SM_Tailgate",
+   "pivot": [
+    -190.0,
+    -0.0,
+    155.1
+   ],
+   "materials": [
+    "M_Glass_Tint"
+   ]
+  },
+  "SM_Glass_Roof": {
+   "parent": "SUV",
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "materials": [
+    "M_Gloss_Black"
+   ]
+  },
+  "SM_Glass_Windscreen": {
+   "parent": "SUV",
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "materials": [
+    "M_Glass_Clear"
+   ]
+  },
+  "SM_Interior": {
+   "parent": "SUV",
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "materials": [
+    "M_Carpet",
+    "M_Chrome_Dark",
+    "M_Gloss_Black",
+    "M_Leather_Dark",
+    "M_Leather_Light",
+    "M_Lens_Red",
+    "M_Paint",
+    "M_Plastic_Black",
+    "M_Rubber",
+    "M_Screen",
+    "M_Screen_Driver",
+    "M_Steel",
+    "M_Steel_Dark",
+    "M_Underbody"
+   ]
+  },
+  "SM_Lights": {
+   "parent": "SUV",
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "materials": [
+    "M_Chrome_Dark",
+    "M_Gloss_Black",
+    "M_Lens_Projector",
+    "M_Lens_Red",
+    "M_Light_Red",
+    "M_Light_White",
+    "M_Plastic_Black"
+   ]
+  },
+  "SM_Mirror_L": {
+   "parent": "SM_Door_FL",
+   "pivot": [
+    81.5,
+    -92.017,
+    60.0
+   ],
+   "materials": [
+    "M_Gloss_Black",
+    "M_Indicator",
+    "M_Mirror",
+    "M_Paint",
+    "M_Plastic_Black",
+    "M_Rubber"
+   ]
+  },
+  "SM_Mirror_R": {
+   "parent": "SM_Door_FR",
+   "pivot": [
+    81.5,
+    92.017,
+    60.0
+   ],
+   "materials": [
+    "M_Gloss_Black",
+    "M_Indicator",
+    "M_Mirror",
+    "M_Paint",
+    "M_Plastic_Black",
+    "M_Rubber"
+   ]
+  },
+  "SM_SteeringWheel": {
+   "parent": "SUV",
+   "pivot": [
+    42.5,
+    38.5,
+    98.5
+   ],
+   "materials": [
+    "M_Chrome_Dark",
+    "M_Gloss_Black",
+    "M_Leather_Dark",
+    "M_Leather_Light",
+    "M_Plastic_Black"
+   ]
+  },
+  "SM_Tailgate": {
+   "parent": "SUV",
+   "pivot": [
+    -190.0,
+    -0.0,
+    155.1
+   ],
+   "materials": [
+    "M_Lens_Red",
+    "M_Light_Red",
+    "M_Paint",
+    "M_Plastic_Black",
+    "M_Plate",
+    "M_Plate_Text"
+   ]
+  },
+  "SM_Wheel_FL": {
+   "parent": "SUV",
+   "pivot": [
+    147.5,
+    -82.2,
+    38.0
+   ],
+   "materials": [
+    "M_Brake_Disc",
+    "M_Chrome_Dark",
+    "M_Gloss_Black",
+    "M_Plastic_Black",
+    "M_Rim_Black",
+    "M_Rim_Machined",
+    "M_Rubber",
+    "M_Rubber_Text",
+    "M_Steel",
+    "M_Steel_Dark"
+   ]
+  },
+  "SM_Wheel_FR": {
+   "parent": "SUV",
+   "pivot": [
+    147.5,
+    82.2,
+    38.0
+   ],
+   "materials": [
+    "M_Brake_Disc",
+    "M_Chrome_Dark",
+    "M_Gloss_Black",
+    "M_Plastic_Black",
+    "M_Rim_Black",
+    "M_Rim_Machined",
+    "M_Rubber",
+    "M_Rubber_Text",
+    "M_Steel",
+    "M_Steel_Dark"
+   ]
+  },
+  "SM_Wheel_RL": {
+   "parent": "SUV",
+   "pivot": [
+    -147.5,
+    -82.2,
+    38.0
+   ],
+   "materials": [
+    "M_Brake_Disc",
+    "M_Chrome_Dark",
+    "M_Gloss_Black",
+    "M_Plastic_Black",
+    "M_Rim_Black",
+    "M_Rim_Machined",
+    "M_Rubber",
+    "M_Rubber_Text",
+    "M_Steel",
+    "M_Steel_Dark"
+   ]
+  },
+  "SM_Wheel_RR": {
+   "parent": "SUV",
+   "pivot": [
+    -147.5,
+    82.2,
+    38.0
+   ],
+   "materials": [
+    "M_Brake_Disc",
+    "M_Chrome_Dark",
+    "M_Gloss_Black",
+    "M_Plastic_Black",
+    "M_Rim_Black",
+    "M_Rim_Machined",
+    "M_Rubber",
+    "M_Rubber_Text",
+    "M_Steel",
+    "M_Steel_Dark"
+   ]
+  }
+ },
+ "materials": {
+  "M_Brake_Disc": {
+   "color": [
+    0.42,
+    0.42,
+    0.43
+   ],
+   "metallic": 1,
+   "roughness": 0.3,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Caliper": {
+   "color": [
+    0.5,
+    0.17,
+    0.055
+   ],
+   "metallic": 0.55,
+   "roughness": 0.3,
+   "coat": 0.8,
+   "coat_roughness": 0.03
+  },
+  "M_Carpet": {
+   "color": [
+    0.022,
+    0.022,
+    0.024
+   ],
+   "metallic": 0,
+   "roughness": 0.95,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Chrome_Dark": {
+   "color": [
+    0.32,
+    0.33,
+    0.35
+   ],
+   "metallic": 1,
+   "roughness": 0.16,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Glass_Clear": {
+   "color": [
+    0.01,
+    0.012,
+    0.013
+   ],
+   "metallic": 0,
+   "roughness": 0.02,
+   "coat": 0,
+   "coat_roughness": 0.03,
+   "glass": true,
+   "opacity": 0.16
+  },
+  "M_Glass_Lamp": {
+   "color": [
+    0.01,
+    0.012,
+    0.013
+   ],
+   "metallic": 0,
+   "roughness": 0.02,
+   "coat": 0,
+   "coat_roughness": 0.03,
+   "glass": true,
+   "opacity": 0.28
+  },
+  "M_Glass_Tint": {
+   "color": [
+    0.01,
+    0.012,
+    0.013
+   ],
+   "metallic": 0,
+   "roughness": 0.02,
+   "coat": 0,
+   "coat_roughness": 0.03,
+   "glass": true,
+   "opacity": 0.8
+  },
+  "M_Gloss_Black": {
+   "color": [
+    0.006,
+    0.006,
+    0.007
+   ],
+   "metallic": 0,
+   "roughness": 0.06,
+   "coat": 0.6,
+   "coat_roughness": 0.03
+  },
+  "M_Indicator": {
+   "color": [
+    0.75,
+    0.33,
+    0.05
+   ],
+   "metallic": 0,
+   "roughness": 0.12,
+   "coat": 1.0,
+   "coat_roughness": 0.03
+  },
+  "M_Leather_Dark": {
+   "color": [
+    0.045,
+    0.043,
+    0.043
+   ],
+   "metallic": 0,
+   "roughness": 0.5,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Leather_Light": {
+   "color": [
+    0.5,
+    0.44,
+    0.37
+   ],
+   "metallic": 0,
+   "roughness": 0.52,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Lens_Projector": {
+   "color": [
+    0.75,
+    0.82,
+    0.92
+   ],
+   "metallic": 0,
+   "roughness": 0.03,
+   "coat": 1.0,
+   "coat_roughness": 0.03,
+   "emissive": [
+    0.8,
+    0.9,
+    1
+   ],
+   "emissive_strength": 1.6
+  },
+  "M_Lens_Red": {
+   "color": [
+    0.42,
+    0.006,
+    0.008
+   ],
+   "metallic": 0,
+   "roughness": 0.04,
+   "coat": 1.0,
+   "coat_roughness": 0.03,
+   "emissive": [
+    1,
+    0.015,
+    0.01
+   ],
+   "emissive_strength": 0.22
+  },
+  "M_Light_Red": {
+   "color": [
+    0.6,
+    0.01,
+    0.01
+   ],
+   "metallic": 0,
+   "roughness": 0.2,
+   "coat": 0,
+   "coat_roughness": 0.03,
+   "emissive": [
+    1,
+    0.02,
+    0.012
+   ],
+   "emissive_strength": 9.0
+  },
+  "M_Light_White": {
+   "color": [
+    0.9,
+    0.92,
+    0.95
+   ],
+   "metallic": 0,
+   "roughness": 0.25,
+   "coat": 1.0,
+   "coat_roughness": 0.03,
+   "emissive": [
+    0.86,
+    0.93,
+    1
+   ],
+   "emissive_strength": 7.0
+  },
+  "M_Mirror": {
+   "color": [
+    0.88,
+    0.89,
+    0.9
+   ],
+   "metallic": 1,
+   "roughness": 0.012,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Paint": {
+   "color": [
+    0.012,
+    0.062,
+    0.085
+   ],
+   "metallic": 0.72,
+   "roughness": 0.34,
+   "coat": 1.0,
+   "coat_roughness": 0.025
+  },
+  "M_Plastic_Black": {
+   "color": [
+    0.018,
+    0.018,
+    0.019
+   ],
+   "metallic": 0,
+   "roughness": 0.52,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Plate": {
+   "color": [
+    0.8,
+    0.8,
+    0.78
+   ],
+   "metallic": 0,
+   "roughness": 0.32,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Plate_Text": {
+   "color": [
+    0.012,
+    0.012,
+    0.012
+   ],
+   "metallic": 0,
+   "roughness": 0.4,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Rim_Black": {
+   "color": [
+    0.012,
+    0.012,
+    0.014
+   ],
+   "metallic": 0.3,
+   "roughness": 0.2,
+   "coat": 1.0,
+   "coat_roughness": 0.03
+  },
+  "M_Rim_Machined": {
+   "color": [
+    0.66,
+    0.67,
+    0.69
+   ],
+   "metallic": 1,
+   "roughness": 0.2,
+   "coat": 0.5,
+   "coat_roughness": 0.03
+  },
+  "M_Rubber": {
+   "color": [
+    0.016,
+    0.016,
+    0.0165
+   ],
+   "metallic": 0,
+   "roughness": 0.74,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Rubber_Text": {
+   "color": [
+    0.03,
+    0.03,
+    0.031
+   ],
+   "metallic": 0,
+   "roughness": 0.62,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Screen": {
+   "color": [
+    0.01,
+    0.01,
+    0.012
+   ],
+   "metallic": 0,
+   "roughness": 0.08,
+   "coat": 1.0,
+   "coat_roughness": 0.03,
+   "texture": "T_Screen1",
+   "emissive_strength": 1.6
+  },
+  "M_Screen_Driver": {
+   "color": [
+    0.01,
+    0.01,
+    0.012
+   ],
+   "metallic": 0,
+   "roughness": 0.08,
+   "coat": 1.0,
+   "coat_roughness": 0.03,
+   "texture": "T_Screen2",
+   "emissive_strength": 1.6
+  },
+  "M_Steel": {
+   "color": [
+    0.55,
+    0.55,
+    0.57
+   ],
+   "metallic": 1,
+   "roughness": 0.22,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Steel_Dark": {
+   "color": [
+    0.16,
+    0.16,
+    0.17
+   ],
+   "metallic": 1,
+   "roughness": 0.42,
+   "coat": 0,
+   "coat_roughness": 0.03
+  },
+  "M_Underbody": {
+   "color": [
+    0.012,
+    0.012,
+    0.012
+   ],
+   "metallic": 0,
+   "roughness": 0.8,
+   "coat": 0,
+   "coat_roughness": 0.03
+  }
+ }
+}

@@ -2,10 +2,14 @@
 
 **Last updated:** 31 December 2026 (City Sample world, `ADR-017`; `dist\Pileup-Lab-Win64.zip` = `3808.58 MB`, `74` files)  
 **Local repo:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)  
-**GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (private)  
+**GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (public)  
 **Engine:** Unreal Engine `5.9.0` (`++UE5+Release-5.9`, CL `61469031`)
 
 ## Where Things Stand
+
+- **IN PROGRESS (`ADR-018`, `ADR-019`):** Hector's own SUV and a round of speed fixes are on `main`. The packaged build with both is being made in `dist\Win64-new`. Still to check: how the SUV looks and crashes, that sleeping wrecks react when hit, and speed before and after.
+- **Why a clone looks worse:** GitHub has no Fab files (licence), so it shows simple fallback cars and no city. The full game is the packaged build, to be shared as a GitHub release in parts under 2 GB (`dist\release`, not published yet).
+- **DLSS:** NVIDIA's 8.9.1 beta plugin for UE 5.9 Preview 2 is downloaded, not installed. It must be rebuilt for 5.9.0 and stay out of Git.
 
 - **Latest (`ADR-017`):** City Sample cars, buildings and pedestrians, plus seated drivers, are in. They need the local Fab packs, which are not in Git. Older zip sizes and "add City Sample" steps below are out of date.
 - **Not checked yet:** the wreckage screenshot, and DX12 max graphics (`Play-Pileup-Lab-MaxGraphics.bat`) on an RTX machine.

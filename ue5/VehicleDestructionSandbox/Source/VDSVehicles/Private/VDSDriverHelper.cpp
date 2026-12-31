@@ -1,4 +1,7 @@
 #include "VDSDriverHelper.h"
+#include "Misc/CommandLine.h"
+#include "Misc/PackageName.h"
+#include "Misc/Parse.h"
 #include "Animation/AnimSequence.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -26,7 +29,8 @@ FVector UVDSDriverMeshComponent::GetCabinSeatOffsetForCategory(EVDSVehicleCatego
 	switch (Category)
 	{
 	case EVDSVehicleCategory::SUV:
-		return FVector(-10.0f, -38.0f, -124.0f);
+		// The hero SUV is right-hand drive.
+		return FVector(-10.0f, (!FParse::Param(FCommandLine::Get(), TEXT("VDSNoHeroSUV")) && FPackageName::DoesPackageExist(TEXT("/Game/HeroSUV/SM_VDS_SUV"))) ? 38.0f : -38.0f, -124.0f);
 	case EVDSVehicleCategory::Van:
 		return FVector(78.0f, -44.0f, -118.0f);
 	case EVDSVehicleCategory::Bus:
@@ -141,6 +145,8 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 		BodyMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		BodyMeshComp->SetCastShadow(false);
 		BodyMeshComp->SetVisibility(true);
+		BodyMeshComp->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+		BodyMeshComp->SetComponentTickInterval(1.0f / 15.0f);
 		BodyMeshComp->RegisterComponent();
 
 		if (bUsingCrowd && IdleAnim)
@@ -151,6 +157,7 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 		// Hide legs below hips so nothing ever protrudes beneath vehicle undercarriages/tarmac.
 		BodyMeshComp->HideBoneByName(TEXT("thigh_l"), PBO_None);
 		BodyMeshComp->HideBoneByName(TEXT("thigh_r"), PBO_None);
+		BodyMeshComp->RefreshBoneTransforms(); // apply the hidden legs now, before the driver is first seen
 
 		if (bUsingCrowd && TopSK)
 		{

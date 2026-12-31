@@ -6,7 +6,7 @@
 ## Project Context
 
 - **Game:** **Pileup Lab** (fictional highway-style physics-based vehicle destruction sandbox; zero human injury modelling)
-- **Repository:** `https://github.com/hectorfitch-coder/GameDev` (private, branch `main`)
+- **Repository:** `https://github.com/hectorfitch-coder/GameDev` (public, branch `main`)
 - **UE Project:** `ue5/VehicleDestructionSandbox/VehicleDestructionSandbox.uproject`
 - **Engine:** **Unreal Engine 5.9.0** (`++UE5+Release-5.9`, CL `61469031`)
 - **Confirmed Target Host:** **Windows x64 (`AMD64`) + NVIDIA RTX 50-series (Blackwell) + 32 GB RAM** — full hardware support for **DLSS 5 (3D-Guided Neural Rendering)**, Multi Frame Generation, Ray Reconstruction, MAX RTX Lumen HWRT/Nanite/VSM, NVENC Pixel Streaming, and UE 5.9 Wasm/WebGPU compilation.

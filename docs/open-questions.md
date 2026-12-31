@@ -22,3 +22,8 @@
 - Add **MetaSounds** procedural engine, tyre-screech, crunch, and glass-shatter audio + **Niagara** sparks/dust/smoke bursts.
 - Add highway layout presets beyond `Straightaway` (`CurvedInterchange`, `TunnelExit`, `TollPlazaMerge`).
 - When ready for £0 public static browser publishing: link `hectorfitch-coder` to Epic Games (2 mins) and run `tools/wasm-build/BORROWED-PC-CHECKLIST.md` **once** on Hector's brother's x64 PC for Cloudflare Pages hosting (`ADR-006` / `ADR-008`).
+
+## Open After the Speed Fixes (31 Dec 2026)
+
+- Is the game smooth on the RTX 50-series PC? Only that PC can show it.
+- Does NVIDIA's 8.9.1 beta plugin build and run on UE 5.9.0? DLSS 5 Neural Rendering has no public release, and the community plugins do not support packaged games.

@@ -4,6 +4,8 @@ An original, visually realistic, physics-based vehicle destruction sandbox built
 
 > **Content guardrail:** Strictly fictional closed-course highway environments. Zero human injury or fatality modelling.
 
+> **Cloning this repository does not give you the full game.** The city, City Sample cars and people come from Fab, whose licence does not allow the raw files here, so a clone shows simple fallback cars and no city. The full game is the packaged Windows build.
+
 ## How to Play Milestone 1
 
 ### Option A — Local Snapdragon X Laptop (Editor, Works Right Now)
