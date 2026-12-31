@@ -75,6 +75,9 @@
 - `-VDSModeBot` takes several groups separated by semicolons, for headless fixed-step runs; the command is in `docs/game-modes.md`.
 - Medals are provisional figures from one to three runs each.
 - Head-On: lane 0 comes up from behind the player, so that a crash has traffic running into it.
+- Tower walls are dropped as whole components that reach past where the box takes over, so tall towers keep their upper floors.
+- A touch involves the player only once they have driven, or their car had moved 3 m before anything struck it: a parked car wins nothing.
+- A scene save that cannot be moved into place is kept and `F9` loads it. A traffic key saves only the value it changes.
 
 ## 2026-12-31 — CDO Cook Fix, Verified Standalone Win64 Build & Brother Distribution Zip
 

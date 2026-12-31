@@ -58,11 +58,21 @@ bool UVDSScenarioSubsystem::SaveSceneToFile(const FString& SlotName, const VDS::
 	// Written beside the old file and moved over it, so that a failed write leaves the old one whole.
 	const FString Path = ResolveScenarioPath(SlotName);
 	const FString Temp = Path + TEXT(".tmp");
+	// A copy left by a failed move may be the only one, so it is put in place before being written over.
+	if (!FPaths::FileExists(Path) && FPaths::FileExists(Temp))
+	{
+		IFileManager::Get().Move(*Path, *Temp);
+	}
 	FString Written;
-	if (!FFileHelper::SaveStringToFile(Text, *Temp) || !FFileHelper::LoadFileToString(Written, *Temp) || Written != Text
-		|| !IFileManager::Get().Move(*Path, *Temp, true))
+	if (!FFileHelper::SaveStringToFile(Text, *Temp) || !FFileHelper::LoadFileToString(Written, *Temp) || Written != Text)
 	{
 		IFileManager::Get().Delete(*Temp);
+		OutError = TEXT("Could not save the scene");
+		return false;
+	}
+	// Moving may delete the old file first, so if it fails the new one is kept: it can still be loaded.
+	if (!IFileManager::Get().Move(*Path, *Temp, true))
+	{
 		OutError = TEXT("Could not save the scene");
 		return false;
 	}
@@ -71,7 +81,9 @@ bool UVDSScenarioSubsystem::SaveSceneToFile(const FString& SlotName, const VDS::
 
 bool UVDSScenarioSubsystem::ReadSceneFile(const FString& SlotName, VDS::ScenarioData& OutData, FString& OutError) const
 {
-	const FString Path = ResolveScenarioPath(SlotName);
+	FString Path = ResolveScenarioPath(SlotName);
+	// Left behind if a save could not be moved into place.
+	if (!FPaths::FileExists(Path)) Path += TEXT(".tmp");
 	if (!FPaths::FileExists(Path))
 	{
 		OutError = TEXT("No saved scene");

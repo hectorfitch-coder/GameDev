@@ -151,6 +151,11 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 			UpdateFacts(*Current);
 			UpdateRoadblockLine(*Current);
 		}
+		if (const AVDSDestructibleVehicle* Player = Current->GetPlayerVehicle())
+		{
+			Run.NoteInput(Player->ThrottleInput, Player->bBoost);
+			Run.NotePosition(ToCore(Player->GetActorLocation()));
+		}
 		CheckContact(*Current);
 		Run.Tick(DeltaTime, Facts);
 		if (Run.ConsumeFinalBlast()) FireBlast();
@@ -181,6 +186,8 @@ void UVDSChallengeSubsystem::HandleScoreEvent(const VDS::CollisionScoreEvent& Ev
 		Damage.Parts = Event.DetachedPartsCount;
 		Damage.Glass = Event.ShatteredGlassCount;
 		Damage.TimeSeconds = Event.TimeSeconds;
+		// The throttle may have been opened only this frame.
+		if (Player) Run.NoteInput(Player->ThrottleInput, Player->bBoost);
 		Run.RecordDamage(Damage);
 		return;
 	}
@@ -189,8 +196,10 @@ void UVDSChallengeSubsystem::HandleScoreEvent(const VDS::CollisionScoreEvent& Ev
 void UVDSChallengeSubsystem::HandleDrumsSetOff(const UWorld* World, const AActor* HitBy)
 {
 	const AVDSHighwayArena* Current = Arena.Get();
-	if (World == GetWorld() && Current && HitBy && HitBy == Current->GetPlayerVehicle())
+	const AVDSDestructibleVehicle* Player = Current ? Current->GetPlayerVehicle() : nullptr;
+	if (World == GetWorld() && Player && HitBy == Player)
 	{
+		Run.NoteInput(Player->ThrottleInput, Player->bBoost);
 		Run.SetInvolved();
 	}
 }

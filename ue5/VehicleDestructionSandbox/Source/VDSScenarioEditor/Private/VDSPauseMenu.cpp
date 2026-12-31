@@ -391,9 +391,9 @@ void SVDSPauseMenu::BuildSetupRows()
 
 	// The traffic settings of the layout shown above. Speed applies at once; a new number needs a rebuild.
 	const auto ShownTraffic = [WeakArena, ShownPreset]() { return WeakArena->GetLayoutSettings(ShownPreset()); };
-	const auto SetTraffic = [this, WeakArena, ShownPreset](const VDS::LayoutSettings& Settings)
+	const auto SetTraffic = [this, WeakArena, ShownPreset](const VDS::LayoutSettings& Settings, bool bSaveBoth)
 	{
-		WeakArena->SetLayoutSettings(ShownPreset(), Settings);
+		WeakArena->SetLayoutSettings(ShownPreset(), Settings, true, bSaveBoth);
 		Owner->PendingSetup.bRelayout = Owner->bInStagingMode ? WeakArena->NeedsRelayout() : WeakArena->IsVehicleCountPending();
 	};
 	AddSelector(TEXT("Traffic speed"), TEXT("Speed of this layout's fastest traffic"),
@@ -402,7 +402,7 @@ void SVDSPauseMenu::BuildSetupRows()
 		{
 			VDS::LayoutSettings Settings = ShownTraffic();
 			Settings.SpeedKmh = VDS::StepTrafficSpeed(Settings.SpeedKmh, Direction);
-			SetTraffic(Settings);
+			SetTraffic(Settings, false);
 		});
 	AddSelector(TEXT("Vehicles"), TEXT("Other vehicles in this layout; takes effect when the crash is rebuilt"),
 		[ShownTraffic]() { return FString::Printf(TEXT("%d"), ShownTraffic().Vehicles); },
@@ -410,11 +410,11 @@ void SVDSPauseMenu::BuildSetupRows()
 		{
 			VDS::LayoutSettings Settings = ShownTraffic();
 			Settings.Vehicles = VDS::StepVehicleCount(UVDSChallengeSubsystem::GetLayoutIndex(ShownPreset()), Settings.Vehicles, Direction);
-			SetTraffic(Settings);
+			SetTraffic(Settings, false);
 		});
 	AddAction(TEXT("Standard traffic"), TEXT("Restores this layout's standard speed and number"), [SetTraffic, ShownPreset]()
 	{
-		SetTraffic(VDS::GetStandardSettings(UVDSChallengeSubsystem::GetLayoutIndex(ShownPreset())));
+		SetTraffic(VDS::GetStandardSettings(UVDSChallengeSubsystem::GetLayoutIndex(ShownPreset())), true);
 	});
 
 	const auto ShownHero = [this, WeakArena]()

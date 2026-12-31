@@ -24,7 +24,9 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 - **Score:** damage value in pounds for traffic vehicles, plus `WreckBonus` for each one wrecked. The player's own car never scores.
   In Pile-Up each vehicle first wrecked within `BlastWindowSeconds` (2 s) of your own blast adds £25,000 more, shown on the results as the blast
   bonus, so that timing a blast counts for more than what piles in by itself. The amount and the window are first guesses, to be tuned.
-- **Involved:** traffic damage counts only once you have touched a vehicle, a drum or something you placed. Damage to your own car from a barrier,
+- **Involved:** traffic damage counts only once you have touched a vehicle, a drum or something you placed. A touch counts only if you have driven in
+  this run (throttle, brake, reverse or nitro) or your car had moved more than 3 m before anything struck it, so a parked car that is run into wins nothing.
+  Damage to your own car from a barrier,
   a pole or a hard landing does not count as touching, so a run in which you only wreck yourself ends as "No crash".
 - **Clock:** game time, so slow motion never costs the player time and pausing stops it.
 - **Run states:** Ready (driving, no crash yet), Live (after the first wreck), Finished. If nothing is wrecked within `CommitSeconds`, the run ends as "No crash".

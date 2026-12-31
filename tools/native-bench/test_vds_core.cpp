@@ -581,10 +581,18 @@ namespace
 		LimbCut Cut = LimbCut::Count;
 		Check(M.MaxAis() == 0 && M.InjurySeverityScore() == 0 && M.Status() == Consciousness::Unhurt && !M.ConsumeSever(Cut), "Reset clears every injury");
 	}
-	VDS::ChallengeRun StartRun(VDS::ChallengeMode Mode, int Layout)
+	/** A run in which the player has driven but touched nothing. */
+	VDS::ChallengeRun DrivenRun(VDS::ChallengeMode Mode, int Layout)
 	{
 		VDS::ChallengeRun Run;
 		Run.Start(VDS::GetChallengeSpec(Mode, Layout));
+		Run.NoteInput(1.0f, false);
+		return Run;
+	}
+
+	VDS::ChallengeRun StartRun(VDS::ChallengeMode Mode, int Layout)
+	{
+		VDS::ChallengeRun Run = DrivenRun(Mode, Layout);
 		Run.SetInvolved();
 		return Run;
 	}
@@ -805,8 +813,7 @@ namespace
 		using Mode = VDS::ChallengeMode;
 		using State = VDS::ChallengeState;
 		{
-			VDS::ChallengeRun Run;
-			Run.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			VDS::ChallengeRun Run = DrivenRun(Mode::PileUp, 0);
 			Damage(Run, 1, 0.5f);
 			Damage(Run, 2, 0.5f);
 			Check(Run.GetState() == State::Ready && Run.GetScore() == 0.0 && !Run.IsInvolved(), "Traffic crashing by itself scores nothing");
@@ -818,22 +825,59 @@ namespace
 			Check(Run.GetWrecks() == 1 && std::fabs(Run.GetScore() - 6000.0) < 0.01, "Only damage after involvement scores");
 		}
 		{
-			VDS::ChallengeRun Run;
-			Run.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			VDS::ChallengeRun Run = DrivenRun(Mode::PileUp, 0);
 			Damage(Run, 1, 0.1f, false, true);
 			Check(Run.IsInvolved() && Run.GetWrecks() == 1, "Touching a vehicle involves the player");
-			VDS::ChallengeRun Alone;
-			Alone.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			VDS::ChallengeRun Alone = DrivenRun(Mode::PileUp, 0);
 			Damage(Alone, 9, 0.8f, true);
 			Advance(Alone, 31.0f);
 			Check(Alone.GetState() == State::Finished && Alone.GetEndReason() == VDS::ChallengeEnd::NoCrash && Alone.GetScore() == 0.0,
 				"Wrecking alone against a barrier ends by itself as no crash");
 			Advance(Run, 1.0f);
-			VDS::ChallengeRun Drums;
-			Drums.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			VDS::ChallengeRun Drums = DrivenRun(Mode::PileUp, 0);
 			Drums.SetInvolved();
 			Damage(Drums, 1);
 			Check(Drums.GetWrecks() == 1, "Setting off drums involves the player");
+		}
+		for (const Mode Each : { Mode::PileUp, Mode::RushHour, Mode::Roadblock, Mode::SetPiece })
+		{
+			const int Layout = Each == Mode::SetPiece ? 2 : 0;
+			auto Parked = [Each, Layout]()
+			{
+				VDS::ChallengeRun Run;
+				Run.Start(VDS::GetChallengeSpec(Each, Layout));
+				Run.NotePosition(VDS::Vec3(100.0f, 200.0f, 50.0f));
+				return Run;
+			};
+			VDS::ChallengeRun Idle = Parked();
+			Damage(Idle, 1, 0.5f, false, true);
+			Idle.SetInvolved();
+			// Shoved well away by what ran into it.
+			Idle.NotePosition(VDS::Vec3(1500.0f, 200.0f, 50.0f));
+			Damage(Idle, 2, 0.5f, false, true);
+			Idle.SetInvolved();
+			Advance(Idle, 100.0f);
+			Check(!Idle.IsInvolved() && !Idle.HasDriven() && Idle.GetScore() == 0.0 && Idle.GetMedal() == VDS::ChallengeMedal::None,
+				"A parked car that is run into scores nothing and wins nothing");
+			for (const float Input : { 1.0f, -1.0f, 0.0f })
+			{
+				VDS::ChallengeRun Run = Parked();
+				Run.NoteInput(Input, Input == 0.0f); // throttle, brake or reverse, and nitro
+				Damage(Run, 1, 0.5f, false, true);
+				// In Set Piece what the player touches does not score.
+				Check(Run.IsInvolved() && (Each == Mode::SetPiece || Run.GetScore() > 0.0), "Contact counts once the player has driven");
+			}
+			VDS::ChallengeRun Rolled = Parked();
+			Rolled.NotePosition(VDS::Vec3(100.0f, 450.0f, 50.0f));
+			Check(!Rolled.HasDriven(), "Moving under 3 m is not driving");
+			Rolled.NotePosition(VDS::Vec3(100.0f, 550.0f, 50.0f));
+			Rolled.SetInvolved();
+			Check(Rolled.IsInvolved(), "A car that has moved over 3 m before the contact counts");
+			VDS::ChallengeRun Late = Parked();
+			Late.SetInvolved();
+			Late.NoteInput(1.0f, false);
+			Late.SetInvolved();
+			Check(Late.IsInvolved(), "Driving after being run into still counts");
 		}
 		{
 			VDS::ChallengeRun Run = StartRun(Mode::Roadblock, 0);
@@ -1014,6 +1058,7 @@ namespace
 			VDS::ChallengeRun Again = StartRun(Mode::Roadblock, 1);
 			Again.TrackRoadVehicle(100, 500.0f);
 			Again.Start(VDS::GetChallengeSpec(Mode::Roadblock, 1));
+			Again.NoteInput(1.0f, false);
 			Again.SetInvolved();
 			Damage(Again, 1);
 			Advance(Again, 6.1f);
@@ -1291,6 +1336,69 @@ namespace
 		Check(OnPeople == 0, "Contraflow drums are clear of the people on the shoulders", std::to_string(OnPeople).c_str());
 	}
 
+	void TestSavedLayoutChoice()
+	{
+		using namespace VDS;
+		// Loaded from a scene: 120 km/h and 60 vehicles, over a saved 70 and 24.
+		const LayoutSettings Saved{ 70.0f, 24 };
+		const LayoutSettings Loaded{ 120.0f, 60 };
+		const LayoutSettings Faster = MergeChangedSettings(Saved, Loaded, { 125.0f, 60 });
+		const LayoutSettings More = MergeChangedSettings(Saved, Loaded, { 120.0f, 65 });
+		Check(Faster.SpeedKmh == 125.0f && Faster.Vehicles == 24, "A speed step after a load saves the speed only");
+		Check(More.SpeedKmh == 70.0f && More.Vehicles == 65, "A vehicle step after a load saves the number only");
+	}
+
+	void TestCityWallsMeetBoxes()
+	{
+		using namespace VDS;
+		const float BoxStart = CityBoxStartCm(CityMaxDrawDistanceCm);
+		int Holes = 0;
+		for (const float Height : { 5000.0f, 10000.0f, 18000.0f, 25000.0f, 40000.0f })
+		{
+			for (const float Width : { 2000.0f, 5000.0f, 10000.0f })
+			{
+				const Vec3 BoxCentre(0.0f, 0.0f, Height * 0.5f);
+				const float Half = Width * 0.5f;
+				// Wall components: the whole shell, the top tenth, the ground floor and one face.
+				struct FWall { Vec3 Centre; Vec3 Extent; };
+				const FWall Walls[] = {
+					{ BoxCentre, Vec3(Half, Half, Height * 0.5f) },
+					{ Vec3(0.0f, 0.0f, Height * 0.95f), Vec3(Half, Half, Height * 0.05f) },
+					{ Vec3(0.0f, 0.0f, 250.0f), Vec3(Half, Half, 250.0f) },
+					{ Vec3(-Half, 0.0f, Height * 0.5f), Vec3(0.0f, Half, Height * 0.5f) },
+				};
+				for (const FWall& Wall : Walls)
+				{
+					const float Offset = std::sqrt(LengthSq(Wall.Centre - BoxCentre));
+					const float Radius = std::sqrt(LengthSq(Wall.Extent));
+					for (float Away = 0.0f; Away <= 120000.0f; Away += 250.0f)
+					{
+						for (const float EyeZ : { 200.0f, 5000.0f, Height })
+						{
+							for (const float Side : { -1.0f, 1.0f })
+							{
+								const Vec3 Eye(Side * Away, Away * 0.3f, EyeZ);
+								const bool bBox = std::sqrt(LengthSq(Eye - BoxCentre)) >= BoxStart;
+								const bool bComponent = std::sqrt(LengthSq(Eye - Wall.Centre)) <= CityWallDrawDistanceCm(Offset);
+								bool bPieces = true;
+								// The corners of its bounds are the furthest that a piece can be.
+								for (int Corner = 0; Corner < 8; ++Corner)
+								{
+									const Vec3 At(Wall.Centre.x + (Corner & 1 ? Wall.Extent.x : -Wall.Extent.x),
+										Wall.Centre.y + (Corner & 2 ? Wall.Extent.y : -Wall.Extent.y),
+										Wall.Centre.z + (Corner & 4 ? Wall.Extent.z : -Wall.Extent.z));
+									bPieces &= std::sqrt(LengthSq(Eye - At)) <= CityWallPieceDrawDistanceCm(Offset, Radius);
+								}
+								if (!bBox && !(bComponent && bPieces)) ++Holes;
+							}
+						}
+					}
+				}
+			}
+		}
+		Check(Holes == 0, "From every distance a tower of 50 to 400 m has its walls or its box", std::to_string(Holes).c_str());
+	}
+
 	void TestCityDetail()
 	{
 		using namespace VDS;
@@ -1311,7 +1419,10 @@ namespace
 		Check(std::isfinite(CityUnscaledCm(25500.0f, 0.0f)), "A view distance scale of nothing does not divide by nothing");
 		// A tower 50 m square and 400 m tall, wider of bounds than any expected, is not looked at from 1.3 km.
 		const float Radius = std::sqrt(2500.0f * 2500.0f * 2.0f + 20000.0f * 20000.0f);
-		Check(CityComponentDrawDistanceCm(CityMaxDrawDistanceCm, Radius) < 75000.0f, "The walls of a very tall tower are off at 750 m");
+		Check(CityComponentDrawDistanceCm(CityMaxDrawDistanceCm, Radius) < 75000.0f, "A large part of a very tall tower is off at 750 m");
+		Check(CityIsWall(9.0f, 50.0f, 100.0f) && !CityIsWall(8.0f, 50.0f, 100.0f) && CityIsWall(5.0f, 5.0f, 100.0f)
+			&& !CityIsWall(0.0f, 0.0f, 0.0f), "Walls are the components with much of the surface, and always the largest");
+		TestCityWallsMeetBoxes();
 	}
 
 	void TestHills()
@@ -1545,6 +1656,7 @@ int main()
 	TestTrafficValidatorAndPlacing();
 	TestShoulderDrums();
 	TestCityDetail();
+	TestSavedLayoutChoice();
 	TestRandomRebuildsAndPlacements();
 	TestHills();
 	TestLampColumns();

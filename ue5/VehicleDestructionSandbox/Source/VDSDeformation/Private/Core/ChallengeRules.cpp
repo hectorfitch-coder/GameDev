@@ -199,8 +199,9 @@ namespace VDS
 		if (Damage.AddedRatio <= 0.0f && Damage.Parts == 0 && Damage.Glass == 0) return;
 		if (Damage.AddedRatio > QuietRatio || Damage.Parts > 0 || Damage.Glass > 0) QuietSeconds = 0.0f;
 
+		if (!bDriven && (Damage.bTouchedByPlayer || Damage.bIsPlayer)) bStruck = true;
 		// The player's own damage, from a barrier or a hard landing, involves nobody.
-		if (Damage.bTouchedByPlayer && !Damage.bIsPlayer) bInvolved = true;
+		if (Damage.bTouchedByPlayer && !Damage.bIsPlayer) SetInvolved();
 		Vehicle& Hit = Vehicles[Damage.VehicleId];
 		if (Damage.bIsPlayer) return;
 
@@ -242,9 +243,30 @@ namespace VDS
 		}
 	}
 
+	void ChallengeRun::NoteInput(float Throttle, bool bBoost)
+	{
+		if (IsRunning() && (std::fabs(Throttle) > DrivenInput || bBoost)) bDriven = true;
+	}
+
+	void ChallengeRun::NotePosition(const Vec3& Position)
+	{
+		if (!IsRunning()) return;
+		if (!bStartKnown)
+		{
+			StartPosition = Position;
+			bStartKnown = true;
+			return;
+		}
+		const float X = Position.x - StartPosition.x;
+		const float Y = Position.y - StartPosition.y;
+		if (!bStruck && X * X + Y * Y > DrivenMoveCm * DrivenMoveCm) bDriven = true;
+	}
+
 	void ChallengeRun::SetInvolved()
 	{
-		if (IsRunning()) bInvolved = true;
+		if (!IsRunning()) return;
+		if (bDriven) bInvolved = true;
+		else bStruck = true;
 	}
 
 	void ChallengeRun::TrackRoadVehicle(uint32_t VehicleId, float PastJunctionCm, bool bYielded)

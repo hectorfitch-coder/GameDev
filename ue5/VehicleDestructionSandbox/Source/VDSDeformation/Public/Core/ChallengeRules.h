@@ -17,6 +17,10 @@ namespace VDS
 	/** The Roadblock line is this far past the junction. */
 	constexpr float RoadblockLinePastJunctionCm = 6000.0f;
 
+	/** The player has driven once this much throttle, brake or reverse is given, or their car has moved this far unstruck. */
+	constexpr float DrivenInput = 0.05f;
+	constexpr float DrivenMoveCm = 300.0f;
+
 	struct ChallengeSpec
 	{
 		ChallengeMode Mode = ChallengeMode::FreePlay;
@@ -99,7 +103,15 @@ namespace VDS
 		void Reset();
 
 		void RecordDamage(const ChallengeDamage& Damage);
-		/** The player has touched traffic or set off drums. Traffic damage before this counts for nothing. */
+		/** The player's throttle (below zero is brake and reverse) and nitro. Give them often. */
+		void NoteInput(float Throttle, bool bBoost);
+		/** Where the player's car is. Give it often, and before looking for contact. */
+		void NotePosition(const Vec3& Position);
+		bool HasDriven() const { return bDriven; }
+		/**
+		 * The player has touched traffic or set off drums. It counts only once they have driven, so that a parked car
+		 * that is run into involves nobody. Traffic damage before this counts for nothing.
+		 */
 		void SetInvolved();
 		bool IsInvolved() const { return bInvolved; }
 		/**
@@ -165,6 +177,10 @@ namespace VDS
 		std::unordered_map<uint32_t, Vehicle> Vehicles; // every vehicle damaged this run
 		std::unordered_map<uint32_t, RoadVehicle> RoadVehicles; // Roadblock only
 		bool bInvolved = false;
+		bool bDriven = false;
+		bool bStruck = false; // touched or damaged before driving, so any movement since is not the player's
+		bool bStartKnown = false;
+		Vec3 StartPosition;
 		double DamageValue = 0.0;
 		double EndBonus = 0.0;
 		int Wrecks = 0;

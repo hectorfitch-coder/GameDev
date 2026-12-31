@@ -151,7 +151,7 @@ public:
 	/** Speed and number of vehicles chosen for a layout. */
 	VDS::LayoutSettings GetLayoutSettings(EVDSCrashPreset Preset);
 	/** A new speed takes effect at once; a new number at the next rebuild. bSave is ignored in a test run, which saves nothing. */
-	void SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings, bool bSave = true);
+	void SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings, bool bSave = true, bool bSaveBoth = false);
 
 	/** Rebuilds once the traffic keys have been quiet for a moment. */
 	void RebuildSoon();

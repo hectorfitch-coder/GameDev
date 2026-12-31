@@ -102,6 +102,8 @@ namespace VDS
 	};
 
 	VDS_CORE_API LayoutSettings GetStandardSettings(int Layout);
+	/** What to keep saved: what was saved before, with only the values that have just changed. */
+	VDS_CORE_API LayoutSettings MergeChangedSettings(const LayoutSettings& Saved, const LayoutSettings& Before, const LayoutSettings& After);
 	VDS_CORE_API int ClampVehicleCount(int Count);
 	VDS_CORE_API float ClampTrafficSpeed(float SpeedKmh);
 	/** The next multiple of five or standard number above (Direction > 0) or below. */

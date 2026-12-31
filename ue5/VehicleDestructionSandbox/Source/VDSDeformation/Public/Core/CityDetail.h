@@ -34,6 +34,30 @@ namespace VDS
 		return CullCm / std::max(ViewDistanceScale, 0.05f);
 	}
 
+	/** A component holding more than this share of its tower's surface is taken to be wall. */
+	constexpr float CityWallShare = 0.08f;
+
+	/** The component with the most surface is wall too, so that every tower has one. */
+	constexpr bool CityIsWall(float Surface, float LargestSurface, float TotalSurface)
+	{
+		return Surface > 0.0f && (Surface >= LargestSurface || Surface > TotalSurface * CityWallShare);
+	}
+
+	/**
+	 * A wall component is dropped as a whole, this far from the middle of its bounds. CentreOffsetCm is how far that
+	 * is from the middle of the box, so that the box, which starts by its own middle, is always there by then.
+	 */
+	constexpr float CityWallDrawDistanceCm(float CentreOffsetCm)
+	{
+		return CityMaxDrawDistanceCm + CentreOffsetCm;
+	}
+
+	/** Far enough that no one piece of a wall is dropped before its component is. */
+	constexpr float CityWallPieceDrawDistanceCm(float CentreOffsetCm, float BoundsRadiusCm)
+	{
+		return CityWallDrawDistanceCm(CentreOffsetCm) + BoundsRadiusCm;
+	}
+
 	/** Where a tower's plain box takes over: a little before its walls stop, so that there is no hole. */
 	constexpr float CityBoxStartCm(float WallDrawDistanceCm)
 	{

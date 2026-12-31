@@ -1366,10 +1366,12 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		TArray<UStaticMeshComponent*> Meshes;
 		Bldg.GetComponents<UStaticMeshComponent>(Meshes);
 		int32 Instances = 0;
-		// The walls are taken to be the parts with the most surface between them.
-		float WallSurface = 0.0f;
-		int32 Wall = INDEX_NONE;
+		const FBox Bounds = Bldg.GetComponentsBoundingBox(true);
+		// Each part's surface, to tell the walls from the rest.
 		const int32 FirstPart = SkylineParts.Num();
+		TArray<float> Surfaces;
+		float LargestSurface = 0.0f;
+		float TotalSurface = 0.0f;
 		for (UStaticMeshComponent* Mesh : Meshes)
 		{
 			UInstancedStaticMeshComponent* Instanced = Cast<UInstancedStaticMeshComponent>(Mesh);
@@ -1392,20 +1394,23 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			}
 			const float Radius = static_cast<float>(Mesh->GetStaticMesh()->GetBounds().SphereRadius) * Scale;
 			const float Surface = Count * FMath::Square(Radius);
-			if (Surface > WallSurface)
-			{
-				WallSurface = Surface;
-				Wall = SkylineParts.Num();
-			}
-			SkylineParts.Add({ Mesh, VDS::CityDrawDistanceCm(Radius), 0.0f });
+			Surfaces.Add(Surface);
+			LargestSurface = FMath::Max(LargestSurface, Surface);
+			TotalSurface += Surface;
+			const float PartCm = VDS::CityDrawDistanceCm(Radius);
+			SkylineParts.Add({ Mesh, PartCm, VDS::CityComponentDrawDistanceCm(PartCm, static_cast<float>(Mesh->Bounds.SphereRadius)) });
 			if (!bKeepShadow) Mesh->SetCastShadow(false);
 		}
-		// The walls go all the way to where the box takes over, however small their parts are.
-		if (Wall != INDEX_NONE) SkylineParts[Wall].PartCm = VDS::CityMaxDrawDistanceCm;
 		for (int32 i = FirstPart; i < SkylineParts.Num(); ++i)
 		{
 			FTowerPart& Part = SkylineParts[i];
-			Part.ComponentCm = VDS::CityComponentDrawDistanceCm(Part.PartCm, static_cast<float>(Part.Mesh->Bounds.SphereRadius));
+			// The walls go all the way to where the box takes over, however small their pieces are.
+			if (VDS::CityIsWall(Surfaces[i - FirstPart], LargestSurface, TotalSurface))
+			{
+				const float OffsetCm = Bounds.IsValid ? static_cast<float>(FVector::Dist(Part.Mesh->Bounds.Origin, Bounds.GetCenter())) : 0.0f;
+				Part.PartCm = VDS::CityWallPieceDrawDistanceCm(OffsetCm, static_cast<float>(Part.Mesh->Bounds.SphereRadius));
+				Part.ComponentCm = VDS::CityWallDrawDistanceCm(OffsetCm);
+			}
 			ApplyTowerDrawDistance(Part);
 		}
 		TotalComponents += Meshes.Num();
@@ -1416,7 +1421,6 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Tower %s: %d mesh components, %d instances."), *BldgClass->GetName(), Meshes.Num(), Instances);
 		}
 
-		const FBox Bounds = Bldg.GetComponentsBoundingBox(true);
 		if (!bCheap || !BoxMesh || !Bounds.IsValid) return;
 		// The front rows stand square to the road, so their size is the class's own.
 		if (!TowerShapes.Contains(BldgClass))
@@ -2016,15 +2020,24 @@ VDS::LayoutSettings AVDSHighwayArena::GetLayoutSettings(EVDSCrashPreset Preset)
 	return LayoutChoices.Add(Preset, Settings);
 }
 
-void AVDSHighwayArena::SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings, bool bSave)
+void AVDSHighwayArena::SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings, bool bSave, bool bSaveBoth)
 {
+	const VDS::LayoutSettings Before = GetLayoutSettings(Preset);
 	VDS::LayoutSettings Clamped;
 	Clamped.SpeedKmh = VDS::ClampTrafficSpeed(Settings.SpeedKmh);
 	Clamped.Vehicles = VDS::ClampVehicleCount(Settings.Vehicles);
 	LayoutChoices.Add(Preset, Clamped);
 	if (bSave && !IsTestRun())
 	{
-		UVDSPlayerSettings::Get()->SetLayoutChoice(LayoutOf(Preset), Clamped);
+		// Only what has changed here is saved: the rest may have come from a loaded scene.
+		VDS::LayoutSettings Kept = Clamped;
+		if (!bSaveBoth)
+		{
+			VDS::LayoutSettings Saved = VDS::GetStandardSettings(LayoutOf(Preset));
+			UVDSPlayerSettings::Get()->GetLayoutChoice(LayoutOf(Preset), Saved);
+			Kept = VDS::MergeChangedSettings(Saved, Before, Clamped);
+		}
+		UVDSPlayerSettings::Get()->SetLayoutChoice(LayoutOf(Preset), Kept);
 		VDSGraphics::Save();
 	}
 	if (Preset != ActivePreset) return;

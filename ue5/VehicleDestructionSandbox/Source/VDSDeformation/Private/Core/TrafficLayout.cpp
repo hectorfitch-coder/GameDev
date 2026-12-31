@@ -66,6 +66,14 @@ namespace VDS
 		}
 	}
 
+	LayoutSettings MergeChangedSettings(const LayoutSettings& Saved, const LayoutSettings& Before, const LayoutSettings& After)
+	{
+		LayoutSettings Out = Saved;
+		if (After.SpeedKmh != Before.SpeedKmh) Out.SpeedKmh = After.SpeedKmh;
+		if (After.Vehicles != Before.Vehicles) Out.Vehicles = After.Vehicles;
+		return Out;
+	}
+
 	int ClampVehicleCount(int Count)
 	{
 		return std::clamp(Count, MinTrafficVehicles, MaxTrafficVehicles);
