@@ -312,7 +312,6 @@ namespace
 				break;
 			case 8: FX->PlayTyreBlowoutSound(Pos); break;
 			case 9:
-				FX->SpawnExplosion(Pos, 600.0f);
 				FX->PlayShockwaveSound(Pos);
 				break;
 			case 10:
