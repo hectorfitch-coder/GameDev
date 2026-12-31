@@ -87,7 +87,7 @@ if ($DryRun) {
     } else {
         Write-Host "  5. [Optional] Pass -IncludeRmc to vendor MIT RealtimeMeshComponent Core"
     }
-    Write-Host "  6. Package Wasm/WebGPU: RunUAT.bat BuildCookRun -project=`"$ProjectFile`" -platform=Wasm -clientconfig=Shipping -cook -build -stage -package -pak -archive -archivedirectory=`"$OutputDir`""
+    Write-Host "  6. Package Wasm/WebGPU: RunUAT.bat BuildCookRun -project=`"$ProjectFile`" -platform=Wasm -clientconfig=Shipping -cook -build -stage -package -pak -archive -AdditionalCookerOptions=-NEVERCOOKDIR=/Game/SUV -archivedirectory=`"$OutputDir`""
     Write-Host "  7. Copy static-hosting/_headers into $OutputDir for COOP/COEP SharedArrayBuffer support"
     Write-Host ""
     Write-Host "Dry run complete — zero files modified and zero software installed."
@@ -191,12 +191,14 @@ if ($IncludeRmc) {
 # Step 6: Cook & package for Wasm/WebGPU
 Write-Host "=== [6/7] Packaging VehicleDestructionSandbox for Wasm/WebGPU ==="
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+# The web build has no SUVDamage plugin, so the destructible SUV must stay out of its cook.
 & $RunUat BuildCookRun `
     -project="$ProjectFile" `
     -noP4 `
     -platform=Wasm `
     -clientconfig=Shipping `
     -cook -build -stage -package -pak -archive `
+    "-AdditionalCookerOptions=-NEVERCOOKDIR=/Game/SUV" `
     -archivedirectory="$OutputDir"
 if ($LASTEXITCODE -ne 0) { throw "BuildCookRun for Wasm failed." }
 

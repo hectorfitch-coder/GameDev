@@ -613,7 +613,7 @@ void AVDSSandboxPlayerController::CycleHeroVehicle()
 			if (AVDSHighwayArena* Arena = GM->GetArena())
 			{
 				Arena->CycleHeroVehicleCategory();
-				const FString HeroName = StaticEnum<EVDSVehicleCategory>()->GetDisplayNameTextByValue(static_cast<int64>(Arena->HeroCategory)).ToString();
+				const FString HeroName = AVDSHighwayArena::GetHeroChoiceName(Arena->GetHeroChoice());
 				SetToast(FString::Printf(TEXT("Hero Vehicle: %s"), *HeroName));
 			}
 		}
@@ -1005,9 +1005,9 @@ void AVDSSandboxPlayerController::RunMenuExit(EVDSMenuExit Action)
 	AVDSHighwayArena* Arena = GetArena();
 	if (!Arena) return;
 
-	if (Setup.HeroCategory.IsSet())
+	if (Setup.HeroChoice.IsSet())
 	{
-		Arena->HeroCategory = Setup.HeroCategory.GetValue();
+		Arena->SetHeroChoice(Setup.HeroChoice.GetValue());
 	}
 	if (Setup.RoadPeople.IsSet())
 	{

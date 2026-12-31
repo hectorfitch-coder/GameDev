@@ -193,7 +193,7 @@ void AVDSSandboxHUD::DrawHUD()
 		AISpeedKmh = Arena->StagedTrafficSpeedMps * 3.6f;
 		ToDStr = StaticEnum<EVDSTimeOfDay>()->GetDisplayNameTextByValue(static_cast<int64>(Arena->ActiveTimeOfDay)).ToString();
 		PresetStr = StaticEnum<EVDSCrashPreset>()->GetDisplayNameTextByValue(static_cast<int64>(Arena->ActivePreset)).ToString();
-		HeroStr = StaticEnum<EVDSVehicleCategory>()->GetDisplayNameTextByValue(static_cast<int64>(Arena->HeroCategory)).ToString();
+		HeroStr = AVDSHighwayArena::GetHeroChoiceName(Arena->GetHeroChoice());
 		switch (Arena->ActiveWeather)
 		{
 		case EVDSWeatherCondition::Overcast: WeatherStr = TEXT("Overcast"); break;

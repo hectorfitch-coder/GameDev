@@ -27,7 +27,8 @@ void VDSSetPersonCollision(UPrimitiveComponent* Component)
 {
 	Component->SetCollisionObjectType(ECC_VDSPerson);
 	Component->SetCollisionResponseToAllChannels(ECR_Ignore);
-	for (const ECollisionChannel Channel : { ECC_WorldStatic, ECC_WorldDynamic, ECC_PhysicsBody, ECC_Vehicle, ECC_VDSPerson })
+	// Not ECC_Vehicle: only the soft SUV's own boxes use it, and people are pushed by the person hull instead.
+	for (const ECollisionChannel Channel : { ECC_WorldStatic, ECC_WorldDynamic, ECC_PhysicsBody, ECC_VDSPerson })
 	{
 		Component->SetCollisionResponseToChannel(Channel, ECR_Block);
 	}

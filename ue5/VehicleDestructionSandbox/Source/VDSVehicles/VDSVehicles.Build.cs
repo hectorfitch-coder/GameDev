@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
+using System.IO;
 using UnrealBuildTool;
 
 public class VDSVehicles : ModuleRules
@@ -13,5 +14,15 @@ public class VDSVehicles : ModuleRules
 			"EnhancedInput", "ChaosVehicles", "ProceduralMeshComponent",
 			"VDSCore", "VDSDeformation"
 		});
+
+		// The destructible SUV is optional: without its plugin the game builds and plays as it does without the car.
+		string SUVPlugin = Path.GetFullPath(Path.Combine(ModuleDirectory, "..", "..", "Plugins", "SUVDamage", "SUVDamage.uplugin"));
+		bool bWithSUVDamage = Target.Platform == UnrealTargetPlatform.Win64 && File.Exists(SUVPlugin);
+		PrivateDefinitions.Add("VDS_WITH_SUV_DAMAGE=" + (bWithSUVDamage ? "1" : "0"));
+		if (bWithSUVDamage)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[] { "Chaos", "Projects", "SUVDamage" });
+			ExternalDependencies.Add(SUVPlugin); // so that removing the plugin is noticed
+		}
 	}
 }

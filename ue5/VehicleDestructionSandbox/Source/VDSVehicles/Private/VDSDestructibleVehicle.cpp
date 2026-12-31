@@ -1,6 +1,7 @@
 #include "VDSDestructibleVehicle.h"
 #include "VDSInjurySubsystem.h"
 #include "VDSRagdollComponent.h"
+#include "VDSSoftBody.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
@@ -262,15 +263,25 @@ void AVDSDestructibleVehicle::UpdateDriverCrash(float DeltaSeconds)
 	if (CrashWindowLeft > 0.0f)
 	{
 		PeakDeltaVCm = FMath::Max(PeakDeltaVCm, static_cast<float>((Velocity - PreCrashVelocity).Size()));
+		// The soft car crushes over many frames, so its hits are judged by the speed lost and not by one push.
+		if (SoftBody && !bHeavyImpactSent && PeakDeltaVCm > 1500.0f)
+		{
+			bHeavyImpactSent = true;
+			OnHeavyImpact.Broadcast(PeakDeltaVCm * 0.01f);
+		}
 		CrashWindowLeft -= DeltaSeconds;
 		if (CrashWindowLeft <= 0.0f)
 		{
 			if (UVDSDriverMeshComponent* Driver = FindComponentByClass<UVDSDriverMeshComponent>())
 			{
 				float CrushM = 0.0f;
-				if (DeformationComponent)
+				const FVector Seat = Driver->GetRelativeLocation() + FVector(0.0f, 0.0f, 80.0f * Driver->GetRelativeScale3D().Z);
+				if (SoftBody)
 				{
-					const FVector Seat = Driver->GetRelativeLocation() + FVector(0.0f, 0.0f, 80.0f * Driver->GetRelativeScale3D().Z);
+					CrushM = SoftBody->GetCrushNearM(Seat, 60.0f);
+				}
+				else if (DeformationComponent)
+				{
 					CrushM = static_cast<float>(DeformationComponent->EvaluateLocalDisplacementCm(Seat).Size()) * 0.01f;
 				}
 				Driver->ApplyCrash(PeakDeltaVCm * 0.01f, CrushM);
@@ -422,6 +433,17 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	}
 	RestTimer = 0.0f;
 
+	if (SoftBody)
+	{
+		SoftBody->GiveBack();
+		SoftBody->DestroyComponent();
+		SoftBody = nullptr;
+	}
+	if (bDestructibleSUV && !bInAIControlled && InCategory == EVDSVehicleCategory::SUV)
+	{
+		SoftBody = UVDSSoftBodyComponent::TryCreate(*this); // null if it is not installed: the ordinary SUV follows
+	}
+
 	const VDS::VehicleSpec Spec = VDS::GetVehicleSpec(static_cast<VDS::VehicleCategory>(static_cast<uint8>(InCategory)));
 	// Core spec uses (X=Width, Y=Height, Z=Length) in metres; UE uses (X=Length, Y=Width, Z=Height) in cm.
 	ChassisDimensionsCm = FVector(Spec.DimensionsMeters.z * 100.0f, Spec.DimensionsMeters.x * 100.0f, Spec.DimensionsMeters.y * 100.0f);
@@ -521,6 +543,11 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 		RightHeadlight->SetRelativeLocationAndRotation(FVector(LightX,  LightY, LightZ), FRotator(-6.0f, 0.0f, 0.0f));
 	}
 
+	if (SoftBody)
+	{
+		SoftBody->FitVehicle();
+	}
+
 	RebuildBodyAndWheelMeshes();
 
 	// After the body is built, so that the crush model matches its real size.
@@ -529,7 +556,53 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 		DeformationComponent->VehicleCategory = InCategory;
 		DeformationComponent->BodyDimensionsCm = FVector(RestChassisHalfCm.X * 2.0f, RestChassisHalfCm.Y * 2.0f, RestChassisHalfCm.Z / 0.42f);
 		DeformationComponent->ResetDeformation();
-		DeformationComponent->AssignParts(RestChassisHalfCm.Y);
+		if (!SoftBody)
+		{
+			DeformationComponent->AssignParts(RestChassisHalfCm.Y);
+		}
+	}
+
+	if (SoftBody)
+	{
+		SoftBody->TakeOver();
+	}
+}
+
+void AVDSDestructibleVehicle::GetStrikeBox(FTransform& OutTransform, FVector& OutHalfCm) const
+{
+	OutTransform = ChassisBox->GetComponentTransform();
+	OutHalfCm = ChassisBox->GetScaledBoxExtent();
+	if (SoftBody)
+	{
+		// From 18 cm above the road to the roof.
+		OutHalfCm = FVector(RestChassisHalfCm.X, RestChassisHalfCm.Y, 75.0f);
+		OutTransform.SetLocation(OutTransform.TransformPositionNoScale(FVector(4.0f, 0.0f, 31.0f)));
+	}
+}
+
+void AVDSDestructibleVehicle::ApplyPersonImpact(const FVector& Point, const FVector& Impulse)
+{
+	if (SoftBody)
+	{
+		SoftBody->ApplyImpact(Point, Impulse, 45.0f); // the bodywork takes the momentum as well
+		return;
+	}
+	ChassisBox->AddImpulse(Impulse);
+	if (DeformationComponent)
+	{
+		DeformationComponent->ApplyWorldImpact(Point, Impulse, 0.45f);
+	}
+}
+
+void AVDSDestructibleVehicle::ApplyBlastDamage(const FVector& Origin, float RadiusCm, const FVector& Impulse)
+{
+	if (SoftBody)
+	{
+		SoftBody->ApplyBlast(Origin, RadiusCm);
+	}
+	else if (DeformationComponent)
+	{
+		DeformationComponent->ApplyWorldImpact(Origin, Impulse, 1.8f);
 	}
 }
 
@@ -916,6 +989,11 @@ bool AVDSDestructibleVehicle::HasFixedLivery(EVDSVehicleCategory Category, int32
 
 void AVDSDestructibleVehicle::AdjustDriverSeat(FVector& InOutSeat) const
 {
+	if (SoftBody)
+	{
+		InOutSeat = FVector(-5.5f, 36.0f, -58.0f); // right-hand drive, from a lower chassis centre than the other vehicles
+		return;
+	}
 	const FVector Seat = GetMeshVariants(VehicleCategory)[MeshVariant].DriverSeat;
 	if (!Seat.IsZero())
 	{
@@ -1243,6 +1321,25 @@ bool AVDSDestructibleVehicle::TryBuildWheelFromStaticMesh(int32 WheelIndex, UPro
 
 void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 {
+	if (SoftBody)
+	{
+		// The soft car brings its own meshes. The wheel components stay as empty holders of the wheels' places.
+		bUsingImportedStaticMesh = true;
+		GlassSectionIndices.Reset();
+		for (UProceduralMeshComponent* Mesh : { BodyMesh.Get(), BonnetMesh.Get(), FrontBumperMesh.Get(), RearBumperMesh.Get(), LeftDoorMesh.Get(), RightDoorMesh.Get() })
+		{
+			Mesh->ClearAllMeshSections();
+		}
+		DeformationComponent->BindAllDeformableProceduralMeshSections(BodyMesh);
+		for (int32 i = 0; i < 4; ++i)
+		{
+			WheelTyreSections[i].Reset();
+			WheelMeshes[i]->ClearAllMeshSections();
+			WheelMeshes[i]->SetRelativeLocation(WheelLocalOffsets[i] - FVector(0.0f, 0.0f, SuspensionRestLengthCm - 980.0f / 88.0f));
+		}
+		return;
+	}
+
 	bUsingImportedStaticMesh = TryBuildBodyFromStaticMesh();
 	if (!bUsingImportedStaticMesh)
 	{
@@ -1750,6 +1847,10 @@ void AVDSDestructibleVehicle::Tick(float DeltaSeconds)
 		return;
 	}
 
+	if (SoftBody)
+	{
+		SoftBody->PreDrive(DeltaSeconds);
+	}
 	UpdateDriverCrash(DeltaSeconds);
 
 	if (bAIControlled)
@@ -1758,6 +1859,10 @@ void AVDSDestructibleVehicle::Tick(float DeltaSeconds)
 	}
 	ReleaseLooseParts();
 	UpdateSuspensionAndDrive(DeltaSeconds);
+	if (SoftBody)
+	{
+		SoftBody->PostDrive();
+	}
 	UpdateMechanicalAndFX(DeltaSeconds);
 	UpdateCameraEffects(DeltaSeconds);
 	UpdateAudioLoops(DeltaSeconds, GetSpeedKmh(), CurrentMaxSlip, bCurrentlyScraping);
@@ -1782,6 +1887,10 @@ void AVDSDestructibleVehicle::SetStagingFrozen(bool bFrozen)
 	{
 		ChassisBox->SetSimulatePhysics(true);
 		ChassisBox->WakeAllRigidBodies();
+	}
+	if (SoftBody)
+	{
+		SoftBody->SetFrozen(bFrozen);
 	}
 }
 
@@ -2148,7 +2257,7 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 	if (!FX) return;
 
 	// Spreading reflective oil / coolant puddles underneath damaged engine bay.
-	if (EngineHealth < 0.48f && PuddlesSpawned < 6)
+	if (EngineHealth < 0.48f && PuddlesSpawned < 6 && !SoftBody) // the soft SUV is electric
 	{
 		bFluidLeaking = true;
 		FluidLeakAccum += DeltaSeconds;
@@ -2232,7 +2341,7 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 	FVector NormalImpulse,
 	const FHitResult& Hit)
 {
-	if (bStagingFrozen)
+	if (bStagingFrozen || SoftBody) // the soft car's own damage comes from its cage
 	{
 		return;
 	}
@@ -2334,30 +2443,50 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 		}
 		SteeringBias = FMath::Clamp((WheelToeDeg[0] + WheelToeDeg[1]) * 0.016f, -0.35f, 0.35f);
 
-		if (UWorld* World = GetWorld())
+		PlayImpactEffects(Hit.ImpactPoint, Hit.ImpactNormal, DeltaVMps);
+		if (!bAIControlled && DeltaVMps > 15.0f)
 		{
-			if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
-			{
-				if (DeltaVMps > 2.2f)
-				{
-					FX->SpawnSparkBurst(Hit.ImpactPoint, Hit.ImpactNormal, ChassisBox->GetPhysicsLinearVelocity(), FMath::Clamp(static_cast<int32>(DeltaVMps * 2.4f), 8, 34), 1.0f);
-					FX->SpawnSmokePuff(Hit.ImpactPoint + Hit.ImpactNormal * 20.0f, FVector(0, 0, 80), FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, 1.2f);
-				}
-				FX->PlayCrashSound(Hit.ImpactPoint, DeltaVMps);
-			}
-		}
-
-		if (!bAIControlled)
-		{
-			CameraShakeIntensity = FMath::Max(CameraShakeIntensity, FMath::Clamp(DeltaVMps * 2.6f, 0.0f, 44.0f));
-			CameraFovKick = FMath::Max(CameraFovKick, FMath::Clamp(DeltaVMps * 0.9f, 0.0f, 14.0f));
-			if (DeltaVMps > 15.0f)
-			{
-				OnHeavyImpact.Broadcast(DeltaVMps);
-			}
+			OnHeavyImpact.Broadcast(DeltaVMps);
 		}
 	}
 
+	TryNitroRam(OtherActor, Hit.ImpactPoint, NormalImpulse);
+}
+
+void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps)
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+		{
+			if (DeltaVMps > 2.2f)
+			{
+				FX->SpawnSparkBurst(Point, Normal, ChassisBox->GetPhysicsLinearVelocity(), FMath::Clamp(static_cast<int32>(DeltaVMps * 2.4f), 8, 34), 1.0f);
+				FX->SpawnSmokePuff(Point + Normal * 20.0f, FVector(0, 0, 80), FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, 1.2f);
+			}
+			FX->PlayCrashSound(Point, DeltaVMps);
+		}
+	}
+
+	if (!bAIControlled)
+	{
+		CameraShakeIntensity = FMath::Max(CameraShakeIntensity, FMath::Clamp(DeltaVMps * 2.6f, 0.0f, 44.0f));
+		CameraFovKick = FMath::Max(CameraFovKick, FMath::Clamp(DeltaVMps * 0.9f, 0.0f, 14.0f));
+	}
+}
+
+void AVDSDestructibleVehicle::HandleSoftContact(AActor* OtherActor, const FVector& Point, const FVector& Push, const FVector& Impulse)
+{
+	const float ImpulseNs = static_cast<float>(Impulse.Size() * 0.01);
+	if (ImpulseNs > FMath::Max(1300.0f, ChassisMassKg * 0.45f))
+	{
+		PlayImpactEffects(Point, -Push, ImpulseNs / FMath::Max(ChassisMassKg, 400.0f));
+	}
+	TryNitroRam(OtherActor, Point, Impulse);
+}
+
+void AVDSDestructibleVehicle::TryNitroRam(AActor* OtherActor, const FVector& Point, const FVector& Impulse)
+{
 	// Nitro Ram Overdrive punch-through creates bigger multi-car chain reactions.
 	if (!bAIControlled && bBoost && GetSpeedKmh() > 65.0f)
 	{
@@ -2375,7 +2504,7 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 				OtherVeh->ChassisBox->AddImpulse(RamVel, NAME_None, true);
 				if (OtherVeh->DeformationComponent)
 				{
-					OtherVeh->DeformationComponent->ApplyWorldImpact(Hit.ImpactPoint, NormalImpulse * 1.45f, 1.35f);
+					OtherVeh->DeformationComponent->ApplyWorldImpact(Point, Impulse * 1.45f, 1.35f);
 				}
 				// Preserve slight forward punch so the player ploughs through the queue.
 				ChassisBox->AddImpulse(RamDir * 190.0f, NAME_None, true);
@@ -2640,6 +2769,10 @@ void AVDSDestructibleVehicle::ResetVehicle(
 		ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 		LastTickVelocity = ResetTransform.GetRotation().GetForwardVector() * (InitialSpeedMps * 100.0f);
 	}
+	if (SoftBody)
+	{
+		SoftBody->ForgetMotion();
+	}
 	ThrottleInput = 0.0f;
 	SteerInput = 0.0f;
 	bHandbrake = false;
@@ -2684,5 +2817,9 @@ float AVDSDestructibleVehicle::GetSpeedKmh() const
 
 float AVDSDestructibleVehicle::GetDamagePercent() const
 {
+	if (SoftBody)
+	{
+		return SoftBody->GetDamageRatio() * 100.0f;
+	}
 	return DeformationComponent ? (DeformationComponent->GetTotalDamageRatio() * 100.0f) : 0.0f;
 }

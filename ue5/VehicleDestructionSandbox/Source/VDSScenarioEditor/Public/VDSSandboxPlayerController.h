@@ -18,10 +18,10 @@ enum class EVDSMenuExit : uint8 { Resume, Restart, Staging, Quit };
 struct FVDSPendingSetup
 {
 	TOptional<EVDSCrashPreset> Preset;
-	TOptional<EVDSVehicleCategory> HeroCategory;
+	TOptional<int32> HeroChoice; // as AVDSHighwayArena::GetHeroChoice
 	TOptional<int32> RoadPeople;
 
-	bool IsEmpty() const { return !Preset.IsSet() && !HeroCategory.IsSet() && !RoadPeople.IsSet(); }
+	bool IsEmpty() const { return !Preset.IsSet() && !HeroChoice.IsSet() && !RoadPeople.IsSet(); }
 };
 
 /**

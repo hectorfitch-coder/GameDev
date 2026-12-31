@@ -111,6 +111,18 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Scenario")
 	EVDSVehicleCategory HeroCategory = EVDSVehicleCategory::SUV;
 
+	/** The player's SUV is the soft-body one. Only ever set while it is installed. */
+	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Scenario")
+	bool bHeroDestructible = false;
+
+	/** The vehicle selector: the five categories in order, then the destructible SUV if it is installed. */
+	static int32 GetHeroChoiceCount();
+	static FString GetHeroChoiceName(int32 Choice);
+	int32 GetHeroChoice() const;
+
+	/** Takes effect at the next rebuild. */
+	void SetHeroChoice(int32 Choice);
+
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
 	float StagedTrafficSpeedMps = 26.0f;
 

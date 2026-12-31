@@ -86,6 +86,7 @@ if ($LASTEXITCODE -ne 0) {
 if ($PackageWasm) {
     Write-Host "=== [3/4] Packaging for Wasm/WebGPU -> $OutputDir ==="
     New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+    # The web build has no SUVDamage plugin, so the destructible SUV must stay out of its cook.
     if ($UseX64Dotnet) {
         & $BundledX64Dotnet $UatDll BuildCookRun `
             -project="$ProjectFile" `
@@ -93,6 +94,7 @@ if ($PackageWasm) {
             -platform=Wasm `
             -clientconfig=Development `
             -cook -build -stage -pak -archive `
+            "-AdditionalCookerOptions=-NEVERCOOKDIR=/Game/SUV" `
             -archivedirectory="$OutputDir"
     } else {
         & $RunUat BuildCookRun `
@@ -101,6 +103,7 @@ if ($PackageWasm) {
             -platform=Wasm `
             -clientconfig=Development `
             -cook -build -stage -pak -archive `
+            "-AdditionalCookerOptions=-NEVERCOOKDIR=/Game/SUV" `
             -archivedirectory="$OutputDir"
     }
     if ($LASTEXITCODE -ne 0) {

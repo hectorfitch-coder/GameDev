@@ -14,6 +14,7 @@ class USoundBase;
 class USpotLightComponent;
 class USpringArmComponent;
 class UVDSDeformationComponent;
+class UVDSSoftBodyComponent;
 class AVDSDebrisPiece;
 struct FVDSCutSection;
 
@@ -31,6 +32,8 @@ UCLASS()
 class VDSVEHICLES_API AVDSDestructibleVehicle : public APawn
 {
 	GENERATED_BODY()
+
+	friend class UVDSSoftBodyComponent; // stands in for the lattice, meshes and collision of one player car
 
 public:
 	AVDSDestructibleVehicle();
@@ -124,6 +127,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Config")
 	int32 MeshVariant = 0;
+
+	/** Builds the player's SUV as the soft-body car, if it is installed. Ignored for traffic and other categories. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Config")
+	bool bDestructibleSUV = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Config")
 	FLinearColor BodyPaintColour = FLinearColor(0.75f, 0.14f, 0.12f, 1.0f);
@@ -228,6 +235,17 @@ public:
 	/** Boxes shaped like the body that only ragdolls feel. They carry the car's speed but cannot slow or damage it. */
 	void SetPersonHullActive(bool bActive);
 
+	bool HasSoftBody() const { return SoftBody != nullptr; }
+
+	/** The box that strikes people: the chassis box, or the whole body of a soft car, whose chassis box is only its core. */
+	void GetStrikeBox(FTransform& OutTransform, FVector& OutHalfCm) const;
+
+	/** A person's push on the bodywork, kg cm/s. */
+	void ApplyPersonImpact(const FVector& Point, const FVector& Impulse);
+
+	/** Crumples the body in a blast. The caller pushes the car. */
+	void ApplyBlastDamage(const FVector& Origin, float RadiusCm, const FVector& Impulse);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -247,6 +265,15 @@ private:
 
 	UFUNCTION()
 	void HandleGlassShattered(FName PaneName, FVector LocalCentre);
+
+	/** Sparks, dust, sound and camera shake of one hit. */
+	void PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps);
+
+	/** Nitro Ram shove of another vehicle. */
+	void TryNitroRam(AActor* OtherActor, const FVector& Point, const FVector& Impulse);
+
+	/** One hit of the soft car: Impulse is what the other body received, along Push. */
+	void HandleSoftContact(AActor* OtherActor, const FVector& Point, const FVector& Push, const FVector& Impulse);
 
 	void ReleaseLooseParts();
 	void SpawnLoosePart(const TArray<FVDSCutSection>& Sections, const FTransform& MeshTransform, bool bSheetMetal, float MassKg, const FVector& LocalVelCm);
@@ -271,6 +298,11 @@ private:
 	UPROPERTY()
 	TArray<TObjectPtr<UBoxComponent>> PersonHullBoxes;
 
+	/** Set only while this is the soft-body SUV. */
+	UPROPERTY()
+	TObjectPtr<UVDSSoftBodyComponent> SoftBody;
+
+	bool bHeavyImpactSent = false;
 	bool bPersonHullActive = false;
 	FVector LastTickVelocity = FVector::ZeroVector;
 	FVector PreCrashVelocity = FVector::ZeroVector;

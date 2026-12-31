@@ -27,6 +27,10 @@ ue5/*/Content/VDSVehicles/
 ue5/*/Content/VDSWorld/
 ue5/*/Content/Fab/
 
+# Destructible SUV: whether to publish it is not decided
+ue5/*/Content/SUV/
+ue5/*/Plugins/SUVDamage/
+
 # Native C++ benchmark and build artifacts
 tools/native-bench/out/
 *.exe

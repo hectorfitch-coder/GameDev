@@ -8,6 +8,7 @@
 #include "VDSRagdollComponent.h"
 #include "VDSScenarioSubsystem.h"
 #include "VDSScoringSubsystem.h"
+#include "VDSSoftBody.h"
 #include "VDSUrbanPedestrian.h"
 #include "Components/BoxComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -1429,6 +1430,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 			// Pre-populate vehicle config before BeginPlay so it builds its exact category once (no redundant Car build).
 			Veh->VehicleCategory = EffectiveCat;
 			Veh->MeshVariant = Def.bIsPlayer ? AVDSDestructibleVehicle::GetPlayerMeshVariant(EffectiveCat) : Def.MeshVariant;
+			Veh->bDestructibleSUV = Def.bIsPlayer && bHeroDestructible;
 			Veh->BodyPaintColour = Def.PaintColour;
 			Veh->bAIControlled = !Def.bIsPlayer;
 			Veh->TargetCruiseSpeedMps = CruiseMps;
@@ -1497,10 +1499,30 @@ void AVDSHighwayArena::FreezeAllForStaging()
 	}
 }
 
+int32 AVDSHighwayArena::GetHeroChoiceCount()
+{
+	return UVDSSoftBodyComponent::IsAvailable() ? 6 : 5;
+}
+
+FString AVDSHighwayArena::GetHeroChoiceName(int32 Choice)
+{
+	return Choice == 5 ? FString(TEXT("Destructible SUV")) : StaticEnum<EVDSVehicleCategory>()->GetDisplayNameTextByValue(Choice).ToString();
+}
+
+int32 AVDSHighwayArena::GetHeroChoice() const
+{
+	return bHeroDestructible ? 5 : static_cast<int32>(HeroCategory);
+}
+
+void AVDSHighwayArena::SetHeroChoice(int32 Choice)
+{
+	bHeroDestructible = Choice == 5 && UVDSSoftBodyComponent::IsAvailable();
+	HeroCategory = Choice == 5 ? EVDSVehicleCategory::SUV : static_cast<EVDSVehicleCategory>(FMath::Clamp(Choice, 0, 4));
+}
+
 void AVDSHighwayArena::CycleHeroVehicleCategory()
 {
-	const uint8 Next = (static_cast<uint8>(HeroCategory) + 1) % 5;
-	HeroCategory = static_cast<EVDSVehicleCategory>(Next);
+	SetHeroChoice((GetHeroChoice() + 1) % GetHeroChoiceCount());
 
 	for (FVDSStagedVehicleDef& Def : StagedVehicles)
 	{
@@ -1511,9 +1533,12 @@ void AVDSHighwayArena::CycleHeroVehicleCategory()
 	}
 	if (PlayerVehicle.IsValid())
 	{
+		const bool bWasSoft = PlayerVehicle->HasSoftBody();
+		PlayerVehicle->bDestructibleSUV = bHeroDestructible;
 		PlayerVehicle->ConfigureVehicle(HeroCategory, FLinearColor(0.84f, 0.14f, 0.12f), false, 0.0f, static_cast<float>(PlayerVehicle->GetActorLocation().Y),
 			AVDSDestructibleVehicle::GetPlayerMeshVariant(HeroCategory));
-		if (bIsStagingFrozen) PlayerVehicle->PlaceOnRoad();
+		// The soft SUV's centre is far lower than the others', so changing to or from it on the move needs this too.
+		if (bIsStagingFrozen || bWasSoft || PlayerVehicle->HasSoftBody()) PlayerVehicle->PlaceOnRoad();
 		PlayerVehicle->SetStagingFrozen(bIsStagingFrozen);
 		UVDSDriverMeshComponent* Driver = UVDSDriverMeshComponent::AttachDriverToVehicle(PlayerVehicle.Get(), PlayerVehicle->ChassisBox, HeroCategory, 1);
 		if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
