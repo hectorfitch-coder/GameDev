@@ -36,6 +36,9 @@ struct FVDSStagedVehicleDef
 	EVDSVehicleCategory Category = EVDSVehicleCategory::Car;
 
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	int32 MeshVariant = 0;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	float SpeedFactor = 1.0f;
 
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
@@ -216,7 +219,7 @@ private:
 	void SpawnFleetFromSubsystem();
 	void PopulatePresetLayout(EVDSCrashPreset Preset);
 
-	static FLinearColor PaintColourForIndex(int32 Index, EVDSVehicleCategory Category);
+	static FLinearColor PaintColourForIndex(int32 Index);
 
 	static constexpr float RoadLengthCm = 60000.0f; // 600 m fictional closed-course urban motorway
 	static constexpr float RoadWidthCm = 2000.0f;   // 4 lanes x 3.6 m + 2.8 m hard shoulders

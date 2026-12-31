@@ -17,6 +17,13 @@ and crumple them in real time with the BeamNG + Wreckfest + GTA 6 crash pipeline
 All /Game/CitySampleVehicles/ and /Game/VDSVehicles/ assets remain Git-ignored
 per the Fab UE-Only EULA.
 
+Extra variants (SM_VDS_Car_B, SM_VDS_SUV_B, ...) give traffic more models. The
+game uses one only when its body, glass and both wheels are all present, and
+otherwise shows the category's base mesh.
+
+Safe to run again: a mesh that is already wired is left as it is. To wire one
+again, delete it from /Game/VDSVehicles first.
+
 Optional environment filter:
   VDS_WIRE_CATEGORIES=Car,SUV,Van   (defaults to all 5 categories)
 """
@@ -74,6 +81,35 @@ CURATED_CITY_SAMPLE = {
         "wheelRL": "/Game/CitySampleVehicles/vehicle08_Truck/Mesh/SM_Wheel_Rear_L_vehTruck_vehicle08",
     },
 }
+
+MAX_TRIS = 60000  # the base meshes are 9k-46k triangles
+PARTS = (("_Glass", "glass"), ("_WheelFL", "wheelFL"), ("_WheelRL", "wheelRL"))
+
+# Extra models: (category, suffix, City Sample folder). The suffixes match GetMeshVariants() in
+# VDSDestructibleVehicle.cpp. vehicle08_Trailer is left out: it is not a vehicle on its own.
+VARIANTS = (
+    ("Car",   "_B", "vehicle06_Car"),    # coupe
+    ("Car",   "_C", "vehicle07_Car"),    # saloon
+    ("Car",   "_D", "vehicle12_Car"),    # taxi
+    ("Car",   "_E", "vehicle13_Car"),    # police car
+    ("SUV",   "_B", "vehicle05_Car"),    # SUV
+    ("SUV",   "_C", "vehicle04_Truck"),  # pick-up
+    ("Van",   "_B", "vehicle01_Van"),    # minivan
+    ("Lorry", "_B", "vehicle11_Truck"),  # refuse lorry
+)
+
+
+def city_sample_spec(folder: str):
+    root = f"/Game/CitySampleVehicles/{folder}/Mesh"
+    kind, number = folder.split("_")[1], folder.split("_")[0]
+    veh = f"veh{kind}_{number}"
+    return {
+        "body":    f"{root}/SM_{veh}_No_Wheel",
+        "glass":   f"{root}/SM_All_Trans_{veh}",
+        "wheelFL": f"{root}/SM_Wheel_Front_L_{veh}",
+        "wheelRL": f"{root}/SM_Wheel_Rear_L_{veh}",
+    }
+
 
 CATEGORY_KEYWORDS = {
     "Car":   ("sedan", "coupe", "sport", "hatch", "car", "taxi", "gt"),
@@ -133,18 +169,37 @@ def pick_best_for_category(category: str, candidates):
     return best if best_score > 0 else None
 
 
-def duplicate_cpu_accessible_mesh(src_pkg: str, dst_pkg: str, label: str) -> bool:
-    if not EDITOR_LIB.does_asset_exist(src_pkg):
-        unreal.log_warning(f"[VDS] Source mesh missing for {label}: {src_pkg}")
-        return False
+def paint_slots(mesh):
+    """Slots using car paint. The game repaints these with M_VDS_CarPaint at run time."""
+    found = []
+    for i, slot in enumerate(mesh.get_editor_property("static_materials")):
+        material = slot.get_editor_property("material_interface")
+        while material:
+            if "carpaintnoclear" in material.get_name().lower():
+                break  # the lorries' black trim keeps its own material
+            if "carpaint" in material.get_name().lower():
+                found.append(i)
+                break
+            material = material.get_editor_property("parent") if isinstance(material, unreal.MaterialInstance) else None
+    return found
 
+
+def duplicate_cpu_accessible_mesh(src_pkg: str, dst_pkg: str, label: str) -> str:
+    """Returns "wired", "skipped" (already done) or "failed"."""
     if EDITOR_LIB.does_asset_exist(dst_pkg):
-        EDITOR_LIB.delete_asset(dst_pkg)
-
-    dup = EDITOR_LIB.duplicate_asset(src_pkg, dst_pkg)
+        existing = EDITOR_LIB.load_asset(dst_pkg)
+        if existing and existing.get_editor_property("allow_cpu_access"):
+            unreal.log(f"[VDS] Already wired {label}: {dst_pkg}")
+            return "skipped"
+        dup = existing  # left unfinished by an earlier run
+    else:
+        if not EDITOR_LIB.does_asset_exist(src_pkg):
+            unreal.log_warning(f"[VDS] Source mesh missing for {label}: {src_pkg}")
+            return "failed"
+        dup = EDITOR_LIB.duplicate_asset(src_pkg, dst_pkg)
     if not dup:
         unreal.log_error(f"[VDS] Failed to duplicate {src_pkg} -> {dst_pkg}")
-        return False
+        return "failed"
 
     dup.set_editor_property("allow_cpu_access", True)
     saved = EDITOR_LIB.save_asset(dst_pkg, only_if_is_dirty=False)
@@ -163,13 +218,15 @@ def duplicate_cpu_accessible_mesh(src_pkg: str, dst_pkg: str, label: str) -> boo
     unreal.log(
         f"[VDS] Wired {label}: {src_pkg} -> {dst_pkg} "
         f"(saved={saved}, AllowCPUAccess={dup.get_editor_property('allow_cpu_access')}, "
-        f"sections={n_sec}, verts={total_verts}, tris={total_tris}, "
+        f"sections={n_sec}, verts={total_verts}, tris={total_tris}, paint_slots={paint_slots(dup)}, "
         f"size=({size.x:.1f},{size.y:.1f},{size.z:.1f}))"
     )
     if total_verts == 0 or total_tris == 0:
         unreal.log_error(f"[VDS] Extraction verification failed (0 verts/tris) for {dst_pkg}")
-        return False
-    return True
+        return "failed"
+    if total_tris > MAX_TRIS:
+        unreal.log_warning(f"[VDS] {dst_pkg} has {total_tris} triangles; the game deforms these on the CPU.")
+    return "wired"
 
 
 def ensure_cook_dir_in_default_game():
@@ -216,37 +273,53 @@ def main():
     if not EDITOR_LIB.does_directory_exist(DEST_DIR):
         EDITOR_LIB.make_directory(DEST_DIR)
 
-    wired = 0
+    results = {"wired": [], "skipped": [], "failed": []}
+
+    def wire(src_pkg, name, part):
+        result = duplicate_cpu_accessible_mesh(src_pkg, f"{DEST_DIR}/{name}{part}", f"{name}{part}")
+        results[result].append(name + part)
+        return result
+
     for cat in categories:
         spec = CURATED_CITY_SAMPLE[cat]
+        name = f"SM_VDS_{cat}"
         body_src = spec["body"] if EDITOR_LIB.does_asset_exist(spec["body"]) else None
-        if not body_src:
+        if not body_src and not EDITOR_LIB.does_asset_exist(f"{DEST_DIR}/{name}"):
             ad = pick_best_for_category(cat, candidates)
             body_src = str(ad.package_name) if ad else None
+            if not body_src:
+                unreal.log_warning(f"[VDS] No mesh match found for category '{cat}'. Procedural fallback will be used.")
+                continue
 
-        if not body_src:
-            unreal.log_warning(f"[VDS] No mesh match found for category '{cat}'. Procedural fallback will be used.")
-            continue
-
-        body_ok = duplicate_cpu_accessible_mesh(body_src, f"{DEST_DIR}/SM_VDS_{cat}", f"{cat}.Body")
-        if not body_ok:
-            continue
-
-        # Wire companion glass and wheel meshes when present in City Sample Vehicles.
-        if EDITOR_LIB.does_asset_exist(spec["glass"]):
-            duplicate_cpu_accessible_mesh(spec["glass"], f"{DEST_DIR}/SM_VDS_{cat}_Glass", f"{cat}.Glass")
-        if EDITOR_LIB.does_asset_exist(spec["wheelFL"]):
-            duplicate_cpu_accessible_mesh(spec["wheelFL"], f"{DEST_DIR}/SM_VDS_{cat}_WheelFL", f"{cat}.WheelFL")
-        if EDITOR_LIB.does_asset_exist(spec["wheelRL"]):
-            duplicate_cpu_accessible_mesh(spec["wheelRL"], f"{DEST_DIR}/SM_VDS_{cat}_WheelRL", f"{cat}.WheelRL")
-
-        wired += 1
+        if wire(body_src or spec["body"], name, "") != "failed":
+            # Wire companion glass and wheel meshes when present in City Sample Vehicles.
+            for part, key in PARTS:
+                if EDITOR_LIB.does_asset_exist(spec[key]) or EDITOR_LIB.does_asset_exist(f"{DEST_DIR}/{name}{part}"):
+                    wire(spec[key], name, part)
         # Release intermediate UDIM virtual textures between heavy vehicles to stay within RAM limits.
         unreal.SystemLibrary.collect_garbage()
 
-    if wired > 0:
+    for cat, suffix, folder in VARIANTS:
+        if cat not in categories:
+            continue
+        spec = city_sample_spec(folder)
+        missing = [src for src in spec.values() if not EDITOR_LIB.does_asset_exist(src)]
+        if missing:
+            unreal.log_warning(f"[VDS] Skipping variant {cat}{suffix}: missing {', '.join(missing)}")
+            continue
+        name = f"SM_VDS_{cat}{suffix}"
+        if wire(spec["body"], name, "") != "failed":
+            for part, key in PARTS:
+                wire(spec[key], name, part)
+        unreal.SystemLibrary.collect_garbage()
+
+    if results["wired"] or results["skipped"]:
         ensure_cook_dir_in_default_game()
-        print(f"[VDS] SUCCESS: Wired {wired}/{len(categories)} vehicle categories into {DEST_DIR}/.")
+    print(f"[VDS] Wired {len(results['wired'])}: {', '.join(results['wired']) or 'nothing new'}")
+    print(f"[VDS] Already done {len(results['skipped'])}: {', '.join(results['skipped']) or 'none'}")
+    if results["failed"]:
+        print(f"[VDS] FAILED {len(results['failed'])}: {', '.join(results['failed'])}")
+    if results["wired"]:
         print("[VDS] Next: re-run BuildCookRun Win64 Development (or Play-Pileup-Lab.bat).")
 
 
