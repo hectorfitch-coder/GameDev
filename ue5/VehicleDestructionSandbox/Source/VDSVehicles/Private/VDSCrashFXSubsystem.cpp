@@ -279,12 +279,12 @@ namespace
 
 		static const TCHAR* Name(int32 Index)
 		{
-			static const TCHAR* const Names[] = { TEXT("Nothing"), TEXT("Light"), TEXT("Medium"), TEXT("Heavy"), TEXT("Glass"), TEXT("Skids"),
+			static const TCHAR* const Names[] = { TEXT("Nothing"), TEXT("Light"), TEXT("Medium"), TEXT("Heavy"), TEXT("Barrier"), TEXT("Glass"), TEXT("Skids"),
 				TEXT("Scrape"), TEXT("Fire"), TEXT("Blowout"), TEXT("Explosion"), TEXT("Parts"), TEXT("Pileup"), TEXT("After"), TEXT("End") };
 			return Index >= 0 && Index < static_cast<int32>(UE_ARRAY_COUNT(Names)) ? Names[Index] : nullptr;
 		}
 
-		void Hit(UVDSCrashFXSubsystem* FX, const FVector& Pos, float DeltaVMps) const
+		void Hit(UVDSCrashFXSubsystem* FX, const FVector& Pos, float DeltaVMps, bool bScenery = false) const
 		{
 			const FVector Normal = (FVector::UpVector * 0.4f - Side).GetSafeNormal();
 			const FVector Velocity = Side * (DeltaVMps * 60.0f);
@@ -293,9 +293,15 @@ namespace
 			{
 				FX->SpawnSmokePuff(Pos + FMath::VRand() * 35.0f, FVector(0.0f, 0.0f, 80.0f), FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, 1.2f);
 			}
-			FX->SpawnBits(Pos, Velocity, Normal, FMath::Clamp(static_cast<int32>(DeltaVMps * 2.5f), 5, 30), FLinearColor(0.5f, 0.03f, 0.02f), 1.5f, 5.0f, 420.0f);
+			FX->SpawnBits(Pos, Velocity, Normal, FMath::Clamp(static_cast<int32>(DeltaVMps * 2.5f), 5, 30) / (bScenery ? 2 : 1), FLinearColor(0.5f, 0.03f, 0.02f), 1.5f, 5.0f, 420.0f);
 			if (DeltaVMps >= 12.0f) FX->FlashAt(Pos);
-			FX->PlayCrashSound(Pos, DeltaVMps);
+			if (bScenery)
+			{
+				// The grit and dust of AVDSDestructibleVehicle::PlayImpactEffects against concrete.
+				FX->SpawnBits(Pos, Velocity, Normal, FMath::Clamp(static_cast<int32>(DeltaVMps * 2.0f), 5, 20), FLinearColor(0.45f, 0.44f, 0.42f), 1.0f, 3.5f, 380.0f);
+				FX->SpawnSmokePuff(Pos + Normal * 25.0f, Normal * 60.0f + FVector(0.0f, 0.0f, 40.0f), FLinearColor(0.70f, 0.68f, 0.64f, 0.4f), 40.0f, 170.0f, 1.3f);
+			}
+			FX->PlayCrashSound(Pos, DeltaVMps, bScenery);
 		}
 
 		void Begin(UVDSCrashFXSubsystem* FX) const
@@ -306,19 +312,20 @@ namespace
 			case 1: Hit(FX, Pos, 3.5f); break;
 			case 2: Hit(FX, Pos, 9.0f); break;
 			case 3: Hit(FX, Pos, 18.0f); break;
-			case 4:
+			case 4: Hit(FX, Pos, 9.0f, true); break; // as hard as Medium, to compare the two
+			case 5:
 				FX->SpawnBits(Pos, Side * 200.0f, FVector::UpVector, 90, FLinearColor(0.62f, 0.74f, 0.78f), 1.0f, 3.0f, 260.0f);
 				FX->PlayGlassShatterSound(Pos);
 				break;
-			case 8: FX->PlayTyreBlowoutSound(Pos); break;
-			case 9:
+			case 9: FX->PlayTyreBlowoutSound(Pos); break;
+			case 10:
 				FX->PlayShockwaveSound(Pos);
 				break;
-			case 10:
+			case 11:
 				FX->PlayPartLanding(Pos, 4.0f, false);
 				FX->PlayPartLanding(Pos + Side * 200.0f, 5.0f, true);
 				break;
-			case 11:
+			case 12:
 				for (int32 i = 0; i < 12; ++i) Hit(FX, Pos + Side * (i * 160.0f - 880.0f), 6.0f + i);
 				break;
 			default: break;
@@ -328,18 +335,18 @@ namespace
 		void During(UVDSCrashFXSubsystem* FX, float Elapsed, float Delta) const
 		{
 			const FVector Along = Spot + Side * (Elapsed * 500.0f - 500.0f);
-			if (Step == 5)
+			if (Step == 6)
 			{
 				FX->AddSkidSegment(Along - Side * FMath::Max(Delta * 500.0f, 9.0f), Along);
 				FX->SpawnSmokePuff(Along + FVector(0.0f, 0.0f, 14.0f), FVector(0.0f, 0.0f, 65.0f), FLinearColor(0.84f, 0.84f, 0.86f, 0.42f), 26.0f, 115.0f, 0.95f);
 				FX->ReportLoop(FX, EVDSSound::TyreScreech, Along, 0.6f, 1.0f);
 			}
-			else if (Step == 6)
+			else if (Step == 7)
 			{
 				FX->SpawnSparkBurst(Along + FVector(0.0f, 0.0f, 10.0f), FVector::UpVector, Side * 700.0f, 3, 0.7f);
 				FX->ReportLoop(FX, EVDSSound::MetalScrape, Along, 0.7f, 1.0f);
 			}
-			else if (Step == 7)
+			else if (Step == 8)
 			{
 				FX->SpawnFirePuff(Spot + FMath::VRand() * 25.0f + FVector(0.0f, 0.0f, 60.0f), FVector(0.0f, 0.0f, 160.0f), 60.0f, 150.0f, 0.7f);
 				FX->ReportLoop(FX, EVDSSound::FireLoop, Spot, 0.8f, 1.0f);
@@ -388,7 +395,7 @@ namespace
 				return true;
 			}
 			During(FX, Elapsed, Delta);
-			if (!bPictured && Elapsed >= (Step == 5 || Step == 7 ? 1.2f : 0.25f))
+			if (!bPictured && Elapsed >= (Step == 6 || Step == 8 ? 1.2f : 0.25f))
 			{
 				bPictured = true;
 				FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("VDS_FX_%02d_%s.png"), Step, Name(Step)), false, false);
@@ -1715,6 +1722,8 @@ void UVDSCrashFXSubsystem::CreateSoundSettings()
 	};
 	ImpactConcurrency = MakeConcurrency(14);
 	SmallConcurrency = MakeConcurrency(10);
+	// Its own, or as the quietest of the small sounds the groan would be the first to be dropped.
+	GroanConcurrency = MakeConcurrency(2);
 }
 
 USoundBase* UVDSCrashFXSubsystem::GetSound(EVDSSound Kind) const
@@ -1751,22 +1760,22 @@ USoundBase* UVDSCrashFXSubsystem::PickSound(EVDSSound Kind)
 	return Bank.Sounds[Pick];
 }
 
-void UVDSCrashFXSubsystem::PlayPicked(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall)
+void UVDSCrashFXSubsystem::PlayPicked(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, bool bGroan)
 {
 	UWorld* World = GetWorld();
 	if (!World || !Sound) return;
 	UGameplayStatics::PlaySoundAtLocation(World, Sound, WorldPos, FRotator::ZeroRotator, Volume, Pitch, 0.0f,
 		bSmall ? SmallAttenuation.Get() : ImpactAttenuation.Get(),
-		bSmall ? SmallConcurrency.Get() : ImpactConcurrency.Get());
+		bGroan ? GroanConcurrency.Get() : (bSmall ? SmallConcurrency.Get() : ImpactConcurrency.Get()));
 }
 
-void UVDSCrashFXSubsystem::PlayLater(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, float DelaySeconds)
+void UVDSCrashFXSubsystem::PlayLater(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, float DelaySeconds, bool bGroan)
 {
 	UWorld* World = GetWorld();
 	if (!World || !Sound) return;
 	if (DelaySeconds <= 0.0f)
 	{
-		PlayPicked(Sound, WorldPos, Volume, Pitch, bSmall);
+		PlayPicked(Sound, WorldPos, Volume, Pitch, bSmall, bGroan);
 		return;
 	}
 	// The effects actor counts these down.
@@ -1783,6 +1792,7 @@ void UVDSCrashFXSubsystem::PlayLater(USoundBase* Sound, const FVector& WorldPos,
 	Pending.DelayLeft = DelaySeconds;
 	Pending.Generation = SoundGeneration;
 	Pending.bSmall = bSmall;
+	Pending.bGroan = bGroan;
 }
 
 void UVDSCrashFXSubsystem::UpdatePendingSounds()
@@ -1806,7 +1816,7 @@ void UVDSCrashFXSubsystem::UpdatePendingSounds()
 		{
 			if (Pending.Generation == SoundGeneration)
 			{
-				PlayPicked(Pending.Sound.Get(), Pending.Pos, Pending.Volume, Pending.Pitch, Pending.bSmall);
+				PlayPicked(Pending.Sound.Get(), Pending.Pos, Pending.Volume, Pending.Pitch, Pending.bSmall, Pending.bGroan);
 			}
 			PendingSounds.RemoveAt(i--);
 		}
@@ -2019,10 +2029,15 @@ void UVDSCrashFXSubsystem::PlayCrashSound(const FVector& WorldPos, float ImpactD
 		PlayLater(PickSound(Kind), WorldPos, Layer.Volume, FMath::FRandRange(0.94f, 1.06f), bSmall, Layer.DelaySeconds);
 	}
 
+	// A groan too far off to hear must not use up the only one there is.
+	const float GroanRange = SmallAttenuation
+		? static_cast<float>(SmallAttenuation->Attenuation.AttenuationShapeExtents.X) + SmallAttenuation->Attenuation.FalloffDistance
+		: 0.0f;
 	float GroanDelay = 0.0f;
-	if (GetSound(EVDSSound::Groan) && Groans.Accept(World->GetRealTimeSeconds(), Mix.Tier, FMath::FRand(), GroanDelay))
+	if (GetSound(EVDSSound::Groan) && DistanceToListener(WorldPos) < GroanRange
+		&& Groans.Accept(World->GetRealTimeSeconds(), Mix.Tier, FMath::FRand(), GroanDelay))
 	{
-		PlayLater(PickSound(EVDSSound::Groan), WorldPos, 0.45f, FMath::FRandRange(0.92f, 1.08f), true, GroanDelay);
+		PlayLater(PickSound(EVDSSound::Groan), WorldPos, 0.45f, FMath::FRandRange(0.92f, 1.08f), true, GroanDelay, true);
 	}
 }
 

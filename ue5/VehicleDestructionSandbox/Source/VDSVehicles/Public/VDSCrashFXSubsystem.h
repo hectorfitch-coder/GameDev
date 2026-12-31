@@ -441,8 +441,8 @@ private:
 	void LoadSoundBanks();
 	void CreateSoundSettings();
 	USoundBase* PickSound(EVDSSound Kind);
-	void PlayPicked(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall);
-	void PlayLater(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, float DelaySeconds);
+	void PlayPicked(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, bool bGroan = false);
+	void PlayLater(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, float DelaySeconds, bool bGroan = false);
 	float DistanceToListener(const FVector& WorldPos) const;
 
 	UPROPERTY()
@@ -465,6 +465,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<USoundConcurrency> SmallConcurrency;
+
+	UPROPERTY()
+	TObjectPtr<USoundConcurrency> GroanConcurrency;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> CrackedGlassMat;
@@ -497,6 +500,7 @@ private:
 		float DelayLeft = 0.0f;
 		uint32 Generation = 0;
 		bool bSmall = false;
+		bool bGroan = false;
 	};
 	TArray<FPendingSound> PendingSounds;
 	double PendingSeconds = 0.0;

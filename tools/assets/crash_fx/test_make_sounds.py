@@ -27,6 +27,7 @@ import make_sounds as ms  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEADER = os.path.join(HERE, "..", "..", "..", "ue5", "VehicleDestructionSandbox", "Source", "VDSVehicles",
                       "Public", "VDSCrashFXSubsystem.h")
+SUBSYSTEM = os.path.join(os.path.dirname(HEADER), "..", "Private", "VDSCrashFXSubsystem.cpp")
 SR = 48000
 CRASHES = (237375, 592388, 587443, 587442)
 GLASS = (169601, 221528, 440773)
@@ -148,6 +149,11 @@ def main():
         return [w for w in re.findall(r"^\s*(\w+)\s*,?", body, re.M) if w != "Count"]
 
     banks, cues = enum("EVDSSound"), enum("EVDSUICue")
+    # LoadSoundBanks names each bank by its place in the enum, which nothing in the compiler checks.
+    with open(SUBSYSTEM, encoding="utf-8") as handle:
+        table = re.search(r"static const FBankName Names\[\] =\s*\{(.*?)\n\t\};", handle.read(), re.S).group(1)
+    named = re.findall(r'\{\s*TEXT\("(\w+)"\)', table)
+    assert named == banks, f"Names[] in LoadSoundBanks is not in the order of EVDSSound: {named}"
     assert len(banks) == 23 and len(cues) == 8, (banks, cues)
     assert set(recipes["banks"]) == set(banks), set(recipes["banks"]) ^ set(banks)
     assert set(recipes["ui"]["cues"]) == set(cues)
@@ -245,6 +251,18 @@ def main():
             found, strength = best_period_hz(x, hz)
             assert abs(found / hz - 1) <= 0.01 and strength > 0.3, f"{bank}: fires at {found:.2f} Hz, not {hz:.2f}"
             assert abs(len(x) * hz / SR - round(len(x) * hz / SR)) < 0.02, f"{bank}: part of a firing cycle"
+
+        # A barrier sounds duller than another car.
+        def centroids(bank):
+            found = []
+            for job in (j for j in jobs if j["bank"] == bank):
+                x = load(os.path.join(first, job["name"] + ".wav"))
+                power = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+                found.append(np.sum(np.fft.rfftfreq(len(x), 1 / SR) * power) / np.sum(power))
+            return found
+
+        scenic, medium = centroids("ScenicHit"), centroids("CrashMedium")
+        assert max(scenic) < min(medium), f"ScenicHit {max(scenic):.0f} Hz, CrashMedium {min(medium):.0f} Hz"
 
         assert seconds["UI_CountdownTick"] <= 0.12
         medals = [seconds[f"UI_Result{m}"] for m in MEDALS]

@@ -14,6 +14,7 @@
 #include "Camera/CameraComponent.h"
 #include "Containers/ArrayView.h"
 #include "Components/AudioComponent.h"
+#include "GameFramework/WorldSettings.h"
 #include "Components/BoxComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/StaticMesh.h"
@@ -1882,7 +1883,10 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	DriveVDSLoop(ScrapeAudioComp, bGrinding, ScrapeVolume, ScrapePitch);
 	const float SpeedNorm = FMath::Clamp(SpeedKmh / 150.0f, 0.0f, 1.0f);
 	// The engine and road step back so that a heavy crash stands out.
-	LoopDipAge = FMath::Min(LoopDipAge + DeltaSeconds, 100.0f);
+	// Counted in real time, which slow motion does not stretch. Paused, DeltaSeconds does not advance.
+	const AWorldSettings* Settings = GetWorld() ? GetWorld()->GetWorldSettings() : nullptr;
+	const float Dilation = Settings ? Settings->GetEffectiveTimeDilation() : 1.0f;
+	LoopDipAge = FMath::Min(LoopDipAge + DeltaSeconds / FMath::Max(Dilation, 0.01f), 100.0f);
 	const float Dip = VDS::CrashDipGain(LoopDipAge);
 	DriveVDSLoop(RoadAudioComp, bLive && SpeedKmh > 8.0f, 0.5f * SpeedNorm * Dip, FMath::Lerp(0.85f, 1.2f, SpeedNorm));
 
@@ -2556,9 +2560,12 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 		}
 		SteeringBias = FMath::Clamp((WheelToeDeg[0] + WheelToeDeg[1]) * 0.016f, -0.35f, 0.35f);
 
-		// The road, barriers and walls, as against another car or a loose part.
-		const bool bScenery = OtherComp && OtherComp->GetCollisionObjectType() == ECC_WorldStatic
-			&& !Cast<AVDSDestructibleVehicle>(OtherActor) && !Cast<AVDSDebrisPiece>(OtherActor);
+		// The road, barriers and walls, as against another car or a loose part. A concrete blockade can be shoved
+		// along, but still sounds like concrete; the other props do not.
+		const bool bScenery = Prop
+			? !Prop->bIsBreakablePole && Prop->PropType == EVDSCrashPropType::ConcreteBlockade
+			: OtherComp && OtherComp->GetCollisionObjectType() == ECC_WorldStatic
+				&& !Cast<AVDSDestructibleVehicle>(OtherActor) && !Cast<AVDSDebrisPiece>(OtherActor);
 		PlayImpactEffects(Hit.ImpactPoint, Hit.ImpactNormal, DeltaVMps, bScenery);
 		if (!bAIControlled && DeltaVMps > 15.0f)
 		{
