@@ -86,6 +86,16 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
 	TObjectPtr<UBoxComponent> RightBarrierCollision;
 
+	/** The near barrier beyond the side road or slip road; unused when there is no gap. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
+	TObjectPtr<UBoxComponent> LeftBarrierBeyondGapCollision;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
+	TObjectPtr<UBoxComponent> LeftEmbankmentCollision;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PileupLab|Arena")
+	TObjectPtr<UBoxComponent> RightEmbankmentCollision;
+
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Scenario")
 	int32 ActiveVehicleCount = 15;
 
@@ -93,7 +103,7 @@ public:
 	int32 ActivePropCount = 0;
 
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Scenario")
-	EVDSCrashPreset ActivePreset = EVDSCrashPreset::HighwayPileup15;
+	EVDSCrashPreset ActivePreset = EVDSCrashPreset::JunctionTBone;
 
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Scenario")
 	EVDSVehicleCategory HeroCategory = EVDSVehicleCategory::SUV;
@@ -173,12 +183,21 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PileupLab|Scenario")
 	AVDSDestructibleVehicle* GetPlayerVehicle() const { return PlayerVehicle.Get(); }
 
+	/** Where the staging camera starts: behind the hero's start position in the current layout. */
+	void GetStagingView(FVector& OutLoc, FRotator& OutRot) const;
+
 protected:
 	virtual void BeginPlay() override;
 
 private:
 	UFUNCTION()
 	void HandleDebrisSpawned(AVDSDebrisPiece* Piece);
+
+	/** Rebuilds the road, barriers and street furniture if the preset needs a different junction. */
+	void ApplyRoadLayout();
+
+	/** Junction presets only: sends traffic that has driven past back to the start of the stream. */
+	void RecycleTraffic();
 
 	void BuildHighwayGeometry();
 	void BuildUrbanSkyline();
@@ -197,8 +216,12 @@ private:
 	static FLinearColor PaintColourForIndex(int32 Index, EVDSVehicleCategory Category);
 
 	static constexpr float RoadLengthCm = 60000.0f; // 600 m fictional closed-course urban motorway
-	static constexpr float RoadWidthCm = 1600.0f;   // 4 lanes x 3.6 m + shoulders
+	static constexpr float RoadWidthCm = 2000.0f;   // 4 lanes x 3.6 m + 2.8 m hard shoulders
 	static constexpr int32 MaxPooledDebris = 300;
+
+	/** The preset the road was last built for. */
+	EVDSCrashPreset RoadLayoutPreset = EVDSCrashPreset::JunctionTBone;
+	FTimerHandle TrafficRecycleTimer;
 
 	TArray<FVDSStagedVehicleDef> StagedVehicles;
 	TArray<FVDSStagedPropDef> StagedProps;

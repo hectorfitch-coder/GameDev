@@ -68,7 +68,9 @@ enum class EVDSCrashPreset : uint8
 	RushHourGridlock30 UMETA(DisplayName = "Rush-Hour Gridlock (30)"),
 	OncomingHeadOn40  UMETA(DisplayName = "Oncoming Head-On (40)"),
 	MegaConvoyRamps55 UMETA(DisplayName = "Mega Convoy & Ramps (55)"),
-	StressPileup100   UMETA(DisplayName = "Stress Pileup (100)")
+	StressPileup100   UMETA(DisplayName = "Stress Pileup (100)"),
+	JunctionTBone     UMETA(DisplayName = "Junction T-Bone"),
+	SlipRoadMerge     UMETA(DisplayName = "Slip-Road Merge")
 };
 
 UENUM(BlueprintType)

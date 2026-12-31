@@ -27,8 +27,8 @@ void AVDSSandboxGameMode::BeginPlay()
 
 	if (HighwayArena.IsValid())
 	{
-		// Start directly in STAGING TIME with the Highway Pileup (15) preset frozen for building.
-		HighwayArena->BuildPreset(EVDSCrashPreset::HighwayPileup15, true);
+		// Start directly in STAGING TIME with the Junction T-Bone preset frozen for building.
+		HighwayArena->BuildPreset(EVDSCrashPreset::JunctionTBone, true);
 		SetGamePhase(EVDSGamePhase::ScenarioSetup);
 
 		if (AVDSSandboxPlayerController* SandboxPC = Cast<AVDSSandboxPlayerController>(World->GetFirstPlayerController()))
