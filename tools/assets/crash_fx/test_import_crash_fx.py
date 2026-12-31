@@ -1,0 +1,230 @@
+"""Runs import_crash_fx.py against a fake `unreal` module that records calls. Plain asserts."""
+
+import os
+import runpy
+import sys
+import tempfile
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "import_crash_fx.py")
+
+
+class Names:
+    """Stands for any enum or class: Names().A.B is the string 'A.B'."""
+    def __init__(self, prefix):
+        self.prefix = prefix
+
+    def __getattr__(self, name):
+        return f"{self.prefix}.{name}"
+
+
+class Obj:
+    def __init__(self, kind, path=""):
+        self.kind, self.path, self.props = kind, path, {}
+
+    def set_editor_property(self, name, value):
+        self.props[name] = value
+
+    def get_editor_property(self, name):
+        return self.props[name]
+
+    def __repr__(self):
+        return self.kind
+
+
+class Fake:
+    """Faults: refuse(source, out, target, pin) -> bool, and sets of asset paths for import and save."""
+
+    def __init__(self, refuse=None, no_import=(), no_save=(), existing=()):
+        self.refuse = refuse or (lambda *a: False)
+        self.no_import, self.no_save = set(no_import), set(no_save)
+        self.assets = {p: Obj("Old", p) for p in existing}
+        self.saved, self.errors, self.links, self.reset = [], [], [], []
+        self.module = self._module()
+
+    def _module(self):
+        fake = self
+        m = types.ModuleType("unreal")
+
+        class Task(Obj):
+            def __init__(self):
+                super().__init__("AssetImportTask")
+                self.props["imported_object_paths"] = []
+
+        class Tools:
+            def import_asset_tasks(self, tasks):
+                for t in tasks:
+                    assert os.path.isfile(t.filename), t.filename
+                    # Like Interchange, the asset takes the file's name.
+                    name = os.path.splitext(os.path.basename(t.filename))[0]
+                    path = f"{t.destination_path}/{name}"
+                    if path not in fake.no_import:
+                        fake.assets[path] = Obj("Imported", path)
+                        t.props["imported_object_paths"] = [f"{path}.{name}"]
+
+            def create_asset(self, name, folder, cls, factory):
+                path = f"{folder}/{name}"
+                fake.assets[path] = Obj("Material", path)
+                return fake.assets[path]
+
+        class MatLib:
+            @staticmethod
+            def create_material_expression(mat, cls, x, y):
+                return Obj(cls.prefix.replace("MaterialExpression", ""), mat.path)
+
+            @staticmethod
+            def connect_material_expressions(source, out, target, pin):
+                if fake.refuse(source, out, target, pin):
+                    return False
+                fake.links.append((source, out, target, pin))
+                return True
+
+            @staticmethod
+            def connect_material_property(source, out, prop):
+                if fake.refuse(source, out, None, prop):
+                    return False
+                fake.links.append((source, out, None, prop))
+                return True
+
+            delete_all_material_expressions = staticmethod(lambda mat: fake.reset.append(mat.path))
+            layout_material_expressions = recompile_material = staticmethod(lambda mat: None)
+
+        class EditorLib:
+            does_directory_exist = staticmethod(lambda p: False)
+            make_directory = staticmethod(lambda p: True)
+            does_asset_exist = staticmethod(lambda p: p in fake.assets)
+
+            @staticmethod
+            def save_asset(path, only_if_is_dirty=True):
+                if path in fake.no_save:
+                    return False
+                fake.saved.append(path)
+                return True
+
+        m.AssetToolsHelpers = types.SimpleNamespace(get_asset_tools=lambda: Tools())
+        m.AssetImportTask = Task
+        m.MaterialEditingLibrary, m.EditorAssetLibrary = MatLib, EditorLib
+        m.load_asset = lambda p: fake.assets.get(p)
+        m.log = m.log_warning = lambda s: None
+        m.log_error = fake.errors.append
+        m.LinearColor = lambda *a: a
+        m.Material, m.MaterialFactoryNew = "Material", lambda: None
+        m.__getattr__ = Names  # enums and expression classes
+        return m
+
+    def run(self):
+        """Returns the RuntimeError the script ends with, or None."""
+        sys.modules["unreal"] = self.module
+        try:
+            runpy.run_path(SCRIPT, run_name="__main__")
+        except RuntimeError as e:
+            assert self.errors, "raised without logging an error"
+            return e
+        finally:
+            del sys.modules["unreal"]
+        assert not self.errors, self.errors
+        return None
+
+
+def touch(folder, name):
+    with open(os.path.join(folder, name), "wb") as f:
+        f.write(b"x")
+
+
+def script_names():
+    sys.modules["unreal"] = Fake().module
+    try:
+        return runpy.run_path(SCRIPT, run_name="names_only")
+    finally:
+        del sys.modules["unreal"]
+
+
+def main():
+    s = script_names()
+    loops, shots, cues = s["LOOP_BANKS"], s["ONE_SHOT_BANKS"], s["UI_CUES"]
+    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FireFlip", "CrashBits", "SkidMark")]
+
+    with tempfile.TemporaryDirectory() as root:
+        wavs, tex = os.path.join(root, "wavs"), os.path.join(root, "tex")
+        os.makedirs(wavs)
+        os.makedirs(os.path.join(tex, "sub"))
+        for bank in loops + shots:
+            touch(wavs, f"SFX_{bank}_01.wav")
+        touch(wavs, "SFX_Crunch_02.wav")
+        touch(wavs, "stray.wav")
+        for cue in cues:
+            touch(wavs, f"UI_{cue}.wav")
+        touch(tex, "WispySmoke01_8x8.tga")
+        touch(os.path.join(tex, "sub"), "FireBall01_8x8.tga")
+        touch(tex, "FireBall01-light_8x8.tga")
+        os.environ["VDS_FX_WAVS"], os.environ["VDS_FX_TEXTURES"] = wavs, tex
+
+        # A clean run, over materials that already exist.
+        good = Fake(existing=materials)
+        err = good.run()
+        assert err is None, err
+        assert set(materials) <= set(good.saved) and set(good.reset) == set(materials)
+        assert len([p for p in good.saved if p.startswith("/Game/Audio/")]) == len(loops + shots + cues) + 1
+        assert "/Game/Audio/stray" not in good.assets
+        for bank in loops + shots:
+            assert good.assets[f"/Game/Audio/SFX_{bank}_01"].props["looping"] == (bank in loops), bank
+        for name in ("T_VDS_SmokeFlip", "T_VDS_FireFlip"):
+            props = good.assets[f"/Game/Textures/{name}"].props
+            assert props["srgb"] and props["max_texture_size"] == 2048
+            assert props["address_x"] == props["address_y"] == "TextureAddress.TA_CLAMP"
+        smoke = good.assets[materials[0]].props
+        assert smoke["translucency_lighting_mode"].endswith("PER_VERTEX_NON_DIRECTIONAL")
+        assert good.assets[materials[1]].props["blend_mode"] == "BlendMode.BLEND_ADDITIVE"
+        assert good.assets[materials[2]].props["blend_mode"] == "BlendMode.BLEND_OPAQUE"
+        coords = {t.path: set() for _, _, t, _ in good.links if t}
+        for source, _, target, _ in good.links:
+            if source.kind == "TextureCoordinate":
+                coords[target.path].add(source.props["coordinate_index"])
+        assert coords[materials[0]] == coords[materials[1]] == {0, 1, 2}
+
+        # Every single connection is checked: refuse each in turn, under all its spellings.
+        def key(source, target, pin):
+            return (source.path, source.kind, target.kind if target else None,
+                    {"UVs": "uv", "Coordinates": "uv", "Opacity": "op", "InOpacity": "op", "": "in", "Input": "in"}.get(pin, pin))
+
+        wanted = sorted({key(a, t, p) for a, _, t, p in good.links}, key=str)
+        for k in wanted:
+            bad = Fake(refuse=lambda a, o, t, p: key(a, t, p) == k, existing=materials)
+            assert bad.run() is not None, k
+            assert k[0] not in bad.saved, k
+            assert set(materials) - {k[0]} <= set(bad.saved), k
+
+        # The second spelling of a pin is tried.
+        alt = Fake(refuse=lambda a, o, t, p: p in ("UVs", "Opacity"))
+        assert alt.run() is None
+
+        # A failed import is not hidden by the asset from an earlier run.
+        for path in ("/Game/Audio/SFX_Crunch_01", "/Game/Textures/T_VDS_FireFlip"):
+            bad = Fake(no_import=[path], existing=[path])
+            assert bad.run() is not None and path not in bad.saved
+        assert materials[1] not in bad.saved and materials[0] in bad.saved
+
+        for path in ("/Game/Audio/UI_TargetHit", "/Game/Textures/T_VDS_SmokeFlip", materials[3]):
+            assert Fake(no_save=[path]).run() is not None, path
+
+        # A flipbook whose grid the C++ cannot read.
+        os.rename(os.path.join(tex, "sub", "FireBall01_8x8.tga"), os.path.join(tex, "sub", "FireBall01_16x4.tga"))
+        bad = Fake()
+        assert "16x4" in str(bad.run()) and materials[1] not in bad.saved
+        os.rename(os.path.join(tex, "sub", "FireBall01_16x4.tga"), os.path.join(tex, "sub", "FireBall01_8x8.tga"))
+
+        # A missing bank, a missing cue and a missing folder.
+        for name in ("SFX_RoadNoise_01.wav", "UI_BlastReady.wav", "SFX_Crunch_01.wav"):
+            os.rename(os.path.join(wavs, name), os.path.join(root, name))
+            assert Fake().run() is not None, name
+            os.rename(os.path.join(root, name), os.path.join(wavs, name))
+        os.environ["VDS_FX_WAVS"] = os.path.join(root, "nowhere")
+        bad = Fake()
+        assert bad.run() is not None and set(materials) <= set(bad.saved)
+
+    print(f"OK: {len(wanted)} connections checked")
+
+
+if __name__ == "__main__":
+    main()
