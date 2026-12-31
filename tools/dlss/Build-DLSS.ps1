@@ -6,6 +6,7 @@
 #>
 param(
     [string]$EngineDir = "$HOME\Epic Games\UE_5.9",
+    [ValidateRange(1, 64)][int]$Jobs = 3, # compile jobs at once: each can need over 1.5 GB of memory
     [ValidatePattern('^Win64-[\w-]+$')][string]$OutputName = "Win64-DLSS-$(Get-Date -Format 'yyyyMMdd-HHmm')"
 )
 
@@ -38,13 +39,13 @@ foreach ($Path in $Final, $Archive) { if (Test-Path -LiteralPath $Path) { throw 
 # Do not use BuildCookRun's own -EnablePlugins: UE 5.9 drops its closing quote, and the cooker then waits on a hidden
 # "Missing Plugin" window.
 Push-Location $EngineDir
-& $DotNet $Ubt VehicleDestructionSandboxEditor Win64 Development "-Project=$Project" -WaitMutex -FromMsBuild -NoUBA "-EnablePlugin=$($Plugins -join '+')"
+& $DotNet $Ubt VehicleDestructionSandboxEditor Win64 Development "-Project=$Project" -WaitMutex -FromMsBuild -NoUBA "-MaxParallelActions=$Jobs" "-EnablePlugin=$($Plugins -join '+')"
 if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)." }
 
 & $DotNet $Uat BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development `
     -cook -build -nocompileeditor -stage -pak -archive -map=/Engine/Maps/Templates/Template_Default -unattended -utf8output `
     "-stagingdirectory=$(Join-Path $Root 'dist\Staged-DLSS')" "-archivedirectory=$Archive" `
-    "-ubtargs=-NoUBA -EnablePlugin=$($Plugins -join '+')" `
+    "-ubtargs=-NoUBA -MaxParallelActions=$Jobs -EnablePlugin=$($Plugins -join '+')" `
     "-AdditionalCookerOptions=-EnablePlugins=$($Plugins -join ',')"
 if ($LASTEXITCODE -ne 0) { throw "BuildCookRun failed ($LASTEXITCODE)." }
 Pop-Location

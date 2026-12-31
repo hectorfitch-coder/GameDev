@@ -6,6 +6,7 @@
   After one start that is not counted, each runs three times (-Repeat) and the medians are compared. Each runs with nitro, and without it if the build understands -VDSNoNitro.
   The destructible SUV's contacts, crush and lost parts are recorded if the build has the vds.CrashLog setting.
   The car with ordinary damage has no such log.
+  To try one setting, give -ExtraCommand and the same build's normal results as -Baseline. -Only picks the tests.
   Needs exclusive use of the PC: it stops if Unreal or the game is already running.
 
   Test-Build.ps1 -BuildDir dist\Win64-DLSS -Name dlss-suv-test-1
@@ -19,6 +20,8 @@ param(
     [string]$Baseline,
     [ValidateRange(1, 20)][int]$Repeat = 3,
     [int]$TimeoutSeconds = 240,
+    [string]$ExtraCommand,
+    [ValidateSet('suv_outside', 'suv_seat', 'ordinary')][string[]]$Only = @('suv_outside', 'suv_seat', 'ordinary'),
     [string]$ReadOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -166,14 +169,16 @@ function Get-Group([string]$Id) { $Id -replace '-\d+$' }
 
 function Save-Results {
     $Runs = @($Ids | ForEach-Object { $Run = Read-Run $Out $_; $Run | Add-Member disturbed $Disturbed[$_]; $Run | Add-Member problems @(Get-Problems $Run); $Run })
-    [ordered]@{ name = $Name; made = $Made; build = $Build; checkout = $Checkout; settings = $Used
+    [ordered]@{ name = $Name; made = $Made; build = $Build; checkout = $Checkout; settings = $Used; extraCommand = $ExtraCommand
         nitroOffSupported = $NoNitro; crashLogSupported = $CrashLog; stoppedEarly = $Stopped; runs = $Runs
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$Out\results.json" -Encoding utf8
 
     $Show = { param($V) if ($null -eq $V) { 'not recorded' } else { "$V" } }
     # The crash log setting changes what is written, not how the game runs, so it does not stop a comparison.
-    $Plain = { param($V) "$V".Replace('vds.CrashLog 1,', '') }
+    # The extra command is the thing being tried.
+    $Plain = { param($V) $V = "$V".Replace('vds.CrashLog 1,', ''); if ($ExtraCommand) { $V.Replace("$ExtraCommand,", '') } else { $V } }
     $Text = @("# $Name", '')
+    if ($ExtraCommand) { $Text += "With the extra command ``$ExtraCommand``.", '' }
     if ($Stopped) { $Text += "**Stopped early:** $Stopped", '' }
     if (-not $NoNitro) { $Text += 'Without nitro: not tested, because this build has no `-VDSNoNitro` switch.', '' }
     $Text += '## Medians', '', '| Test | Runs | Average ms (range) | Worst ms | FPS | Average ms before (range) | Change |', '|---|---|---|---|---|---|---|'
@@ -230,7 +235,7 @@ if ($ReadOnly) {
     if (-not $Ids.Count) { throw "$Out holds no runs." }
     if (-not $Name) { $Name = if ($Meta) { $Meta.name } else { Split-Path $Out -Leaf } }
     $Made = $Meta.made; $Build = $Meta.build; $Checkout = $Meta.checkout; $Stopped = $Meta.stoppedEarly
-    $Used = if ($Meta) { $Meta.settings } else { 'unknown' }
+    $Used = if ($Meta) { $Meta.settings } else { 'unknown' }; if (-not $ExtraCommand) { $ExtraCommand = $Meta.extraCommand }
     $NoNitro = if ($Meta) { $Meta.nitroOffSupported } else { [bool]($Ids -match '-nonitro-') }
     $CrashLog = if ($Meta) { $Meta.crashLogSupported } else { $false }
     foreach ($Run in $Meta.runs) { if ($Run.disturbed) { $Disturbed[$Run.id] = $Run.disturbed } }
@@ -249,6 +254,7 @@ if ($ReadOnly) {
     $NoNitro = Test-ExeHasText $Game 'VDSNoNitro'
     $CrashLog = Test-ExeHasText $Game 'vds.CrashLog'
     if ($CrashLog) { $Commands = "vds.CrashLog 1,$Commands" }
+    if ($ExtraCommand) { $Commands = $Commands.Replace('csv.CompressionMode 0,', "$ExtraCommand,csv.CompressionMode 0,") }
     $Out = Join-Path $OutRoot "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$Name"
     New-Item -ItemType Directory -Path "$Out\warmup" -Force | Out-Null
     $Out = (Resolve-Path -LiteralPath $Out).Path
@@ -257,7 +263,7 @@ if ($ReadOnly) {
     try {
         # The first start after a build is slow while Windows and the game fill their caches, so it is not counted.
         Invoke-Game "$Out\warmup" 'warmup' $Tests.suv_outside | Out-Null
-        foreach ($Round in 1..$Repeat) { foreach ($Nitro in @($true) + @(if ($NoNitro) { $false })) { foreach ($Test in $Tests.Keys) {
+        foreach ($Round in 1..$Repeat) { foreach ($Nitro in @($true) + @(if ($NoNitro) { $false })) { foreach ($Test in $Tests.Keys | Where-Object { $_ -in $Only }) {
             if ($Other = Get-OtherWork) { throw "the PC came into use by $($Other -join ', ')" }
             $Id = "$Test-$(if ($Nitro) { 'nitro' } else { 'nonitro' })-$Round"; $Ids += $Id
             $Disturbed[$Id] = Invoke-Game $Out $Id "$($Tests[$Test]) $(if (-not $Nitro) { '-VDSNoNitro' })"
