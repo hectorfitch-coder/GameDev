@@ -40,6 +40,8 @@ enum class EVDSSound : uint8
 	RoadNoise,
 	ScenicHit,
 	Groan,
+	WindLoop,
+	CrashRumble,
 	Count
 };
 
@@ -122,9 +124,9 @@ public:
 	/** The same, saying whether anything was found. */
 	bool FindGroundZ(const FVector& Pos, const FVector& Normal, float& OutZ) const;
 	/** The ground below a burst and at four points round it. Returns how many were filled in, 1 or 5. */
-	int32 TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5]);
+	int32 TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5], bool bSides);
 	void AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch);
-	void AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime);
+	void AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime, float Share = 1.0f);
 	void AddSkid(const FVector& StartWorld, const FVector& EndWorld, float WidthCm, float Alpha);
 	void AddFluidPuddle(const FVector& WorldPos, const FLinearColor& Tint, float MaxRadiusCm);
 	/** False if this puff was left out to save effects cost. */
@@ -286,6 +288,7 @@ private:
 	int32 LastSkidIndex = INDEX_NONE;
 	bool bBitsDirty = false;
 	// Shares of a puff owed, so that VDS.FXScale thins them evenly.
+	VDS::FxGovernor Governor;
 	float SmokeCredit = 0.0f;
 	float FireCredit = 0.0f;
 	uint64 BurstTraceFrame = 0;
@@ -444,6 +447,17 @@ private:
 	void PlayPicked(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, bool bGroan = false);
 	void PlayLater(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, float DelaySeconds, bool bGroan = false);
 	float DistanceToListener(const FVector& WorldPos) const;
+	/** The camera, looked up once a frame. False if there is none. */
+	bool GetView(FVector& OutLocation, FVector& OutForward) const;
+	/** The share of a burst or puff to make here: see VDS::EffectShare. */
+	float ShareAt(const FVector& WorldPos) const;
+
+	mutable FVector ViewLocation = FVector::ZeroVector;
+	mutable FVector ViewForward = FVector::ForwardVector;
+	mutable uint64 ViewFrame = MAX_uint64;
+	mutable bool bViewFound = false;
+	/** Set while an explosion is made, which is never thinned by distance. */
+	bool bFullEffects = false;
 
 	UPROPERTY()
 	TArray<FVDSSoundBank> Banks;

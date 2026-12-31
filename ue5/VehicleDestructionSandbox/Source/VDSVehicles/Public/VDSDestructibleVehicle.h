@@ -109,6 +109,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
 	TObjectPtr<UAudioComponent> RoadAudioComp;
 
+	/** Wind past the player's car at speed, not placed in the world. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> WindAudioComp;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Deformation")
 	TObjectPtr<UVDSDeformationComponent> DeformationComponent;
 

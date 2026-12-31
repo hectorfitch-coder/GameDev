@@ -32,10 +32,10 @@ MAT_DEST = "/Game/Materials"
 
 # The names that VDSCrashFXSubsystem.cpp loads.
 LOOP_BANKS = ("TyreScreech", "MetalScrape", "FireLoop", "EngineIdle", "EngineLow",
-              "EngineHigh", "TruckIdle", "TruckHigh", "RoadNoise")
+              "EngineHigh", "TruckIdle", "TruckHigh", "RoadNoise", "WindLoop")
 ONE_SHOT_BANKS = ("CrashLight", "CrashMedium", "CrashHeavy", "Crunch", "DebrisTail", "LowBoom",
                   "GlassBreak", "GlassTinkle", "PanelDrop", "WheelDrop", "TyreBlowout", "Explosion",
-                  "ScenicHit", "Groan")
+                  "ScenicHit", "Groan", "CrashRumble")
 UI_CUES = ("CountdownTick", "BlastReady", "TargetHit", "ResultNone", "ResultBronze",
            "ResultSilver", "ResultGold", "ResultPlatinum")
 

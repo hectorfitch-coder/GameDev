@@ -23,6 +23,7 @@
 DECLARE_STATS_GROUP(TEXT("VDS FX"), STATGROUP_VDSFX, STATCAT_Advanced);
 DECLARE_CYCLE_STAT(TEXT("Particle rebuild"), STAT_VDSParticleRebuild, STATGROUP_VDSFX);
 DECLARE_CYCLE_STAT(TEXT("Audio voice update"), STAT_VDSVoiceUpdate, STATGROUP_VDSFX);
+DECLARE_FLOAT_ACCUMULATOR_STAT(TEXT("Automatic effects factor"), STAT_VDSAutoFactor, STATGROUP_VDSFX);
 
 namespace
 {
@@ -32,20 +33,31 @@ namespace
 		TEXT("Scales how many sparks, smoke puffs, fragments and flames are spawned and kept, from 0.25 to 1."),
 		ECVF_Scalability);
 
+	TAutoConsoleVariable<int32> CVarVDSFXAuto(
+		TEXT("VDS.FXAuto"),
+		1,
+		TEXT("1 eases the effects off while frames are slow, on top of VDS.FXScale. 0 turns that off."),
+		ECVF_Scalability);
+
+	/** Set by the FX actor from its FxGovernor. */
+	float GVDSAutoScale = 1.0f;
+	/** Above zero while an effects test runs, which must measure every effect in full. */
+	int32 GVDSAutoHeld = 0;
+
 	float GetVDSFXScale()
 	{
-		return FMath::Clamp(CVarVDSFXScale.GetValueOnGameThread(), 0.25f, 1.0f);
+		return FMath::Clamp(CVarVDSFXScale.GetValueOnGameThread(), 0.25f, 1.0f) * GVDSAutoScale;
 	}
 
 	int32 ScaleVDSCount(int32 Count)
 	{
-		return Count > 0 ? FMath::Max(1, FMath::RoundToInt32(static_cast<float>(Count) * GetVDSFXScale())) : 0;
+		return VDS::ThinnedCount(Count, GetVDSFXScale());
 	}
 
 	/** True when the next single puff should be made. */
-	bool TakeVDSPuff(float& Credit)
+	bool TakeVDSPuff(float& Credit, float Share = 1.0f)
 	{
-		Credit += GetVDSFXScale();
+		Credit += GetVDSFXScale() * Share;
 		if (Credit < 1.0f)
 		{
 			return false;
@@ -276,6 +288,9 @@ namespace
 		int32 Frames = 0;
 		bool bPictured = false;
 		bool bQuit = false;
+
+		FVDSFXTest() { ++GVDSAutoHeld; }
+		~FVDSFXTest() { --GVDSAutoHeld; }
 
 		static const TCHAR* Name(int32 Index)
 		{
@@ -555,6 +570,7 @@ void AVDSCrashFXActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	StopLoopVoices();
 	// The pitch is set on the audio device, which outlives the level.
 	UGameplayStatics::SetGlobalPitchModulation(this, 1.0f, 0.0f);
+	GVDSAutoScale = 1.0f;
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -608,9 +624,9 @@ void AVDSCrashFXActor::AddSpark(const FVector& Pos, const FVector& Vel, const FL
 	Sparks.Add(P);
 }
 
-void AVDSCrashFXActor::AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime)
+void AVDSCrashFXActor::AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime, float Share)
 {
-	if (!TakeVDSPuff(SmokeCredit))
+	if (!TakeVDSPuff(SmokeCredit, Share))
 	{
 		return;
 	}
@@ -795,7 +811,7 @@ bool AVDSCrashFXActor::FindGroundZ(const FVector& Pos, const FVector& Normal, fl
 	return false;
 }
 
-int32 AVDSCrashFXActor::TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5])
+int32 AVDSCrashFXActor::TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5], bool bSides)
 {
 	constexpr int32 MaxTracesAFrame = 40;
 	constexpr double SideCm = 150.0;
@@ -807,8 +823,8 @@ int32 AVDSCrashFXActor::TraceBurstGround(const FVector& Pos, const FVector& Norm
 	const float CentreZ = TraceGroundZ(Pos, Normal);
 	OutPoints[0] = FVector(Pos.X, Pos.Y, CentreZ);
 	++BurstTraces;
-	// Out of traces for this frame: the centre alone. Every burst gets that one.
-	if (BurstTraces + 4 > MaxTracesAFrame)
+	// Too far off to matter, or out of traces for this frame: the centre alone. Every burst gets that one.
+	if (!bSides || BurstTraces + 4 > MaxTracesAFrame)
 	{
 		return 1;
 	}
@@ -1050,8 +1066,19 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 	if (UWorld* World = GetWorld())
 	{
 		const double Now = World->GetRealTimeSeconds();
-		UpdateLoopVoices(FMath::Clamp(static_cast<float>(Now - LastRealSeconds), 0.0f, 0.1f));
+		const float FrameSeconds = static_cast<float>(Now - LastRealSeconds);
+		UpdateLoopVoices(FMath::Clamp(FrameSeconds, 0.0f, 0.1f));
 		LastRealSeconds = Now;
+		if (CVarVDSFXAuto.GetValueOnGameThread() == 0 || GVDSAutoHeld > 0)
+		{
+			Governor.Reset();
+		}
+		else
+		{
+			Governor.Update(FrameSeconds);
+		}
+		GVDSAutoScale = Governor.Factor();
+		SET_FLOAT_STAT(STAT_VDSAutoFactor, GVDSAutoScale);
 		if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
 		{
 			FX->UpdatePendingSounds();
@@ -1636,6 +1663,8 @@ void UVDSCrashFXSubsystem::LoadSoundBanks()
 		{ TEXT("RoadNoise"), nullptr },
 		{ TEXT("ScenicHit"), nullptr },
 		{ TEXT("Groan"), nullptr },
+		{ TEXT("WindLoop"), nullptr },
+		{ TEXT("CrashRumble"), nullptr },
 	};
 	static_assert(UE_ARRAY_COUNT(Names) == static_cast<int32>(EVDSSound::Count), "One name for each EVDSSound");
 
@@ -1764,6 +1793,11 @@ void UVDSCrashFXSubsystem::PlayPicked(USoundBase* Sound, const FVector& WorldPos
 {
 	UWorld* World = GetWorld();
 	if (!World || !Sound) return;
+	// Glass, debris and the like do not carry far: where the rumble stands in for them they take no voice.
+	if (bSmall && !bGroan && GetSound(EVDSSound::CrashRumble) && VDS::IsFarCrash(DistanceToListener(WorldPos)))
+	{
+		return;
+	}
 	UGameplayStatics::PlaySoundAtLocation(World, Sound, WorldPos, FRotator::ZeroRotator, Volume, Pitch, 0.0f,
 		bSmall ? SmallAttenuation.Get() : ImpactAttenuation.Get(),
 		bGroan ? GroanConcurrency.Get() : (bSmall ? SmallConcurrency.Get() : ImpactConcurrency.Get()));
@@ -1825,10 +1859,41 @@ void UVDSCrashFXSubsystem::UpdatePendingSounds()
 
 float UVDSCrashFXSubsystem::DistanceToListener(const FVector& WorldPos) const
 {
-	FVector CamLoc = WorldPos;
-	FRotator CamRot = FRotator::ZeroRotator;
-	GetVDSViewPoint(GetWorld(), CamLoc, CamRot);
-	return static_cast<float>(FVector::Dist(CamLoc, WorldPos));
+	FVector CamLoc;
+	FVector Forward;
+	return GetView(CamLoc, Forward) ? static_cast<float>(FVector::Dist(CamLoc, WorldPos)) : 0.0f;
+}
+
+bool UVDSCrashFXSubsystem::GetView(FVector& OutLocation, FVector& OutForward) const
+{
+	if (ViewFrame != GFrameCounter)
+	{
+		ViewFrame = GFrameCounter;
+		const UWorld* World = GetWorld();
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		bViewFound = PC != nullptr;
+		if (PC)
+		{
+			FRotator CamRot;
+			PC->GetPlayerViewPoint(ViewLocation, CamRot);
+			ViewForward = CamRot.Vector();
+		}
+	}
+	OutLocation = ViewLocation;
+	OutForward = ViewForward;
+	return bViewFound;
+}
+
+float UVDSCrashFXSubsystem::ShareAt(const FVector& WorldPos) const
+{
+	FVector CamLoc;
+	FVector Forward;
+	if (bFullEffects || !GetView(CamLoc, Forward))
+	{
+		return 1.0f;
+	}
+	const FVector To = WorldPos - CamLoc;
+	return VDS::EffectShare(static_cast<float>(To.Size()), static_cast<float>(FVector::DotProduct(To, Forward)));
 }
 
 void UVDSCrashFXSubsystem::SpawnSparkBurst(const FVector& WorldPos, const FVector& ImpactNormal, const FVector& BaseVel, int32 Count, float SpeedScale)
@@ -1836,9 +1901,10 @@ void UVDSCrashFXSubsystem::SpawnSparkBurst(const FVector& WorldPos, const FVecto
 	AVDSCrashFXActor* Actor = GetOrCreateFXActor();
 	if (!Actor) return;
 
+	const int32 Spawned = VDS::ThinnedCount(Count, ShareAt(WorldPos) * GetVDSFXScale());
+	if (Spawned <= 0) return;
 	const FVector Norm = ImpactNormal.IsNearlyZero() ? FVector::UpVector : ImpactNormal.GetSafeNormal();
 	const float GroundZ = Actor->TraceGroundZ(WorldPos, Norm);
-	const int32 Spawned = ScaleVDSCount(Count);
 	for (int32 i = 0; i < Spawned; ++i)
 	{
 		const FVector RandDir = FMath::VRandCone(Norm + FVector(0.0f, 0.0f, 0.35f), FMath::DegreesToRadians(72.0f));
@@ -1861,10 +1927,11 @@ void UVDSCrashFXSubsystem::SpawnBits(const FVector& Pos, const FVector& BaseVel,
 	if (!Actor) return;
 
 	const FVector Norm = Normal.IsNearlyZero() ? FVector::UpVector : Normal.GetSafeNormal();
-	if (Count <= 0) return;
+	const int32 Spawned = VDS::ThinnedCount(Count, ShareAt(Pos) * GetVDSFXScale());
+	if (Spawned <= 0) return;
 	FVector Ground[5];
-	const int32 GroundCount = Actor->TraceBurstGround(Pos, Norm, Ground);
-	const int32 Spawned = ScaleVDSCount(Count);
+	const bool bSides = bFullEffects || VDS::TracesLanding(DistanceToListener(Pos));
+	const int32 GroundCount = Actor->TraceBurstGround(Pos, Norm, Ground, bSides);
 	for (int32 i = 0; i < Spawned; ++i)
 	{
 		const FVector Dir = FMath::VRandCone(Norm + FVector(0.0f, 0.0f, 0.35f), FMath::DegreesToRadians(75.0f));
@@ -1901,6 +1968,8 @@ void UVDSCrashFXSubsystem::SpawnExplosion(const FVector& Pos, float RadiusCm)
 	UWorld* World = GetWorld();
 	if (!Actor || !World) return;
 
+	// An explosion is seen from far off, so it is made in full at any distance.
+	const TGuardValue<bool> Full(bFullEffects, true);
 	const float Radius = FMath::Max(100.0f, RadiusCm);
 	for (int32 i = 0; i < 16; ++i)
 	{
@@ -1938,7 +2007,12 @@ void UVDSCrashFXSubsystem::SpawnSmokePuff(const FVector& WorldPos, const FVector
 {
 	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
 	{
-		Actor->AddSmoke(WorldPos, InitialVel, Tint, StartSizeCm, EndSizeCm, Lifetime);
+		// The great clouds of fires and blasts are seen from far off; small puffs are not.
+		const float Share = EndSizeCm >= 200.0f ? 1.0f : ShareAt(WorldPos);
+		if (Share > 0.0f)
+		{
+			Actor->AddSmoke(WorldPos, InitialVel, Tint, StartSizeCm, EndSizeCm, Lifetime, Share);
+		}
 	}
 }
 
@@ -1998,7 +2072,7 @@ void UVDSCrashFXSubsystem::PlayCrashSound(const FVector& WorldPos, float ImpactD
 	if (!World) return;
 	EnsureAudioLoaded();
 
-	const VDS::CrashMix Mix = VDS::PlanCrash(ImpactDeltaVMps);
+	const VDS::CrashMix Mix = VDS::PlanHeardCrash(ImpactDeltaVMps, DistanceToListener(WorldPos), GetSound(EVDSSound::CrashRumble) != nullptr);
 	// The first layer is the body of the crash, which stands for the whole of it.
 	const float Loudness = VDS::VoiceBudget::LoudnessAt(Mix.Layers[0].Volume, DistanceToListener(WorldPos));
 	if (!CrashBudget.Accept(World->GetRealTimeSeconds(), Loudness))
@@ -2025,6 +2099,7 @@ void UVDSCrashFXSubsystem::PlayCrashSound(const FVector& WorldPos, float ImpactD
 		case VDS::CrashLayerKind::Crunch:     Kind = EVDSSound::Crunch; break;
 		case VDS::CrashLayerKind::DebrisTail: Kind = EVDSSound::DebrisTail; bSmall = true; break;
 		case VDS::CrashLayerKind::LowBoom:    Kind = EVDSSound::LowBoom; break;
+		case VDS::CrashLayerKind::Rumble:     Kind = EVDSSound::CrashRumble; break;
 		}
 		PlayLater(PickSound(Kind), WorldPos, Layer.Volume, FMath::FRandRange(0.94f, 1.06f), bSmall, Layer.DelaySeconds);
 	}

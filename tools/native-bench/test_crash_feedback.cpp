@@ -219,6 +219,98 @@ namespace
 		Check(bRises && VDS::CrashDipGain(-1.0f) == 1.0f, "without ever falling again");
 	}
 
+	bool HasLayer(const VDS::CrashMix& Mix, VDS::CrashLayerKind Kind)
+	{
+		for (int i = 0; i < Mix.Count; ++i)
+		{
+			if (Mix.Layers[i].Kind == Kind)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void TestFarEffects()
+	{
+		Check(VDS::EffectShare(0.0f, 0.0f) == 1.0f && VDS::EffectShare(6000.0f, 6000.0f) == 1.0f, "Everything is made up to 60 m");
+		Check(std::fabs(VDS::EffectShare(13000.0f, 13000.0f) - 0.625f) < 1.0e-5f && std::fabs(VDS::EffectShare(20000.0f, 20000.0f) - 0.25f) < 1.0e-5f
+			&& std::fabs(VDS::EffectShare(35000.0f, 35000.0f) - 0.25f) < 1.0e-5f, "falling evenly to a quarter at 200 m");
+		Check(VDS::EffectShare(35001.0f, 35001.0f) == 0.0f, "and nothing past 350 m");
+		Check(VDS::EffectShare(3000.0f, -3000.0f) == 0.5f && VDS::EffectShare(2400.0f, -2400.0f) == 1.0f
+			&& VDS::EffectShare(3000.0f, -100.0f) == 1.0f, "Wholly behind and more than 25 m off gets half");
+		Check(VDS::TracesLanding(8000.0f) && !VDS::TracesLanding(8001.0f), "No landing traces past 80 m");
+		Check(VDS::ThinnedCount(36, 1.0f) == 36 && VDS::ThinnedCount(1, 0.1f) == 1 && VDS::ThinnedCount(20, 0.0f) == 0, "Counts thin, but only to nothing at zero");
+
+		// The particles of an 18 m/s hit: 36 sparks, 30 paint and 24 plastic fragments.
+		const float At120 = VDS::EffectShare(12000.0f, 12000.0f);
+		const float At250 = VDS::EffectShare(25000.0f, 25000.0f);
+		Check(VDS::ThinnedCount(36, At120) == 24 && VDS::ThinnedCount(30, At120) + VDS::ThinnedCount(24, At120) == 36, "At 120 m: 24 sparks and 36 fragments");
+		Check(VDS::ThinnedCount(36, At250) == 9 && VDS::ThinnedCount(30, At250) + VDS::ThinnedCount(24, At250) == 14, "At 250 m: 9 sparks and 14 fragments");
+	}
+
+	void TestFarCrash()
+	{
+		const VDS::CrashMix Near = VDS::PlanHeardCrash(18.0f, 3000.0f, true);
+		const VDS::CrashMix Far = VDS::PlanHeardCrash(18.0f, 12000.0f, true);
+		Check(Near.Count == 4 && !HasLayer(Near, VDS::CrashLayerKind::Rumble), "A near crash is as before");
+		Check(Far.Count == 3 && HasLayer(Far, VDS::CrashLayerKind::Body) && HasLayer(Far, VDS::CrashLayerKind::LowBoom)
+			&& HasLayer(Far, VDS::CrashLayerKind::Rumble), "A far heavy crash is body, boom and rumble");
+		Check(VDS::PlanHeardCrash(9.0f, 12000.0f, true).Count == 2 && VDS::PlanHeardCrash(9.0f, 3000.0f, true).Count == 3, "A far medium crash uses two voices, not three");
+		Check(VDS::PlanHeardCrash(4.0f, 25000.0f, true).Count == 2 && !HasLayer(VDS::PlanHeardCrash(4.0f, 25000.0f, true), VDS::CrashLayerKind::Rumble), "A light blow does not rumble");
+		Check(VDS::PlanHeardCrash(18.0f, 25000.0f, false).Count == 4, "Without the sound, today's behaviour");
+		Check(std::fabs(Far.Layers[2].DelaySeconds - 12000.0f / 34300.0f) < 1.0e-5f
+			&& std::fabs(VDS::PlanHeardCrash(18.0f, 25000.0f, true).Layers[2].DelaySeconds - 0.6f) < 1.0e-6f, "The rumble travels at 343 m/s, up to 0.6 s late");
+		Check(!VDS::IsFarCrash(8000.0f) && VDS::IsFarCrash(8001.0f), "Far is beyond 80 m");
+	}
+
+	/** Feeds frames of one length for so many seconds. */
+	void Run(VDS::FxGovernor& Governor, float Frame, float Seconds)
+	{
+		for (int i = 0; i < static_cast<int>(Seconds / Frame + 0.5f); ++i)
+		{
+			Governor.Update(Frame);
+		}
+	}
+
+	void TestGovernor()
+	{
+		VDS::FxGovernor Governor;
+		Run(Governor, 0.020f, 5.0f);
+		Check(Governor.Factor() == 1.0f, "Between 18 and 22 ms nothing changes");
+		Run(Governor, 0.030f, 0.4f);
+		Check(Governor.Factor() == 1.0f, "A short slow spell is let pass");
+		Run(Governor, 0.030f, 0.5f);
+		Check(Governor.Factor() == 0.9f, "Half a second of slow frames takes off a tenth");
+		Run(Governor, 0.030f, 10.0f);
+		Check(Governor.Factor() == 0.5f, "never below a half");
+		Governor.Update(2.0f);
+		Check(Governor.Factor() == 0.5f, "A loading frame is ignored");
+		Run(Governor, 0.010f, 2.0f);
+		Check(Governor.Factor() == 0.5f, "Quick frames must last two seconds");
+		Run(Governor, 0.010f, 0.8f);
+		Check(Governor.Factor() == 0.6f, "then a tenth comes back");
+		Run(Governor, 0.010f, 2.0f);
+		Check(Governor.Factor() == 0.8f, "at a tenth a second");
+		Run(Governor, 0.010f, 10.0f);
+		Check(Governor.Factor() == 1.0f, "up to the whole");
+		Governor.Update(0.3f);
+		Governor.Update(0.3f);
+		Check(Governor.Factor() == 1.0f, "Loading frames do not count as slow");
+		Run(Governor, 0.030f, 2.0f);
+		Governor.Reset();
+		Check(Governor.Factor() == 1.0f, "Reset restores the whole");
+	}
+
+	void TestWind()
+	{
+		Check(VDS::WindVolume(0.0f, 0.5f) == 0.0f && VDS::WindVolume(60.0f, 0.5f) == 0.0f, "No wind below 60 km/h");
+		const float Top = 0.5f * std::pow(10.0f, -0.7f);
+		Check(std::fabs(VDS::WindVolume(180.0f, 0.5f) - Top) < 1.0e-6f && VDS::WindVolume(300.0f, 0.5f) == VDS::WindVolume(180.0f, 0.5f)
+			&& VDS::WindVolume(120.0f, 0.5f) > 0.0f && VDS::WindVolume(120.0f, 0.5f) < Top, "rising to 14 dB under the engine at 180");
+		Check(VDS::WindPitch(60.0f) == 0.9f && std::fabs(VDS::WindPitch(180.0f) - 1.25f) < 1.0e-6f, "with pitch from 0.9 to 1.25");
+	}
+
 	float LayerVolume(const VDS::CrashMix& Mix, VDS::CrashLayerKind Kind)
 	{
 		for (int i = 0; i < Mix.Count; ++i)
@@ -424,6 +516,10 @@ int main()
 	TestLoopVoiceChoice();
 	TestDebrisChoice();
 	TestGroanAndDip();
+	TestFarEffects();
+	TestFarCrash();
+	TestGovernor();
+	TestWind();
 	TestPlan();
 	TestVoiceBudget();
 	TestEngine();

@@ -8,7 +8,7 @@
 namespace VDS
 {
 	enum class CrashTier : uint8_t { Light, Medium, Heavy };
-	enum class CrashLayerKind : uint8_t { Body, Crunch, DebrisTail, LowBoom };
+	enum class CrashLayerKind : uint8_t { Body, Crunch, DebrisTail, LowBoom, Rumble };
 
 	struct CrashLayer
 	{
@@ -26,6 +26,47 @@ namespace VDS
 
 	VDS_CORE_API CrashTier TierOf(float DeltaVMps);
 	VDS_CORE_API CrashMix PlanCrash(float DeltaVMps);
+
+	/** Beyond 80 m: the fine detail of a crash is lost, and a low rumble stands in for it. */
+	VDS_CORE_API bool IsFarCrash(float DistanceCm);
+
+	/**
+	 * PlanCrash as heard from this far off. A far blow of Medium or more keeps its body and boom, and the crunch
+	 * and debris give way to one rumble that arrives late, as sound does.
+	 */
+	VDS_CORE_API CrashMix PlanHeardCrash(float DeltaVMps, float DistanceCm, bool bHasRumble);
+
+	/**
+	 * The share of puffs, sparks and fragments worth making at this distance from the camera: all to 60 m,
+	 * falling to a quarter at 200 m, none past 350 m. AheadCm is how far in front of the camera it is.
+	 */
+	VDS_CORE_API float EffectShare(float DistanceCm, float AheadCm);
+
+	/** Whether fragments this far off are worth tracing the ground they will land on. */
+	VDS_CORE_API bool TracesLanding(float DistanceCm);
+
+	/** A particle count scaled down, never to nothing while the factor is above zero. */
+	VDS_CORE_API int ThinnedCount(int Count, float Factor);
+
+	/** Eases the effects off when the game is slow, and brings them back when it is quick again. */
+	class VDS_CORE_API FxGovernor
+	{
+	public:
+		/** Takes the real time of one frame and returns the factor, 0.5 to 1. */
+		float Update(float FrameSeconds);
+		float Factor() const { return static_cast<float>(Tenths) / 10.0f; }
+		void Reset();
+
+	private:
+		float Smoothed = 0.0f;
+		float SlowFor = 0.0f;
+		float QuickFor = 0.0f;
+		int Tenths = 10;
+	};
+
+	/** Wind past the player's car: silent below 60 km/h, 14 dB under the engine loop's peak at 180. */
+	VDS_CORE_API float WindVolume(float SpeedKmh, float EnginePeak);
+	VDS_CORE_API float WindPitch(float SpeedKmh);
 
 	/** When crushed metal groans: after a heavy blow, and no more than once in 1.5 s in the whole world. */
 	class VDS_CORE_API GroanRule

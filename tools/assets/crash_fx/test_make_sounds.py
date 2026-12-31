@@ -35,9 +35,9 @@ SCRAPES = (530075, 422437, 422431, 104348)
 TYRES = (71741, 76806)
 ENGINES = {391671: 140.0}  # made-up firing frequency of the fake
 AT_LEAST = dict(CrashLight=4, CrashMedium=4, CrashHeavy=4, GlassBreak=4, PanelDrop=4, Crunch=3, DebrisTail=3,
-                GlassTinkle=3, Explosion=3, LowBoom=2, WheelDrop=2, TyreBlowout=2, ScenicHit=4, Groan=3)
+                GlassTinkle=3, Explosion=3, LowBoom=2, WheelDrop=2, TyreBlowout=2, ScenicHit=4, Groan=3, CrashRumble=2)
 LOOPS = ("TyreScreech", "MetalScrape", "FireLoop", "EngineIdle", "EngineLow", "EngineHigh",
-         "TruckIdle", "TruckHigh", "RoadNoise")
+         "TruckIdle", "TruckHigh", "RoadNoise", "WindLoop")
 FIRING = dict(EngineIdle=900 / 15, EngineLow=2600 / 30, EngineHigh=5000 / 30, TruckIdle=600 / 20,
               TruckHigh=1900 / 20)
 MEDALS = ("None", "Bronze", "Silver", "Gold", "Platinum")
@@ -154,7 +154,7 @@ def main():
         table = re.search(r"static const FBankName Names\[\] =\s*\{(.*?)\n\t\};", handle.read(), re.S).group(1)
     named = re.findall(r'\{\s*TEXT\("(\w+)"\)', table)
     assert named == banks, f"Names[] in LoadSoundBanks is not in the order of EVDSSound: {named}"
-    assert len(banks) == 23 and len(cues) == 8, (banks, cues)
+    assert len(banks) == 25 and len(cues) == 8, (banks, cues)
     assert set(recipes["banks"]) == set(banks), set(recipes["banks"]) ^ set(banks)
     assert set(recipes["ui"]["cues"]) == set(cues)
     for bank in banks:
@@ -263,6 +263,14 @@ def main():
 
         scenic, medium = centroids("ScenicHit"), centroids("CrashMedium")
         assert max(scenic) < min(medium), f"ScenicHit {max(scenic):.0f} Hz, CrashMedium {min(medium):.0f} Hz"
+        assert max(centroids("CrashRumble")) < 500, centroids("CrashRumble")
+        assert all(1.5 <= seconds[f"SFX_CrashRumble_{i:02d}"] <= 2.5 for i in (1, 2))
+        assert 3.0 <= seconds["SFX_WindLoop_01"] <= 4.0
+        wind = load(os.path.join(first, "SFX_WindLoop_01.wav"))
+        power = np.abs(np.fft.rfft(wind)) ** 2
+        hz = np.fft.rfftfreq(len(wind), 1 / SR)
+        assert power[hz > 3000].sum() < 0.05 * power.sum(), "the wind does not fall away above 1.5 kHz"
+        assert power.max() < 0.02 * power.sum(), "there is a tone in the wind"
 
         assert seconds["UI_CountdownTick"] <= 0.12
         medals = [seconds[f"UI_Result{m}"] for m in MEDALS]

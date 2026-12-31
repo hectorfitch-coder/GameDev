@@ -179,6 +179,120 @@ namespace VDS
 		return std::pow(10.0f, -5.0f * Left / 20.0f);
 	}
 
+	bool IsFarCrash(float DistanceCm)
+	{
+		return DistanceCm > 8000.0f;
+	}
+
+	CrashMix PlanHeardCrash(float DeltaVMps, float DistanceCm, bool bHasRumble)
+	{
+		const CrashMix Near = PlanCrash(DeltaVMps);
+		if (!bHasRumble || Near.Tier == CrashTier::Light || !IsFarCrash(DistanceCm))
+		{
+			return Near;
+		}
+		CrashMix Far;
+		Far.Tier = Near.Tier;
+		for (int i = 0; i < Near.Count; ++i)
+		{
+			if (Near.Layers[i].Kind == CrashLayerKind::Body || Near.Layers[i].Kind == CrashLayerKind::LowBoom)
+			{
+				Far.Layers[Far.Count++] = Near.Layers[i];
+			}
+		}
+		CrashLayer& Rumble = Far.Layers[Far.Count++];
+		Rumble.Kind = CrashLayerKind::Rumble;
+		Rumble.Volume = Near.Layers[0].Volume;
+		Rumble.DelaySeconds = FeedbackClamp(DistanceCm / 34300.0f, 0.0f, 0.6f);
+		return Far;
+	}
+
+	float EffectShare(float DistanceCm, float AheadCm)
+	{
+		if (DistanceCm > 35000.0f)
+		{
+			return 0.0f;
+		}
+		float Share = 1.0f - 0.75f * FeedbackClamp((DistanceCm - 6000.0f) / 14000.0f, 0.0f, 1.0f);
+		// Wholly behind: 3 m allows for the spread of a burst.
+		if (AheadCm < -300.0f && DistanceCm > 2500.0f)
+		{
+			Share *= 0.5f;
+		}
+		return Share;
+	}
+
+	bool TracesLanding(float DistanceCm)
+	{
+		return DistanceCm <= 8000.0f;
+	}
+
+	int ThinnedCount(int Count, float Factor)
+	{
+		if (Count <= 0 || !(Factor > 0.0f))
+		{
+			return 0;
+		}
+		const int Scaled = static_cast<int>(static_cast<float>(Count) * Factor + 0.5f);
+		return Scaled > 1 ? Scaled : 1;
+	}
+
+	float FxGovernor::Update(float FrameSeconds)
+	{
+		// A very long frame is something loading, not the effects.
+		if (!(FrameSeconds > 0.0f) || FrameSeconds > 0.25f)
+		{
+			return Factor();
+		}
+		Smoothed = Smoothed > 0.0f ? Smoothed + (FrameSeconds - Smoothed) * (1.0f - std::exp(-FrameSeconds / 0.25f)) : FrameSeconds;
+		if (Smoothed > 0.022f)
+		{
+			QuickFor = 0.0f;
+			SlowFor += FrameSeconds;
+			if (SlowFor >= 0.5f)
+			{
+				SlowFor -= 0.5f;
+				Tenths = Tenths > 5 ? Tenths - 1 : 5;
+			}
+		}
+		else if (Smoothed < 0.018f)
+		{
+			SlowFor = 0.0f;
+			QuickFor += FrameSeconds;
+			// The first step after two seconds, then one a second.
+			if (QuickFor >= 2.0f)
+			{
+				QuickFor -= 1.0f;
+				Tenths = Tenths < 10 ? Tenths + 1 : 10;
+			}
+		}
+		else
+		{
+			SlowFor = 0.0f;
+			QuickFor = 0.0f;
+		}
+		return Factor();
+	}
+
+	void FxGovernor::Reset()
+	{
+		Smoothed = 0.0f;
+		SlowFor = 0.0f;
+		QuickFor = 0.0f;
+		Tenths = 10;
+	}
+
+	float WindVolume(float SpeedKmh, float EnginePeak)
+	{
+		const float Rise = FeedbackClamp((FeedbackPositive(SpeedKmh) - 60.0f) / 120.0f, 0.0f, 1.0f);
+		return Rise * EnginePeak * std::pow(10.0f, -14.0f / 20.0f);
+	}
+
+	float WindPitch(float SpeedKmh)
+	{
+		return 0.9f + 0.35f * FeedbackClamp((FeedbackPositive(SpeedKmh) - 60.0f) / 120.0f, 0.0f, 1.0f);
+	}
+
 	bool ImpactGate::Accept(double Now, float DeltaVMps)
 	{
 		if (Now < LastSeen)

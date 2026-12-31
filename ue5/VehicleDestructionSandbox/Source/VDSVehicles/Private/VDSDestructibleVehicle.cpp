@@ -77,34 +77,6 @@ AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 	RightDoorMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	RightDoorMesh->bUseAsyncCooking = false;
 
-	EngineAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineAudioComp"));
-	EngineAudioComp->SetupAttachment(ChassisBox);
-	EngineAudioComp->bAutoActivate = false;
-
-	ScreechAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("ScreechAudioComp"));
-	ScreechAudioComp->SetupAttachment(ChassisBox);
-	ScreechAudioComp->bAutoActivate = false;
-
-	ScrapeAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("ScrapeAudioComp"));
-	ScrapeAudioComp->SetupAttachment(ChassisBox);
-	ScrapeAudioComp->bAutoActivate = false;
-
-	FireAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("FireAudioComp"));
-	FireAudioComp->SetupAttachment(ChassisBox);
-	FireAudioComp->bAutoActivate = false;
-
-	EngineIdleAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineIdleAudioComp"));
-	EngineIdleAudioComp->SetupAttachment(ChassisBox);
-	EngineIdleAudioComp->bAutoActivate = false;
-
-	EngineHighAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineHighAudioComp"));
-	EngineHighAudioComp->SetupAttachment(ChassisBox);
-	EngineHighAudioComp->bAutoActivate = false;
-
-	RoadAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("RoadAudioComp"));
-	RoadAudioComp->SetupAttachment(ChassisBox);
-	RoadAudioComp->bAutoActivate = false;
-
 	WheelMeshes.SetNum(4);
 	for (int32 i = 0; i < 4; ++i)
 	{
@@ -1795,6 +1767,22 @@ void AVDSDestructibleVehicle::InitPlayerAudioComponents()
 	bAudioInitialised = true;
 	FX->PreloadAssets();
 
+	// Made here and not in the constructor, so that only the player's car carries them. Once made, they are kept.
+	for (TObjectPtr<UAudioComponent>* Slot : { &EngineAudioComp, &ScreechAudioComp, &ScrapeAudioComp, &FireAudioComp,
+		&EngineIdleAudioComp, &EngineHighAudioComp, &RoadAudioComp, &WindAudioComp })
+	{
+		if (!*Slot)
+		{
+			UAudioComponent* Comp = NewObject<UAudioComponent>(this);
+			Comp->bAutoActivate = false;
+			Comp->bAutoDestroy = false;
+			Comp->SetupAttachment(ChassisBox);
+			Comp->RegisterComponent();
+			*Slot = Comp;
+		}
+	}
+	WindAudioComp->bAllowSpatialization = false;
+
 	const bool bHeavy = VehicleCategory == EVDSVehicleCategory::Bus || VehicleCategory == EVDSVehicleCategory::Lorry;
 	const bool bTruck = bHeavy && FX->GetSound(EVDSSound::TruckIdle) && FX->GetSound(EVDSSound::TruckHigh);
 	// Without the whole set of engine loops, the one old loop is pitched by road speed as before.
@@ -1831,6 +1819,12 @@ void AVDSDestructibleVehicle::InitPlayerAudioComponents()
 	BindLoop(ScrapeAudioComp,     FX->GetMetalScrapeSound());
 	BindLoop(FireAudioComp,       FX->GetFireLoopSound());
 	BindLoop(RoadAudioComp,       FX->GetSound(EVDSSound::RoadNoise));
+	// The wind is all round the listener, so it has no attenuation and no direction.
+	if (WindAudioComp)
+	{
+		WindAudioComp->Stop();
+		WindAudioComp->SetSound(FX->GetSound(EVDSSound::WindLoop));
+	}
 }
 
 void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKmh, float MaxSlipRatio, bool bScraping)
@@ -1852,7 +1846,7 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	if (bAIControlled)
 	{
 		for (UAudioComponent* Comp : { EngineIdleAudioComp.Get(), EngineAudioComp.Get(), EngineHighAudioComp.Get(), RoadAudioComp.Get(),
-			ScreechAudioComp.Get(), ScrapeAudioComp.Get(), FireAudioComp.Get() })
+			WindAudioComp.Get(), ScreechAudioComp.Get(), ScrapeAudioComp.Get(), FireAudioComp.Get() })
 		{
 			if (Comp && Comp->IsPlaying()) Comp->Stop();
 		}
@@ -1889,6 +1883,9 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	LoopDipAge = FMath::Min(LoopDipAge + DeltaSeconds / FMath::Max(Dilation, 0.01f), 100.0f);
 	const float Dip = VDS::CrashDipGain(LoopDipAge);
 	DriveVDSLoop(RoadAudioComp, bLive && SpeedKmh > 8.0f, 0.5f * SpeedNorm * Dip, FMath::Lerp(0.85f, 1.2f, SpeedNorm));
+
+	// 0.5 is the engine loops' peak volume, below.
+	DriveVDSLoop(WindAudioComp, bLive && SpeedKmh > 60.0f, VDS::WindVolume(SpeedKmh, 0.5f) * Dip, VDS::WindPitch(SpeedKmh));
 
 	const bool bEngineRunning = bLive && EngineHealth > 0.12f;
 	const float Throttle = FMath::Min(FMath::Abs(ThrottleInput), 1.0f);
