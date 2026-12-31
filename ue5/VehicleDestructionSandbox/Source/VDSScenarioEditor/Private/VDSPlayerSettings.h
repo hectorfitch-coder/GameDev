@@ -39,6 +39,9 @@ public:
 	UPROPERTY(config) bool bAutoSlowMo = true;
 	UPROPERTY(config) int32 CameraMode = 1;
 
+	/** Best score of each game mode and layout. */
+	UPROPERTY(config) TArray<double> BestScores;
+
 	static UVDSPlayerSettings* Get();
 
 	/** Sets vds.Gore and vds.RoadPeople from the saved choice. A later console or -ExecCmds value still wins. */

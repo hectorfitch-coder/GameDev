@@ -1,6 +1,7 @@
 #include "VDSSandboxHUD.h"
 #include "VDSInjurySubsystem.h"
 #include "VDSDestructibleVehicle.h"
+#include "VDSChallengeSubsystem.h"
 #include "VDSDLSSStatus.h"
 #include "VDSHighwayArena.h"
 #include "VDSPlayerSettings.h"
@@ -278,6 +279,11 @@ void AVDSSandboxHUD::DrawHUD()
 		DrawRows(Injuries, RightX, Margin + DamageH + Pad, RightW, PanelColor);
 	}
 
+	const UVDSChallengeSubsystem* Challenge = World ? World->GetSubsystem<UVDSChallengeSubsystem>() : nullptr;
+	const bool bMode = Challenge && Challenge->IsModeActive();
+	const TCHAR* const MedalNames[] = { TEXT("No medal"), TEXT("Bronze"), TEXT("Silver"), TEXT("Gold"), TEXT("Platinum") };
+	const bool bRunOver = bMode && Challenge->GetRun().GetState() == VDS::ChallengeState::Finished;
+
 	// --- Top-centre phase banner, kept in the gap between the two cards ---
 	const float GapLeft = Margin + LeftW + Margin;
 	const float GapRight = RightX - Margin;
@@ -294,6 +300,47 @@ void AVDSSandboxHUD::DrawHUD()
 		BannerBack = FLinearColor(0.08f, 0.14f, 0.06f, 0.88f);
 		AddBanner(TEXT("STAGING TIME -- ENTER to START DRIVING"), FLinearColor(0.48f, 1.0f, 0.58f));
 		AddBanner(FString::Printf(TEXT("Brush: [%s] | Yaw: %.0f deg | Hero: %s | AI: %.0f km/h"), *BrushName, PC->PlacementYawDeg, *HeroStr, AISpeedKmh), FLinearColor(0.92f, 0.96f, 0.92f));
+		if (bMode && Arena)
+		{
+			FString ModeLine = FString::Printf(TEXT("Mode: %s"), UVDSChallengeSubsystem::GetModeName(Challenge->GetMode()));
+			if (Challenge->GetMode() == VDS::ChallengeMode::SetPiece)
+			{
+				const int32 Budget = VDS::GetChallengeSpec(VDS::ChallengeMode::SetPiece, UVDSChallengeSubsystem::GetLayoutIndex(Arena->ActivePreset)).Budget;
+				ModeLine += FString::Printf(TEXT(" | Credits: %d of %d left | This brush: %d"),
+					Budget - Arena->GetPlacedCost(), Budget, VDS::SetPieceCost(static_cast<int32>(PC->SelectedBrush)));
+			}
+			AddBanner(ModeLine, TitleColor);
+		}
+	}
+	else if (bMode)
+	{
+		BannerBack = FLinearColor(0.18f, 0.07f, 0.04f, 0.86f);
+		const VDS::ChallengeRun& Run = Challenge->GetRun();
+		if (Run.IsRunning())
+		{
+			const VDS::ChallengeSpec& Spec = Run.GetSpec();
+			AddRow(*this, Banner, FString(UVDSChallengeSubsystem::GetModeName(Challenge->GetMode())).ToUpper(), TitleColor, TitleFont, BannerMaxText);
+			AddBanner(FString::Printf(TEXT("Score: £%.0f | Wrecks: %d"), Run.GetScore(), Run.GetWrecks()), FLinearColor::White);
+			FString RunLine;
+			if (Run.IsFinalSettle()) RunLine = TEXT("Time is up");
+			else if (Spec.DriveSeconds > 0.0f) RunLine = FString::Printf(TEXT("Time left: %.0f s"), FMath::CeilToFloat(Run.GetTimeLeft()));
+			else if (Run.GetState() == VDS::ChallengeState::Ready) RunLine = FString::Printf(TEXT("Crash within %.0f s"), FMath::CeilToFloat(Run.GetTimeLeft()));
+			else if (Spec.EscapesAllowed > 0) RunLine = FString::Printf(TEXT("Escapes left: %d"), Spec.EscapesAllowed - Run.GetEscapes());
+			else RunLine = TEXT("Chain reaction");
+			if (Spec.MaxBlastsPerRun != 0)
+			{
+				RunLine += Run.GetBlastsHeld() > 0 ? FString(TEXT(" | Blast ready [B]")) : FString::Printf(TEXT(" | Blasts used: %d"), Run.GetBlastsUsed());
+			}
+			AddBanner(RunLine, FLinearColor(1.0f, 0.85f, 0.32f));
+			const int32 Medal = static_cast<int32>(Run.GetMedal());
+			AddBanner(Medal < 4
+				? FString::Printf(TEXT("Next: %s in £%.0f"), MedalNames[Medal + 1], Run.GetToNextMedal())
+				: FString(TEXT("Platinum reached")), FLinearColor(0.82f, 0.90f, 1.0f));
+		}
+		else if (PC && PC->bInSpectatorMode)
+		{
+			AddBanner(TEXT("SPECTATOR  |  V: Drive  |  Tab: Staging"), FLinearColor(0.68f, 0.86f, 1.0f));
+		}
 	}
 	else if (PC && PC->bInSpectatorMode)
 	{
@@ -305,9 +352,49 @@ void AVDSSandboxHUD::DrawHUD()
 		BannerBack = FLinearColor(0.18f, 0.07f, 0.04f, 0.86f);
 		AddBanner(TEXT("DRIVING  |  N: Wave  |  Tab: Staging"), FLinearColor(1.0f, 0.72f, 0.36f));
 	}
-	const float BannerW = RowsSize(Banner, RowGap).X + 2.0f * Pad;
-	const float BannerX = FMath::Max(GapLeft, FMath::Min((Canvas->ClipX - BannerW) * 0.5f, GapRight - BannerW));
-	DrawRows(Banner, BannerX, Margin, BannerW, BannerBack, true);
+	if (Banner.Num() > 0)
+	{
+		const float BannerW = RowsSize(Banner, RowGap).X + 2.0f * Pad;
+		const float BannerX = FMath::Max(GapLeft, FMath::Min((Canvas->ClipX - BannerW) * 0.5f, GapRight - BannerW));
+		DrawRows(Banner, BannerX, Margin, BannerW, BannerBack, true);
+	}
+
+	// --- Results of a finished run, in the middle of the screen ---
+	if (bRunOver && PC && !PC->bInStagingMode)
+	{
+		const VDS::ChallengeRun& Run = Challenge->GetRun();
+		const float ResultsMaxText = Canvas->ClipX * 0.36f;
+		const int32 Medal = static_cast<int32>(Run.GetMedal());
+		FVDSHudRows Results;
+		auto AddResult = [&](const FString& Text, const FLinearColor& Color)
+		{
+			AddRow(*this, Results, Text, Color, Font, ResultsMaxText);
+		};
+		AddRow(*this, Results, FString::Printf(TEXT("%s RESULTS"), *FString(UVDSChallengeSubsystem::GetModeName(Challenge->GetMode())).ToUpper()), TitleColor, TitleFont, ResultsMaxText);
+		AddRow(*this, Results, MedalNames[Medal], FLinearColor(1.0f, 0.85f, 0.32f), TitleFont, ResultsMaxText);
+		AddResult(FString::Printf(TEXT("Score: £%.0f"), Run.GetScore()), FLinearColor::White);
+		if (Medal < 4) AddResult(FString::Printf(TEXT("%s needs £%.0f more"), MedalNames[Medal + 1], Run.GetToNextMedal()), FLinearColor(0.82f, 0.90f, 1.0f));
+		AddResult(FString::Printf(TEXT("Best: £%.0f%s"), Challenge->GetBestScore(), Challenge->IsNewBest() ? TEXT("  NEW BEST") : TEXT("")), FLinearColor(0.45f, 0.96f, 0.62f));
+		AddResult(FString::Printf(TEXT("Vehicles wrecked: %d | Blasts used: %d"), Run.GetWrecks(), Run.GetBlastsUsed()), FLinearColor(0.84f, 0.88f, 0.92f));
+		const TCHAR* Reason = TEXT("");
+		switch (Run.GetEndReason())
+		{
+		case VDS::ChallengeEnd::NoCrash: Reason = TEXT("No crash"); break;
+		case VDS::ChallengeEnd::Settled: Reason = TEXT("The wreckage settled"); break;
+		case VDS::ChallengeEnd::Cap: Reason = TEXT("Run time limit reached"); break;
+		case VDS::ChallengeEnd::TimeUp: Reason = TEXT("Time is up"); break;
+		case VDS::ChallengeEnd::Escapes: Reason = TEXT("Too many vehicles got through"); break;
+		case VDS::ChallengeEnd::NoTraffic: Reason = TEXT("Traffic stopped"); break;
+		default: break;
+		}
+		AddResult(Reason, FLinearColor(0.84f, 0.88f, 0.92f));
+		if (!Challenge->IsStandardSpeed()) AddResult(TEXT("Traffic speed changed: best score not saved"), FLinearColor(1.0f, 0.72f, 0.36f));
+		if (!Challenge->IsLayoutAsShipped()) AddResult(TEXT("Layout changed: best score not saved"), FLinearColor(1.0f, 0.72f, 0.36f));
+		AddResult(TEXT("R Retry  |  M Mode  |  Tab Staging"), FLinearColor(0.48f, 1.0f, 0.58f));
+		const FVector2f Size = RowsSize(Results, RowGap) + FVector2f(2.0f * Pad, 2.0f * Pad);
+		const float ResultsW = FMath::Max(320.0f * S, Size.X);
+		DrawRows(Results, (Canvas->ClipX - ResultsW) * 0.5f, (Canvas->ClipY - Size.Y) * 0.5f, ResultsW, PanelColor, true);
+	}
 
 	// --- Staging placement crosshair ---
 	if (PC && PC->bInStagingMode)
@@ -328,8 +415,9 @@ void AVDSSandboxHUD::DrawHUD()
 		: TEXT("Esc Menu  |  WASD Drive  |  Shift Nitro  |  Space Handbrake  |  C Camera  |  V Spectator  |  Tab Staging"),
 		BarColor, Font, BarW - 2.0f * Pad);
 	AddRow(*this, Bar, bStaging
-		? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] AI Speed  |  G Preset  |  L Time  |  E Weather")
-		: TEXT("N Wave  |  T Slow-Mo  |  R Reset  |  G Preset  |  L Time  |  E Weather  |  F5/F9 Save/Load  |  F6/F7 Replay"),
+		? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] AI Speed  |  M Mode  |  G Preset  |  L Time  |  E Weather")
+		: bMode ? TEXT("B Blast  |  R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
+		: TEXT("N Wave  |  T Slow-Mo  |  R Reset  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F5/F9 Save/Load  |  F6/F7 Replay"),
 		BarColor, Font, BarW - 2.0f * Pad);
 	const float BarH = RowsSize(Bar, RowGap).Y + 2.0f * Pad;
 	DrawRows(Bar, Margin, Canvas->ClipY - Margin - BarH, BarW, FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), true);

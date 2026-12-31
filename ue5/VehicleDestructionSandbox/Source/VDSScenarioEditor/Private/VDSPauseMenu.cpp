@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
 #include "VDSPauseMenu.h"
+#include "VDSChallengeSubsystem.h"
 #include "VDSDLSSStatus.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxPlayerController.h"
@@ -355,17 +356,35 @@ void SVDSPauseMenu::BuildSetupRows()
 	}
 	const TWeakObjectPtr<AVDSHighwayArena> WeakArena(Arena);
 
-	// Layout, vehicle and people need a rebuild, so they are held until the menu closes.
-	const auto ShownPreset = [this, WeakArena]()
+	// Mode, layout, vehicle and people need a rebuild, so they are held until the menu closes.
+	const auto ShownMode = [this]()
 	{
-		return Owner->PendingSetup.Preset.Get(WeakArena->ActivePreset);
+		return Owner->PendingSetup.Mode.Get(Owner->GetChallengeMode());
 	};
+	const auto ShownPreset = [this, WeakArena, ShownMode]()
+	{
+		return UVDSChallengeSubsystem::GetSupportedPreset(ShownMode(), Owner->PendingSetup.Preset.Get(WeakArena->ActivePreset));
+	};
+	AddSelector(TEXT("Mode"), TEXT("Changing the mode discards the objects you placed"),
+		[ShownMode]() { return FString(UVDSChallengeSubsystem::GetModeName(ShownMode())); },
+		[this, ShownMode](int32 Direction)
+		{
+			const VDS::ChallengeMode Next = static_cast<VDS::ChallengeMode>(Wrap(static_cast<int32>(ShownMode()) + Direction, VDS::ChallengeModeCount));
+			Owner->PendingSetup.Mode.Reset();
+			if (Next != Owner->GetChallengeMode()) Owner->PendingSetup.Mode = Next;
+		});
 	AddSelector(TEXT("Crash layout"), TEXT("Changing the layout discards the objects you placed"),
 		[ShownPreset]() { return FString(PresetLabel(ShownPreset())); },
-		[this, WeakArena, ShownPreset](int32 Direction)
+		[this, WeakArena, ShownMode, ShownPreset](int32 Direction)
 		{
 			const TConstArrayView<EVDSCrashPreset> Presets = AVDSSandboxPlayerController::PresetOrder();
-			const EVDSCrashPreset Next = Presets[Wrap(Presets.Find(ShownPreset()) + Direction, Presets.Num())];
+			int32 Index = Presets.Find(ShownPreset());
+			do
+			{
+				Index = Wrap(Index + Direction, Presets.Num());
+			}
+			while (!VDS::ModeSupportsLayout(ShownMode(), Index));
+			const EVDSCrashPreset Next = Presets[Index];
 			Owner->PendingSetup.Preset.Reset();
 			if (Next != WeakArena->ActivePreset) Owner->PendingSetup.Preset = Next;
 		});
@@ -678,9 +697,11 @@ void SVDSPauseMenu::BuildControlsRows()
 		{ TEXT("N"), TEXT("Runaway convoy wave") },
 		{ TEXT("T"), TEXT("Slow motion") },
 		{ TEXT("K"), TEXT("Automatic slow motion on or off") },
-		{ TEXT("R"), TEXT("Reset the crash") },
+		{ TEXT("R"), TEXT("Reset the crash, or retry the run") },
+		{ TEXT("B"), TEXT("Blast (game modes)") },
 		{ TEXT("Setup"), nullptr },
 		{ TEXT("Enter / F1 / Tab"), TEXT("Switch between staging and driving") },
+		{ TEXT("M"), TEXT("Next game mode") },
 		{ TEXT("G"), TEXT("Next crash layout") },
 		{ TEXT("H"), TEXT("Next vehicle for you") },
 		{ TEXT("E"), TEXT("Next weather") },
@@ -702,6 +723,7 @@ void SVDSPauseMenu::BuildControlsRows()
 		{ TEXT("Left stick"), TEXT("Steer; press for nitro") },
 		{ TEXT("A"), TEXT("Handbrake") },
 		{ TEXT("B"), TEXT("Spectator camera") },
+		{ TEXT("X"), TEXT("Blast (game modes)") },
 		{ TEXT("Y"), TEXT("Change camera") },
 		{ TEXT("View / Back"), TEXT("Switch between staging and driving") },
 		{ TEXT("Start / Menu"), TEXT("Pause menu") },

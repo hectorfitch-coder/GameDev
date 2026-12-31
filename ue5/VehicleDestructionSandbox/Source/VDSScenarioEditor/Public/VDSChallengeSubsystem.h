@@ -1,0 +1,71 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "VDSTypes.h"
+#include "Core/ChallengeRules.h"
+#include "VDSChallengeSubsystem.generated.h"
+
+class AVDSDestructibleVehicle;
+class AVDSHighwayArena;
+namespace VDS { struct CollisionScoreEvent; }
+
+/**
+ * Runs the current game mode: feeds VDS::ChallengeRun with damage and facts about the arena's vehicles,
+ * fires blasts and keeps best scores. Does nothing in free play.
+ */
+UCLASS()
+class VDSSCENARIOEDITOR_API UVDSChallengeSubsystem : public UTickableWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+	virtual void Tick(float DeltaTime) override;
+	virtual TStatId GetStatId() const override;
+
+	static const TCHAR* GetModeName(VDS::ChallengeMode InMode);
+	static int32 GetLayoutIndex(EVDSCrashPreset Preset);
+	/** Preset if the mode supports it, else the first layout that does. */
+	static EVDSCrashPreset GetSupportedPreset(VDS::ChallengeMode InMode, EVDSCrashPreset Preset);
+
+	VDS::ChallengeMode GetMode() const { return Mode; }
+	void SetMode(VDS::ChallengeMode InMode);
+	bool IsModeActive() const { return Mode != VDS::ChallengeMode::FreePlay; }
+	const VDS::ChallengeRun& GetRun() const { return Run; }
+
+	/** The arena calls these: driving has started, or the cars have been rebuilt or frozen. */
+	void BeginRun(AVDSHighwayArena* InArena);
+	void ClearRun();
+
+	bool TryBlast();
+
+	double GetBestScore() const;
+	bool IsNewBest() const { return bNewBest; }
+	bool IsStandardSpeed() const { return bStandardSpeed; }
+	bool IsLayoutAsShipped() const { return bLayoutAsShipped; }
+
+	/** Off for the test bot, which must not write anything. */
+	bool bSaveBestScores = true;
+
+private:
+	void HandleScoreEvent(const VDS::CollisionScoreEvent& Event);
+	void UpdateFacts(const AVDSHighwayArena& InArena);
+	void UpdateRoadblockLine(const AVDSHighwayArena& InArena);
+	void FireBlast();
+	void RecordResult();
+	int32 GetBestIndex() const;
+
+	VDS::ChallengeMode Mode = VDS::ChallengeMode::FreePlay;
+	VDS::ChallengeRun Run;
+	VDS::ChallengeFacts Facts;
+	TWeakObjectPtr<AVDSHighwayArena> Arena;
+	/** Vehicles beyond the Roadblock line, so that each counts once a pass. */
+	TSet<uint32> PastLine;
+	float FactsWait = 0.0f;
+	bool bStandardSpeed = true;
+	bool bLayoutAsShipped = true;
+	bool bNewBest = false;
+	bool bResultRecorded = false;
+};

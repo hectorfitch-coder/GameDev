@@ -27,7 +27,9 @@ void AVDSSandboxGameMode::BeginPlay()
 	if (!World) return;
 
 	// Before the arena spawns, so the saved choice shapes the first build.
-	if (!FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase")))
+	FString BotArgs;
+	if (!FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase"))
+		&& !FParse::Value(FCommandLine::Get(), TEXT("VDSModeBot="), BotArgs, false))
 	{
 		UVDSPlayerSettings::Get()->ApplyGameplayCvars();
 	}

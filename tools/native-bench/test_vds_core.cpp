@@ -1,5 +1,6 @@
 // Automated unit tests for VDS pure C++17 core (zero Unreal Engine dependencies).
 #include "Core/ChainReactionScorer.h"
+#include "Core/ChallengeRules.h"
 #include "Core/DeformationLattice.h"
 #include "Core/InjuryModel.h"
 #include "Core/ScenarioModel.h"
@@ -424,6 +425,210 @@ namespace
 		LimbCut Cut = LimbCut::Count;
 		Check(M.MaxAis() == 0 && M.InjurySeverityScore() == 0 && M.Status() == Consciousness::Unhurt && !M.ConsumeSever(Cut), "Reset clears every injury");
 	}
+	VDS::ChallengeRun StartRun(VDS::ChallengeMode Mode, int Layout)
+	{
+		VDS::ChallengeRun Run;
+		Run.Start(VDS::GetChallengeSpec(Mode, Layout));
+		return Run;
+	}
+
+	void Damage(VDS::ChallengeRun& Run, uint32_t Id, float Ratio = 0.1f, bool bPlayer = false, bool bTouched = false)
+	{
+		Run.RecordDamage({ Id, bPlayer, bTouched, 10000.0, Ratio, 0, 0, 0.0f });
+	}
+
+	/** Ticks a tenth of a second at a time. */
+	void Advance(VDS::ChallengeRun& Run, float Seconds, const VDS::ChallengeFacts& Facts = {})
+	{
+		for (int i = 0; i < static_cast<int>(Seconds * 10.0f + 0.5f); ++i) Run.Tick(0.1f, Facts);
+	}
+
+	void TestChallengeRules()
+	{
+		using Mode = VDS::ChallengeMode;
+		using State = VDS::ChallengeState;
+		using End = VDS::ChallengeEnd;
+
+		Check(VDS::ModeSupportsLayout(Mode::PileUp, 6) && VDS::ModeSupportsLayout(Mode::RushHour, 1) && !VDS::ModeSupportsLayout(Mode::Roadblock, 2)
+			&& VDS::ModeSupportsLayout(Mode::SetPiece, 3) && !VDS::ModeSupportsLayout(Mode::SetPiece, 0) && !VDS::ModeSupportsLayout(Mode::PileUp, 7),
+			"Modes support only their own layouts");
+		Check(VDS::SetPieceCost(0) == 1 && VDS::SetPieceCost(4) == 5 && VDS::SetPieceCost(7) == 3 && VDS::SetPieceCost(8) == 0
+			&& VDS::GetChallengeSpec(Mode::SetPiece, 2).Budget == 10, "Set Piece prices and budget");
+		bool bRising = true;
+		for (int m = 1; m < VDS::ChallengeModeCount; ++m)
+		{
+			for (int l = 0; l < VDS::ChallengeLayoutCount; ++l)
+			{
+				const Mode M = static_cast<Mode>(m);
+				if (!VDS::ModeSupportsLayout(M, l)) continue;
+				const VDS::ChallengeSpec S = VDS::GetChallengeSpec(M, l);
+				bRising = bRising && S.Medals[0] > 0.0 && S.Medals[0] < S.Medals[1] && S.Medals[1] < S.Medals[2] && S.Medals[2] < S.Medals[3];
+			}
+		}
+		Check(bRising, "Every mode and layout has four rising medal thresholds");
+
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::PileUp, 0);
+			Damage(Run, 1, 0.02f);
+			Check(Run.GetState() == State::Ready && Run.GetWrecks() == 0 && std::fabs(Run.GetScore() - 200.0) < 0.01, "Light damage scores but does not wreck");
+			Damage(Run, 1, 0.04f);
+			Damage(Run, 1, 0.9f);
+			Damage(Run, 1, 0.9f);
+			Check(Run.GetState() == State::Live && Run.GetWrecks() == 1 && std::fabs(Run.GetScore() - 15000.0) < 0.01,
+				"A vehicle damaged many times counts once and never scores past its value");
+			Run.RecordDamage({ 2, false, false, 10000.0, 0.0f, 1, 1, 0.0f });
+			Check(Run.GetWrecks() == 2 && std::fabs(Run.GetScore() - 15000.0 - 5000.0 - 850.0 - 320.0) < 0.01, "A lost part wrecks; parts and glass score");
+			Damage(Run, 9, 0.5f, true);
+			Check(Run.GetWrecks() == 2 && std::fabs(Run.GetScore() - 21170.0) < 0.01 && Run.IsDamaged(9), "The player's own damage never scores");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::SetPiece, 2);
+			Damage(Run, 1);
+			Damage(Run, 2);
+			Damage(Run, 2, 0.1f, false, true);
+			Damage(Run, 2);
+			Damage(Run, 3, 0.1f, false, true);
+			Check(Run.GetWrecks() == 1 && std::fabs(Run.GetScore() - 6000.0) < 0.01, "Set Piece: vehicles the player touches do not score");
+			Check(Run.GetBlastsHeld() == 0 && !Run.TryBlast(), "Set Piece has no blast");
+			VDS::ChallengeRun Other = StartRun(Mode::PileUp, 0);
+			Damage(Other, 1, 0.1f, false, true);
+			Check(Other.GetWrecks() == 1, "Other modes score vehicles the player touches");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::PileUp, 0);
+			Damage(Run, 1);
+			VDS::ChallengeFacts Inbound;
+			Inbound.bTrafficInbound = true;
+			Advance(Run, 20.0f, Inbound);
+			Check(Run.GetState() == State::Live, "A run does not end while traffic is inbound");
+			VDS::ChallengeFacts Moving;
+			Moving.bDamagedMoving = true;
+			Advance(Run, 20.0f, Moving);
+			Check(Run.GetState() == State::Live, "A run does not end while a damaged vehicle moves");
+			Advance(Run, 0.2f);
+			Check(Run.GetState() == State::Finished && Run.GetEndReason() == End::Settled, "A quiet run ends as settled");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::PileUp, 0);
+			Damage(Run, 1);
+			Advance(Run, 3.0f);
+			Damage(Run, 1);
+			Advance(Run, 3.0f);
+			Check(Run.GetState() == State::Live, "New damage restarts the settle time");
+			VDS::ChallengeFacts Inbound;
+			Inbound.bTrafficInbound = true;
+			Advance(Run, 60.0f, Inbound);
+			Check(Run.GetState() == State::Finished && Run.GetEndReason() == End::Cap && std::fabs(Run.GetElapsed() - 60.0f) < 0.3f, "The cap ends a run that never settles");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::PileUp, 0);
+			Damage(Run, 1, 0.02f);
+			Advance(Run, 29.5f);
+			const bool bOpen = Run.GetState() == State::Ready;
+			Advance(Run, 1.0f);
+			Check(bOpen && Run.GetEndReason() == End::NoCrash && Run.GetScore() == 0.0 && Run.GetMedal() == VDS::ChallengeMedal::None,
+				"No wreck within the commit time ends as no crash with no score");
+			Damage(Run, 2, 1.0f);
+			Run.VehiclePassed(3);
+			Advance(Run, 5.0f);
+			Check(!Run.TryBlast() && Run.GetScore() == 0.0 && Run.GetWrecks() == 0 && Run.GetEndReason() == End::NoCrash && !Run.IsDamaged(2),
+				"Events after the run has finished change nothing");
+		}
+		{
+			VDS::ChallengeRun Idle;
+			Damage(Idle, 1);
+			Advance(Idle, 100.0f);
+			Check(Idle.GetState() == State::Idle && Idle.GetScore() == 0.0, "A run that was never started ignores everything");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::Roadblock, 0);
+			for (uint32_t Id = 100; Id < 110; ++Id) Run.VehiclePassed(Id);
+			Check(Run.GetEscapes() == 0, "Passes before the first wreck do not count");
+			Damage(Run, 1);
+			Run.VehiclePassed(1);
+			for (uint32_t Id = 100; Id < 104; ++Id) Run.VehiclePassed(Id);
+			const bool bOpen = Run.GetState() == State::Live && Run.GetEscapes() == 4;
+			Run.VehiclePassed(104);
+			Check(bOpen && Run.GetState() == State::Finished && Run.GetEndReason() == End::Escapes && std::fabs(Run.GetScore() - 6000.0) < 0.01,
+				"The fifth escape ends Roadblock; a damaged vehicle is not an escape");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::Roadblock, 0);
+			Damage(Run, 1);
+			Run.VehiclePassed(100);
+			Advance(Run, 10.0f);
+			const bool bOpen = Run.GetState() == State::Live;
+			VDS::ChallengeFacts NoneLeft;
+			NoneLeft.bMovingTrafficLeft = false;
+			Advance(Run, 0.1f, NoneLeft);
+			Check(bOpen && Run.GetEndReason() == End::NoTraffic && std::fabs(Run.GetScore() - 86000.0) < 0.01, "Stopping the traffic pays for unused escapes");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::PileUp, 0);
+			for (uint32_t Id = 1; Id <= 4; ++Id) Damage(Run, Id);
+			const bool bNone = Run.GetBlastsHeld() == 0 && !Run.TryBlast();
+			for (uint32_t Id = 5; Id <= 15; ++Id) Damage(Run, Id);
+			Check(bNone && Run.GetBlastsHeld() == 1, "Five wrecks earn a blast; no more than one is held");
+			const bool bFirst = Run.TryBlast();
+			for (uint32_t Id = 16; Id <= 20; ++Id) Damage(Run, Id);
+			const bool bSecond = Run.TryBlast();
+			for (uint32_t Id = 21; Id <= 40; ++Id) Damage(Run, Id);
+			Check(bFirst && bSecond && Run.GetBlastsHeld() == 0 && Run.GetBlastsUsed() == 2, "Pile-Up allows two blasts in a run");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::RushHour, 0);
+			uint32_t Id = 0;
+			int Blasts = 0;
+			for (int Round = 0; Round < 5; ++Round)
+			{
+				for (int i = 0; i < 4; ++i) Damage(Run, ++Id);
+				if (Run.TryBlast()) ++Blasts;
+			}
+			Check(Blasts == 5, "Rush Hour earns a blast every four wrecks without limit");
+			Advance(Run, 89.5f);
+			const bool bEarly = !Run.ConsumeFinalBlast() && Run.GetState() == State::Live;
+			Advance(Run, 0.7f);
+			const bool bFired = Run.ConsumeFinalBlast();
+			VDS::ChallengeFacts Moving;
+			Moving.bDamagedMoving = true;
+			int Extra = 0;
+			for (int i = 0; i < 100; ++i)
+			{
+				Run.Tick(0.1f, Moving);
+				if (Run.ConsumeFinalBlast()) ++Extra;
+			}
+			Check(bEarly && bFired && Extra == 0, "The final blast fires exactly once, at time up");
+			Check(Run.GetState() == State::Finished && Run.GetEndReason() == End::TimeUp && std::fabs(Run.GetElapsed() - 98.0f) < 0.3f,
+				"Rush Hour settles for eight seconds at most");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::RushHour, 0);
+			Advance(Run, 80.0f);
+			const bool bOpen = Run.GetState() == State::Ready;
+			Advance(Run, 11.0f);
+			Check(bOpen && Run.GetEndReason() == End::NoCrash && !Run.ConsumeFinalBlast(), "Rush Hour with no wreck ends only when time is up");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::PileUp, 0);
+			const VDS::ChallengeSpec& S = Run.GetSpec();
+			Run.RecordDamage({ 1, false, false, S.Medals[0], 1.0f, 0, 0, 0.0f });
+			Check(Run.GetMedal() == VDS::ChallengeMedal::Bronze && std::fabs(Run.GetToNextMedal() - (S.Medals[1] - Run.GetScore())) < 0.01,
+				"Medal and the amount to the next one");
+			Run.RecordDamage({ 2, false, false, S.Medals[3], 1.0f, 0, 0, 0.0f });
+			Check(Run.GetMedal() == VDS::ChallengeMedal::Platinum && Run.GetToNextMedal() == 0.0, "Platinum is the last medal");
+		}
+		{
+			VDS::OrientedBox A{ { 0.0f, 0.0f, 0.0f }, { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } }, { 200.0f, 90.0f, 70.0f } };
+			VDS::OrientedBox B = A;
+			B.Centre = { 0.0f, 215.0f, 0.0f };
+			const bool bNear = VDS::BoxesWithin(A, B, 40.0f);
+			B.Centre = { 0.0f, 225.0f, 0.0f };
+			const bool bFar = VDS::BoxesWithin(A, B, 40.0f);
+			B.Axis[0] = { 0.0f, 1.0f, 0.0f };
+			B.Axis[1] = { -1.0f, 0.0f, 0.0f };
+			Check(bNear && !bFar && VDS::BoxesWithin(A, B, 40.0f), "Box test allows the gap and follows each box's heading");
+		}
+	}
 }
 
 int main()
@@ -437,6 +642,7 @@ int main()
 	TestChainReactionScoringAndSimulator();
 	TestStrainStressAndDeformedBounds();
 	TestInjuryModel();
+	TestChallengeRules();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

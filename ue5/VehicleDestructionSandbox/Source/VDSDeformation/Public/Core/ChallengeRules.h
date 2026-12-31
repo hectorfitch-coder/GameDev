@@ -1,0 +1,135 @@
+// Rules of the game modes: what a run scores and when it ends. See docs/game-modes.md.
+#pragma once
+
+#include "DeformationMath.h"
+#include <cstdint>
+#include <unordered_map>
+
+namespace VDS
+{
+	enum class ChallengeMode : uint8_t { FreePlay, PileUp, RushHour, Roadblock, SetPiece };
+
+	constexpr int ChallengeModeCount = 5;
+	/** Layouts are numbered in the order G steps through them: T-Bone, Slip-Road, then 15, 30, 40, 55 and 100 vehicles. */
+	constexpr int ChallengeLayoutCount = 7;
+
+	struct ChallengeSpec
+	{
+		ChallengeMode Mode = ChallengeMode::FreePlay;
+		int Layout = 0;
+		float WreckRatio = 0.05f;
+		double WreckBonus = 5000.0;
+		float CommitSeconds = 30.0f;
+		float SettleSeconds = 4.0f;
+		float LiveCapSeconds = 60.0f;
+		int WrecksPerBlast = 5;
+		int MaxBlastsHeld = 1;
+		int MaxBlastsPerRun = 0;       // below zero: no limit
+		double EscapeBonus = 20000.0;
+		int EscapesAllowed = 0;
+		float DriveSeconds = 0.0f;     // above zero: the run is timed
+		float FinalSettleSeconds = 8.0f;
+		int Budget = 0;                // credits for placing objects
+		double Medals[4] = {};         // bronze, silver, gold, platinum
+	};
+
+	VDS_CORE_API bool ModeSupportsLayout(ChallengeMode Mode, int Layout);
+	VDS_CORE_API ChallengeSpec GetChallengeSpec(ChallengeMode Mode, int Layout);
+	/** Set Piece price of a staging brush: car, SUV, van, bus, lorry, ramp, blockade, drums. */
+	VDS_CORE_API int SetPieceCost(int Brush);
+
+	struct OrientedBox
+	{
+		Vec3 Centre;
+		Vec3 Axis[3]; // unit length, at right angles
+		Vec3 Half;
+	};
+
+	/** True when the two boxes overlap after each is grown by half of Gap on every side. */
+	VDS_CORE_API bool BoxesWithin(const OrientedBox& A, const OrientedBox& B, float Gap);
+
+	struct ChallengeDamage
+	{
+		uint32_t VehicleId = 0;
+		bool bIsPlayer = false;
+		bool bTouchedByPlayer = false;
+		double BaseValue = 0.0;
+		float AddedRatio = 0.0f;
+		uint32_t Parts = 0;
+		uint32_t Glass = 0;
+		float TimeSeconds = 0.0f;
+	};
+
+	struct ChallengeFacts
+	{
+		bool bDamagedMoving = false;
+		bool bTrafficInbound = false;
+		bool bMovingTrafficLeft = true;
+	};
+
+	enum class ChallengeState : uint8_t { Idle, Ready, Live, Finished };
+	enum class ChallengeEnd : uint8_t { None, NoCrash, Settled, Cap, TimeUp, Escapes, NoTraffic };
+	enum class ChallengeMedal : uint8_t { None, Bronze, Silver, Gold, Platinum };
+
+	class VDS_CORE_API ChallengeRun
+	{
+	public:
+		void Start(const ChallengeSpec& InSpec);
+		void Reset();
+
+		void RecordDamage(const ChallengeDamage& Damage);
+		/** An AI vehicle has crossed the Roadblock line. */
+		void VehiclePassed(uint32_t VehicleId);
+		bool TryBlast();
+		void Tick(float DeltaSeconds, const ChallengeFacts& Facts);
+		/** True once, when Rush Hour's time is up and the car is to blast by itself. */
+		bool ConsumeFinalBlast();
+
+		const ChallengeSpec& GetSpec() const { return Spec; }
+		ChallengeState GetState() const { return State; }
+		ChallengeEnd GetEndReason() const { return EndReason; }
+		bool IsRunning() const { return State == ChallengeState::Ready || State == ChallengeState::Live; }
+		bool IsDamaged(uint32_t VehicleId) const;
+		double GetScore() const;
+		int GetWrecks() const { return Wrecks; }
+		int GetEscapes() const { return Escapes; }
+		int GetBlastsHeld() const { return BlastsHeld; }
+		int GetBlastsUsed() const { return BlastsUsed; }
+		/** Seconds from the start of the run. */
+		float GetElapsed() const { return Elapsed; }
+		/** Seconds until time is up, or until a run with no wreck or a live run is ended. */
+		float GetTimeLeft() const;
+		bool IsFinalSettle() const { return bFinalSettle; }
+		ChallengeMedal GetMedal() const;
+		/** Points short of the next medal; zero at platinum. */
+		double GetToNextMedal() const;
+
+	private:
+		struct Vehicle
+		{
+			float Ratio = 0.0f;
+			double Value = 0.0;
+			bool bWrecked = false;
+			bool bTouched = false;
+		};
+
+		void Finish(ChallengeEnd Reason);
+
+		ChallengeSpec Spec;
+		ChallengeState State = ChallengeState::Idle;
+		ChallengeEnd EndReason = ChallengeEnd::None;
+		std::unordered_map<uint32_t, Vehicle> Vehicles; // every vehicle damaged this run
+		double DamageValue = 0.0;
+		double EndBonus = 0.0;
+		int Wrecks = 0;
+		int Escapes = 0;
+		int BlastsHeld = 0;
+		int BlastsUsed = 0;
+		float Elapsed = 0.0f;
+		float LiveElapsed = 0.0f;
+		float QuietSeconds = 0.0f;
+		float FinalElapsed = 0.0f;
+		bool bFinalSettle = false;
+		bool bFinalBlastPending = false;
+	};
+}

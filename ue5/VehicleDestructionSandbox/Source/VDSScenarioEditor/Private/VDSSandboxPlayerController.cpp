@@ -1,4 +1,5 @@
 #include "VDSSandboxPlayerController.h"
+#include "VDSChallengeSubsystem.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSDLSSStatus.h"
 #include "VDSDriverHelper.h"
@@ -38,6 +39,12 @@ void AVDSSandboxPlayerController::BeginPlay()
 		AutoShowcaseElapsedRealSec = 0.0f;
 		AutoShowcaseStage = 0;
 		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Enabled via -VDSAutoShowcase. Capturing 4 QA frames then exiting cleanly."));
+		return;
+	}
+	InitModeBot();
+	if (ModeBot)
+	{
+		bAutoImpactSlowMo = false;
 	}
 	else if (const UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get(); Settings->bGameplayChosen)
 	{
@@ -78,6 +85,9 @@ void AVDSSandboxPlayerController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &AVDSSandboxPlayerController::OpenPauseMenu).bExecuteWhenPaused = true;
 	InputComponent->BindKey(EKeys::Gamepad_Special_Right, IE_Pressed, this, &AVDSSandboxPlayerController::OpenPauseMenu).bExecuteWhenPaused = true;
 	InputComponent->BindKey(EKeys::R, IE_Pressed, this, &AVDSSandboxPlayerController::ResetScenario).bExecuteWhenPaused = true;
+	InputComponent->BindKey(EKeys::M, IE_Pressed, this, &AVDSSandboxPlayerController::CycleMode);
+	InputComponent->BindKey(EKeys::B, IE_Pressed, this, &AVDSSandboxPlayerController::Blast);
+	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Left, IE_Pressed, this, &AVDSSandboxPlayerController::Blast);
 	InputComponent->BindKey(EKeys::F5, IE_Pressed, this, &AVDSSandboxPlayerController::SaveScenario);
 	InputComponent->BindKey(EKeys::F9, IE_Pressed, this, &AVDSSandboxPlayerController::LoadScenario);
 	InputComponent->BindKey(EKeys::F6, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleReplayRecord);
@@ -232,7 +242,7 @@ void AVDSSandboxPlayerController::LaunchDrivingMode()
 		}
 	}
 	if (GM) GM->BeginDriving();
-	SetToast(TEXT("DRIVING: Shift Nitro | N Wave"));
+	SetToast(GetChallengeMode() == VDS::ChallengeMode::FreePlay ? TEXT("DRIVING: Shift Nitro | N Wave") : TEXT("DRIVING: Shift Nitro | B Blast"));
 }
 
 void AVDSSandboxPlayerController::ToggleStagingOrDrive()
@@ -256,7 +266,7 @@ void AVDSSandboxPlayerController::PlayerTick(float DeltaTime)
 	// -ExecCmds runs at the end of the first frame, so wait for the second.
 	if (StartupTicks < 2 && ++StartupTicks == 2 && !(GetWorld() && GetWorld()->IsPlayingReplay()))
 	{
-		VDSGraphics::StartUp(bAutoShowcaseMode);
+		VDSGraphics::StartUp(bAutoShowcaseMode || ModeBot.IsValid());
 	}
 
 	// Track real (undilated) delta time for smooth auto impact slow-mo recovery.
@@ -294,6 +304,11 @@ void AVDSSandboxPlayerController::PlayerTick(float DeltaTime)
 	if (bAutoShowcaseMode)
 	{
 		TickAutoShowcase(RealDt);
+		return;
+	}
+	if (ModeBot)
+	{
+		TickModeBot(DeltaTime);
 		return;
 	}
 
@@ -581,9 +596,21 @@ TConstArrayView<EVDSCrashPreset> AVDSSandboxPlayerController::PresetOrder()
 void AVDSSandboxPlayerController::CycleTrafficCount()
 {
 	const TConstArrayView<EVDSCrashPreset> Presets = PresetOrder();
-	PresetIndex = (PresetIndex + 1) % Presets.Num();
+	const VDS::ChallengeMode Mode = GetChallengeMode();
+	do
+	{
+		PresetIndex = (PresetIndex + 1) % Presets.Num();
+	}
+	while (!VDS::ModeSupportsLayout(Mode, PresetIndex));
 	if (AVDSHighwayArena* Arena = GetArena())
 	{
+		// Set Piece always starts in staging.
+		if (Mode == VDS::ChallengeMode::SetPiece && !bInStagingMode)
+		{
+			Arena->BuildPreset(Presets[PresetIndex], true);
+			EnterStagingMode(false);
+			return;
+		}
 		AVDSDestructibleVehicle* PlayerVeh = Arena->BuildPreset(Presets[PresetIndex], bInStagingMode);
 		const FString PresetName = StaticEnum<EVDSCrashPreset>()->GetDisplayNameTextByValue(static_cast<int64>(Presets[PresetIndex])).ToString();
 		FinishRebuild(PlayerVeh, FString::Printf(TEXT("Preset: %s"), *PresetName));
@@ -668,6 +695,11 @@ void AVDSSandboxPlayerController::DecreaseTrafficSpeed()
 
 void AVDSSandboxPlayerController::TriggerRunawayWave()
 {
+	if (GetChallengeMode() != VDS::ChallengeMode::FreePlay)
+	{
+		SetToast(TEXT("The runaway wave is off in game modes"));
+		return;
+	}
 	if (bInStagingMode)
 	{
 		SetToast(TEXT("Press ENTER first to launch Driving Time!"));
@@ -785,6 +817,20 @@ void AVDSSandboxPlayerController::ResetScenario()
 
 	if (AVDSHighwayArena* Arena = GetArena())
 	{
+		const VDS::ChallengeMode Mode = GetChallengeMode();
+		if (Mode == VDS::ChallengeMode::SetPiece && !bInStagingMode)
+		{
+			EnterStagingMode(true);
+			return;
+		}
+		if (Mode != VDS::ChallengeMode::FreePlay && Mode != VDS::ChallengeMode::SetPiece)
+		{
+			bInStagingMode = false;
+			bInEditorMode = false;
+			bInSpectatorMode = false;
+			FinishRebuild(Arena->RebuildFromStagedLayout(false), TEXT("Run restarted"));
+			return;
+		}
 		// Preserve the player's custom staged vehicles & props on reset!
 		AVDSDestructibleVehicle* PlayerVeh = Arena->RebuildFromStagedLayout(bInStagingMode);
 		FinishRebuild(PlayerVeh, bInStagingMode ? TEXT("Staged layout restored") : TEXT("Scenario reset (staged setup preserved)"));
@@ -875,6 +921,17 @@ void AVDSSandboxPlayerController::EditorPlaceVehicle()
 		{
 			if (AVDSHighwayArena* Arena = GM->GetArena())
 			{
+				if (GetChallengeMode() == VDS::ChallengeMode::SetPiece)
+				{
+					const int32 Cost = VDS::SetPieceCost(static_cast<int32>(SelectedBrush));
+					const int32 Left = VDS::GetChallengeSpec(VDS::ChallengeMode::SetPiece,
+						UVDSChallengeSubsystem::GetLayoutIndex(Arena->ActivePreset)).Budget - Arena->GetPlacedCost();
+					if (Cost > Left)
+					{
+						SetToast(FString::Printf(TEXT("Not enough credits: costs %d, %d left"), Cost, Left));
+						return;
+					}
+				}
 				switch (SelectedBrush)
 				{
 				case EVDSStagingBrush::Car:
@@ -920,8 +977,10 @@ void AVDSSandboxPlayerController::EditorDeleteVehicle()
 		{
 			if (AVDSHighwayArena* Arena = GM->GetArena())
 			{
-				const bool bRemoved = Arena->RemoveNearestStagedActor(Hit.ImpactPoint, 950.0f);
-				SetToast(bRemoved ? TEXT("Removed staged object") : TEXT("No AI vehicle or prop nearby"));
+				const bool bPlacedOnly = GetChallengeMode() == VDS::ChallengeMode::SetPiece;
+				const bool bRemoved = Arena->RemoveNearestStagedActor(Hit.ImpactPoint, 950.0f, bPlacedOnly);
+				SetToast(bRemoved ? TEXT("Removed staged object")
+					: bPlacedOnly ? TEXT("Only objects you placed can be removed") : TEXT("No AI vehicle or prop nearby"));
 			}
 		}
 	}
@@ -931,7 +990,7 @@ void AVDSSandboxPlayerController::OpenPauseMenu()
 {
 	UWorld* World = GetWorld();
 	// StartupTicks: the menu reads the launch values, which are noted on the second tick.
-	if (bAutoShowcaseMode || PauseMenu.IsValid() || StartupTicks < 2 || !IsLocalController() || !World) return;
+	if (bAutoShowcaseMode || ModeBot.IsValid() || PauseMenu.IsValid() || StartupTicks < 2 || !IsLocalController() || !World) return;
 	UGameViewportClient* Viewport = World->GetGameViewport();
 	if (!Viewport) return;
 
@@ -1032,6 +1091,24 @@ void AVDSSandboxPlayerController::RunMenuExit(EVDSMenuExit Action)
 			People->Set(Setup.RoadPeople.GetValue(), ECVF_SetByConsole);
 		}
 	}
+	UVDSChallengeSubsystem* Challenge = GetChallenge();
+	if (Setup.Mode.IsSet() && Challenge)
+	{
+		const VDS::ChallengeMode Mode = Setup.Mode.GetValue();
+		const EVDSCrashPreset Preset = UVDSChallengeSubsystem::GetSupportedPreset(Mode, Setup.Preset.Get(Arena->ActivePreset));
+		if (Action == EVDSMenuExit::Staging)
+		{
+			Challenge->SetMode(Mode);
+			PresetIndex = FMath::Max(0, PresetOrder().Find(Preset));
+			Arena->BuildPreset(Preset, true);
+			EnterStagingMode(false);
+		}
+		else
+		{
+			ApplyMode(Mode, Preset);
+		}
+		return;
+	}
 	const bool bNewPreset = Setup.Preset.IsSet();
 	if (bNewPreset)
 	{
@@ -1043,6 +1120,11 @@ void AVDSSandboxPlayerController::RunMenuExit(EVDSMenuExit Action)
 	{
 		if (bNewPreset) Arena->BuildPreset(Setup.Preset.GetValue(), true);
 		EnterStagingMode(!bNewPreset);
+	}
+	else if (bNewPreset && !bInStagingMode && GetChallengeMode() == VDS::ChallengeMode::SetPiece)
+	{
+		Arena->BuildPreset(Setup.Preset.GetValue(), true);
+		EnterStagingMode(false);
 	}
 	else if (bNewPreset)
 	{
@@ -1060,6 +1142,68 @@ void AVDSSandboxPlayerController::RunMenuExit(EVDSMenuExit Action)
 	else if (!Setup.IsEmpty())
 	{
 		FinishRebuild(Arena->RebuildFromStagedLayout(bInStagingMode), TEXT("Game setup applied"));
+	}
+}
+
+UVDSChallengeSubsystem* AVDSSandboxPlayerController::GetChallenge() const
+{
+	const UWorld* World = GetWorld();
+	return World ? World->GetSubsystem<UVDSChallengeSubsystem>() : nullptr;
+}
+
+VDS::ChallengeMode AVDSSandboxPlayerController::GetChallengeMode() const
+{
+	const UVDSChallengeSubsystem* Challenge = GetChallenge();
+	return Challenge ? Challenge->GetMode() : VDS::ChallengeMode::FreePlay;
+}
+
+void AVDSSandboxPlayerController::ApplyMode(VDS::ChallengeMode Mode, EVDSCrashPreset Preset)
+{
+	UWorld* World = GetWorld();
+	AVDSHighwayArena* Arena = GetArena();
+	UVDSChallengeSubsystem* Challenge = GetChallenge();
+	if (!World || !Arena || !Challenge) return;
+
+	UGameplayStatics::SetGamePaused(World, false);
+	UGameplayStatics::SetGlobalTimeDilation(World, 1.0f);
+	SlowMoIndex = 0;
+	AutoSlowMoRemainingRealSec = 0.0f;
+	Challenge->SetMode(Mode);
+	PresetIndex = FMath::Max(0, PresetOrder().Find(Preset));
+	const FString Toast = FString::Printf(TEXT("Mode: %s"), UVDSChallengeSubsystem::GetModeName(Mode));
+
+	// Always a fresh layout, so nothing placed in another mode is carried over.
+	if (Mode == VDS::ChallengeMode::FreePlay || Mode == VDS::ChallengeMode::SetPiece)
+	{
+		Arena->BuildPreset(Preset, true);
+		EnterStagingMode(false);
+		SetToast(Toast);
+	}
+	else
+	{
+		bInStagingMode = false;
+		bInEditorMode = false;
+		bInSpectatorMode = false;
+		FinishRebuild(Arena->BuildPreset(Preset, false), Toast);
+	}
+}
+
+void AVDSSandboxPlayerController::CycleMode()
+{
+	const AVDSHighwayArena* Arena = GetArena();
+	if (!Arena) return; // replay playback
+
+	const VDS::ChallengeMode Next = static_cast<VDS::ChallengeMode>((static_cast<int32>(GetChallengeMode()) + 1) % VDS::ChallengeModeCount);
+	ApplyMode(Next, UVDSChallengeSubsystem::GetSupportedPreset(Next, Arena->ActivePreset));
+}
+
+void AVDSSandboxPlayerController::Blast()
+{
+	UVDSChallengeSubsystem* Challenge = GetChallenge();
+	if (bInStagingMode || !Challenge || !Challenge->IsModeActive()) return;
+	if (!Challenge->TryBlast() && Challenge->GetRun().IsRunning())
+	{
+		SetToast(Challenge->GetMode() == VDS::ChallengeMode::SetPiece ? TEXT("No blast in Set Piece") : TEXT("No blast ready: wreck more vehicles"));
 	}
 }
 

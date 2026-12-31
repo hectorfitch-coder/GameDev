@@ -44,6 +44,10 @@ struct FVDSStagedVehicleDef
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	bool bIsPlayer = false;
 
+	/** Placed by the player rather than part of the layout. */
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	bool bPlaced = false;
+
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	FLinearColor PaintColour = FLinearColor(0.75f, 0.14f, 0.12f);
 };
@@ -61,6 +65,9 @@ struct FVDSStagedPropDef
 
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	EVDSCrashPropType PropType = EVDSCrashPropType::LaunchRamp;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	bool bPlaced = false;
 };
 
 /**
@@ -123,8 +130,10 @@ public:
 	/** Takes effect at the next rebuild. */
 	void SetHeroChoice(int32 Choice);
 
+	static constexpr float DefaultTrafficSpeedMps = 26.0f;
+
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
-	float StagedTrafficSpeedMps = 26.0f;
+	float StagedTrafficSpeedMps = DefaultTrafficSpeedMps;
 
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
 	bool bIsStagingFrozen = true;
@@ -175,7 +184,7 @@ public:
 	bool RemoveNearestVehicle(const FVector& WorldLoc, float MaxDistanceCm = 600.0f);
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
-	bool RemoveNearestStagedActor(const FVector& WorldLoc, float MaxDistanceCm = 900.0f);
+	bool RemoveNearestStagedActor(const FVector& WorldLoc, float MaxDistanceCm = 900.0f, bool bPlacedOnly = false);
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Environment")
 	void CycleWeather();
@@ -197,6 +206,17 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PileupLab|Scenario")
 	AVDSDestructibleVehicle* GetPlayerVehicle() const { return PlayerVehicle.Get(); }
+
+	const TArray<TObjectPtr<AVDSDestructibleVehicle>>& GetVehicles() const { return SpawnedVehicles; }
+
+	/** True once the player has placed or deleted anything in this layout. */
+	bool IsLayoutEdited() const { return bLayoutEdited; }
+
+	/** Credits spent on the objects the player has placed. */
+	int32 GetPlacedCost() const;
+
+	/** World X of the Roadblock line, past the junction. Junction layouts only. */
+	float GetRoadblockLineX() const;
 
 	/** Where the staging camera starts: behind the hero's start position in the current layout. */
 	void GetStagingView(FVector& OutLoc, FRotator& OutRot) const;
@@ -243,6 +263,7 @@ private:
 
 	TArray<FVDSStagedVehicleDef> StagedVehicles;
 	TArray<FVDSStagedPropDef> StagedProps;
+	bool bLayoutEdited = false;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSDestructibleVehicle>> SpawnedVehicles;

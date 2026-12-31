@@ -47,6 +47,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "VDS|Prop")
 	void InitialiseBreakablePole();
 
+	/** The drums' blast: effects, and a shove with damage to nearby vehicles and debris. Exclude is left untouched. */
+	static void ApplyShockwave(UWorld* World, const FVector& Origin, const AActor* Exclude = nullptr);
+
 	UPROPERTY(BlueprintReadOnly, Category = "VDS|Prop")
 	bool bIsBreakablePole = false;
 
