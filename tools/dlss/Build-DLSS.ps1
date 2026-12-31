@@ -29,6 +29,8 @@ $Archive = Join-Path $Root 'dist\Win64-DLSS'
 # The .uproject leaves these plugins off. UnrealBuildTool reads -EnablePlugin, the cooker reads -EnablePlugins.
 # -ubtargs reaches only the game target, so build the editor (the cooker) with the plugins first,
 # then stop BuildCookRun rebuilding it without them (-nocompileeditor).
+# Do not use BuildCookRun's own -EnablePlugins: UE 5.9 drops its closing quote, and the cooker then waits on a hidden
+# "Missing Plugin" window.
 Push-Location $EngineDir
 & $DotNet $Ubt VehicleDestructionSandboxEditor Win64 Development "-Project=$Project" -WaitMutex -FromMsBuild -NoUBA "-EnablePlugin=$($Plugins -join '+')"
 if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)." }
@@ -37,7 +39,7 @@ if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)." }
     -cook -build -nocompileeditor -stage -pak -archive -map=/Engine/Maps/Templates/Template_Default -unattended -utf8output `
     "-stagingdirectory=$(Join-Path $Root 'dist\Staged-DLSS')" "-archivedirectory=$Archive" `
     "-ubtargs=-NoUBA -EnablePlugin=$($Plugins -join '+')" `
-    "-EnablePlugins=$($Plugins -join ',')"
+    "-AdditionalCookerOptions=-EnablePlugins=$($Plugins -join ',')"
 if ($LASTEXITCODE -ne 0) { throw "BuildCookRun failed ($LASTEXITCODE)." }
 Pop-Location
 
