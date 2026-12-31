@@ -112,7 +112,7 @@ namespace
 	 * Writes the quads into one section that is only re-created when it has to grow, in steps of 64 quads.
 	 * Spare quads are collapsed to a point. Capacity is the number of quads the section was created with.
 	 */
-	void SubmitVDSQuads(UProceduralMeshComponent* Mesh, FVDSQuadBatch& Batch, int32& Capacity, UMaterialInterface* Material, bool bTwoSided)
+	void SubmitVDSQuads(UProceduralMeshComponent* Mesh, FVDSQuadBatch& Batch, int32& Capacity, UMaterialInterface* Material)
 	{
 		const int32 Used = Batch.Num();
 		if (Used == 0)
@@ -140,17 +140,12 @@ namespace
 		}
 
 		TArray<int32> Tris;
-		Tris.Reserve(NewCapacity * (bTwoSided ? 12 : 6));
+		Tris.Reserve(NewCapacity * 6);
 		for (int32 i = 0; i < NewCapacity; ++i)
 		{
 			const int32 Base = i * 4;
 			Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
 			Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
-			if (bTwoSided)
-			{
-				Tris.Add(Base); Tris.Add(Base + 1); Tris.Add(Base + 2);
-				Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 3);
-			}
 		}
 		Mesh->CreateMeshSection_LinearColor(0, Batch.Verts, Tris, Batch.Normals, Batch.UV0, Batch.UV1, Batch.UV2, Batch.UV3, Batch.Colors, Batch.Tangents, false, false);
 		if (Material) Mesh->SetMaterial(0, Material);
@@ -828,7 +823,7 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 		Batch.AddPlainUVs();
 	}
 
-	SubmitVDSQuads(SparksMesh, Batch, SparkQuads, SparkMat, false);
+	SubmitVDSQuads(SparksMesh, Batch, SparkQuads, SparkMat);
 }
 
 void AVDSCrashFXActor::RebuildSmokeMesh()
@@ -895,7 +890,7 @@ void AVDSCrashFXActor::RebuildSmokeMesh()
 		}
 	}
 
-	SubmitVDSQuads(SmokeMesh, Batch, SmokeQuads, SmokeMat, false);
+	SubmitVDSQuads(SmokeMesh, Batch, SmokeQuads, SmokeMat);
 }
 
 void AVDSCrashFXActor::RebuildBitsMesh()
@@ -912,17 +907,14 @@ void AVDSCrashFXActor::RebuildBitsMesh()
 		const float Size = B.SizeCm * Shrink;
 		const FVector Across = B.Rotation.RotateVector(FVector(Size, 0.0f, 0.0f));
 		const FVector Side = B.Rotation.RotateVector(FVector(0.0f, Size * 0.6f, 0.0f));
-		FVector Normal = B.Rotation.RotateVector(FVector::UpVector);
-		if (Normal.Z < 0.0)
-		{
-			Normal = -Normal;
-		}
+		// The material is two-sided, and turns this round for a bit seen from below.
+		const FVector Normal = B.Rotation.RotateVector(FVector::UpVector);
 		Batch.Add(B.Pos - Across - Side, B.Pos + Across - Side * 0.6f, B.Pos + Across * 0.7f + Side, B.Pos - Across * 0.8f + Side,
 			Normal, FProcMeshTangent(1, 0, 0), B.Color, B.Color);
 		Batch.AddPlainUVs();
 	}
 
-	SubmitVDSQuads(BitsMesh, Batch, BitQuads, BitsMat, true);
+	SubmitVDSQuads(BitsMesh, Batch, BitQuads, BitsMat);
 }
 
 void AVDSCrashFXActor::UpdateLights(float DeltaSeconds)
@@ -1321,7 +1313,7 @@ void AVDSCrashFXActor::RebuildFireMesh()
 		}
 	}
 
-	SubmitVDSQuads(FireMesh, Batch, FireQuads, FireMat, false);
+	SubmitVDSQuads(FireMesh, Batch, FireQuads, FireMat);
 }
 
 AVDSCrashFXActor* UVDSCrashFXSubsystem::GetOrCreateFXActor()

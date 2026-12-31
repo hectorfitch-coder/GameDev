@@ -2161,7 +2161,11 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 				{
 					FX->AddSkidSegment(LastSkidPos[i], Hit.ImpactPoint, WheelWidthCm * 1.05f, FMath::Clamp(SlipRatio * 0.72f, 0.25f, 0.88f));
 				}
-				LastSkidPos[i] = Hit.ImpactPoint;
+				// Wait until the wheel has gone far enough to draw, or a slow slide would never leave a mark.
+				if (!bHadLastSkid[i] || FVector::DistSquared(LastSkidPos[i], Hit.ImpactPoint) >= 64.0)
+				{
+					LastSkidPos[i] = Hit.ImpactPoint;
+				}
 				bHadLastSkid[i] = !bOnBody;
 				if (!bAIControlled && TyreSmokeAccum >= 0.06f)
 				{
