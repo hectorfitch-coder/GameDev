@@ -27,3 +27,8 @@
 
 - Is the game smooth on the RTX 50-series PC? Only that PC can show it.
 - Does NVIDIA's 8.9.1 beta plugin build and run on UE 5.9.0? DLSS 5 Neural Rendering has no public release, and the community plugins do not support packaged games.
+
+- **Cloud streaming test (31 December 2026).** The owner agreed to a short Amazon GameLift Streams test in London of the normal
+  build, after `test-3` is published: `gen6n_ultra_win2022`, minimum capacity 0, maximum 1, at most one hour (about $2), then
+  delete it all. Open: does an Unreal 5.9 build run there, when AWS lists support up to 5.6? No DLSS in a streamed build.
+  AirGPU and an AWS build machine were looked at and not chosen: DLSS is built on the laptop after `test-3`.
