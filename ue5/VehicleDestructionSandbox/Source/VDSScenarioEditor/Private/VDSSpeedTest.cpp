@@ -24,6 +24,7 @@
 #include "RenderUtils.h"
 #include "RHIGlobals.h"
 #include "RHIStats.h"
+#include "UnrealClient.h"
 #include "UnrealEngine.h"
 
 namespace
@@ -173,6 +174,14 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 	Step = EStep::Settle;
 }
 
+void UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
+{
+	if (FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestShot")))
+	{
+		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("SpeedTest") / (Name + TEXT(".png")), false, false);
+	}
+}
+
 void UVDSSpeedTestSubsystem::EndRow()
 {
 	AddResult(TestRows[Row].Name);
@@ -251,6 +260,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
 		{
 			bFirstRow = false;
+			TakeShot(FString::Printf(TEXT("Row%02d"), Row));
 			Step = EStep::Measure;
 			StepStarted = Now;
 		}
@@ -291,6 +301,11 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			FVector Velocity = Car->GetActorForwardVector() * CrashSpeedCmS;
 			Velocity.Z = Car->ChassisBox->GetPhysicsLinearVelocity().Z;
 			Car->ChassisBox->SetPhysicsLinearVelocity(Velocity);
+		}
+		if (Damaged > 0 && Elapsed > CrashSeconds * 0.5 && !bCrashShotTaken)
+		{
+			bCrashShotTaken = true;
+			TakeShot(TEXT("Crash"));
 		}
 		if (Elapsed > CrashSeconds && Samples.Num() >= MinSamples)
 		{

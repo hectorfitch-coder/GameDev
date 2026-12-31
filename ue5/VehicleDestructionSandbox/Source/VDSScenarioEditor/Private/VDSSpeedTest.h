@@ -13,6 +13,7 @@ class AVDSSandboxPlayerController;
  * First the parked 30 car layout, once for each graphics change on its own, so that the cost of each is known.
  * Then the player's car is sent into that traffic, to measure a crash.
  * -VDSSpeedTestRows=1,2,9 runs only those rows of the table.
+ * -VDSSpeedTestShot also saves a picture of each row and of the crash.
  * -VDSSpeedTestKeepSettings starts every row from the launcher's settings, for PCs too slow for Maximum.
  */
 UCLASS()
@@ -45,6 +46,7 @@ private:
 
 	void BeginRow(AVDSSandboxPlayerController& Player);
 	void EndRow();
+	void TakeShot(const FString& Name);
 	void BuildScene(AVDSSandboxPlayerController& Player);
 	void SetCVars(const TCHAR* Commands);
 	void RestoreCVars();
@@ -59,6 +61,7 @@ private:
 	double LastFrame = 0.0;
 	bool bSceneIsCurrent = false;
 	bool bFirstRow = true;
+	bool bCrashShotTaken = false;
 	TArray<FSample> Samples;
 	TArray<int32> WantedRows;
 	TArray<FString> Lines;
