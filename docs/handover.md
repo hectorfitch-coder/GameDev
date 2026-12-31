@@ -7,6 +7,12 @@
 
 ## Where Things Stand
 
+- **`test-3` is published** (31 December 2026) and the owner's brother is testing it on his RTX PC.
+- **Agreed next (owner, 31 December 2026):** finish the DLSS version, then the destructible SUV, then loop improvements without being
+  asked: pick the most useful item, build, run the crash tests, push, repeat. His brother's feedback goes first when it arrives.
+  Candidates: lag (convoy spawn hitch, 70,000-triangle CPU-deformed glass on the refuse lorry, lighter SUV versions), part cut lines on
+  City Sample models, slip-road start, menu settings and controller checks. No AWS spending, and no DLSS release before its RTX test.
+
 - **Current state:** `main` is the code of release `test-3`, packaged in `dist\Win64-parts`. Items below this list are older history.
 - **Git worktrees** beside the repo: `vds-dlss` (`feature/dlss`) and `vds-suv` (`feature/destructible-suv`). Their Fab content folders are
   junctions to this repo's `Content`: remove the junctions before deleting a worktree, or the originals could go with it.
