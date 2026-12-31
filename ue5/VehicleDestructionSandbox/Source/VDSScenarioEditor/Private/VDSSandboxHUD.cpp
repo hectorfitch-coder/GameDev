@@ -21,10 +21,11 @@ void AVDSSandboxHUD::DrawHUD()
 	AVDSSandboxGameMode* GM = World ? Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()) : nullptr;
 	AVDSHighwayArena* Arena = GM ? GM->GetArena() : nullptr;
 
-	// --- Top-left status card (sized cleanly to avoid centre banner overlap at 1280x720) ---
-	const float SideW = 295.0f;
+	// --- Top-left status card (widened cleanly to prevent toast overflow at 1280x720) ---
+	const float LeftSideW = 355.0f;
+	const float RightSideW = 295.0f;
 	const float LeftX = 16.0f;
-	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.84f), LeftX, 16.0f, SideW, 186.0f);
+	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.86f), LeftX, 16.0f, LeftSideW, 186.0f);
 	DrawText(TEXT("PILEUP LAB"), FLinearColor(0.98f, 0.62f, 0.14f), LeftX + 12.0f, 24.0f, MedFont, 1.0f);
 
 	FString PhaseStr = TEXT("DRIVING TIME");
@@ -98,8 +99,10 @@ void AVDSSandboxHUD::DrawHUD()
 	}
 
 	// --- Top-centre unmistakable Phase Banner (guaranteed non-overlapping gap on 1280x720) ---
-	const float BannerW = FMath::Max(320.0f, FMath::Min(520.0f, Canvas->ClipX - 660.0f));
-	const float BannerX = (Canvas->ClipX - BannerW) * 0.5f;
+	const float GapLeft = LeftX + LeftSideW + 24.0f;
+	const float GapRight = Canvas->ClipX - RightSideW - 16.0f - 24.0f;
+	const float BannerW = FMath::Max(320.0f, FMath::Min(500.0f, GapRight - GapLeft));
+	const float BannerX = GapLeft + ((GapRight - GapLeft) - BannerW) * 0.5f;
 	if (PC && PC->bInStagingMode)
 	{
 		const FString BrushName = StaticEnum<EVDSStagingBrush>()->GetDisplayNameTextByValue(static_cast<int64>(PC->SelectedBrush)).ToString();
@@ -125,8 +128,8 @@ void AVDSSandboxHUD::DrawHUD()
 	}
 
 	// --- Top-right fictional property-damage scoreboard ---
-	const float RightX = Canvas->ClipX - SideW - 16.0f;
-	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.84f), RightX, 16.0f, SideW, 132.0f);
+	const float RightX = Canvas->ClipX - RightSideW - 16.0f;
+	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.86f), RightX, 16.0f, RightSideW, 132.0f);
 	DrawText(TEXT("PROPERTY DAMAGE"), FLinearColor(0.98f, 0.62f, 0.14f), RightX + 12.0f, 24.0f, MedFont, 1.0f);
 
 	if (World)

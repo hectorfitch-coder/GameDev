@@ -55,9 +55,11 @@ public:
 	virtual void PlayerTick(float DeltaTime) override;
 
 protected:
+	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
 
 private:
+	void TickAutoShowcase(float RealDt);
 	void SetToast(const FString& Msg);
 	void ToggleSpectator();
 	void ToggleStagingOrDrive();
@@ -110,4 +112,12 @@ private:
 	float AutoSlowMoRemainingRealSec = 0.0f;
 	float AutoSlowMoCooldownRealSec = 0.0f;
 	double LastRealWorldTimeSec = 0.0;
+
+	// Automated visual QA showcase (-VDSAutoShowcase command-line flag; zero impact on normal play).
+	bool bAutoShowcaseMode = false;
+	float AutoShowcaseElapsedRealSec = 0.0f;
+	float AutoShowcaseStageTimerSec = 0.0f;
+	int32 AutoShowcaseStageFrames = 0;
+	int32 AutoShowcaseStage = 0;
+	bool bShowcaseImpactSeen = false;
 };

@@ -147,3 +147,13 @@ Append-only. Never edit existing accepted decisions; supersede them with a new A
      - Local Fab/City Sample asset folders are Git-ignored per Fab UE-Only EULA (`ue5/*/Content/Vehicles/`, `CitySampleVehicles/`, `VDSVehicles/`, `Fab/`).
      - Running `Wire-City-Sample-Vehicles.bat` after adding City Sample Vehicles via Epic Games Launcher duplicates the best match for each of the 5 categories into `/Game/VDSVehicles/SM_VDS_<Category>` with `AllowCPUAccess=True`; `AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh` auto-mounts and deforms every section seamlessly (falling back cleanly to procedural bodies until downloaded).
 - **Consequences:** Pileup Lab matches key next-gen **GTA 6 / RAGE 9** crash mechanics on both Snapdragon X `-dx11` and RTX 50-series DX12 while remaining 100% clean-room, GPL-free, and legally compliant with Fab's EULA.
+
+## ADR-017 — City Sample World, Pedestrians & Drivers; Fab Assets Stay Local
+- **Date:** 2026-12-31
+- **Status:** Accepted
+- **Context:** Hector added City Sample packs from Fab and asked for people in the cars and on the street.
+- **Decision:**
+  1. Use City Sample Vehicles, Buildings and Crowd, plus Anim Starter Pack, for the world, pedestrians and drivers.
+  2. Keep every raw Fab asset, and the copies made from them in `Content/VDSVehicles/` and `Content/VDSWorld/`, out of Git (Fab UE-Only licence). Commit only our code, scripts, docs and `M_VDS_*` materials.
+  3. Use `-VDSAutoShowcase` screenshots for visual checks.
+- **Consequences:** A fresh clone needs the Fab packs added and both wiring scripts run to look the same. The packaged zip grows to about 3.8 GB.

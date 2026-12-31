@@ -3,11 +3,14 @@
 #include "VDSCrashProp.h"
 #include "VDSDebrisPiece.h"
 #include "VDSDestructibleVehicle.h"
+#include "VDSDriverHelper.h"
 #include "VDSScenarioSubsystem.h"
 #include "VDSScoringSubsystem.h"
+#include "VDSUrbanPedestrian.h"
 #include "Components/BoxComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -16,10 +19,12 @@
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
 
@@ -78,6 +83,9 @@ void AVDSHighwayArena::BeginPlay()
 {
 	Super::BeginPlay();
 	BuildHighwayGeometry();
+	BuildUrbanSkyline();
+	BuildStreetFurniture();
+	SpawnUrbanPedestrians();
 	EnsureLightingActors();
 	ApplyEnvironmentLighting();
 }
@@ -94,8 +102,10 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 		TArray<FProcMeshTangent> Tangents;
 	};
 
-	// 0: Grass verges, 1: Asphalt deck, 2: Lane lines, 3: Concrete barriers, 4: Steel gantries, 5: Motorway signs.
-	FHighwaySectionBuf Secs[6];
+	// 0: Urban park/verge ground, 1: Asphalt deck, 2: Lane lines, 3: Concrete barriers & retaining walls,
+	// 4: Steel gantries & pedestrian railings, 5: Motorway signs, 6: Elevated sidewalks & overpass decks,
+	// 7: Emissive lamp/overpass light strips.
+	FHighwaySectionBuf Secs[8];
 
 	auto AddBox = [&](int32 SecIdx, const FVector& Center, const FVector& Half, const FLinearColor& Col, float UVScale = 0.004f)
 	{
@@ -119,22 +129,22 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 			S.Tris.Add(Base); S.Tris.Add(Base + 2); S.Tris.Add(Base + 1);
 			S.Tris.Add(Base); S.Tris.Add(Base + 3); S.Tris.Add(Base + 2);
 		};
+		// UE5 front-face winding (clockwise in left-handed space): outward normal == cross(B-A, C-A).
 		AddQuad({ Half.X,-Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 1, 0, 0 });
 		AddQuad({-Half.X, Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, {-1, 0, 0 });
-		AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, { 0, 1, 0 });
-		AddQuad({ Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 0,-1, 0 });
+		AddQuad({ Half.X, Half.Y,-Half.Z }, {-Half.X, Half.Y,-Half.Z }, {-Half.X, Half.Y, Half.Z }, { Half.X, Half.Y, Half.Z }, { 0, 1, 0 });
+		AddQuad({-Half.X,-Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, { Half.X,-Half.Y, Half.Z }, {-Half.X,-Half.Y, Half.Z }, { 0,-1, 0 });
 		AddQuad({-Half.X,-Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { Half.X, Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, { 0, 0, 1 });
+		AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, { 0, 0,-1 });
 	};
 
 	const float HalfLen = RoadLengthCm * 0.5f;
 	const float HalfW = RoadWidthCm * 0.5f;
 
-	// Section 0: Wide surrounding grass ground & gentle verge berms so the horizon is richly textured.
-	AddBox(0, FVector(0.0f, 0.0f, -6.0f), FVector(HalfLen * 1.4f, 18000.0f, 4.0f), FLinearColor(0.20f, 0.28f, 0.16f), 0.0016f);
-	AddBox(0, FVector(0.0f, -HalfW - 420.0f, 14.0f), FVector(HalfLen, 260.0f, 18.0f), FLinearColor(0.20f, 0.28f, 0.16f), 0.0020f);
-	AddBox(0, FVector(0.0f,  HalfW + 420.0f, 14.0f), FVector(HalfLen, 260.0f, 18.0f), FLinearColor(0.20f, 0.28f, 0.16f), 0.0020f);
+	// Section 0: Wide outer city ground plane (extends far to horizon under skyline blocks).
+	AddBox(0, FVector(0.0f, 0.0f, -10.0f), FVector(HalfLen * 1.8f, 32000.0f, 6.0f), FLinearColor(0.22f, 0.25f, 0.22f), 0.0012f);
 
-	// Section 1: Asphalt 4-lane highway surface (top at Z=0).
+	// Section 1: Asphalt 4-lane urban motorway surface (top at Z=0).
 	AddBox(1, FVector(0.0f, 0.0f, -2.0f), FVector(HalfLen, HalfW, 2.0f), FLinearColor(0.08f, 0.085f, 0.095f), 0.0025f);
 
 	// Section 2: Crisp yellow shoulder lines + white dashed lane dividers (vertex-coloured PBR).
@@ -152,13 +162,59 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 		}
 	}
 
-	// Section 3: Concrete Jersey barriers along both shoulders.
-	const FLinearColor ConcreteCol(0.62f, 0.63f, 0.60f);
-	AddBox(3, FVector(0.0f, -HalfW - 45.0f, 65.0f), FVector(HalfLen, 45.0f, 65.0f), ConcreteCol, 0.004f);
-	AddBox(3, FVector(0.0f,  HalfW + 45.0f, 65.0f), FVector(HalfLen, 45.0f, 65.0f), ConcreteCol, 0.004f);
+	// Section 3: Concrete Jersey barriers along both shoulders (cool weathered concrete, 1.05m tall).
+	const FLinearColor ConcreteCol(0.46f, 0.48f, 0.51f);
+	AddBox(3, FVector(0.0f, -HalfW - 45.0f, 52.5f), FVector(HalfLen, 45.0f, 52.5f), ConcreteCol, 0.004f);
+	AddBox(3, FVector(0.0f,  HalfW + 45.0f, 52.5f), FVector(HalfLen, 45.0f, 52.5f), ConcreteCol, 0.004f);
+
+	// Section 6: Cooler weathered urban concrete sidewalks behind both barriers (top at Z = +16cm) + wide urban plaza apron.
+	const FLinearColor SidewalkCol(0.28f, 0.30f, 0.33f);
+	const FLinearColor KerbStripCol(0.20f, 0.22f, 0.25f);
+	AddBox(6, FVector(0.0f, -HalfW - 480.0f, 8.0f), FVector(HalfLen, 395.0f, 8.0f), SidewalkCol, 0.0035f);
+	AddBox(6, FVector(0.0f,  HalfW + 480.0f, 8.0f), FVector(HalfLen, 395.0f, 8.0f), SidewalkCol, 0.0035f);
+	AddBox(6, FVector(0.0f, -HalfW - 5600.0f, -2.0f), FVector(HalfLen * 1.4f, 4750.0f, 2.0f), KerbStripCol, 0.0018f);
+	AddBox(6, FVector(0.0f,  HalfW + 5600.0f, -2.0f), FVector(HalfLen * 1.4f, 4750.0f, 2.0f), KerbStripCol, 0.0018f);
+
+	// Subtle architectural concrete expansion seams along both sidewalks for grounded scale.
+	for (float X = -HalfLen + 1000.0f; X < HalfLen - 1000.0f; X += 450.0f)
+	{
+		AddBox(6, FVector(X, -HalfW - 480.0f, 16.4f), FVector(6.0f, 395.0f, 0.5f), KerbStripCol, 0.004f);
+		AddBox(6, FVector(X,  HalfW + 480.0f, 16.4f), FVector(6.0f, 395.0f, 0.5f), KerbStripCol, 0.004f);
+	}
+
+	// Pedestrian safety steel guardrails along inner edge of both elevated sidewalks.
+	const FLinearColor SteelCol(0.32f, 0.35f, 0.39f);
+	AddBox(4, FVector(0.0f, -HalfW - 102.0f, 112.0f), FVector(HalfLen, 4.0f, 4.0f), SteelCol, 0.006f);
+	AddBox(4, FVector(0.0f,  HalfW + 102.0f, 112.0f), FVector(HalfLen, 4.0f, 4.0f), SteelCol, 0.006f);
+	for (float X = -HalfLen + 1000.0f; X < HalfLen - 1000.0f; X += 600.0f)
+	{
+		AddBox(4, FVector(X, -HalfW - 102.0f, 64.0f), FVector(4.0f, 4.0f, 48.0f), SteelCol, 0.006f);
+		AddBox(4, FVector(X,  HalfW + 102.0f, 64.0f), FVector(4.0f, 4.0f, 48.0f), SteelCol, 0.006f);
+	}
+
+	// 3 Architectural Urban Overpass / Pedestrian Bridges spanning the motorway (6.85m clear headroom).
+	// Note: RoadVisualMesh is offset by RoadCollision's relative X (+21000 cm), so local X = world X - 21000 cm.
+	const float ArenaOffsetX = RoadLengthCm * 0.35f;
+	const float OverpassWorldXs[3] = { 2600.0f, 9600.0f, 17600.0f };
+	const FLinearColor WarmLampCol(1.0f, 0.86f, 0.62f);
+	for (float WorldX : OverpassWorldXs)
+	{
+		const float LX = WorldX - ArenaOffsetX;
+		// Twin concrete support piers outside both Jersey barriers
+		AddBox(3, FVector(LX, -HalfW - 175.0f, 350.0f), FVector(85.0f, 60.0f, 350.0f), ConcreteCol, 0.003f);
+		AddBox(3, FVector(LX,  HalfW + 175.0f, 350.0f), FVector(85.0f, 60.0f, 350.0f), ConcreteCol, 0.003f);
+		// Main overpass girder deck (top surface at Z = 720cm for overhead pedestrians)
+		AddBox(6, FVector(LX, 0.0f, 702.0f), FVector(210.0f, HalfW + 520.0f, 18.0f), SidewalkCol, 0.003f);
+		// Concrete bridge parapets + upper steel pedestrian guardrails on both edges of the bridge
+		AddBox(3, FVector(LX - 196.0f, 0.0f, 756.0f), FVector(14.0f, HalfW + 520.0f, 36.0f), ConcreteCol, 0.004f);
+		AddBox(3, FVector(LX + 196.0f, 0.0f, 756.0f), FVector(14.0f, HalfW + 520.0f, 36.0f), ConcreteCol, 0.004f);
+		AddBox(4, FVector(LX - 196.0f, 0.0f, 822.0f), FVector(5.0f, HalfW + 520.0f, 4.0f), SteelCol, 0.006f);
+		AddBox(4, FVector(LX + 196.0f, 0.0f, 822.0f), FVector(5.0f, HalfW + 520.0f, 4.0f), SteelCol, 0.006f);
+		// Warm LED under-bridge illumination strip
+		AddBox(7, FVector(LX, 0.0f, 681.0f), FVector(14.0f, HalfW - 120.0f, 3.0f), WarmLampCol, 0.01f);
+	}
 
 	// Section 4: Steel overhead gantries. Section 5: Green motorway signs with white borders.
-	const FLinearColor SteelCol(0.32f, 0.35f, 0.39f);
 	const FLinearColor SignGreen(0.04f, 0.30f, 0.14f);
 	const FLinearColor SignBorder(0.90f, 0.92f, 0.94f);
 	for (float X = -HalfLen + 4500.0f; X < HalfLen - 3000.0f; X += 9000.0f)
@@ -171,26 +227,279 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 		AddBox(5, FVector(X - 57.0f, -280.0f, 720.0f), FVector(10.0f, 218.0f, 92.0f), SignGreen);
 		AddBox(5, FVector(X - 52.0f,  280.0f, 720.0f), FVector(10.0f, 232.0f, 105.0f), SignBorder);
 		AddBox(5, FVector(X - 57.0f,  280.0f, 720.0f), FVector(10.0f, 218.0f, 92.0f), SignGreen);
+
+		// Gantry luminaire strips
+		AddBox(7, FVector(X, -420.0f, 752.0f), FVector(16.0f, 85.0f, 4.0f), WarmLampCol, 0.01f);
+		AddBox(7, FVector(X,  420.0f, 752.0f), FVector(16.0f, 85.0f, 4.0f), WarmLampCol, 0.01f);
 	}
 
 	RoadVisualMesh->ClearAllMeshSections();
-	const TCHAR* MatPaths[6] = {
+	const TCHAR* MatPaths[8] = {
 		TEXT("/Game/Materials/M_VDS_Grass.M_VDS_Grass"),
 		TEXT("/Game/Materials/M_VDS_Asphalt.M_VDS_Asphalt"),
 		TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
 		TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
 		TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel"),
-		TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR")
+		TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
+		TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
+		TEXT("/Game/Materials/M_VDS_LampGlow.M_VDS_LampGlow")
 	};
+	UMaterialInterface* ConcreteMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"));
+	UMaterialInterface* EmissiveMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Emissive.M_VDS_Emissive"));
 	UMaterialInterface* FallbackMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 
-	for (int32 i = 0; i < 6; ++i)
+	for (int32 i = 0; i < 8; ++i)
 	{
 		RoadVisualMesh->CreateMeshSection_LinearColor(
 			i, Secs[i].Verts, Secs[i].Tris, Secs[i].Normals, Secs[i].UVs, Secs[i].Colors, Secs[i].Tangents, false);
 		UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, MatPaths[i]);
-		RoadVisualMesh->SetMaterial(i, Mat ? Mat : FallbackMat);
+		if (!Mat && i == 6) Mat = ConcreteMat;
+		if (!Mat && i == 7) Mat = EmissiveMat;
+		if (!Mat) Mat = FallbackMat;
+
+		if (i == 1 && Mat)
+		{
+			AsphaltMID = UMaterialInstanceDynamic::Create(Mat, this);
+			RoadVisualMesh->SetMaterial(i, AsphaltMID ? static_cast<UMaterialInterface*>(AsphaltMID) : Mat);
+		}
+		else
+		{
+			RoadVisualMesh->SetMaterial(i, Mat);
+		}
 	}
+}
+
+void AVDSHighwayArena::BuildUrbanSkyline()
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+
+	// Clean any prior skyline buildings.
+	for (AActor* B : SkylineBuildings)
+	{
+		if (B) B->Destroy();
+	}
+	SkylineBuildings.Reset();
+
+	// 10 ultra-lightweight pre-assembled CitySampleBuildings BPP_* Packed Level Actors (~57 MB total mesh weight).
+	static const TCHAR* LightweightBPPPaths[] = {
+		TEXT("/Game/CitySampleBuildings/Building/Library/Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Tower_CHJ_A01_N1.BPP_Bldg_Hero_Tower_CHJ_A01_N1_C"),
+		TEXT("/Game/CitySampleBuildings/Building/Library/Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Tower_CHJ_B01_N1.BPP_Bldg_Hero_Tower_CHJ_B01_N1_C"),
+		TEXT("/Game/CitySampleBuildings/Building/Library/Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Tower_CHE_B01_N1.BPP_Bldg_Hero_Tower_CHE_B01_N1_C"),
+		TEXT("/Game/CitySampleBuildings/Building/Library/Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_CHH_N1.BPP_Bldg_Hero_CHH_N1_C"),
+		TEXT("/Game/CitySampleBuildings/Building/Library/Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Mid_SFE_C01_N1.BPP_Bldg_Hero_Mid_SFE_C01_N1_C"),
+		TEXT("/Game/CitySampleBuildings/Building/Library/Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Mid_SFC_Triangle_N1.BPP_Bldg_Hero_Mid_SFC_Triangle_N1_C"),
+		TEXT("/Game/CitySampleBuildings/Building/Library/Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_Low_SFD_Long_N1.BPP_Bldg_Hero_Low_SFD_Long_N1_C"),
+		TEXT("/Game/CitySampleBuildings/Building/Library/Kit_Hero_Bldg/LevelInstance/BPP_SFD_RoundSplitTower_N1.BPP_SFD_RoundSplitTower_N1_C"),
+		TEXT("/Game/CitySampleBuildings/Building/Library/Kit_Ref_Bldg/LevelInstance/BPP_CHF_Ref_A1_N1.BPP_CHF_Ref_A1_N1_C"),
+		TEXT("/Game/CitySampleBuildings/Building/Library/Kit_Hero_Bldg/LevelInstance/BPP_Bldg_Hero_NYG_Modern_Square_A01_N1.BPP_Bldg_Hero_NYG_Modern_Square_A01_N1_C")
+	};
+
+	TArray<UClass*> LoadedClasses;
+	LoadedClasses.Reserve(UE_ARRAY_COUNT(LightweightBPPPaths));
+	for (const TCHAR* Path : LightweightBPPPaths)
+	{
+		if (UClass* Cls = StaticLoadClass(AActor::StaticClass(), nullptr, Path))
+		{
+			LoadedClasses.Add(Cls);
+		}
+	}
+
+	if (LoadedClasses.Num() == 0)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[VDSHighwayArena] CitySampleBuildings BPP_* classes not found — skipping Fab skyline."));
+		return;
+	}
+
+	const float HalfW = RoadWidthCm * 0.5f;
+	const float SidewalkOuterY = HalfW + 880.0f; // Extra +300cm setback so zero awnings/canopies overhang sidewalks or lamps
+
+	auto SpawnAlignedBuilding = [&](UClass* BldgClass, float WorldX, float TargetNearY, int32 SideSign, float YawDeg, bool bCenterOnY = false)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		const FVector InitLoc(WorldX, TargetNearY, 0.0f);
+		AActor* Bldg = World->SpawnActor<AActor>(BldgClass, InitLoc, FRotator(0.0f, YawDeg, 0.0f), Params);
+		if (!Bldg) return;
+
+		// Disable collision on skyline backdrop buildings to keep Chaos physics 100% focused on the highway.
+		Bldg->SetActorEnableCollision(false);
+
+		const FBox Bounds = Bldg->GetComponentsBoundingBox(true);
+		if (Bounds.IsValid)
+		{
+			FVector Adjusted = InitLoc;
+			// Flush base directly onto city ground plane (Z = 0).
+			Adjusted.Z -= Bounds.Min.Z;
+			if (!bCenterOnY)
+			{
+				// Guarantee the highway-facing wall sits cleanly at TargetNearY without encroaching on sidewalks.
+				if (SideSign > 0)
+				{
+					const float DeltaY = TargetNearY - Bounds.Min.Y;
+					Adjusted.Y += DeltaY;
+				}
+				else
+				{
+					const float DeltaY = TargetNearY - Bounds.Max.Y;
+					Adjusted.Y += DeltaY;
+				}
+			}
+			if (USceneComponent* RootComp = Bldg->GetRootComponent())
+			{
+				RootComp->SetMobility(EComponentMobility::Movable);
+			}
+			Bldg->SetActorLocation(Adjusted);
+		}
+		SkylineBuildings.Add(Bldg);
+	};
+
+	// Front-row urban canyon flanking BOTH sides of the motorway (-8500cm to +25500cm).
+	int32 PickIdx = 0;
+	for (int32 Side = -1; Side <= 1; Side += 2)
+	{
+		float CurX = -8200.0f + ((Side > 0) ? 900.0f : 0.0f);
+		for (int32 Bay = 0; Bay < 10; ++Bay)
+		{
+			UClass* Cls = LoadedClasses[PickIdx % LoadedClasses.Num()];
+			const float Setback = 240.0f + ((Bay % 3) * 260.0f);
+			const float NearEdgeY = Side * (SidewalkOuterY + Setback);
+			const float Yaw = (Side > 0) ? 180.0f : 0.0f;
+			SpawnAlignedBuilding(Cls, CurX, NearEdgeY, Side, Yaw, false);
+			CurX += 3450.0f;
+			++PickIdx;
+		}
+	}
+
+	// Second-row tall skyscraper backdrop (gives authentic dense metropolitan skyline depth).
+	const int32 TallIndices[5] = { 0, 1, 2, 7, 9 };
+	for (int32 Side = -1; Side <= 1; Side += 2)
+	{
+		for (int32 k = 0; k < 6; ++k)
+		{
+			const int32 ClsIdx = TallIndices[(k + (Side > 0 ? 2 : 0)) % 5] % LoadedClasses.Num();
+			const float X = -5500.0f + k * 5400.0f + ((Side > 0) ? 1800.0f : 0.0f);
+			const float NearEdgeY = Side * (SidewalkOuterY + 4600.0f + (k % 2) * 1200.0f);
+			const float Yaw = ((k & 1) ? 90.0f : 0.0f) + ((Side > 0) ? 180.0f : 0.0f);
+			SpawnAlignedBuilding(LoadedClasses[ClsIdx], X, NearEdgeY, Side, Yaw, false);
+		}
+	}
+
+	// Horizon end-cap towers at far end (+32500cm) and rear (-15500cm) so ZERO bare void horizon is visible.
+	const float EndCapYs[5] = { -6200.0f, -3100.0f, 0.0f, 3100.0f, 6200.0f };
+	for (int32 i = 0; i < 5; ++i)
+	{
+		const int32 ClsIdx = TallIndices[i % 5] % LoadedClasses.Num();
+		SpawnAlignedBuilding(LoadedClasses[ClsIdx], 32500.0f + ((i & 1) ? 1800.0f : 0.0f), EndCapYs[i], 1, 90.0f * (i % 4), true);
+	}
+	const float RearCapYs[3] = { -4200.0f, 0.0f, 4200.0f };
+	for (int32 i = 0; i < 3; ++i)
+	{
+		const int32 ClsIdx = TallIndices[(i + 1) % 5] % LoadedClasses.Num();
+		SpawnAlignedBuilding(LoadedClasses[ClsIdx], -16500.0f, RearCapYs[i], -1, 90.0f * (i % 4), true);
+	}
+
+	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Spawned %d CitySampleBuildings BPP_* skyline actors (%d unique lightweight classes)."),
+		SkylineBuildings.Num(), LoadedClasses.Num());
+}
+
+void AVDSHighwayArena::BuildStreetFurniture()
+{
+	const float HalfW = RoadWidthCm * 0.5f;
+
+	auto MakeISM = [&](const TCHAR* Name, const TCHAR* MeshPath) -> UInstancedStaticMeshComponent*
+	{
+		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, MeshPath);
+		if (!Mesh) return nullptr;
+		UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(this, Name);
+		ISM->SetupAttachment(GetRootComponent());
+		ISM->SetStaticMesh(Mesh);
+		ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		ISM->SetCastShadow(true);
+		ISM->RegisterComponent();
+		StreetPropISMs.Add(ISM);
+		return ISM;
+	};
+
+	// Note: RootComponent (RoadCollision) is located at (RoadLengthCm * 0.35, 0, -50).
+	// Use AddInstance(Transform, /*bWorldSpace=*/true) so coordinates stay cleanly in world space!
+	// Keep only properly grounded freestanding CitySample streetlamps (wall-mounted Kit_PROP_NYA
+	// bracket signs were removed so zero props float or clip into skyscraper facades).
+	if (UInstancedStaticMeshComponent* LampISM = MakeISM(
+		TEXT("UrbanLampISM"),
+		TEXT("/Game/CitySampleBuildings/Building/SF/B/Kit_Prop_SFB/Mesh/SM_BLDG_Prop_Lamp_SFB_A01.SM_BLDG_Prop_Lamp_SFB_A01")))
+	{
+		const FBoxSphereBounds Bounds = LampISM->GetStaticMesh()->GetBounds();
+		const float MinZ = Bounds.Origin.Z - Bounds.BoxExtent.Z;
+		for (float X = -6000.0f; X <= 22000.0f; X += 2200.0f)
+		{
+			for (int32 Side = -1; Side <= 1; Side += 2)
+			{
+				const FVector Loc(X, Side * (HalfW + 175.0f), 16.0f - MinZ);
+				const FRotator Rot(0.0f, (Side < 0) ? 90.0f : -90.0f, 0.0f);
+				LampISM->AddInstance(FTransform(Rot, Loc, FVector(1.0f)), true);
+			}
+		}
+	}
+}
+
+void AVDSHighwayArena::SpawnUrbanPedestrians()
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+
+	for (AVDSUrbanPedestrian* P : UrbanPedestrians)
+	{
+		if (P) P->Destroy();
+	}
+	UrbanPedestrians.Reset();
+
+	const float HalfW = RoadWidthCm * 0.5f;
+	int32 Seed = 101;
+
+	auto SpawnPed = [&](const FVector& Pos, float YawDeg, bool bWalk, const FVector& EndPos)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		if (AVDSUrbanPedestrian* Ped = World->SpawnActor<AVDSUrbanPedestrian>(Pos, FRotator(0.0f, YawDeg, 0.0f), Params))
+		{
+			Ped->InitialisePedestrian(Seed++, bWalk, Pos, EndPos, 118.0f + (Seed % 4) * 12.0f);
+			UrbanPedestrians.Add(Ped);
+		}
+	};
+
+	// 18 pedestrians strictly on the elevated sidewalks behind the left & right concrete barriers.
+	const float SidewalkXs[9] = { -800.0f, 400.0f, 1600.0f, 3200.0f, 4800.0f, 6400.0f, 8200.0f, 10800.0f, 13400.0f };
+	for (int32 i = 0; i < 9; ++i)
+	{
+		for (int32 Side = -1; Side <= 1; Side += 2)
+		{
+			const float Y = Side * (HalfW + 240.0f + ((i + (Side > 0 ? 1 : 0)) % 3) * 55.0f);
+			const FVector StartPos(SidewalkXs[i], Y, 16.0f);
+			const bool bWalk = ((i + (Side > 0 ? 1 : 0)) % 2 == 0);
+			const FVector EndPos = StartPos + FVector(1100.0f, 0.0f, 0.0f);
+			const float IdleYaw = (Side < 0) ? 82.0f : -82.0f; // Face toward highway from behind guardrail
+			SpawnPed(StartPos, IdleYaw, bWalk, EndPos);
+		}
+	}
+
+	// 10 pedestrians walking & watching safely from the 3 overhead pedestrian footbridges (Z = 720cm).
+	const float OverpassWorldXs[3] = { 2600.0f, 9600.0f, 17600.0f };
+	for (int32 b = 0; b < 3; ++b)
+	{
+		const float BX = OverpassWorldXs[b];
+		// Two walking commuters crossing the footbridge
+		SpawnPed(FVector(BX - 55.0f, -HalfW - 220.0f, 720.0f), 90.0f, true, FVector(BX - 55.0f, HalfW + 220.0f, 720.0f));
+		SpawnPed(FVector(BX + 55.0f,  HalfW + 220.0f, 720.0f), -90.0f, true, FVector(BX + 55.0f, -HalfW - 220.0f, 720.0f));
+		// Spectators looking down over the motorway from behind the bridge parapet
+		SpawnPed(FVector(BX - 135.0f, -260.0f + b * 140.0f, 720.0f), 180.0f, false, FVector::ZeroVector);
+		if (b < 2)
+		{
+			SpawnPed(FVector(BX + 135.0f, 280.0f - b * 120.0f, 720.0f), 0.0f, false, FVector::ZeroVector);
+		}
+	}
+
+	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Spawned %d safe sidewalk/overpass urban pedestrians."), UrbanPedestrians.Num());
 }
 
 void AVDSHighwayArena::EnsureLightingActors()
@@ -289,13 +598,15 @@ void AVDSHighwayArena::EnsureLightingActors()
 		PostProcessVolume->bUnbound = true;
 		FPostProcessSettings& PP = PostProcessVolume->Settings;
 		PP.bOverride_BloomIntensity = true;
-		PP.BloomIntensity = 0.35f;
+		PP.BloomIntensity = 0.26f;
 		PP.bOverride_AutoExposureBias = true;
 		PP.AutoExposureBias = -0.35f;
 		PP.bOverride_VignetteIntensity = true;
 		PP.VignetteIntensity = 0.22f;
 		PP.bOverride_AmbientOcclusionIntensity = true;
-		PP.AmbientOcclusionIntensity = 0.65f;
+		PP.AmbientOcclusionIntensity = 0.78f;
+		PP.bOverride_ColorSaturation = true;
+		PP.ColorSaturation = FVector4(1.04, 1.04, 1.05, 1.0);
 	}
 }
 
@@ -509,18 +820,31 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 		Scenario->LoadDefaultHighwayScenario(FMath::Max(2, StagedVehicles.Num()));
 	}
 
+	int32 DriverSeed = 1;
 	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
 	{
 		const EVDSVehicleCategory EffectiveCat = Def.bIsPlayer ? HeroCategory : Def.Category;
 		const float CruiseMps = Def.bIsPlayer ? 0.0f : (StagedTrafficSpeedMps * Def.SpeedFactor);
-		FActorSpawnParameters Params;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-		if (AVDSDestructibleVehicle* Veh = World->SpawnActor<AVDSDestructibleVehicle>(Def.Location, FRotator(0.0f, Def.YawDeg, 0.0f), Params))
+		const FTransform SpawnXform(FRotator(0.0f, Def.YawDeg, 0.0f), Def.Location);
+		if (AVDSDestructibleVehicle* Veh = World->SpawnActorDeferred<AVDSDestructibleVehicle>(
+			AVDSDestructibleVehicle::StaticClass(),
+			SpawnXform,
+			this,
+			nullptr,
+			ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn))
 		{
+			// Pre-populate vehicle config before BeginPlay so it builds its exact category once (no redundant Car build).
+			Veh->VehicleCategory = EffectiveCat;
+			Veh->BodyPaintColour = Def.PaintColour;
+			Veh->bAIControlled = !Def.bIsPlayer;
+			Veh->TargetCruiseSpeedMps = CruiseMps;
+			Veh->LaneCenterYCm = static_cast<float>(Def.Location.Y);
 			Veh->RoadFrictionMultiplier = ActiveRoadFriction;
-			Veh->ConfigureVehicle(EffectiveCat, Def.PaintColour, !Def.bIsPlayer, CruiseMps, static_cast<float>(Def.Location.Y));
+			UGameplayStatics::FinishSpawningActor(Veh, SpawnXform);
+
 			Veh->SetDesiredHeading(Def.YawDeg, Def.Location);
 			Veh->SetStagingFrozen(bFreezeForStaging);
+			UVDSDriverMeshComponent::AttachDriverToVehicle(Veh, Veh->ChassisBox, EffectiveCat, DriverSeed++);
 			if (!bFreezeForStaging && CruiseMps > 0.1f)
 			{
 				Veh->ChassisBox->SetPhysicsLinearVelocity(Veh->GetActorForwardVector() * (CruiseMps * 100.0f));
@@ -594,6 +918,7 @@ void AVDSHighwayArena::CycleHeroVehicleCategory()
 	{
 		PlayerVehicle->ConfigureVehicle(HeroCategory, FLinearColor(0.84f, 0.14f, 0.12f), false, 0.0f, static_cast<float>(PlayerVehicle->GetActorLocation().Y));
 		PlayerVehicle->SetStagingFrozen(bIsStagingFrozen);
+		UVDSDriverMeshComponent::AttachDriverToVehicle(PlayerVehicle.Get(), PlayerVehicle->ChassisBox, HeroCategory, 1);
 		UpdateVehicleHeadlights();
 	}
 }
@@ -639,6 +964,7 @@ void AVDSHighwayArena::SpawnRunawayConvoyWave()
 			V->ConfigureVehicle(WaveCats[i], PaintColourForIndex(SpawnedVehicles.Num() + i, WaveCats[i]), true, WaveSpeedMps, LaneYs[i]);
 			V->SetDesiredHeading(0.0f, Loc);
 			V->SetStagingFrozen(false);
+			UVDSDriverMeshComponent::AttachDriverToVehicle(V, V->ChassisBox, WaveCats[i], SpawnedVehicles.Num() + i + 7);
 			V->ChassisBox->SetPhysicsLinearVelocity(FVector(WaveSpeedMps * 100.0f, 0.0f, 0.0f));
 			V->SetHeadlightsEnabled(true, 32000.0f);
 			V->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
@@ -674,6 +1000,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& W
 		Veh->ConfigureVehicle(Category, Paint, true, StagedTrafficSpeedMps * SpeedFactor, static_cast<float>(SpawnLoc.Y));
 		Veh->SetDesiredHeading(YawDeg, SpawnLoc);
 		Veh->SetStagingFrozen(bIsStagingFrozen);
+		UVDSDriverMeshComponent::AttachDriverToVehicle(Veh, Veh->ChassisBox, Category, SpawnedVehicles.Num() + 3);
 		Veh->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
 		SpawnedVehicles.Add(Veh);
 
@@ -832,33 +1159,40 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 	switch (ActiveTimeOfDay)
 	{
 	case EVDSTimeOfDay::Noon:
-		Pitch = -58.0f; Yaw = -25.0f; SunIntensity = 3.2f; SunCol = FLinearColor(1.0f, 0.98f, 0.94f); SkyIntensity = 0.85f; FogDensity = 0.005f; GantryIntensity = 0.0f;
+		Pitch = -56.0f; Yaw = -28.0f; SunIntensity = 5.4f; SunCol = FLinearColor(1.0f, 0.98f, 0.94f); SkyIntensity = 1.15f; FogDensity = 0.0032f; GantryIntensity = 0.0f;
 		break;
 	case EVDSTimeOfDay::GoldenHour:
-		Pitch = -18.0f; Yaw = -32.0f; SunIntensity = 2.6f; SunCol = FLinearColor(1.0f, 0.78f, 0.54f); SkyIntensity = 0.65f; FogDensity = 0.008f; GantryIntensity = 0.0f;
+		Pitch = -17.0f; Yaw = -38.0f; SunIntensity = 3.45f; SunCol = FLinearColor(1.0f, 0.84f, 0.66f); SkyIntensity = 0.88f; FogDensity = 0.0040f; GantryIntensity = 0.0f;
 		break;
 	case EVDSTimeOfDay::Dusk:
-		Pitch = -4.5f; Yaw = -45.0f; SunIntensity = 1.1f; SunCol = FLinearColor(0.95f, 0.44f, 0.30f); SkyIntensity = 0.35f; FogDensity = 0.018f; GantryIntensity = 65000.0f;
+		Pitch = -4.5f; Yaw = -45.0f; SunIntensity = 1.5f; SunCol = FLinearColor(0.98f, 0.48f, 0.30f); SkyIntensity = 0.48f; FogDensity = 0.011f; GantryIntensity = 65000.0f;
 		break;
 	case EVDSTimeOfDay::Midnight:
-		Pitch = 35.0f; Yaw = -45.0f; SunIntensity = 0.22f; SunCol = FLinearColor(0.45f, 0.58f, 0.90f); SkyIntensity = 0.15f; FogDensity = 0.016f; GantryIntensity = 115000.0f;
+		Pitch = 35.0f; Yaw = -45.0f; SunIntensity = 0.28f; SunCol = FLinearColor(0.45f, 0.58f, 0.92f); SkyIntensity = 0.22f; FogDensity = 0.012f; GantryIntensity = 115000.0f;
 		break;
 	}
 
+	float AsphaltWetness = 0.0f;
 	switch (ActiveWeather)
 	{
 	case EVDSWeatherCondition::Clear:
 		ActiveRoadFriction = 0.92f;
+		AsphaltWetness = 0.0f;
 		break;
 	case EVDSWeatherCondition::Overcast:
-		ActiveRoadFriction = 0.84f; SunIntensity *= 0.45f; FogDensity += 0.018f;
+		ActiveRoadFriction = 0.84f; SunIntensity *= 0.45f; FogDensity += 0.012f; AsphaltWetness = 0.25f;
 		break;
 	case EVDSWeatherCondition::Rain:
-		ActiveRoadFriction = 0.56f; SunIntensity *= 0.32f; FogDensity += 0.042f; GantryIntensity = FMath::Max(GantryIntensity, 60000.0f);
+		ActiveRoadFriction = 0.56f; SunIntensity *= 0.36f; FogDensity += 0.028f; GantryIntensity = FMath::Max(GantryIntensity, 60000.0f); AsphaltWetness = 0.85f;
 		break;
 	case EVDSWeatherCondition::Fog:
-		ActiveRoadFriction = 0.76f; SunIntensity *= 0.36f; FogDensity += 0.11f; GantryIntensity = FMath::Max(GantryIntensity, 75000.0f);
+		ActiveRoadFriction = 0.76f; SunIntensity *= 0.38f; FogDensity += 0.075f; GantryIntensity = FMath::Max(GantryIntensity, 75000.0f); AsphaltWetness = 0.35f;
 		break;
+	}
+
+	if (AsphaltMID)
+	{
+		AsphaltMID->SetScalarParameterValue(TEXT("Wetness"), AsphaltWetness);
 	}
 
 	if (SunLight.IsValid())

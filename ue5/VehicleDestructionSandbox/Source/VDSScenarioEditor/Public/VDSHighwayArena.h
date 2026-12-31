@@ -14,7 +14,10 @@ class AVolumetricCloud;
 class AVDSCrashProp;
 class AVDSDebrisPiece;
 class AVDSDestructibleVehicle;
+class AVDSUrbanPedestrian;
 class UBoxComponent;
+class UInstancedStaticMeshComponent;
+class UMaterialInstanceDynamic;
 class UProceduralMeshComponent;
 class USpotLightComponent;
 
@@ -178,6 +181,9 @@ private:
 	void HandleDebrisSpawned(AVDSDebrisPiece* Piece);
 
 	void BuildHighwayGeometry();
+	void BuildUrbanSkyline();
+	void BuildStreetFurniture();
+	void SpawnUrbanPedestrians();
 	void BuildRoadsideBarrels();
 	void EnsureLightingActors();
 	void ApplyEnvironmentLighting();
@@ -190,7 +196,7 @@ private:
 
 	static FLinearColor PaintColourForIndex(int32 Index, EVDSVehicleCategory Category);
 
-	static constexpr float RoadLengthCm = 60000.0f; // 600 m fictional closed-course highway
+	static constexpr float RoadLengthCm = 60000.0f; // 600 m fictional closed-course urban motorway
 	static constexpr float RoadWidthCm = 1600.0f;   // 4 lanes x 3.6 m + shoulders
 	static constexpr int32 MaxPooledDebris = 450;
 
@@ -205,6 +211,18 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSDebrisPiece>> ActiveDebris;
+
+	UPROPERTY()
+	TArray<TObjectPtr<AActor>> SkylineBuildings;
+
+	UPROPERTY()
+	TArray<TObjectPtr<AVDSUrbanPedestrian>> UrbanPedestrians;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> StreetPropISMs;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> AsphaltMID;
 
 	UPROPERTY()
 	TArray<TObjectPtr<USpotLightComponent>> GantryLights;

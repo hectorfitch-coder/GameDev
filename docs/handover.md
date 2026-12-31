@@ -1,11 +1,14 @@
 # Handover Note — Pileup Lab
 
-**Last updated:** 31 December 2026 (**GTA 6 / RAGE 9 PACK + CITY SAMPLE BRIDGE `ADR-016`!** `dist\Pileup-Lab-Win64.zip` = `572.7 MB`, `60` files; `Wire-City-Sample-Vehicles.bat` ready)  
+**Last updated:** 31 December 2026 (City Sample world, `ADR-017`; `dist\Pileup-Lab-Win64.zip` = `3808.58 MB`, `74` files)  
 **Local repo:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)  
 **GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (private)  
 **Engine:** Unreal Engine `5.9.0` (`++UE5+Release-5.9`, CL `61469031`)
 
 ## Where Things Stand
+
+- **Latest (`ADR-017`):** City Sample cars, buildings and pedestrians, plus seated drivers, are in. They need the local Fab packs, which are not in Git. Older zip sizes and "add City Sample" steps below are out of date.
+- **Not checked yet:** the wreckage screenshot, and DX12 max graphics (`Play-Pileup-Lab-MaxGraphics.bat`) on an RTX machine.
 
 - **Play right now:** Double-click `Play-Pileup-Lab-Standalone.bat` (`-dx11`, `1280×720`, **sound ON!**).
 - **GTA 6 / RAGE 9 Pack (`ADR-016`):** Tyre blowouts down to sparking bare alloy rims (`SFX_Tyre_Blowout`), spreading reflective oil/coolant puddles with real `60%` hydroplaning grip loss (`M_VDS_FluidPuddle`), engine-bay fire (`M_VDS_Fire`, `SFX_Fire_Loop`), independent flickering/dead headlights, hinged swinging front doors, glossy light-catching debris (`M_VDS_CrackedGlass`, `M_VDS_Alloy`), HUD alerts (`ON FIRE!`, `TYRE BLOWN`, `OIL LEAK`).

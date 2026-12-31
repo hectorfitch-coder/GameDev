@@ -213,6 +213,7 @@ private:
 
 	void RebuildBodyAndWheelMeshes();
 	bool TryBuildBodyFromStaticMesh();
+	bool TryBuildWheelFromStaticMesh(int32 WheelIndex, UProceduralMeshComponent* WheelComp);
 	void BuildSubdividedBoxSections(const FVector& DimensionsCm);
 	void BuildHingedBonnetAndBumpers(const FVector& DimensionsCm);
 	void BuildWheelCylinder(UProceduralMeshComponent* WheelComp, float RadiusCm, float WidthCm);
@@ -246,6 +247,9 @@ private:
 	float FluidLeakAccum = 0.0f;
 	float FireAccum = 0.0f;
 	bool bUsingImportedStaticMesh = false;
+	float ImportedUniformScale = 1.0f;
+	TArray<int32> GlassSectionIndices;
+	TArray<int32> WheelTyreSections[4];
 	bool bLeftDoorAttached = true;
 	bool bRightDoorAttached = true;
 	float LeftDoorSwingDeg = 0.0f;

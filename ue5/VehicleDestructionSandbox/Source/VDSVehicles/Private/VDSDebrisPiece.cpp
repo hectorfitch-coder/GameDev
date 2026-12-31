@@ -50,7 +50,25 @@ void AVDSDebrisPiece::ApplyMaterialOverride(const TCHAR* AssetPath)
 	{
 		return;
 	}
-	if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, AssetPath))
+	static TMap<FString, TWeakObjectPtr<UMaterialInterface>> CachedOverrides;
+	const FString Key(AssetPath);
+	UMaterialInterface* Mat = nullptr;
+	if (TWeakObjectPtr<UMaterialInterface>* Found = CachedOverrides.Find(Key))
+	{
+		if (Found->IsValid())
+		{
+			Mat = Found->Get();
+		}
+	}
+	if (!Mat)
+	{
+		Mat = LoadObject<UMaterialInterface>(nullptr, AssetPath);
+		if (Mat)
+		{
+			CachedOverrides.Add(Key, Mat);
+		}
+	}
+	if (Mat)
 	{
 		VisualMesh->SetMaterial(0, Mat);
 	}

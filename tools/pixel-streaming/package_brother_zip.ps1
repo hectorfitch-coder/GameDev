@@ -17,18 +17,18 @@ $CandidateDirs = @(
 )
 
 $HelperFiles = @(
-    'Play-Pileup-Lab-MAX-RTX.bat',
-    'Start-Pixel-Streaming-Host.bat',
-    'README-FOR-BROTHER.txt',
-    'AGENT-DLSS5-HANDOFF.md'
+    @{ Source = (Join-Path $ScriptDir 'Play-Pileup-Lab-MAX-RTX.bat'); Name = 'Play-Pileup-Lab-MAX-RTX.bat' },
+    @{ Source = (Join-Path $RepoRoot 'Play-Pileup-Lab-MaxGraphics.bat'); Name = 'Play-Pileup-Lab-MaxGraphics.bat' },
+    @{ Source = (Join-Path $ScriptDir 'Start-Pixel-Streaming-Host.bat'); Name = 'Start-Pixel-Streaming-Host.bat' },
+    @{ Source = (Join-Path $ScriptDir 'README-FOR-BROTHER.txt'); Name = 'README-FOR-BROTHER.txt' },
+    @{ Source = (Join-Path $ScriptDir 'AGENT-DLSS5-HANDOFF.md'); Name = 'AGENT-DLSS5-HANDOFF.md' }
 )
 
-# 1. Validate all 4 helper source files exist.
+# 1. Validate all helper source files exist.
 $MissingHelpers = @()
-foreach ($FileName in $HelperFiles) {
-    $SourcePath = Join-Path $ScriptDir $FileName
-    if (-not (Test-Path -LiteralPath $SourcePath -PathType Leaf)) {
-        $MissingHelpers += $SourcePath
+foreach ($Helper in $HelperFiles) {
+    if (-not (Test-Path -LiteralPath $Helper.Source -PathType Leaf)) {
+        $MissingHelpers += $Helper.Source
     }
 }
 if ($MissingHelpers.Count -gt 0) {
@@ -56,10 +56,9 @@ if ($DryRun) {
     Write-Host "Package folder   : $PlannedPackageDir (exists=$([bool]$PackageDir))"
     Write-Host "Game executable  : $ExePath (exists=$ExeExists)"
     Write-Host 'Planned helper copies:'
-    foreach ($FileName in $HelperFiles) {
-        $Src = Join-Path $ScriptDir $FileName
-        $Dst = Join-Path $PlannedPackageDir $FileName
-        Write-Host "  $Src -> $Dst"
+    foreach ($Helper in $HelperFiles) {
+        $Dst = Join-Path $PlannedPackageDir $Helper.Name
+        Write-Host "  $($Helper.Source) -> $Dst"
     }
     Write-Host "Planned zip path : $ZipPath"
     exit 0
@@ -76,11 +75,10 @@ if (-not $ExeExists) {
 }
 
 # 4. Copy helper files into the packaged folder root.
-foreach ($FileName in $HelperFiles) {
-    $Src = Join-Path $ScriptDir $FileName
-    $Dst = Join-Path $PackageDir $FileName
-    Copy-Item -LiteralPath $Src -Destination $Dst -Force
-    Write-Host "Copied: $FileName -> $Dst"
+foreach ($Helper in $HelperFiles) {
+    $Dst = Join-Path $PackageDir $Helper.Name
+    Copy-Item -LiteralPath $Helper.Source -Destination $Dst -Force
+    Write-Host "Copied: $($Helper.Name) -> $Dst"
 }
 
 # 5. Create zip archive, replacing any existing zip cleanly.

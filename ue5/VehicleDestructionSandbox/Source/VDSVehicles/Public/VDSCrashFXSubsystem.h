@@ -5,6 +5,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "VDSCrashFXSubsystem.generated.h"
 
+class UMaterialInterface;
 class UProceduralMeshComponent;
 class USoundBase;
 
@@ -119,6 +120,21 @@ private:
 	bool bSkidsDirty = false;
 	bool bPuddlesDirty = false;
 	bool bMaterialsApplied = false;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> SparkMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> SmokeMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> SkidMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> PuddleMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> FireMat;
 };
 
 /**
@@ -187,6 +203,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
 	void ClearAllFX();
 
+	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
+	void PreloadAssets();
+
+	UMaterialInterface* GetCrackedGlassMaterial() const { return CrackedGlassMat; }
+	UMaterialInterface* GetAlloyMaterial() const { return AlloyMat; }
+	UMaterialInterface* GetRubberMaterial() const { return RubberMat; }
+	USoundBase* GetEngineLoopSound() const { return EngineLoopSound; }
+	USoundBase* GetTyreScreechSound() const { return TyreScreechSound; }
+	USoundBase* GetMetalScrapeSound() const { return MetalScrapeSound; }
+	USoundBase* GetFireLoopSound() const { return FireLoopSound; }
+
+protected:
+	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
+
 private:
 	AVDSCrashFXActor* GetOrCreateFXActor();
 	void EnsureAudioLoaded();
@@ -212,7 +242,32 @@ private:
 	UPROPERTY()
 	TObjectPtr<USoundBase> TyreBlowoutSound;
 
+	UPROPERTY()
+	TObjectPtr<USoundBase> EngineLoopSound;
+
+	UPROPERTY()
+	TObjectPtr<USoundBase> TyreScreechSound;
+
+	UPROPERTY()
+	TObjectPtr<USoundBase> MetalScrapeSound;
+
+	UPROPERTY()
+	TObjectPtr<USoundBase> FireLoopSound;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> CrackedGlassMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> AlloyMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> RubberMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> VertexColorPBRMat;
+
 	bool bAudioLoaded = false;
+	bool bAssetsPreloaded = false;
 	double LastCrashSoundTime = -10.0;
 	double LastGlassSoundTime = -10.0;
 };

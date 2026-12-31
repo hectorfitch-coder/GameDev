@@ -2,6 +2,7 @@
 #include "VDSCrashFXSubsystem.h"
 #include "VDSDebrisPiece.h"
 #include "VDSDeformationComponent.h"
+#include "VDSDriverHelper.h"
 #include "Core/DeformationLattice.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
@@ -11,9 +12,11 @@
 #include "Engine/World.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "KismetProceduralMeshLibrary.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
 #include "Sound/SoundBase.h"
+#include "StaticMeshResources.h"
 
 AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 {
@@ -341,6 +344,228 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	RebuildBodyAndWheelMeshes();
 }
 
+namespace
+{
+	struct FVDSCachedMeshSection
+	{
+		TArray<FVector> Verts;
+		TArray<int32> Tris;
+		TArray<FVector> Normals;
+		TArray<FVector2D> UVs;
+		TArray<FProcMeshTangent> Tangents;
+		int32 MaterialSlotIndex = 0;
+	};
+
+	struct FVDSCachedStaticMeshData
+	{
+		TArray<FVDSCachedMeshSection> Sections;
+		int32 UsedLODIndex = INDEX_NONE;
+		bool bValid = false;
+	};
+
+	static TMap<TWeakObjectPtr<UStaticMesh>, FVDSCachedStaticMeshData> GVDSStaticMeshExtractCache;
+
+	const FVDSCachedStaticMeshData* GetOrExtractStaticMeshData(UStaticMesh* SrcMesh)
+	{
+		if (!SrcMesh || !SrcMesh->bAllowCPUAccess)
+		{
+			return nullptr;
+		}
+
+		// Prune any GC'd entries and check cache first.
+		for (auto It = GVDSStaticMeshExtractCache.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().IsValid())
+			{
+				It.RemoveCurrent();
+			}
+		}
+		if (const FVDSCachedStaticMeshData* Existing = GVDSStaticMeshExtractCache.Find(SrcMesh))
+		{
+			return Existing->bValid ? Existing : nullptr;
+		}
+
+		FVDSCachedStaticMeshData& Cached = GVDSStaticMeshExtractCache.Add(SrcMesh);
+		Cached.bValid = false;
+
+		const FStaticMeshRenderData* RD = SrcMesh->GetRenderData();
+		if (!RD || RD->LODResources.Num() == 0)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[VDSVehicle] %s has no RenderData/LODResources."), *SrcMesh->GetName());
+			return nullptr;
+		}
+
+		// Multi-LOD meshes (e.g. SM_VDS_*_Glass with 5 LODs) may not have LOD0 streamed in at frame 0.
+		if (RD->LODResources.Num() > 1 && RD->CurrentFirstLODIdx > 0)
+		{
+			SrcMesh->StreamIn(RD->LODResources.Num(), true);
+			SrcMesh->WaitForStreaming();
+		}
+
+		auto IsLODCpuReadable = [&](int32 LodIdx) -> bool
+		{
+			if (!RD->LODResources.IsValidIndex(LodIdx)) return false;
+			const FStaticMeshLODResources& Cand = RD->LODResources[LodIdx];
+			if (Cand.Sections.Num() == 0) return false;
+			const uint32 NumPos = Cand.VertexBuffers.PositionVertexBuffer.GetNumVertices();
+			const void* PosPtr = Cand.VertexBuffers.PositionVertexBuffer.GetVertexData();
+			if (NumPos == 0 || PosPtr == nullptr) return false;
+			const int32 NumIdx = Cand.IndexBuffer.GetNumIndices();
+			if (NumIdx < 3) return false;
+			const FIndexArrayView IdxView = Cand.IndexBuffer.GetArrayView();
+			return IdxView.Num() >= 3;
+		};
+
+		// Prefer LOD0 if resident; otherwise fall back cleanly to the highest-detail resident LOD.
+		int32 BestLodIdx = INDEX_NONE;
+		if (IsLODCpuReadable(0))
+		{
+			BestLodIdx = 0;
+		}
+		else
+		{
+			const int32 StartLod = FMath::Clamp<int32>(RD->CurrentFirstLODIdx, 0, RD->LODResources.Num() - 1);
+			for (int32 LodIdx = StartLod; LodIdx < RD->LODResources.Num(); ++LodIdx)
+			{
+				if (IsLODCpuReadable(LodIdx))
+				{
+					BestLodIdx = LodIdx;
+					break;
+				}
+			}
+			if (BestLodIdx == INDEX_NONE)
+			{
+				for (int32 LodIdx = 1; LodIdx < StartLod; ++LodIdx)
+				{
+					if (IsLODCpuReadable(LodIdx))
+					{
+						BestLodIdx = LodIdx;
+						break;
+					}
+				}
+			}
+		}
+
+		if (BestLodIdx == INDEX_NONE)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[VDSVehicle] %s has no CPU-readable resident LOD (LODs=%d, FirstLOD=%d)."),
+				*SrcMesh->GetName(), RD->LODResources.Num(), static_cast<int32>(RD->CurrentFirstLODIdx));
+			return nullptr;
+		}
+
+		const FStaticMeshLODResources& LOD = RD->LODResources[BestLodIdx];
+		const FPositionVertexBuffer& PosVB = LOD.VertexBuffers.PositionVertexBuffer;
+		const FStaticMeshVertexBuffer& MeshVB = LOD.VertexBuffers.StaticMeshVertexBuffer;
+		const uint32 NumPosVerts = PosVB.GetNumVertices();
+		const FIndexArrayView Indices = LOD.IndexBuffer.GetArrayView();
+		const uint32 NumIndices = static_cast<uint32>(Indices.Num());
+
+		const bool bHasTangents = (MeshVB.GetNumVertices() >= NumPosVerts && MeshVB.GetTangentData() != nullptr);
+		const bool bHasUVs = (MeshVB.GetNumVertices() >= NumPosVerts && MeshVB.GetNumTexCoords() > 0 && MeshVB.GetTexCoordData() != nullptr);
+
+		int32 TotalVerts = 0;
+		int32 TotalTris = 0;
+
+		for (int32 SecIdx = 0; SecIdx < LOD.Sections.Num(); ++SecIdx)
+		{
+			const FStaticMeshSection& Section = LOD.Sections[SecIdx];
+			if (Section.NumTriangles == 0)
+			{
+				continue;
+			}
+			const uint32 OnePastLast = Section.FirstIndex + Section.NumTriangles * 3;
+			if (Section.FirstIndex >= NumIndices || OnePastLast > NumIndices)
+			{
+				continue;
+			}
+
+			FVDSCachedMeshSection OutSec;
+			OutSec.MaterialSlotIndex = Section.MaterialIndex;
+			TMap<uint32, int32> MeshToSecVert;
+			MeshToSecVert.Reserve(FMath::Min<int32>(Section.NumTriangles * 2, static_cast<int32>(NumPosVerts)));
+			OutSec.Tris.Reserve(Section.NumTriangles * 3);
+
+			for (uint32 TriIdx = 0; TriIdx < Section.NumTriangles; ++TriIdx)
+			{
+				const uint32 BaseI = Section.FirstIndex + TriIdx * 3;
+				const uint32 I0 = Indices[BaseI + 0];
+				const uint32 I1 = Indices[BaseI + 1];
+				const uint32 I2 = Indices[BaseI + 2];
+				if (I0 >= NumPosVerts || I1 >= NumPosVerts || I2 >= NumPosVerts)
+				{
+					continue;
+				}
+
+				FVector FlatNormal(0.0f, 0.0f, 1.0f);
+				if (!bHasTangents)
+				{
+					const FVector P0 = FVector(PosVB.VertexPosition(I0));
+					const FVector P1 = FVector(PosVB.VertexPosition(I1));
+					const FVector P2 = FVector(PosVB.VertexPosition(I2));
+					FlatNormal = FVector::CrossProduct(P2 - P0, P1 - P0).GetSafeNormal();
+					if (FlatNormal.IsNearlyZero())
+					{
+						FlatNormal = FVector::UpVector;
+					}
+				}
+
+				const uint32 TriVerts[3] = { I0, I1, I2 };
+				for (int32 k = 0; k < 3; ++k)
+				{
+					const uint32 SrcV = TriVerts[k];
+					int32* Found = MeshToSecVert.Find(SrcV);
+					int32 LocalV = 0;
+					if (Found)
+					{
+						LocalV = *Found;
+					}
+					else
+					{
+						LocalV = OutSec.Verts.Add(FVector(PosVB.VertexPosition(SrcV)));
+						if (bHasTangents)
+						{
+							const FVector4f TanZ = MeshVB.VertexTangentZ(SrcV);
+							const FVector4f TanX = MeshVB.VertexTangentX(SrcV);
+							OutSec.Normals.Add(FVector(TanZ.X, TanZ.Y, TanZ.Z).GetSafeNormal());
+							OutSec.Tangents.Add(FProcMeshTangent(FVector(TanX.X, TanX.Y, TanX.Z), TanX.W < 0.0f));
+						}
+						else
+						{
+							OutSec.Normals.Add(FlatNormal);
+							OutSec.Tangents.Add(FProcMeshTangent(1.0f, 0.0f, 0.0f));
+						}
+						if (bHasUVs)
+						{
+							const FVector2f UV0 = MeshVB.GetVertexUV(SrcV, 0);
+							OutSec.UVs.Add(FVector2D(UV0.X, UV0.Y));
+						}
+						else
+						{
+							OutSec.UVs.Add(FVector2D::ZeroVector);
+						}
+						MeshToSecVert.Add(SrcV, LocalV);
+					}
+					OutSec.Tris.Add(LocalV);
+				}
+			}
+
+			if (OutSec.Verts.Num() > 0 && OutSec.Tris.Num() >= 3)
+			{
+				TotalVerts += OutSec.Verts.Num();
+				TotalTris += OutSec.Tris.Num() / 3;
+				Cached.Sections.Add(MoveTemp(OutSec));
+			}
+		}
+
+		Cached.UsedLODIndex = BestLodIdx;
+		Cached.bValid = (Cached.Sections.Num() > 0);
+		UE_LOG(LogTemp, Display, TEXT("[VDSVehicle] Cached %s: LOD=%d/%d Sections=%d Verts=%d Tris=%d Tangents=%d UVs=%d"),
+			*SrcMesh->GetName(), BestLodIdx, RD->LODResources.Num(), Cached.Sections.Num(), TotalVerts, TotalTris,
+			bHasTangents ? 1 : 0, bHasUVs ? 1 : 0);
+		return Cached.bValid ? &Cached : nullptr;
+	}
+}
+
 bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 {
 	FString CatName = TEXT("Car");
@@ -353,50 +578,184 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 	default: break;
 	}
 
-	const FString AssetPath = FString::Printf(TEXT("/Game/VDSVehicles/SM_VDS_%s.SM_VDS_%s"), *CatName, *CatName);
-	UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *AssetPath);
-	if (!Mesh || !Mesh->bAllowCPUAccess)
+	const FString BodyPath = FString::Printf(TEXT("/Game/VDSVehicles/SM_VDS_%s.SM_VDS_%s"), *CatName, *CatName);
+	UStaticMesh* BodyAsset = LoadObject<UStaticMesh>(nullptr, *BodyPath);
+	const FVDSCachedStaticMeshData* BodyData = GetOrExtractStaticMeshData(BodyAsset);
+	if (!BodyAsset || !BodyData)
 	{
 		return false;
 	}
 
-	const int32 NumSections = Mesh->GetNumSections(0);
-	if (NumSections <= 0)
-	{
-		return false;
-	}
+	// Optional City Sample companion glass (windscreen/windows/lenses) and wheel arch reference meshes.
+	const FString GlassPath = FString::Printf(TEXT("/Game/VDSVehicles/SM_VDS_%s_Glass.SM_VDS_%s_Glass"), *CatName, *CatName);
+	UStaticMesh* GlassAsset = LoadObject<UStaticMesh>(nullptr, *GlassPath);
+	const FVDSCachedStaticMeshData* GlassData = GetOrExtractStaticMeshData(GlassAsset);
 
-	const FBox Bounds = Mesh->GetBoundingBox();
-	const FVector RawSize = Bounds.GetSize();
-	const FVector RawCenter = Bounds.GetCenter();
-	const float ScaleX = (RawSize.X > 1.0f) ? (ChassisDimensionsCm.X / RawSize.X) : 1.0f;
-	const float ScaleY = (RawSize.Y > 1.0f) ? (ChassisDimensionsCm.Y / RawSize.Y) : 1.0f;
-	const float ScaleZ = (RawSize.Z > 1.0f) ? (ChassisDimensionsCm.Z / RawSize.Z) : 1.0f;
+	const FString WheelFLPath = FString::Printf(TEXT("/Game/VDSVehicles/SM_VDS_%s_WheelFL.SM_VDS_%s_WheelFL"), *CatName, *CatName);
+	const FString WheelRLPath = FString::Printf(TEXT("/Game/VDSVehicles/SM_VDS_%s_WheelRL.SM_VDS_%s_WheelRL"), *CatName, *CatName);
+	UStaticMesh* WheelFLAsset = LoadObject<UStaticMesh>(nullptr, *WheelFLPath);
+	UStaticMesh* WheelRLAsset = LoadObject<UStaticMesh>(nullptr, *WheelRLPath);
+
+	const FBox RawBounds = BodyAsset->GetBoundingBox();
+	const FVector RawSize = RawBounds.GetSize();
+	const FVector RawCenter = RawBounds.GetCenter();
+
+	// Auto-detect if a custom imported vehicle faces +Y instead of +X and rotate -90 deg around Z.
+	const bool bRotateYToX = (RawSize.Y > RawSize.X * 1.15f);
+	const float RawLength = bRotateYToX ? RawSize.Y : RawSize.X;
+	const float RawWidth = bRotateYToX ? RawSize.X : RawSize.Y;
+
+	// City Sample vehicles sit with their tyres resting on Z=0 (or WheelFL.Min.Z).
+	const float RawGroundZ = WheelFLAsset ? static_cast<float>(WheelFLAsset->GetBoundingBox().Min.Z) : 0.0f;
+	const float RawFullHeight = FMath::Max(static_cast<float>(RawBounds.Max.Z) - RawGroundZ, static_cast<float>(RawSize.Z));
+
+	const float ScaleX = (RawLength > 1.0f) ? (ChassisDimensionsCm.X / RawLength) : 1.0f;
+	const float ScaleY = (RawWidth > 1.0f) ? (ChassisDimensionsCm.Y / RawWidth) : 1.0f;
+	const float ScaleZ = (RawFullHeight > 1.0f) ? (ChassisDimensionsCm.Z / RawFullHeight) : 1.0f;
 	const float UniformScale = FMath::Min3(ScaleX, ScaleY, ScaleZ);
+	ImportedUniformScale = UniformScale;
+
+	// Fit physics ChassisBox tightly to the scaled City Sample body hull so collisions match visuals.
+	const FVector ScaledBoxHalf(
+		FMath::Clamp(RawLength * UniformScale * 0.5f, 120.0f, 950.0f),
+		FMath::Clamp(RawWidth * UniformScale * 0.5f, 60.0f, 200.0f),
+		FMath::Clamp(RawFullHeight * UniformScale * 0.42f, 45.0f, 200.0f));
+	RestChassisHalfCm = ScaledBoxHalf;
+	ChassisBox->SetBoxExtent(ScaledBoxHalf, true);
+	ChassisBox->SetCenterOfMass(FVector(0.0f, 0.0f, -ScaledBoxHalf.Z * 0.45f));
+
+	// Align wheel suspension anchor points directly to the City Sample wheel arches.
+	const float AnchorZ = -ScaledBoxHalf.Z * 0.65f;
+	if (WheelFLAsset)
+	{
+		const FBox WFLBounds = WheelFLAsset->GetBoundingBox();
+		const FVector WFLSize = WFLBounds.GetSize();
+		const FVector WFLCenter = WFLBounds.GetCenter();
+		const float WFLRelX = bRotateYToX ? static_cast<float>(WFLCenter.Y - RawCenter.Y) : static_cast<float>(WFLCenter.X - RawCenter.X);
+		const float WFLRelY = bRotateYToX ? static_cast<float>(-(WFLCenter.X - RawCenter.X)) : static_cast<float>(WFLCenter.Y - RawCenter.Y);
+		const float FrontX = WFLRelX * UniformScale;
+		const float FrontTrackY = FMath::Clamp(FMath::Abs(WFLRelY) * UniformScale, ScaledBoxHalf.Y * 0.55f, ScaledBoxHalf.Y * 0.98f);
+
+		float RearX = -FrontX;
+		float RearTrackY = FrontTrackY;
+		if (WheelRLAsset)
+		{
+			const FVector WRLCenter = WheelRLAsset->GetBoundingBox().GetCenter();
+			const float WRLRelX = bRotateYToX ? static_cast<float>(WRLCenter.Y - RawCenter.Y) : static_cast<float>(WRLCenter.X - RawCenter.X);
+			const float WRLRelY = bRotateYToX ? static_cast<float>(-(WRLCenter.X - RawCenter.X)) : static_cast<float>(WRLCenter.Y - RawCenter.Y);
+			RearX = WRLRelX * UniformScale;
+			RearTrackY = FMath::Clamp(FMath::Abs(WRLRelY) * UniformScale, ScaledBoxHalf.Y * 0.55f, ScaledBoxHalf.Y * 0.98f);
+		}
+
+		WheelRadiusCm = FMath::Clamp(static_cast<float>(WFLSize.Z) * 0.5f * UniformScale, 24.0f, 70.0f);
+		const float RawWheelW = bRotateYToX ? static_cast<float>(WFLSize.X) : static_cast<float>(WFLSize.Y);
+		WheelWidthCm = FMath::Clamp(RawWheelW * UniformScale, 16.0f, 56.0f);
+
+		WheelLocalOffsets[0] = FVector(FrontX, -FrontTrackY, AnchorZ);
+		WheelLocalOffsets[1] = FVector(FrontX,  FrontTrackY, AnchorZ);
+		WheelLocalOffsets[2] = FVector(RearX,  -RearTrackY,  AnchorZ);
+		WheelLocalOffsets[3] = FVector(RearX,   RearTrackY,  AnchorZ);
+	}
+	else
+	{
+		const float AxleX = ScaledBoxHalf.X * 0.64f;
+		const float TrackY = ScaledBoxHalf.Y * 0.90f;
+		WheelLocalOffsets[0] = FVector( AxleX, -TrackY, AnchorZ);
+		WheelLocalOffsets[1] = FVector( AxleX,  TrackY, AnchorZ);
+		WheelLocalOffsets[2] = FVector(-AxleX, -TrackY, AnchorZ);
+		WheelLocalOffsets[3] = FVector(-AxleX,  TrackY, AnchorZ);
+	}
+
+	// Compute exact resting ground plane in ChassisBox local space (matches SpringK = Mass * 22 across 4 corners).
+	const float EqCompressionCm = 980.0f / 88.0f;
+	const float WheelRestCenterZ = AnchorZ - (SuspensionRestLengthCm - EqCompressionCm);
+	const float GroundRestZ = WheelRestCenterZ - WheelRadiusCm;
+
+	auto TransformPos = [&](const FVector& RawV) -> FVector
+	{
+		const float Dx = static_cast<float>(RawV.X - RawCenter.X);
+		const float Dy = static_cast<float>(RawV.Y - RawCenter.Y);
+		const float Dz = static_cast<float>(RawV.Z - RawGroundZ);
+		if (bRotateYToX)
+		{
+			return FVector(Dy * UniformScale, -Dx * UniformScale, Dz * UniformScale + GroundRestZ);
+		}
+		return FVector(Dx * UniformScale, Dy * UniformScale, Dz * UniformScale + GroundRestZ);
+	};
+
+	auto TransformDir = [&](const FVector& RawN) -> FVector
+	{
+		if (bRotateYToX)
+		{
+			return FVector(RawN.Y, -RawN.X, RawN.Z);
+		}
+		return RawN;
+	};
 
 	BodyMesh->ClearAllMeshSections();
-	for (int32 SecIdx = 0; SecIdx < NumSections; ++SecIdx)
+	GlassSectionIndices.Reset();
+	int32 NextProcSection = 0;
+
+	auto AppendCachedMeshSections = [&](UStaticMesh* SrcMesh, const FVDSCachedStaticMeshData* CachedData, bool bIsGlassMesh)
 	{
-		TArray<FVector> Verts, Normals;
-		TArray<int32> Tris;
-		TArray<FVector2D> UVs;
-		TArray<FProcMeshTangent> Tangents;
-		UKismetProceduralMeshLibrary::GetSectionFromStaticMesh(Mesh, 0, SecIdx, Verts, Tris, Normals, UVs, Tangents);
-		if (Verts.Num() == 0 || Tris.Num() == 0)
+		if (!SrcMesh || !CachedData) return;
+		for (const FVDSCachedMeshSection& SrcSec : CachedData->Sections)
 		{
-			continue;
+			TArray<FVector> Verts = SrcSec.Verts;
+			TArray<FVector> Normals = SrcSec.Normals;
+			TArray<FProcMeshTangent> Tangents = SrcSec.Tangents;
+			for (FVector& V : Verts)
+			{
+				V = TransformPos(V);
+			}
+			if (bRotateYToX)
+			{
+				for (FVector& N : Normals) { N = TransformDir(N); }
+				for (FProcMeshTangent& Tan : Tangents) { Tan.TangentX = TransformDir(Tan.TangentX); }
+			}
+			TArray<FLinearColor> Colors;
+			Colors.Init(BodyPaintColour, Verts.Num());
+
+			const int32 ProcSecIdx = NextProcSection++;
+			BodyMesh->CreateMeshSection_LinearColor(ProcSecIdx, Verts, SrcSec.Tris, Normals, SrcSec.UVs, Colors, Tangents, false);
+
+			if (UMaterialInterface* Mat = SrcMesh->GetMaterial(SrcSec.MaterialSlotIndex))
+			{
+				BodyMesh->SetMaterial(ProcSecIdx, Mat);
+				if (bIsGlassMesh)
+				{
+					GlassSectionIndices.Add(ProcSecIdx);
+				}
+			}
 		}
-		TArray<FLinearColor> Colors;
-		Colors.Init(BodyPaintColour, Verts.Num());
-		for (FVector& V : Verts)
-		{
-			V = (V - RawCenter) * UniformScale;
-		}
-		BodyMesh->CreateMeshSection_LinearColor(SecIdx, Verts, Tris, Normals, UVs, Colors, Tangents, false);
-		if (UMaterialInterface* Mat = Mesh->GetMaterial(SecIdx))
-		{
-			BodyMesh->SetMaterial(SecIdx, Mat);
-		}
+	};
+
+	AppendCachedMeshSections(BodyAsset, BodyData, false);
+	if (GlassAsset && GlassData)
+	{
+		AppendCachedMeshSections(GlassAsset, GlassData, true);
+	}
+
+	if (NextProcSection == 0)
+	{
+		return false;
+	}
+
+	// Re-align headlights and cockpit camera to the scaled City Sample body.
+	if (LeftHeadlight && RightHeadlight)
+	{
+		const float LightX = ScaledBoxHalf.X + 6.0f;
+		const float LightY = ScaledBoxHalf.Y * 0.68f;
+		const float LightZ = GroundRestZ + RawFullHeight * UniformScale * 0.42f;
+		LeftHeadlight->SetRelativeLocationAndRotation(FVector(LightX, -LightY, LightZ), FRotator(-6.0f, 0.0f, 0.0f));
+		RightHeadlight->SetRelativeLocationAndRotation(FVector(LightX,  LightY, LightZ), FRotator(-6.0f, 0.0f, 0.0f));
+	}
+	if (FirstPersonCamera)
+	{
+		FirstPersonCamera->SetRelativeLocation(FVector(
+			ScaledBoxHalf.X * 0.14f,
+			-ScaledBoxHalf.Y * 0.36f,
+			GroundRestZ + RawFullHeight * UniformScale * 0.74f));
 	}
 
 	// Hide procedural overlay panels when using a full imported City Sample body mesh.
@@ -409,11 +768,104 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 	return true;
 }
 
+bool AVDSDestructibleVehicle::TryBuildWheelFromStaticMesh(int32 WheelIndex, UProceduralMeshComponent* WheelComp)
+{
+	if (!WheelComp || !bUsingImportedStaticMesh || WheelIndex < 0 || WheelIndex >= 4)
+	{
+		return false;
+	}
+
+	FString CatName = TEXT("Car");
+	switch (VehicleCategory)
+	{
+	case EVDSVehicleCategory::SUV:   CatName = TEXT("SUV"); break;
+	case EVDSVehicleCategory::Van:   CatName = TEXT("Van"); break;
+	case EVDSVehicleCategory::Bus:   CatName = TEXT("Bus"); break;
+	case EVDSVehicleCategory::Lorry: CatName = TEXT("Lorry"); break;
+	default: break;
+	}
+
+	const bool bRear = (WheelIndex >= 2);
+	const bool bRightSide = (WheelIndex % 2 == 1);
+	const FString PrimaryPath = FString::Printf(
+		TEXT("/Game/VDSVehicles/SM_VDS_%s_Wheel%s.SM_VDS_%s_Wheel%s"),
+		*CatName, bRear ? TEXT("RL") : TEXT("FL"), *CatName, bRear ? TEXT("RL") : TEXT("FL"));
+	UStaticMesh* WheelAsset = LoadObject<UStaticMesh>(nullptr, *PrimaryPath);
+	const FVDSCachedStaticMeshData* WheelData = GetOrExtractStaticMeshData(WheelAsset);
+	if (!WheelData && bRear)
+	{
+		const FString FallbackPath = FString::Printf(TEXT("/Game/VDSVehicles/SM_VDS_%s_WheelFL.SM_VDS_%s_WheelFL"), *CatName, *CatName);
+		WheelAsset = LoadObject<UStaticMesh>(nullptr, *FallbackPath);
+		WheelData = GetOrExtractStaticMeshData(WheelAsset);
+	}
+	if (!WheelAsset || !WheelData)
+	{
+		return false;
+	}
+
+	const FBox WBounds = WheelAsset->GetBoundingBox();
+	const FVector WCenter = WBounds.GetCenter();
+	const float Scale = ImportedUniformScale;
+
+	WheelComp->ClearAllMeshSections();
+	WheelTyreSections[WheelIndex].Reset();
+	int32 NextSec = 0;
+
+	for (const FVDSCachedMeshSection& SrcSec : WheelData->Sections)
+	{
+		TArray<FVector> Verts = SrcSec.Verts;
+		TArray<FVector> Normals = SrcSec.Normals;
+		TArray<FProcMeshTangent> Tangents = SrcSec.Tangents;
+		for (FVector& V : Verts)
+		{
+			V = (V - WCenter) * Scale;
+			if (bRightSide)
+			{
+				// Rotate 180 deg around Z so the outer alloy face points outward (+Y) while preserving triangle winding.
+				V.X = -V.X;
+				V.Y = -V.Y;
+			}
+		}
+		if (bRightSide)
+		{
+			for (FVector& N : Normals) { N.X = -N.X; N.Y = -N.Y; }
+			for (FProcMeshTangent& Tan : Tangents) { Tan.TangentX.X = -Tan.TangentX.X; Tan.TangentX.Y = -Tan.TangentX.Y; }
+		}
+		TArray<FLinearColor> Colors;
+		Colors.Init(FLinearColor::White, Verts.Num());
+
+		const int32 ProcSec = NextSec++;
+		WheelComp->CreateMeshSection_LinearColor(ProcSec, Verts, SrcSec.Tris, Normals, SrcSec.UVs, Colors, Tangents, false);
+
+		if (UMaterialInterface* Mat = WheelAsset->GetMaterial(SrcSec.MaterialSlotIndex))
+		{
+			WheelComp->SetMaterial(ProcSec, Mat);
+			const FString MatName = Mat->GetName().ToLower();
+			if (MatName.Contains(TEXT("tire")) || MatName.Contains(TEXT("tyre")) || MatName.Contains(TEXT("rubber")))
+			{
+				WheelTyreSections[WheelIndex].Add(ProcSec);
+			}
+		}
+	}
+
+	if (NextSec == 0)
+	{
+		return false;
+	}
+	if (WheelTyreSections[WheelIndex].Num() == 0)
+	{
+		WheelTyreSections[WheelIndex].Add(0);
+	}
+	return true;
+}
+
 void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 {
 	bUsingImportedStaticMesh = TryBuildBodyFromStaticMesh();
 	if (!bUsingImportedStaticMesh)
 	{
+		GlassSectionIndices.Reset();
+		GlassSectionIndices.Add(1);
 		BodyMesh->ClearAllMeshSections();
 		BuildSubdividedBoxSections(ChassisDimensionsCm);
 		BuildHingedBonnetAndBumpers(ChassisDimensionsCm);
@@ -429,9 +881,18 @@ void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 	{
 		if (WheelMeshes[i])
 		{
-			BuildWheelCylinder(WheelMeshes[i], WheelRadiusCm, WheelWidthCm);
-			WheelMeshes[i]->SetRelativeLocation(WheelLocalOffsets[i] - FVector(0, 0, WheelRadiusCm * 0.35f));
-			WheelMeshes[i]->SetMeshSectionVisible(0, !bTyreBlown[i]);
+			if (!TryBuildWheelFromStaticMesh(i, WheelMeshes[i]))
+			{
+				WheelTyreSections[i].Reset();
+				WheelTyreSections[i].Add(0);
+				BuildWheelCylinder(WheelMeshes[i], WheelRadiusCm, WheelWidthCm);
+			}
+			const float EqComp = 980.0f / 88.0f;
+			WheelMeshes[i]->SetRelativeLocation(WheelLocalOffsets[i] - FVector(0.0f, 0.0f, SuspensionRestLengthCm - EqComp));
+			for (int32 TyreSec : WheelTyreSections[i])
+			{
+				WheelMeshes[i]->SetMeshSectionVisible(TyreSec, !bTyreBlown[i]);
+			}
 		}
 	}
 }
@@ -801,19 +1262,26 @@ void AVDSDestructibleVehicle::InitPlayerAudioComponents()
 	}
 	bAudioInitialised = true;
 
-	auto BindLoop = [](UAudioComponent* Comp, const TCHAR* Path)
+	UVDSCrashFXSubsystem* FX = GetWorld() ? GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
+	if (FX)
+	{
+		FX->PreloadAssets();
+	}
+
+	auto BindLoop = [](UAudioComponent* Comp, USoundBase* Cached, const TCHAR* FallbackPath)
 	{
 		if (!Comp) return;
-		if (USoundBase* Snd = LoadObject<USoundBase>(nullptr, Path))
+		USoundBase* Snd = Cached ? Cached : LoadObject<USoundBase>(nullptr, FallbackPath);
+		if (Snd)
 		{
 			Comp->SetSound(Snd);
 			Comp->SetVolumeMultiplier(0.0f);
 		}
 	};
-	BindLoop(EngineAudioComp, TEXT("/Game/Audio/SFX_Engine_Loop.SFX_Engine_Loop"));
-	BindLoop(ScreechAudioComp, TEXT("/Game/Audio/SFX_Tyre_Screech.SFX_Tyre_Screech"));
-	BindLoop(ScrapeAudioComp, TEXT("/Game/Audio/SFX_Metal_Scrape.SFX_Metal_Scrape"));
-	BindLoop(FireAudioComp, TEXT("/Game/Audio/SFX_Fire_Loop.SFX_Fire_Loop"));
+	BindLoop(EngineAudioComp,  FX ? FX->GetEngineLoopSound()  : nullptr, TEXT("/Game/Audio/SFX_Engine_Loop.SFX_Engine_Loop"));
+	BindLoop(ScreechAudioComp, FX ? FX->GetTyreScreechSound() : nullptr, TEXT("/Game/Audio/SFX_Tyre_Screech.SFX_Tyre_Screech"));
+	BindLoop(ScrapeAudioComp,  FX ? FX->GetMetalScrapeSound() : nullptr, TEXT("/Game/Audio/SFX_Metal_Scrape.SFX_Metal_Scrape"));
+	BindLoop(FireAudioComp,    FX ? FX->GetFireLoopSound()    : nullptr, TEXT("/Game/Audio/SFX_Fire_Loop.SFX_Fire_Loop"));
 }
 
 void AVDSDestructibleVehicle::UpdateAudioLoops(float /*DeltaSeconds*/, float SpeedKmh, float MaxSlipRatio, bool bScraping)
@@ -1390,7 +1858,13 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 					{
 						bTyreBlown[i] = true;
 						bHasBlownTyre = true;
-						if (WheelMeshes[i]) WheelMeshes[i]->SetMeshSectionVisible(0, false); // Strip rubber tyre -> bare alloy rim!
+						if (WheelMeshes[i])
+						{
+							for (int32 TyreSec : WheelTyreSections[i])
+							{
+								WheelMeshes[i]->SetMeshSectionVisible(TyreSec, false); // Strip rubber tyre -> bare alloy rim!
+							}
+						}
 						if (UWorld* W = GetWorld())
 						{
 							if (UVDSCrashFXSubsystem* FX = W->GetSubsystem<UVDSCrashFXSubsystem>())
@@ -1553,7 +2027,19 @@ void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector L
 	if (!bGlassCrackedMaterialApplied && BodyMesh)
 	{
 		bGlassCrackedMaterialApplied = true;
-		BodyMesh->SetMaterial(1, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CrackedGlass.M_VDS_CrackedGlass")));
+		UMaterialInterface* CrackedMat = nullptr;
+		if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+		{
+			CrackedMat = FX->GetCrackedGlassMaterial();
+		}
+		if (!CrackedMat)
+		{
+			CrackedMat = LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CrackedGlass.M_VDS_CrackedGlass"));
+		}
+		for (int32 GlassSec : GlassSectionIndices)
+		{
+			BodyMesh->SetMaterial(GlassSec, CrackedMat);
+		}
 	}
 
 	const FTransform T = ChassisBox->GetComponentTransform();
@@ -1608,6 +2094,10 @@ void AVDSDestructibleVehicle::SetCameraMode(EVDSCameraMode NewMode)
 	ChaseCamera->SetActive(NewMode == EVDSCameraMode::ThirdPerson);
 	FirstPersonCamera->SetActive(NewMode == EVDSCameraMode::FirstPerson);
 	ExteriorCamera->SetActive(NewMode == EVDSCameraMode::ExteriorOrbit);
+	if (UVDSDriverMeshComponent* DriverComp = FindComponentByClass<UVDSDriverMeshComponent>())
+	{
+		DriverComp->SetFirstPersonHidden(NewMode == EVDSCameraMode::FirstPerson);
+	}
 }
 
 void AVDSDestructibleVehicle::CycleCameraMode()

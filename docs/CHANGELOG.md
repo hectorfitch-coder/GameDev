@@ -195,3 +195,14 @@
   - `BuildCookRun Win64 Development`: **`BUILD SUCCESSFUL`**, **`ExitCode=0`** (`2m 35s`, `597` packages); verified `M_VDS_FluidPuddle`, `M_VDS_Fire` (`PCD3D_SM5` + `PCD3D_SM6`) and `SFX_Tyre_Blowout`, `SFX_Fire_Loop` in `FinalCopyWin64_UFSFiles.txt`.
   - Reverted UE 5.9 auto-appended `AndroidFileServerRuntimeSettings` token block from `DefaultEngine.ini`.
   - Rebuilt **`dist\Pileup-Lab-Win64.zip`**: **`572.7 MB`**, **`60` files**.
+
+## 2026-12-31 (City Sample World, Pedestrians, Drivers & Visual QA — `ADR-017`)
+
+- **City Sample vehicles wired:** all 5 categories (body, glass, front and rear wheels: 20 meshes) through a curated mapping in `wire_city_sample_vehicles.py`.
+- **City world:** new `wire_city_world.py`, `VDSWorldManifest.h` and `AVDSUrbanPedestrian`; `AVDSHighwayArena` places 40 City Sample buildings and 29 pedestrians. New materials: `M_VDS_LampGlow`, `M_VDS_Sidewalk`, `M_VDS_SkinTone`; `M_VDS_Asphalt` updated.
+- **Seated drivers:** new `VDSDriverHelper`.
+- **Fixes:** frame-0 crash in the packaged build on `SM_VDS_Car_Glass`; asset-loading stalls when driving starts (sounds and materials now preload); driver's head through the SUV roof; pedestrian hair; overhanging building canopies; HUD text overflow; ramp and blockade restyled.
+- **QA:** new `-VDSAutoShowcase` run that takes screenshots by itself. New `Play-Pileup-Lab-MaxGraphics.bat` (DX12, 1080p, top settings).
+- **Verification (from Antigravity's logs, not re-run when this entry was written):** Game and Editor targets compiled. The last showcase run logged no crashes or errors and took 3 of 4 screenshots; it hit its 180 s limit before the wreckage shot and the final damage summary. The full cook succeeded before the last code fixes; the updated `.exe` was then copied into `dist\Win64` without a recook.
+- **Zip:** `dist\Pileup-Lab-Win64.zip` rebuilt: `3808.58 MB`, `74` files (was `572.7 MB`).
+- Raw Fab assets stay local and Git-ignored.

@@ -1,9 +1,11 @@
 # Vehicle Destruction Sandbox — Documentation Index
 
 **Target engine:** Unreal Engine 5.9 (locked; no engine substitution).  
-**Last updated:** 31 December 2026 (**GTA 6 / RAGE 9 PACK + CITY SAMPLE BRIDGE `ADR-016`!** Tyre blowouts to bare rims, oil/coolant hydroplaning puddles, engine fire, flickering headlights, swinging doors, glossy debris, 1-click `Wire-City-Sample-Vehicles.bat`).
+**Last updated:** 31 December 2026 (**City Sample world, pedestrians and drivers, `ADR-017`**; zip now `3808.58 MB`, `74` files).
 
 ## Status Snapshot
+
+- **City Sample World (31 Dec 2026 — `ADR-017`):** 5 wired vehicle types, 40 buildings, 29 pedestrians, seated drivers and a `-VDSAutoShowcase` screenshot run. Fab assets are local only. The size and package figures further down are from before this change.
 
 - **UE 5.9.0 Editor / Compile (Local ARM64):** Compiles all 5 C++ modules cleanly (`Result: Succeeded`, CL `61469031`) and runs locally via `-dx11` on `Snapdragon X` (`Adreno X1-45`, `128 MB` dedicated VRAM, `15.6 GB` RAM). Launcher builds omit Wasm runtime libraries (`ADR-008`).
 - **GTA 6 / RAGE 9 Crash Pack + City Sample Auto-Wire Bridge (31 Dec 2026 — `ADR-016`):** Tyre blowouts strip rubber section 0 down to sparking bare alloy rims (`SFX_Tyre_Blowout`), spreading reflective oil/coolant puddles (`M_VDS_FluidPuddle`) cause real `60%` hydroplaning grip loss, catastrophic front wrecks ignite additive engine-bay fires (`M_VDS_Fire`, `SFX_Fire_Loop`), independent left/right headlights flicker and short-circuit on impact, hinged front doors swing on yaw velocity, glass/wheel debris uses glossy PBR overrides, and `Wire-City-Sample-Vehicles.bat` + `TryBuildBodyFromStaticMesh` auto-mounts Epic's free Fab City Sample Vehicles once added in Epic Games Launcher.
@@ -32,7 +34,7 @@
 |---|---|
 | [`README.md`](../README.md) | Overview, repo layout, play options, quick-start commands |
 | [`CHANGELOG.md`](CHANGELOG.md) | Chronological summary of changes |
-| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (`ADR-001`–`ADR-013`) |
+| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (`ADR-001`–`ADR-017`) |
 | [`open-questions.md`](open-questions.md) | Unresolved questions & sign-offs awaiting Hector |
 | [`handover.md`](handover.md) | Next-session continuity handover |
 | [`environment-blockers.md`](environment-blockers.md) | Exact local UE 5.9 hardware/software blockers & unblocking options |

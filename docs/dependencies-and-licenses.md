@@ -53,3 +53,7 @@ Purchasing any paid plugin requires **explicit approval from Hector** before che
 2. Never redistribute raw Fab / City Sample assets outside a packaged Unreal Engine build.
 3. Keep `docs/dependencies-and-licenses.md` updated whenever any plugin, pack, or audio asset is added.
 4. No paid purchases without Hector's explicit sign-off.
+
+## Fab Packs in Use Locally (31 Dec 2026, `ADR-017`)
+
+City Sample Vehicles, City Sample Buildings, City Sample Crowd, Anim Starter Pack and Substrate Materials are in the local project. They are Git-ignored and must never be pushed as raw assets. They may ship only inside a packaged Unreal build.

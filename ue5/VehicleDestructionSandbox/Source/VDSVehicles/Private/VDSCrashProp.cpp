@@ -43,15 +43,29 @@ void AVDSCrashProp::ApplyDefaultMaterial()
 	}
 	auto LoadMat = [](const TCHAR* Path) -> UMaterialInterface*
 	{
-		if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, Path))
+		static TMap<FString, TWeakObjectPtr<UMaterialInterface>> MatCache;
+		const FString Key(Path);
+		if (TWeakObjectPtr<UMaterialInterface>* Found = MatCache.Find(Key))
 		{
-			return Mat;
+			if (Found->IsValid())
+			{
+				return Found->Get();
+			}
 		}
-		if (UMaterialInterface* Basic = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+		UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, Path);
+		if (!Mat)
 		{
-			return Basic;
+			Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 		}
-		return LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"));
+		if (!Mat)
+		{
+			Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"));
+		}
+		if (Mat)
+		{
+			MatCache.Add(Key, Mat);
+		}
+		return Mat;
 	};
 
 	if (bIsBreakablePole)
@@ -256,28 +270,41 @@ void AVDSCrashProp::BuildLaunchRampMesh()
 	const FVector TL( HX, -HY, H);
 	const FVector TR( HX,  HY, H);
 
-	const FLinearColor Yellow(0.95f, 0.72f, 0.08f);
-	const FLinearColor DarkSteel(0.22f, 0.24f, 0.28f);
-	const FLinearColor Stripe(0.10f, 0.10f, 0.12f);
+	const FLinearColor MutedAmber(0.62f, 0.36f, 0.06f);
+	const FLinearColor DarkCharcoal(0.08f, 0.085f, 0.095f);
+	const FLinearColor WeatheredSteel(0.18f, 0.19f, 0.21f);
+	const FLinearColor DeckDark(0.13f, 0.135f, 0.15f);
 
-	// Sloped deck split into 4 stripes for strong depth/speed readability.
-	for (int32 s = 0; s < 4; ++s)
+	// Continuous dark weathered industrial steel deck (no bright cartoon stripes).
+	AddQuad(false, FL, TL, TR, FR, DeckDark);
+
+	// Back wall, base, and dark weathered steel side wedges.
+	AddQuad(false, BL, BR, TR, TL, DarkCharcoal);
+	AddQuad(false, FL, FR, BR, BL, WeatheredSteel);
+	AddTri(false, FL, BL, TL, WeatheredSteel);
+	AddTri(false, FR, TR, BR, WeatheredSteel);
+
+	// Subtle muted dark-amber / charcoal hazard edge trim along outer ramp borders & launch lip.
+	const float EdgeW = 24.0f;
+	const int32 HazardSegs = 6;
+	for (int32 s = 0; s < HazardSegs; ++s)
 	{
-		const float T0f = static_cast<float>(s) / 4.0f;
-		const float T1f = static_cast<float>(s + 1) / 4.0f;
-		const FVector A = FMath::Lerp(FL, TL, T0f);
-		const FVector B = FMath::Lerp(FR, TR, T0f);
-		const FVector C = FMath::Lerp(FR, TR, T1f);
-		const FVector D = FMath::Lerp(FL, TL, T1f);
-		const bool bYellow = (s % 2 == 0);
-		AddQuad(bYellow, A, D, C, B, bYellow ? Yellow : DarkSteel);
-	}
+		const float T0f = static_cast<float>(s) / HazardSegs;
+		const float T1f = static_cast<float>(s + 1) / HazardSegs;
+		const FLinearColor TrimCol = (s % 2 == 0) ? MutedAmber : DarkCharcoal;
 
-	// Back wall, base (steel section 0), and side wedges (yellow section 1).
-	AddQuad(false, BL, BR, TR, TL, Stripe);
-	AddQuad(false, FL, FR, BR, BL, DarkSteel);
-	AddTri(true, FL, BL, TL, Yellow);
-	AddTri(true, FR, TR, BR, Yellow);
+		const FVector LA = FMath::Lerp(FL, TL, T0f) + FVector(0.0f, 0.0f, 1.8f);
+		const FVector LD = FMath::Lerp(FL, TL, T1f) + FVector(0.0f, 0.0f, 1.8f);
+		AddQuad(true, LA, LD, LD + FVector(0.0f, EdgeW, 0.0f), LA + FVector(0.0f, EdgeW, 0.0f), TrimCol);
+
+		const FVector RA = FMath::Lerp(FR, TR, T0f) + FVector(0.0f, 0.0f, 1.8f);
+		const FVector RD = FMath::Lerp(FR, TR, T1f) + FVector(0.0f, 0.0f, 1.8f);
+		AddQuad(true, RA + FVector(0.0f, -EdgeW, 0.0f), RD + FVector(0.0f, -EdgeW, 0.0f), RD, RA, TrimCol);
+	}
+	// Muted amber launch-lip warning strip across the top crest.
+	const FVector LipL = FMath::Lerp(FL, TL, 0.94f) + FVector(0.0f, EdgeW, 2.0f);
+	const FVector LipR = FMath::Lerp(FR, TR, 0.94f) + FVector(0.0f, -EdgeW, 2.0f);
+	AddQuad(true, LipL, TL + FVector(0.0f, EdgeW, 2.0f), TR + FVector(0.0f, -EdgeW, 2.0f), LipR, MutedAmber);
 
 	VisualMesh->ClearAllMeshSections();
 	VisualMesh->CreateMeshSection_LinearColor(0, V0, T0, N0, UV0, C0, Tan0, true);
@@ -321,8 +348,18 @@ void AVDSCrashProp::BuildConcreteBlockadeMesh()
 		AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, { 0, 0,-1 });
 	};
 
-	AddBox(false, FVector(0.0f, 0.0f, -8.0f), FVector(60.0f, 210.0f, 47.0f), FLinearColor(0.62f, 0.63f, 0.60f));
-	AddBox(true,  FVector(0.0f, 0.0f, 47.0f), FVector(46.0f, 206.0f, 8.0f), FLinearColor(0.95f, 0.68f, 0.08f));
+	// Darker weathered urban concrete body with alternating muted dark-amber / charcoal hazard cap strips.
+	AddBox(false, FVector(0.0f, 0.0f, -8.0f), FVector(60.0f, 210.0f, 47.0f), FLinearColor(0.36f, 0.37f, 0.36f));
+	const int32 CapSegs = 6;
+	const float SegLenY = 412.0f / CapSegs;
+	for (int32 s = 0; s < CapSegs; ++s)
+	{
+		const float Cy = -206.0f + (s + 0.5f) * SegLenY;
+		const FLinearColor CapCol = (s % 2 == 0)
+			? FLinearColor(0.58f, 0.34f, 0.06f)
+			: FLinearColor(0.08f, 0.085f, 0.095f);
+		AddBox(true, FVector(0.0f, Cy, 47.0f), FVector(46.0f, SegLenY * 0.5f, 8.0f), CapCol);
+	}
 
 	VisualMesh->ClearAllMeshSections();
 	VisualMesh->CreateMeshSection_LinearColor(0, V0, T0, N0, UV0, C0, Tan0, false);

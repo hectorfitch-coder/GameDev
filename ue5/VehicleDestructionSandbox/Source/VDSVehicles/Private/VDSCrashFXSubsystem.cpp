@@ -70,26 +70,16 @@ void AVDSCrashFXActor::ApplyMaterials()
 	}
 	bMaterialsApplied = true;
 	const TCHAR* Fallback = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
-	if (SparksMesh)
-	{
-		SparksMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_Spark.M_VDS_Spark"), Fallback));
-	}
-	if (SmokeMesh)
-	{
-		SmokeMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_Smoke.M_VDS_Smoke"), Fallback));
-	}
-	if (SkidMesh)
-	{
-		SkidMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_SkidMark.M_VDS_SkidMark"), Fallback));
-	}
-	if (PuddleMesh)
-	{
-		PuddleMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_FluidPuddle.M_VDS_FluidPuddle"), Fallback));
-	}
-	if (FireMesh)
-	{
-		FireMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_Fire.M_VDS_Fire"), Fallback));
-	}
+	SparkMat  = LoadFXMat(TEXT("/Game/Materials/M_VDS_Spark.M_VDS_Spark"), Fallback);
+	SmokeMat  = LoadFXMat(TEXT("/Game/Materials/M_VDS_Smoke.M_VDS_Smoke"), Fallback);
+	SkidMat   = LoadFXMat(TEXT("/Game/Materials/M_VDS_SkidMark.M_VDS_SkidMark"), Fallback);
+	PuddleMat = LoadFXMat(TEXT("/Game/Materials/M_VDS_FluidPuddle.M_VDS_FluidPuddle"), Fallback);
+	FireMat   = LoadFXMat(TEXT("/Game/Materials/M_VDS_Fire.M_VDS_Fire"), Fallback);
+	if (SparksMesh && SparkMat)  SparksMesh->SetMaterial(0, SparkMat);
+	if (SmokeMesh && SmokeMat)   SmokeMesh->SetMaterial(0, SmokeMat);
+	if (SkidMesh && SkidMat)     SkidMesh->SetMaterial(0, SkidMat);
+	if (PuddleMesh && PuddleMat) PuddleMesh->SetMaterial(0, PuddleMat);
+	if (FireMesh && FireMat)     FireMesh->SetMaterial(0, FireMat);
 }
 
 void AVDSCrashFXActor::AddSpark(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float Lifetime)
@@ -368,7 +358,7 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 	}
 
 	SparksMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
-	SparksMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_Spark.M_VDS_Spark"), TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")));
+	if (SparkMat) SparksMesh->SetMaterial(0, SparkMat);
 }
 
 void AVDSCrashFXActor::RebuildSmokeMesh()
@@ -437,7 +427,7 @@ void AVDSCrashFXActor::RebuildSmokeMesh()
 	}
 
 	SmokeMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
-	SmokeMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_Smoke.M_VDS_Smoke"), TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")));
+	if (SmokeMat) SmokeMesh->SetMaterial(0, SmokeMat);
 }
 
 void AVDSCrashFXActor::RebuildSkidsMesh()
@@ -491,7 +481,7 @@ void AVDSCrashFXActor::RebuildSkidsMesh()
 	}
 
 	SkidMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
-	SkidMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_SkidMark.M_VDS_SkidMark"), TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")));
+	if (SkidMat) SkidMesh->SetMaterial(0, SkidMat);
 }
 
 void AVDSCrashFXActor::RebuildPuddlesMesh()
@@ -541,7 +531,7 @@ void AVDSCrashFXActor::RebuildPuddlesMesh()
 	}
 
 	PuddleMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
-	PuddleMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_FluidPuddle.M_VDS_FluidPuddle"), TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")));
+	if (PuddleMat) PuddleMesh->SetMaterial(0, PuddleMat);
 }
 
 void AVDSCrashFXActor::RebuildFireMesh()
@@ -613,7 +603,7 @@ void AVDSCrashFXActor::RebuildFireMesh()
 	}
 
 	FireMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
-	FireMesh->SetMaterial(0, LoadFXMat(TEXT("/Game/Materials/M_VDS_Fire.M_VDS_Fire"), TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")));
+	if (FireMat) FireMesh->SetMaterial(0, FireMat);
 }
 
 AVDSCrashFXActor* UVDSCrashFXSubsystem::GetOrCreateFXActor()
@@ -633,6 +623,32 @@ AVDSCrashFXActor* UVDSCrashFXSubsystem::GetOrCreateFXActor()
 	return FXActor.Get();
 }
 
+void UVDSCrashFXSubsystem::OnWorldBeginPlay(UWorld& InWorld)
+{
+	Super::OnWorldBeginPlay(InWorld);
+	if (InWorld.IsGameWorld())
+	{
+		PreloadAssets();
+		GetOrCreateFXActor();
+	}
+}
+
+void UVDSCrashFXSubsystem::PreloadAssets()
+{
+	if (bAssetsPreloaded)
+	{
+		return;
+	}
+	bAssetsPreloaded = true;
+	EnsureAudioLoaded();
+
+	const TCHAR* Fallback = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
+	CrackedGlassMat   = LoadFXMat(TEXT("/Game/Materials/M_VDS_CrackedGlass.M_VDS_CrackedGlass"), Fallback);
+	AlloyMat          = LoadFXMat(TEXT("/Game/Materials/M_VDS_Alloy.M_VDS_Alloy"), Fallback);
+	RubberMat         = LoadFXMat(TEXT("/Game/Materials/M_VDS_Rubber.M_VDS_Rubber"), Fallback);
+	VertexColorPBRMat = LoadFXMat(TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"), Fallback);
+}
+
 void UVDSCrashFXSubsystem::EnsureAudioLoaded()
 {
 	if (bAudioLoaded)
@@ -646,6 +662,10 @@ void UVDSCrashFXSubsystem::EnsureAudioLoaded()
 	GlassShatterSound  = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX_Glass_Shatter.SFX_Glass_Shatter"));
 	ShockwaveBoomSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX_Shockwave_Boom.SFX_Shockwave_Boom"));
 	TyreBlowoutSound   = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX_Tyre_Blowout.SFX_Tyre_Blowout"));
+	EngineLoopSound    = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX_Engine_Loop.SFX_Engine_Loop"));
+	TyreScreechSound   = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX_Tyre_Screech.SFX_Tyre_Screech"));
+	MetalScrapeSound   = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX_Metal_Scrape.SFX_Metal_Scrape"));
+	FireLoopSound      = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX_Fire_Loop.SFX_Fire_Loop"));
 }
 
 void UVDSCrashFXSubsystem::SpawnSparkBurst(const FVector& WorldPos, const FVector& ImpactNormal, const FVector& BaseVel, int32 Count, float SpeedScale)

@@ -18,7 +18,13 @@ ue5/*/Content/RawTextures/
 ue5/*/Content/RawAudio/
 ue5/*/Content/Vehicles/
 ue5/*/Content/CitySampleVehicles/
+ue5/*/Content/CitySampleBuildings/
+ue5/*/Content/CitySampleCrowd/
+ue5/*/Content/AnimStarterPack/
+ue5/*/Content/SubstrateMaterials/
+ue5/*/Content/Developers/
 ue5/*/Content/VDSVehicles/
+ue5/*/Content/VDSWorld/
 ue5/*/Content/Fab/
 
 # Native C++ benchmark and build artifacts
@@ -35,6 +41,8 @@ tools/native-bench/out/
 dist/
 
 # OS & editor files
+__pycache__/
+*.pyc
 .DS_Store
 Thumbs.db
 *.tmp

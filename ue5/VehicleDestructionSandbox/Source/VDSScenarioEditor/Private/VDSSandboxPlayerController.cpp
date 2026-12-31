@@ -1,17 +1,35 @@
 #include "VDSSandboxPlayerController.h"
 #include "VDSDestructibleVehicle.h"
+#include "VDSDriverHelper.h"
 #include "VDSHighwayArena.h"
 #include "VDSReplaySubsystem.h"
 #include "VDSSandboxGameMode.h"
+#include "VDSScoringSubsystem.h"
 #include "VDSSpectatorPawn.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "GenericPlatform/GenericPlatformMisc.h"
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "UnrealClient.h"
 
 AVDSSandboxPlayerController::AVDSSandboxPlayerController()
 {
 	PrimaryActorTick.bCanEverTick = true;
+}
+
+void AVDSSandboxPlayerController::BeginPlay()
+{
+	Super::BeginPlay();
+	bAutoShowcaseMode = FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase"));
+	if (bAutoShowcaseMode)
+	{
+		AutoShowcaseElapsedRealSec = 0.0f;
+		AutoShowcaseStage = 0;
+		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Enabled via -VDSAutoShowcase. Capturing 4 QA frames then exiting cleanly."));
+	}
 }
 
 void AVDSSandboxPlayerController::SetupInputComponent()
@@ -94,8 +112,8 @@ void AVDSSandboxPlayerController::EnsureOverviewCamera()
 	UWorld* World = GetWorld();
 	if (!World) return;
 
-	const FVector OverviewLoc(-1200.0f, -650.0f, 1100.0f);
-	const FRotator OverviewRot(-22.0f, 12.0f, 0.0f);
+	const FVector OverviewLoc(-1250.0f, -580.0f, 760.0f);
+	const FRotator OverviewRot(-15.0f, 10.0f, 0.0f);
 
 	if (!FreeSpectatorPawn.IsValid())
 	{
@@ -143,7 +161,7 @@ void AVDSSandboxPlayerController::EnterStagingMode(bool bRebuildStaged)
 	bInSpectatorMode = false;
 	EnsureOverviewCamera();
 	if (GM) GM->SetGamePhase(EVDSGamePhase::ScenarioSetup);
-	SetToast(TEXT("STAGING TIME: Build crash, then press ENTER to drive!"));
+	SetToast(TEXT("STAGING: Build crash, press ENTER"));
 }
 
 void AVDSSandboxPlayerController::LaunchDrivingMode()
@@ -169,7 +187,7 @@ void AVDSSandboxPlayerController::LaunchDrivingMode()
 		}
 	}
 	if (GM) GM->BeginDriving();
-	SetToast(TEXT("DRIVING TIME! Hold Shift for Nitro Ram, N for Runaway Wave!"));
+	SetToast(TEXT("DRIVING: Shift Nitro | N Wave"));
 }
 
 void AVDSSandboxPlayerController::ToggleStagingOrDrive()
@@ -215,6 +233,12 @@ void AVDSSandboxPlayerController::PlayerTick(float DeltaTime)
 	{
 		ToastTimer -= RealDt;
 		if (ToastTimer <= 0.0f) StatusToast.Empty();
+	}
+
+	if (bAutoShowcaseMode)
+	{
+		TickAutoShowcase(RealDt);
+		return;
 	}
 
 	float MouseX = 0.0f, MouseY = 0.0f;
@@ -334,6 +358,143 @@ void AVDSSandboxPlayerController::CycleCamera()
 	if (AVDSDestructibleVehicle* Veh = Cast<AVDSDestructibleVehicle>(GetPawn()))
 	{
 		Veh->CycleCameraMode();
+		if (UVDSDriverMeshComponent* Driver = Veh->FindComponentByClass<UVDSDriverMeshComponent>())
+		{
+			Driver->SetFirstPersonHidden(Veh->ActiveCameraMode == EVDSCameraMode::FirstPerson);
+		}
+	}
+}
+
+void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
+{
+	AutoShowcaseElapsedRealSec += RealDt;
+	AutoShowcaseStageTimerSec += RealDt;
+	++AutoShowcaseStageFrames;
+
+	auto AdvanceStage = [&](int32 NextStage)
+	{
+		AutoShowcaseStage = NextStage;
+		AutoShowcaseStageTimerSec = 0.0f;
+		AutoShowcaseStageFrames = 0;
+	};
+
+	// Stage 0 -> 1: Let Staging Time render at least 3 frames / 1.8s, then capture VDS_QA_01_Staging.png
+	if (AutoShowcaseStage == 0 && AutoShowcaseStageFrames >= 3 && AutoShowcaseStageTimerSec >= 1.8f)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Shot 1/4: VDS_QA_01_Staging.png (t=%.2fs)"), AutoShowcaseElapsedRealSec);
+		FScreenshotRequest::RequestScreenshot(TEXT("VDS_QA_01_Staging.png"), true, false);
+		AdvanceStage(1);
+	}
+	// Stage 1 -> 2: Wait 3 frames for PNG flush, then launch Driving Time with full Nitro Ram
+	else if (AutoShowcaseStage == 1 && AutoShowcaseStageFrames >= 3 && AutoShowcaseStageTimerSec >= 0.4f)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Launching Driving Time (full throttle + Nitro Ram)"));
+		bShowcaseImpactSeen = false;
+		LaunchDrivingMode();
+		AdvanceStage(2);
+	}
+
+	// Keep hero vehicle accelerating flat-out with Nitro Ram during driving stages 2 & 3
+	if (AutoShowcaseStage >= 2 && AutoShowcaseStage <= 3)
+	{
+		if (AVDSDestructibleVehicle* Veh = Cast<AVDSDestructibleVehicle>(GetPawn()))
+		{
+			Veh->ThrottleInput = 1.0f;
+			Veh->SteerInput = 0.0f;
+			Veh->bHandbrake = false;
+			Veh->bBoost = true;
+		}
+	}
+
+	// Stage 2 -> 3: High-speed Nitro approach shot (once moving >= 75 km/h or after 2.2s, min 6 frames)
+	if (AutoShowcaseStage == 2 && AutoShowcaseStageFrames >= 6)
+	{
+		float SpeedKmh = 0.0f;
+		if (AVDSDestructibleVehicle* Veh = Cast<AVDSDestructibleVehicle>(GetPawn()))
+		{
+			SpeedKmh = Veh->GetSpeedKmh();
+		}
+		if (SpeedKmh >= 75.0f || AutoShowcaseStageTimerSec >= 2.2f)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Shot 2/4: VDS_QA_02_Driving.png (Speed=%.0f km/h, t=%.2fs)"), SpeedKmh, AutoShowcaseElapsedRealSec);
+			FScreenshotRequest::RequestScreenshot(TEXT("VDS_QA_02_Driving.png"), true, false);
+			AdvanceStage(3);
+		}
+	}
+	// Stage 3 -> 4: Impact shot (right after smashing into traffic pileup, with 0.35s follow-through for sparks/debris)
+	else if (AutoShowcaseStage == 3)
+	{
+		int32 Damaged = 0;
+		if (UWorld* World = GetWorld())
+		{
+			if (UVDSScoringSubsystem* Scoring = World->GetSubsystem<UVDSScoringSubsystem>())
+			{
+				Damaged = Scoring->GetDamageTelemetry().VehiclesDamaged;
+			}
+		}
+		if (!bShowcaseImpactSeen && Damaged > 0)
+		{
+			bShowcaseImpactSeen = true;
+			AutoShowcaseStageTimerSec = 0.0f;
+		}
+		if ((bShowcaseImpactSeen && AutoShowcaseStageTimerSec >= 0.35f && AutoShowcaseStageFrames >= 4) ||
+			AutoShowcaseStageTimerSec >= 4.5f)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Shot 3/4: VDS_QA_03_Impact.png (Damaged=%d, t=%.2fs)"), Damaged, AutoShowcaseElapsedRealSec);
+			FScreenshotRequest::RequestScreenshot(TEXT("VDS_QA_03_Impact.png"), true, false);
+			AdvanceStage(4);
+		}
+	}
+	// Stage 4 -> 5: Switch to low dramatic 3/4 Spectator close-up orbiting the wrecked vehicles against the skyline
+	else if (AutoShowcaseStage == 4 && AutoShowcaseStageFrames >= 4 && AutoShowcaseStageTimerSec >= 1.2f)
+	{
+		UWorld* World = GetWorld();
+		AVDSSandboxGameMode* GM = World ? Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()) : nullptr;
+		AVDSHighwayArena* Arena = GM ? GM->GetArena() : nullptr;
+
+		FVector FocusLoc(3400.0f, -120.0f, 110.0f);
+		if (Arena && Arena->GetPlayerVehicle())
+		{
+			FocusLoc = Arena->GetPlayerVehicle()->GetActorLocation();
+		}
+
+		// Low dramatic 3/4 angle showcasing crumpled cars, smoke/debris, and skyscrapers rising behind
+		const FVector CamLoc = FocusLoc + FVector(-560.0f, -490.0f, 235.0f);
+		const FRotator CamRot = (FocusLoc + FVector(280.0f, 110.0f, 110.0f) - CamLoc).Rotation();
+
+		if (!bInSpectatorMode)
+		{
+			ToggleSpectator();
+		}
+		if (FreeSpectatorPawn.IsValid())
+		{
+			FreeSpectatorPawn->SetActorLocationAndRotation(CamLoc, CamRot);
+			SetControlRotation(CamRot);
+		}
+		AdvanceStage(5);
+	}
+	// Stage 5 -> 6: Wait 3 frames for camera/exposure settle, then capture VDS_QA_04_Wreckage.png
+	else if (AutoShowcaseStage == 5 && AutoShowcaseStageFrames >= 3 && AutoShowcaseStageTimerSec >= 0.4f)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			if (UVDSScoringSubsystem* Scoring = World->GetSubsystem<UVDSScoringSubsystem>())
+			{
+				const FVDSDamageTelemetry T = Scoring->GetDamageTelemetry();
+				UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Final Damage Summary: Value=£%.0f Bonus=£%.0f VehiclesHit=%d Parts=%d Glass=%d PeakCombo=x%d"),
+					T.TotalPropertyDamage, T.ChainBonusScore, T.VehiclesDamaged, T.DetachedParts, T.ShatteredGlassPanes, T.PeakCombo);
+			}
+		}
+		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Shot 4/4: VDS_QA_04_Wreckage.png (t=%.2fs)"), AutoShowcaseElapsedRealSec);
+		FScreenshotRequest::RequestScreenshot(TEXT("VDS_QA_04_Wreckage.png"), true, false);
+		AdvanceStage(6);
+	}
+	// Stage 6 -> 7: Wait 3 frames / 0.8s for async PNG write flush, then exit cleanly
+	else if (AutoShowcaseStage == 6 && AutoShowcaseStageFrames >= 3 && AutoShowcaseStageTimerSec >= 0.8f)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] All 4 shots captured. Requesting clean exit."));
+		AdvanceStage(7);
+		FPlatformMisc::RequestExit(false);
 	}
 }
 
