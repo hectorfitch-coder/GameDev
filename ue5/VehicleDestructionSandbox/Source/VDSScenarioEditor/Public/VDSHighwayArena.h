@@ -348,6 +348,8 @@ private:
 	float LoopMinX = 0.0f;
 	float LoopLength = 0.0f;
 	bool bRoadBuilt = false;
+	/** The vds.SkyFill the sky light was last set with. */
+	float SkyFillApplied = 1.0f;
 
 	/** One mesh for each stretch, so that those out of view are not drawn. */
 	UPROPERTY()

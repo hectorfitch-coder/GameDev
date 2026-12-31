@@ -334,6 +334,10 @@ static TAutoConsoleVariable<int32> CVarVDSRealTimeSky(
 	TEXT("vds.RealTimeSky"), 1,
 	TEXT("1: the sky light is captured continuously, spread over frames. 0: only when weather or time of day changes, which hitches. Applies on the next change."));
 
+static TAutoConsoleVariable<float> CVarVDSSkyFill(
+	TEXT("vds.SkyFill"), 1.0f,
+	TEXT("Multiplies the sky light at noon and golden hour, to lighten what is in shade. Applies within a quarter of a second."));
+
 static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 	TEXT("vds.CityDetail"), 1,
 	TEXT("City towers. 2: in full. 1: small parts stop drawing at a distance, plain boxes stand in beyond, and the further groups are boxes only. ")
@@ -554,6 +558,11 @@ void AVDSHighwayArena::UpdateRoad()
 {
 	UpdateRoadLights();
 	UpdateSkylineBoxStarts();
+	// Looked at here, four times a second, so that a new value shows without changing the time of day.
+	if (SkyFillApplied != CVarVDSSkyFill.GetValueOnGameThread())
+	{
+		ApplyEnvironmentLighting();
+	}
 	if (bIsStagingFrozen) return;
 
 	if (HasSideRoad(ActivePreset))
@@ -2830,6 +2839,12 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 		SunLight->SetActorRotation(FRotator(Pitch, Yaw, 0.0f));
 		SunLight->GetLightComponent()->SetIntensity(SunIntensity);
 		SunLight->GetLightComponent()->SetLightColor(SunCol);
+	}
+	// Dusk and night stay as dark as they are.
+	SkyFillApplied = CVarVDSSkyFill.GetValueOnGameThread();
+	if (ActiveTimeOfDay == EVDSTimeOfDay::Noon || ActiveTimeOfDay == EVDSTimeOfDay::GoldenHour)
+	{
+		SkyIntensity *= FMath::Max(0.0f, SkyFillApplied);
 	}
 	if (SkyLight.IsValid())
 	{
