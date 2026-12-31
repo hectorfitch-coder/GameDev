@@ -1,14 +1,16 @@
 # AirGPU: a second PC for building and testing
 
 Use: build the DLSS version there while the laptop builds the normal game, upload releases from there, and
-check frame rate on an NVIDIA card. Prices are from third-party pages read on 31 December 2026: check them
-on AirGPU before paying.
+check frame rate on an NVIDIA card. Prices are from AirGPU's own pages on 31 December 2026, in US dollars before
+tax, for its cheapest US regions: https://airgpu.com/pricing
 
 ## Part 1: the owner does this
 
 1. **Sign up at airgpu.com and add credit.**
-2. **Create a machine.** GPU: L4 (about $0.90 an hour) or A10G (about $1.05), each listed with 8 vCPUs and 32 GB of
-   memory. Storage: 300 GB (about $21 a month, charged even when the machine is off). Pick the nearest region.
+2. **Create a machine.** GPU: L4 with 8 vCPUs and 32 GB of memory. On demand is from $1.95 an hour; spare capacity is
+   from $1.10 but can be interrupted. Storage: 200 GB, $14 a month, charged daily (about $0.47) until the machine is
+   deleted, also while it is stopped. Storage can be increased later but not reduced. Region: London is nearest, but
+   costs more than the US prices here.
 3. **Start it and connect** the way AirGPU shows you.
 4. **Install Tailscale** on the AirGPU PC and on the laptop, from https://tailscale.com/download, and sign in to
    the same account on both. This links them privately, with no port open to the internet.
@@ -33,7 +35,9 @@ on AirGPU before paying.
    not a secret. Never send a password.
 7. **Install the Epic Games Launcher,** sign in, and install Unreal Engine **5.9.0**.
 8. **Sign in to GitHub:** install GitHub CLI and run `gh auth login`.
-9. **Leave the machine on** while Claude works. **Shut it down in AirGPU afterwards,** or the hourly charge carries on.
+9. **Leave the machine on** while Claude works. Stopping it ends the hourly charge only. **When the work is finished,
+   delete the machine** to end the storage charge too. Before that, Claude checks that everything worth keeping is on
+   GitHub or the laptop, because deleting it cannot be undone.
 
 ## Part 2: Claude does this over SSH from the laptop
 
