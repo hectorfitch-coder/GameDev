@@ -38,6 +38,36 @@ bool UVDSScenarioSubsystem::LoadScenarioFromFile(const FString& SlotName)
 	return true;
 }
 
+bool UVDSScenarioSubsystem::SaveSceneToFile(const FString& SlotName, const VDS::SavedScene& Scene)
+{
+	VDS::ScenarioData Data;
+	Data.Name = "Saved scene";
+	Data.Environment.Weather = static_cast<VDS::WeatherCondition>(Scene.Weather);
+	Data.bHasScene = true;
+	Data.Scene = Scene;
+	const std::string Json = VDS::SerializeScenarioToJson(Data);
+	return FFileHelper::SaveStringToFile(UTF8_TO_TCHAR(Json.c_str()), *ResolveScenarioPath(SlotName));
+}
+
+bool UVDSScenarioSubsystem::ReadSceneFile(const FString& SlotName, VDS::ScenarioData& OutData, FString& OutError) const
+{
+	const FString Path = ResolveScenarioPath(SlotName);
+	if (!FPaths::FileExists(Path))
+	{
+		OutError = TEXT("No saved scene");
+		return false;
+	}
+	FString FileText;
+	std::string Why;
+	if (!FFileHelper::LoadFileToString(FileText, *Path) || !VDS::DeserializeScenarioFromJson(TCHAR_TO_UTF8(*FileText), OutData, &Why)
+		|| (OutData.bHasScene && !(Why = VDS::CheckScene(OutData.Scene)).empty()))
+	{
+		OutError = FString::Printf(TEXT("Saved scene not loaded: %s"), Why.empty() ? TEXT("unreadable file") : UTF8_TO_TCHAR(Why.c_str()));
+		return false;
+	}
+	return true;
+}
+
 void UVDSScenarioSubsystem::CaptureResetSnapshot()
 {
 	State.CaptureResetSnapshot();

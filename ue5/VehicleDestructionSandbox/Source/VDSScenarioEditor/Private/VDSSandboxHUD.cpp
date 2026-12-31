@@ -424,11 +424,11 @@ void AVDSSandboxHUD::DrawHUD()
 		: TEXT("Esc Menu  |  WASD Drive  |  Shift Nitro  |  Space Handbrake  |  C Camera  |  V Spectator  |  Tab Staging"),
 		BarColor, Font, BarW - 2.0f * Pad);
 	AddRow(*this, Bar, bStaging
-		? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] Speed  |  , . Vehicles  |  M Mode  |  G Preset  |  L Time  |  E Weather")
+		? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] Speed  |  , . Vehicles  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F5/F9 Save/Load")
 		: bMode && (Challenge->GetMode() == VDS::ChallengeMode::SetPiece || Challenge->GetRun().IsFinalSettle())
 			? TEXT("R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
 		: bMode ? TEXT("B Blast  |  R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
-		: TEXT("N Wave  |  T Slow-Mo  |  R Reset  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F5/F9 Save/Load  |  F6/F7 Replay"),
+		: TEXT("N Wave  |  T Slow-Mo  |  R Reset  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F9 Load  |  F6/F7 Replay"),
 		BarColor, Font, BarW - 2.0f * Pad);
 	const float BarH = RowsSize(Bar, RowGap).Y + 2.0f * Pad;
 	DrawRows(Bar, Margin, Canvas->ClipY - Margin - BarH, BarW, FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), true);

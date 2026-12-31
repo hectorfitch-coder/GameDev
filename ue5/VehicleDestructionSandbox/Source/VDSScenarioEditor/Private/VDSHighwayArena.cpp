@@ -2942,32 +2942,74 @@ void AVDSHighwayArena::UpdateVehicleHeadlights()
 	}
 }
 
-bool AVDSHighwayArena::SaveQuickScenario()
+VDS::SavedScene AVDSHighwayArena::CaptureScene(int32 Mode)
 {
-	if (UWorld* World = GetWorld())
+	ApplyWaitingRelayout();
+	const VDS::LayoutSettings Settings = GetLayoutSettings(ActivePreset);
+	VDS::SavedScene Scene;
+	Scene.Mode = Mode;
+	Scene.Layout = LayoutOf(ActivePreset);
+	Scene.SpeedKmh = Settings.SpeedKmh;
+	Scene.Vehicles = Settings.Vehicles;
+	Scene.Hero = GetHeroChoice();
+	Scene.TimeOfDay = static_cast<int32>(ActiveTimeOfDay);
+	Scene.Weather = static_cast<int32>(ActiveWeather);
+	auto Add = [&Scene](int32 Brush, const FVector& Location, float YawDeg)
 	{
-		if (UVDSScenarioSubsystem* Scenario = World->GetSubsystem<UVDSScenarioSubsystem>())
-		{
-			return Scenario->SaveScenarioToFile(TEXT("quick"));
-		}
+		Scene.Objects.push_back({ Brush, static_cast<float>(Location.X), static_cast<float>(Location.Y),
+			static_cast<float>(FRotator::NormalizeAxis(YawDeg)) });
+	};
+	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
+	{
+		if (Def.bPlaced) Add(static_cast<int32>(Def.Category), Def.Location, Def.YawDeg);
 	}
-	return false;
+	for (const FVDSStagedPropDef& Def : StagedProps)
+	{
+		if (Def.bPlaced) Add(static_cast<int32>(EVDSStagingBrush::LaunchRamp) + static_cast<int32>(Def.PropType), Def.Location, Def.YawDeg);
+	}
+	return Scene;
 }
 
-bool AVDSHighwayArena::LoadQuickScenario()
+bool AVDSHighwayArena::PlaceSavedObject(const VDS::SceneObject& Object)
 {
-	if (UWorld* World = GetWorld())
+	const EVDSStagingBrush Brush = static_cast<EVDSStagingBrush>(Object.Brush);
+	const bool bVehicle = Brush < EVDSStagingBrush::LaunchRamp;
+	const EVDSVehicleCategory Category = static_cast<EVDSVehicleCategory>(Object.Brush);
+
+	VDS::LayoutBox Box;
+	Box.Half = bVehicle ? VehicleHalfSize(Category, PickPlacedVariant(Category, SpawnedVehicles.Num()))
+		: VDS::GetPropHalfSize(static_cast<VDS::LayoutPropType>(Object.Brush - static_cast<int32>(EVDSStagingBrush::LaunchRamp)));
+	Box.X = Object.X;
+	Box.Y = Object.Y;
+	Box.YawDeg = Object.YawDeg;
+	VDS::MoveOntoRoad(LayoutOf(ActivePreset), Box);
+	return PlaceAt(Brush, Box.X, Box.Y, Object.YawDeg);
+}
+
+int32 AVDSHighwayArena::PlaceSavedObjects(const std::vector<VDS::SceneObject>& Objects)
+{
+	auto PlaceAll = [this, &Objects]()
 	{
-		if (UVDSScenarioSubsystem* Scenario = World->GetSubsystem<UVDSScenarioSubsystem>())
+		int32 Placed = 0;
+		for (const VDS::SceneObject& Object : Objects)
 		{
-			if (Scenario->LoadScenarioFromFile(TEXT("quick")))
-			{
-				ResetAllVehiclesAndDebris();
-				return true;
-			}
+			if (PlaceSavedObject(Object)) ++Placed;
 		}
-	}
-	return false;
+		return Placed;
+	};
+	int32 Placed = PlaceAll();
+	if (Placed == static_cast<int32>(Objects.size())) return Placed;
+
+	// A change of number or speed sets traffic out round what has been placed, so a scene saved after one may not fit
+	// the fresh layout. Place the objects on an empty road, then set the traffic out round them.
+	ClearVehicles();
+	ClearProps();
+	StagedVehicles.RemoveAll([](const FVDSStagedVehicleDef& Def) { return !Def.bIsPlayer; });
+	StagedProps.Reset();
+	Placed = PlaceAll();
+	PopulatePresetLayout(ActivePreset, true);
+	RebuildFromStagedLayout(true);
+	return Placed;
 }
 
 void AVDSHighwayArena::HandleDebrisSpawned(AVDSDebrisPiece* Piece)

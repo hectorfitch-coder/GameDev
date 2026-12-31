@@ -62,6 +62,32 @@ namespace VDS
 		Vec3 Scale = { 1.0f, 1.0f, 1.0f };
 	};
 
+	/** An object the player placed. Brush is that of staging: car, SUV, van, bus, lorry, ramp, blockade, drums. */
+	struct SceneObject
+	{
+		int Brush = 0;
+		float X = 0.0f; // cm, as in TrafficLayout.h
+		float Y = 0.0f;
+		float YawDeg = 0.0f;
+	};
+
+	/** What F5 saves and F9 restores. */
+	struct SavedScene
+	{
+		int Mode = 0;      // as ChallengeMode
+		int Layout = 0;    // as Layouts
+		float SpeedKmh = 70.0f;
+		int Vehicles = 24;
+		int Hero = 1;      // the vehicle selector's choice
+		int TimeOfDay = 1; // noon, golden hour, dusk, midnight
+		int Weather = 0;   // as WeatherCondition
+		std::vector<SceneObject> Objects;
+	};
+
+	constexpr int SceneBrushCount = 8;
+	constexpr int SceneHeroCount = 6;
+	constexpr int MaxSceneObjects = 300;
+
 	struct ScenarioData
 	{
 		std::string Name = "Fictional Highway Testbed";
@@ -69,6 +95,9 @@ namespace VDS
 		EnvironmentalConditions Environment;
 		std::vector<PlacedVehicle> Vehicles;
 		std::vector<PlacedProp> Props;
+		/** Files from before scenes were saved have none. */
+		bool bHasScene = false;
+		SavedScene Scene;
 	};
 
 	VDS_CORE_API const char* HighwayLayoutName(HighwayLayout Layout);
@@ -77,6 +106,9 @@ namespace VDS
 
 	VDS_CORE_API std::string SerializeScenarioToJson(const ScenarioData& Scenario);
 	VDS_CORE_API bool DeserializeScenarioFromJson(const std::string& Json, ScenarioData& OutScenario, std::string* OutError = nullptr);
+
+	/** The first value of a scene that is outside its limits, or nothing if it may be loaded. */
+	VDS_CORE_API std::string CheckScene(const SavedScene& Scene);
 
 	// Convenience helper building a fictional multi-lane test highway scenario with N vehicles.
 	VDS_CORE_API ScenarioData CreateDefaultHighwayScenario(uint32_t VehicleCount);

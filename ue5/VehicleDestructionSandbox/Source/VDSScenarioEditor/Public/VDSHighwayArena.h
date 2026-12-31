@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "VDSTypes.h"
 #include "Core/TrafficLayout.h"
+#include "Core/ScenarioModel.h"
 #include "VDSHighwayArena.generated.h"
 
 class ADirectionalLight;
@@ -246,11 +247,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Environment")
 	void ApplyTimeOfDay(EVDSTimeOfDay TimeOfDay);
 
-	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
-	bool SaveQuickScenario();
-
-	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
-	bool LoadQuickScenario();
+	/** The staged layout's settings and the objects the player has placed, for the mode given. */
+	VDS::SavedScene CaptureScene(int32 Mode);
+	/** Places a saved scene's objects on a freshly built layout, under the usual rules. Returns how many went in. */
+	int32 PlaceSavedObjects(const std::vector<VDS::SceneObject>& Objects);
 
 	UFUNCTION(BlueprintPure, Category = "PileupLab|Scenario")
 	AVDSDestructibleVehicle* GetPlayerVehicle() const { return PlayerVehicle.Get(); }
@@ -277,6 +277,7 @@ private:
 	UFUNCTION()
 	void HandleDebrisSpawned(AVDSDebrisPiece* Piece);
 
+	bool PlaceSavedObject(const VDS::SceneObject& Object);
 	/** Rebuilds the road, barriers and street furniture if the preset needs a different junction. */
 	void ApplyRoadLayout();
 

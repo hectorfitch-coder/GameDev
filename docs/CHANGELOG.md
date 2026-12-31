@@ -316,6 +316,10 @@
 ## 2026-12-31 (Scenery; not compiled or measured in Unreal yet)
 
 - Low rolling hills, 15 to 60 m, run along both sides of the whole road from 240 m out, hiding the sea horizon.
-- The ornate city lamps stand only along the original stretch. Elsewhere plain columns, instanced, with no shadows or collision, drawn to 500 m.
+- The ornate city lamps stand only along the original stretch. Elsewhere plain columns, drawn with the road's small parts, with no shadows or collision, to 300 m.
 - `vds.SkyFill` (default 1) multiplies the sky light at noon and golden hour, applied as soon as it is changed.
 - Up to 1,200 trees in clumps on the bank tops and lower hill slopes, once `tools/unreal/import_scenery.py` has made their meshes from pictures with alpha. Without them there are none.
+
+## 2026-12-31 (Saved scenes, one score and clear junction mouths; not compiled in Unreal yet)
+
+- `F5` in staging saves the mode, layout, traffic speed and number, player vehicle, time of day, weather and every placed object; `F9` restores them under the usual placement rules and Set Piece budget. A missing or damaged file changes nothing. Test runs do not save.

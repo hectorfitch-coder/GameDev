@@ -182,6 +182,90 @@ namespace
 		Check(std::count(Parts.begin() + static_cast<std::ptrdiff_t>(Seat), Parts.end(), VDS::NoPart) == 32, "Seats are never cut");
 	}
 
+	VDS::ScenarioData SceneScenario()
+	{
+		VDS::ScenarioData Data;
+		Data.bHasScene = true;
+		Data.Scene.Mode = static_cast<int>(VDS::ChallengeMode::SetPiece);
+		Data.Scene.Layout = VDS::Layouts::Pileup;
+		Data.Scene.SpeedKmh = 95.0f;
+		Data.Scene.Vehicles = 40;
+		Data.Scene.Hero = 3;
+		Data.Scene.TimeOfDay = 2;
+		Data.Scene.Weather = 1;
+		Data.Scene.Objects = { { 2, 12000.0f, -180.0f, 90.0f }, { 7, 12600.0f, 180.0f, 0.0f }, { 5, 3000.0f, -540.0f, -180.0f } };
+		return Data;
+	}
+
+	void TestSavedScene()
+	{
+		const VDS::ScenarioData Original = SceneScenario();
+		const std::string Json = VDS::SerializeScenarioToJson(Original);
+		VDS::ScenarioData Read;
+		const bool bRead = VDS::DeserializeScenarioFromJson(Json, Read);
+		bool bSame = bRead && Read.bHasScene && Read.Scene.Objects.size() == 3 && Read.Scene.Mode == Original.Scene.Mode
+			&& Read.Scene.Layout == 2 && Read.Scene.SpeedKmh == 95.0f && Read.Scene.Vehicles == 40 && Read.Scene.Hero == 3
+			&& Read.Scene.TimeOfDay == 2 && Read.Scene.Weather == 1;
+		for (size_t i = 0; bSame && i < 3; ++i)
+		{
+			const VDS::SceneObject& A = Original.Scene.Objects[i];
+			const VDS::SceneObject& B = Read.Scene.Objects[i];
+			bSame = A.Brush == B.Brush && A.X == B.X && A.Y == B.Y && A.YawDeg == B.YawDeg;
+		}
+		Check(bSame && VDS::CheckScene(Read.Scene).empty(), "A saved scene reads back as it was");
+
+		VDS::ScenarioData Old;
+		Check(VDS::DeserializeScenarioFromJson(VDS::SerializeScenarioToJson(VDS::CreateDefaultHighwayScenario(10)), Old) && !Old.bHasScene,
+			"A file from before scenes still loads");
+
+		bool bAllRefused = true;
+		for (size_t Length = 0; Length < Json.rfind('}'); ++Length)
+		{
+			VDS::ScenarioData Untouched;
+			Untouched.Name = "untouched";
+			bAllRefused &= !VDS::DeserializeScenarioFromJson(Json.substr(0, Length), Untouched) && Untouched.Name == "untouched";
+		}
+		Check(bAllRefused, "A file cut short anywhere is refused and changes nothing");
+
+		auto Refused = [&Json](const std::string& From, const std::string& To)
+		{
+			std::string Damaged = Json;
+			const size_t At = Damaged.find(From);
+			if (At == std::string::npos) return false;
+			Damaged.replace(At, From.size(), To);
+			VDS::ScenarioData Out;
+			return !VDS::DeserializeScenarioFromJson(Damaged, Out);
+		};
+		Check(Refused("\"Van\"", "\"Tank\"") && Refused("\"SetPiece\"", "\"Chess\"") && Refused("\"x\": 12000.000", "\"x\": nan")
+			&& Refused("\"x\": 12000.000", "\"x\": inf") && Refused("\"vehicles\": 40", "\"vehicles\": 40.5")
+			&& Refused("\"hero\": 3,", "") && Refused(", \"yawDeg\": 90.000", "") && Refused("\"layout\": 2", "\"layout\": \"2\""),
+			"Damaged and missing values are refused");
+		VDS::ScenarioData Out;
+		Check(!VDS::DeserializeScenarioFromJson(Json + "x", Out) && !VDS::DeserializeScenarioFromJson("not a scene", Out)
+			&& !VDS::DeserializeScenarioFromJson("{\"a\": " + std::string(100000, '['), Out)
+			&& !VDS::DeserializeScenarioFromJson(std::string(2000000, ' ') + Json, Out), "Junk, deep nesting and huge files are refused");
+
+		auto Bad = [](auto Change)
+		{
+			VDS::SavedScene Scene = SceneScenario().Scene;
+			Change(Scene);
+			return !VDS::CheckScene(Scene).empty();
+		};
+		using Scene = VDS::SavedScene;
+		Check(Bad([](Scene& S) { S.Mode = 5; }) && Bad([](Scene& S) { S.Layout = -1; }) && Bad([](Scene& S) { S.Layout = 7; })
+			&& Bad([](Scene& S) { S.SpeedKmh = 19.0f; }) && Bad([](Scene& S) { S.SpeedKmh = 161.0f; })
+			&& Bad([](Scene& S) { S.Vehicles = 4; }) && Bad([](Scene& S) { S.Vehicles = 151; })
+			&& Bad([](Scene& S) { S.Hero = 6; }) && Bad([](Scene& S) { S.TimeOfDay = 4; }) && Bad([](Scene& S) { S.Weather = -1; }),
+			"Settings outside their limits are refused");
+		Check(Bad([](Scene& S) { S.Objects[0].Brush = 8; }) && Bad([](Scene& S) { S.Objects[0].X = 500000.0f; })
+			&& Bad([](Scene& S) { S.Objects[0].Y = -5000.0f; }) && Bad([](Scene& S) { S.Objects[0].Y = 4000.0f; })
+			&& Bad([](Scene& S) { S.Objects[0].YawDeg = 720.0f; }) && Bad([](Scene& S) { S.Objects[0].X = std::nanf(""); })
+			&& Bad([](Scene& S) { S.Objects.assign(301, S.Objects[0]); S.Mode = 0; }), "Objects outside their limits are refused");
+		Check(Bad([](Scene& S) { S.Objects.assign(40, { 4, 12000.0f, 0.0f, 0.0f }); })
+			&& !Bad([](Scene& S) { S.Objects.assign(40, { 4, 12000.0f, 0.0f, 0.0f }); S.Mode = 0; }),
+			"The Set Piece budget holds for a loaded scene, and only in Set Piece");
+	}
+
 	void TestScenarioJsonRoundTrip()
 	{
 		VDS::ScenarioData Original;
@@ -1363,6 +1447,7 @@ int main()
 	TestDetachablePartsGlassAndDebris();
 	TestVehicleParts();
 	TestScenarioJsonRoundTrip();
+	TestSavedScene();
 	TestChainReactionScoringAndSimulator();
 	TestStrainStressAndDeformedBounds();
 	TestInjuryModel();

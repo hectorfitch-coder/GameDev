@@ -740,7 +740,7 @@ void SVDSPauseMenu::BuildControlsRows()
 		{ TEXT("Left / right mouse"), TEXT("Place / delete (staging)") },
 		{ TEXT("Wheel, Q, Z"), TEXT("Rotate (staging)") },
 		{ TEXT("Files and menu"), nullptr },
-		{ TEXT("F5 / F9"), TEXT("Save / load the layout") },
+		{ TEXT("F5 / F9"), TEXT("Save (staging) / load the scene") },
 		{ TEXT("F6 / F7"), TEXT("Record / play a replay") },
 		{ TEXT("Esc / P"), TEXT("Pause menu") },
 		{ TEXT("Gamepad"), nullptr },

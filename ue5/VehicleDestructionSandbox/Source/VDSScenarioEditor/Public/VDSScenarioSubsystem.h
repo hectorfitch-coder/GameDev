@@ -25,6 +25,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "VDS|Scenario")
 	bool LoadScenarioFromFile(const FString& SlotName);
 
+	/** Writes a staged scene to the slot, in the scenario format. */
+	bool SaveSceneToFile(const FString& SlotName, const VDS::SavedScene& Scene);
+	/** Reads and checks a slot. False, with OutError saying why, if it is missing or damaged. */
+	bool ReadSceneFile(const FString& SlotName, VDS::ScenarioData& OutData, FString& OutError) const;
+
 	UFUNCTION(BlueprintCallable, Category = "VDS|Scenario")
 	void CaptureResetSnapshot();
 
