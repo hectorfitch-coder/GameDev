@@ -14,6 +14,7 @@ class USpotLightComponent;
 class USpringArmComponent;
 class UVDSDeformationComponent;
 class AVDSDebrisPiece;
+struct FVDSCutSection;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnVDSDebrisActorSpawned, AVDSDebrisPiece*, DebrisPiece);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnVDSPlayerHeavyImpact, float, ImpactDeltaVMps);
@@ -220,6 +221,8 @@ private:
 	UFUNCTION()
 	void HandleGlassShattered(FName PaneName, FVector LocalCentre);
 
+	void ReleaseLooseParts();
+	void SpawnLoosePart(const TArray<FVDSCutSection>& Sections, const FTransform& MeshTransform, bool bSheetMetal, float MassKg, const FVector& LocalVelCm);
 	void RebuildBodyAndWheelMeshes();
 	bool TryBuildBodyFromStaticMesh();
 	bool TryBuildWheelFromStaticMesh(int32 WheelIndex, UProceduralMeshComponent* WheelComp);
@@ -279,6 +282,15 @@ private:
 	float BonnetFlapVelDeg = 0.0f;
 	float LastForwardSpeedCm = 0.0f;
 	bool bGlassCrackedMaterialApplied = false;
+
+	/** Parts that have broken off but are not yet cut out of the body. */
+	struct FLoosePart
+	{
+		uint8 Part = 0; // VDS::DetachablePartId
+		FVector LocalVelCm = FVector::ZeroVector;
+	};
+	TArray<FLoosePart> LooseParts;
+	double LastRammedSeconds = -10.0;
 
 	// FX & camera punch accumulators.
 	float SmokeAccum = 0.0f;

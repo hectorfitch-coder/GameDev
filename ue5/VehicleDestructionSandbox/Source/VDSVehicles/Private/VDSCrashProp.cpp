@@ -18,6 +18,7 @@ AVDSCrashProp::AVDSCrashProp()
 	CollisionBox->InitBoxExtent(FVector(100.0f, 100.0f, 60.0f));
 	CollisionBox->SetCollisionProfileName(TEXT("BlockAll"));
 	CollisionBox->SetSimulatePhysics(false);
+	CollisionBox->SetMaxDepenetrationVelocity(NAME_None, AVDSDebrisPiece::MaxDepenetrationCmPerSec);
 	SetRootComponent(CollisionBox);
 
 	VisualMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("VisualMesh"));
@@ -29,6 +30,7 @@ AVDSCrashProp::AVDSCrashProp()
 void AVDSCrashProp::BeginPlay()
 {
 	Super::BeginPlay();
+	CollisionBox->SetPhysMaterialOverride(AVDSDebrisPiece::GetCrashMaterial(AVDSDebrisPiece::ESurface::Debris));
 	CollisionBox->OnComponentHit.AddDynamic(this, &AVDSCrashProp::HandlePropHit);
 	if (!bInitialised)
 	{
@@ -507,7 +509,7 @@ void AVDSCrashProp::TriggerHazardShockwave()
 		}
 	}
 
-	// Emergent pure-physics shockwave launches and crumples nearby vehicles.
+	// The blast shoves nearby vehicles outwards and crumples them. It lifts them about 30 cm at most, and heavy ones less.
 	for (TActorIterator<AVDSDestructibleVehicle> It(World); It; ++It)
 	{
 		AVDSDestructibleVehicle* Veh = *It;
@@ -517,13 +519,14 @@ void AVDSCrashProp::TriggerHazardShockwave()
 		if (Dist < ShockRadiusCm)
 		{
 			const float Falloff = 1.0f - (Dist / ShockRadiusCm);
-			const FVector RadialDir = ((VehLoc - MyLoc).GetSafeNormal() + FVector(0.0f, 0.0f, 0.55f)).GetSafeNormal();
+			const FVector RadialDir = ((VehLoc - MyLoc).GetSafeNormal() + FVector(0.0f, 0.0f, 0.18f)).GetSafeNormal();
 			Veh->bYieldedToPhysics = true;
 			if (!Veh->bStagingFrozen && Veh->ChassisBox->IsSimulatingPhysics())
 			{
-				Veh->ChassisBox->AddImpulse(RadialDir * (1350.0f * Falloff), NAME_None, true);
+				const float MassScale = FMath::Clamp(FMath::Sqrt(1450.0f / FMath::Max(Veh->ChassisBox->GetMass(), 1.0f)), 0.3f, 1.0f);
+				Veh->ChassisBox->AddImpulse(RadialDir * (1350.0f * Falloff * MassScale), NAME_None, true);
 				Veh->ChassisBox->AddAngularImpulseInDegrees(
-					FVector(FMath::FRandRange(-180.0f, 180.0f), FMath::FRandRange(-220.0f, 220.0f), FMath::FRandRange(-140.0f, 140.0f)) * Falloff,
+					FVector(FMath::FRandRange(-60.0f, 60.0f), FMath::FRandRange(-50.0f, 50.0f), FMath::FRandRange(-140.0f, 140.0f)) * (Falloff * MassScale),
 					NAME_None,
 					true);
 			}
@@ -543,7 +546,7 @@ void AVDSCrashProp::TriggerHazardShockwave()
 		if (Dist < ShockRadiusCm)
 		{
 			const float Falloff = 1.0f - (Dist / ShockRadiusCm);
-			const FVector Dir = ((Piece->GetActorLocation() - MyLoc).GetSafeNormal() + FVector(0.0f, 0.0f, 0.65f)).GetSafeNormal();
+			const FVector Dir = ((Piece->GetActorLocation() - MyLoc).GetSafeNormal() + FVector(0.0f, 0.0f, 0.3f)).GetSafeNormal();
 			Piece->CollisionBox->AddImpulse(Dir * (1100.0f * Falloff), NAME_None, true);
 		}
 	}
@@ -552,7 +555,7 @@ void AVDSCrashProp::TriggerHazardShockwave()
 	for (int32 i = 0; i < 8; ++i)
 	{
 		const FVector Jitter(FMath::FRandRange(-80.0f, 80.0f), FMath::FRandRange(-80.0f, 80.0f), FMath::FRandRange(20.0f, 90.0f));
-		const FVector Vel(FMath::FRandRange(-900.0f, 900.0f), FMath::FRandRange(-900.0f, 900.0f), FMath::FRandRange(450.0f, 1150.0f));
+		const FVector Vel(FMath::FRandRange(-900.0f, 900.0f), FMath::FRandRange(-900.0f, 900.0f), FMath::FRandRange(200.0f, 600.0f));
 		const FVector Ang(FMath::FRandRange(-420.0f, 420.0f), FMath::FRandRange(-420.0f, 420.0f), FMath::FRandRange(-420.0f, 420.0f));
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -564,7 +567,7 @@ void AVDSCrashProp::TriggerHazardShockwave()
 			}
 			else
 			{
-				Piece->InitialiseDebris(FVector(24.0f, 18.0f, 4.0f), FLinearColor(0.98f, 0.72f, 0.14f), 8.0f, Vel, Ang);
+				Piece->InitialiseShard(26.0f, FLinearColor(0.98f, 0.72f, 0.14f), 8.0f, Vel, Ang);
 			}
 			OnDebrisSpawned.Broadcast(Piece);
 		}

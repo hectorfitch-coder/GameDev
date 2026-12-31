@@ -19,6 +19,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Sound/SoundBase.h"
 #include "StaticMeshResources.h"
 
@@ -36,6 +37,7 @@ AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 	ChassisBox->SetNotifyRigidBodyCollision(true);
 	ChassisBox->SetLinearDamping(0.08f);
 	ChassisBox->SetAngularDamping(0.55f);
+	ChassisBox->SetMaxDepenetrationVelocity(NAME_None, AVDSDebrisPiece::MaxDepenetrationCmPerSec);
 	SetRootComponent(ChassisBox);
 
 	BodyMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("BodyMesh"));
@@ -152,6 +154,7 @@ void AVDSDestructibleVehicle::BeginPlay()
 {
 	Super::BeginPlay();
 
+	ChassisBox->SetPhysMaterialOverride(AVDSDebrisPiece::GetCrashMaterial(AVDSDebrisPiece::ESurface::Vehicle));
 	ChassisBox->OnComponentHit.AddDynamic(this, &AVDSDestructibleVehicle::HandleChassisHit);
 	if (DeformationComponent)
 	{
@@ -159,6 +162,7 @@ void AVDSDestructibleVehicle::BeginPlay()
 		ChassisBox->OnComponentHit.RemoveAll(DeformationComponent);
 		DeformationComponent->OnPanelDetached.AddDynamic(this, &AVDSDestructibleVehicle::HandlePanelDetached);
 		DeformationComponent->OnGlassShattered.AddDynamic(this, &AVDSDestructibleVehicle::HandleGlassShattered);
+		DeformationComponent->AddTickPrerequisiteActor(this); // so that crumpling and lost parts share one mesh update
 	}
 
 	ConfigureVehicle(VehicleCategory, BodyPaintColour, bAIControlled, TargetCruiseSpeedMps, LaneCenterYCm);
@@ -356,6 +360,7 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	LastYawDeg = static_cast<float>(GetActorRotation().Yaw);
 	LastForwardSpeedCm = 0.0f;
 	bGlassCrackedMaterialApplied = false;
+	LooseParts.Reset();
 	LastColliderShrinkRatio = 0.0f;
 	CameraShakeIntensity = 0.0f;
 	CameraFovKick = 0.0f;
@@ -397,6 +402,7 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 		DeformationComponent->VehicleCategory = InCategory;
 		DeformationComponent->BodyDimensionsCm = FVector(RestChassisHalfCm.X * 2.0f, RestChassisHalfCm.Y * 2.0f, RestChassisHalfCm.Z / 0.42f);
 		DeformationComponent->ResetDeformation();
+		DeformationComponent->AssignParts(RestChassisHalfCm.Y);
 	}
 }
 
@@ -771,7 +777,7 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 		WheelLocalOffsets[3] = FVector(-AxleX,  TrackY, AnchorZ);
 	}
 
-	// Compute exact resting ground plane in ChassisBox local space (matches SpringK = Mass * 22 across 4 corners).
+	// Compute exact resting ground plane in ChassisBox local space (matches SpringK in UpdateSuspensionAndDrive).
 	const float EqCompressionCm = 980.0f / 88.0f;
 	const float WheelRestCenterZ = AnchorZ - (SuspensionRestLengthCm - EqCompressionCm);
 	const float GroundRestZ = WheelRestCenterZ - WheelRadiusCm;
@@ -1478,6 +1484,7 @@ void AVDSDestructibleVehicle::Tick(float DeltaSeconds)
 	{
 		UpdateAICruise();
 	}
+	ReleaseLooseParts();
 	UpdateSuspensionAndDrive(DeltaSeconds);
 	UpdateMechanicalAndFX(DeltaSeconds);
 	UpdateCameraEffects(DeltaSeconds);
@@ -1590,9 +1597,14 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 	const FVector Right = T.GetUnitAxis(EAxis::Y);
 
 	const float Mass = ChassisMassKg;
-	const float SpringK = Mass * 22.0f;
-	// These forces are held for the whole frame, so at low frame rates full damping overshoots and flips the car.
-	const float DamperC = Mass * 4.2f * FMath::Min(1.0f, 0.025f / FMath::Max(DeltaSeconds, 0.001f));
+	// Per unit of the mass that one wheel carries. Damping is just above critical (2 * sqrt(88) = 18.8), so a car settles in one movement.
+	constexpr float SpringK = 88.0f;
+	constexpr float DamperC = 20.0f;
+	constexpr float Gravity = 980.0f;
+	// The force is held for the whole frame, so solve for the speed at the end of it. An explicit damper overshoots
+	// at low frame rates and pumps the car up and down.
+	const float SuspDt = FMath::Clamp(DeltaSeconds, 0.001f, 0.1f);
+	const float SuspDenominator = 1.0f + SuspDt * DamperC + SuspDt * SuspDt * SpringK;
 	const float MaxTraceLen = SuspensionRestLengthCm + WheelRadiusCm;
 	const float DriveAccelBase = (VehicleCategory == EVDSVehicleCategory::Bus || VehicleCategory == EVDSVehicleCategory::Lorry) ? 820.0f : 1480.0f;
 	float EffectiveAccel = bBoost ? DriveAccelBase * 2.15f : DriveAccelBase;
@@ -1618,6 +1630,7 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 	bCurrentlyScraping = false;
 	UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>();
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(VDSSuspension), false, this);
+	Params.bFindInitialOverlaps = false; // a wheel pushed inside another car must not be fired upwards
 
 	for (int32 i = 0; i < 4; ++i)
 	{
@@ -1637,7 +1650,8 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 		const FVector TraceEnd = AnchorWorld - Up * (CornerRestLen + EffectiveWheelR);
 
 		FHitResult Hit;
-		if (World->LineTraceSingleByChannel(Hit, AnchorWorld, TraceEnd, ECC_Visibility, Params))
+		if (World->LineTraceSingleByChannel(Hit, AnchorWorld, TraceEnd, ECC_Visibility, Params)
+			&& FVector::DotProduct(Up, Hit.ImpactNormal) > 0.35) // the side of another car is not ground
 		{
 			++GroundedWheels;
 			const float CurrentLen = Hit.Distance - EffectiveWheelR;
@@ -1645,8 +1659,9 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 
 			const FVector PointVel = ChassisBox->GetPhysicsLinearVelocityAtPoint(AnchorWorld);
 			// Damp movement relative to the surface. Damping against Up alone held the nose down on slopes and drove it into ramps.
-			const float VelAlongUp = FVector::DotProduct(PointVel, Hit.ImpactNormal) / FMath::Max(0.35f, static_cast<float>(FVector::DotProduct(Up, Hit.ImpactNormal)));
-			const float SpringForce = FMath::Max(0.0f, Compression * SpringK - VelAlongUp * DamperC);
+			const float VelAlongUp = FVector::DotProduct(PointVel, Hit.ImpactNormal) / FVector::DotProduct(Up, Hit.ImpactNormal);
+			const float NextVel = (VelAlongUp + SuspDt * (Compression * SpringK - Gravity)) / SuspDenominator;
+			const float SpringForce = Mass * 0.25f * FMath::Max(0.0f, (NextVel - VelAlongUp) / SuspDt + Gravity);
 			ChassisBox->AddForceAtLocation(Up * SpringForce, AnchorWorld);
 
 			// Hydroplaning on spreading oil/coolant puddles + blown-tyre bare-rim grip loss.
@@ -1947,13 +1962,17 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 		return;
 	}
 
+	// Vehicles no longer rebound, so contacts push 1.3 times less than with the engine's bouncy default (restitution 0.3).
+	// The damage limits were set with that, and the energy now goes into crumpling.
+	NormalImpulse *= 1.3;
 	const float ImpulseNs = static_cast<float>(NormalImpulse.Size() * 0.01);
 	const float DeltaVMps = ImpulseNs / FMath::Max(ChassisMassKg, 400.0f);
 
 	// Sliding up the face of a ramp is not a crash. Hitting its back or side, or landing hard on it, still is.
+	// The ramp never bounced, so its contacts only had restitution 0.15: 12.4 is the old limit of 11 x 1.3 / 1.15.
 	const AVDSCrashProp* Prop = Cast<AVDSCrashProp>(OtherActor);
 	if (Prop && !Prop->bIsBreakablePole && Prop->PropType == EVDSCrashPropType::LaunchRamp
-		&& FMath::Abs(Hit.ImpactNormal.Z) > 0.7f && DeltaVMps < 11.0f)
+		&& FMath::Abs(Hit.ImpactNormal.Z) > 0.7f && DeltaVMps < 12.4f)
 	{
 		return;
 	}
@@ -2063,10 +2082,14 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 	{
 		if (AVDSDestructibleVehicle* OtherVeh = Cast<AVDSDestructibleVehicle>(OtherActor))
 		{
-			if (OtherVeh->ChassisBox && OtherVeh->ChassisBox->IsSimulatingPhysics())
+			// Contacts are reported every physics step, so without a pause the shove would add up and throw both cars.
+			const double Now = GetWorld()->GetTimeSeconds();
+			if (OtherVeh->ChassisBox && OtherVeh->ChassisBox->IsSimulatingPhysics() && Now - OtherVeh->LastRammedSeconds > 0.4)
 			{
 				const float MassRatio = FMath::Clamp(ChassisMassKg / FMath::Max(OtherVeh->ChassisMassKg, 800.0f), 0.45f, 2.2f);
-				const FVector RamVel = GetActorForwardVector() * (780.0f * MassRatio) + FVector(0.0f, 0.0f, 260.0f * MassRatio);
+				const FVector RamDir = GetActorForwardVector().GetSafeNormal2D(); // along the road, not up
+				const FVector RamVel = RamDir * (780.0f * MassRatio);
+				OtherVeh->LastRammedSeconds = Now;
 				OtherVeh->bYieldedToPhysics = true;
 				OtherVeh->ChassisBox->AddImpulse(RamVel, NAME_None, true);
 				if (OtherVeh->DeformationComponent)
@@ -2074,88 +2097,181 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 					OtherVeh->DeformationComponent->ApplyWorldImpact(Hit.ImpactPoint, NormalImpulse * 1.45f, 1.35f);
 				}
 				// Preserve slight forward punch so the player ploughs through the queue.
-				ChassisBox->AddImpulse(GetActorForwardVector() * 190.0f, NAME_None, true);
+				ChassisBox->AddImpulse(RamDir * 190.0f, NAME_None, true);
 			}
 		}
 	}
 }
 
-void AVDSDestructibleVehicle::HandlePanelDetached(FName PartName, FVector LocalReleasePos, FVector ImpulseVel)
+void AVDSDestructibleVehicle::HandlePanelDetached(FName PartName, FVector /*LocalReleasePos*/, FVector ImpulseVel)
 {
-	UWorld* World = GetWorld();
-	if (!World) return;
+	using EPart = VDS::DetachablePartId;
+	uint8 Part = 0;
+	while (Part < static_cast<uint8>(EPart::Count) && PartName != FName(VDS::DetachablePartName(static_cast<EPart>(Part))))
+	{
+		++Part;
+	}
+	switch (static_cast<EPart>(Part))
+	{
+	case EPart::Count:           return;
+	case EPart::Bonnet:          bBonnetAttached = false; break;
+	case EPart::FrontBumper:     bFrontBumperAttached = false; break;
+	case EPart::RearBumper:      bRearBumperAttached = false; break;
+	case EPart::DoorFrontLeft:   bLeftDoorAttached = false; break;
+	case EPart::DoorFrontRight:  bRightDoorAttached = false; break;
+	case EPart::WheelFrontLeft:  bWheelAttached[0] = false; break;
+	case EPart::WheelFrontRight: bWheelAttached[1] = false; break;
+	case EPart::WheelRearLeft:   bWheelAttached[2] = false; break;
+	case EPart::WheelRearRight:  bWheelAttached[3] = false; break;
+	default: break;
+	}
+	// A hard hit breaks off several parts at once, so Tick cuts them out together.
+	LooseParts.Add({ Part, ImpulseVel });
+}
 
-	const FTransform T = ChassisBox->GetComponentTransform();
-	const FVector SpawnLoc = T.TransformPosition(LocalReleasePos) + FVector(0, 0, 28.0f);
-	const FVector WorldVel = ChassisBox->GetPhysicsLinearVelocity() + T.TransformVectorNoScale(ImpulseVel);
-
-	const FString NameStr = PartName.ToString();
-	if (NameStr.Contains(TEXT("Bonnet")))
+namespace
+{
+	/** Adds a copy of a separate mesh (a wheel, or a panel of the built-in body) to a loose part. */
+	void AppendMeshSections(UProceduralMeshComponent* Mesh, const FTransform& ToPart, TArray<FVDSCutSection>& Out)
 	{
-		bBonnetAttached = false;
-		if (BonnetMesh) BonnetMesh->SetVisibility(false);
-	}
-	else if (NameStr.Contains(TEXT("FrontBumper")))
-	{
-		bFrontBumperAttached = false;
-		if (FrontBumperMesh) FrontBumperMesh->SetVisibility(false);
-	}
-	else if (NameStr.Contains(TEXT("RearBumper")))
-	{
-		bRearBumperAttached = false;
-		if (RearBumperMesh) RearBumperMesh->SetVisibility(false);
-	}
-	else if (NameStr.Contains(TEXT("DoorFrontLeft")))
-	{
-		bLeftDoorAttached = false;
-		if (LeftDoorMesh) LeftDoorMesh->SetVisibility(false);
-	}
-	else if (NameStr.Contains(TEXT("DoorFrontRight")))
-	{
-		bRightDoorAttached = false;
-		if (RightDoorMesh) RightDoorMesh->SetVisibility(false);
-	}
-
-	const bool bIsWheel = NameStr.Contains(TEXT("Wheel"));
-	int32 DetachedWheelIdx = -1;
-	if (bIsWheel)
-	{
-		int32 WheelIdx = -1;
-		if (NameStr.Contains(TEXT("FrontLeft"))) WheelIdx = 0;
-		else if (NameStr.Contains(TEXT("FrontRight"))) WheelIdx = 1;
-		else if (NameStr.Contains(TEXT("RearLeft"))) WheelIdx = 2;
-		else if (NameStr.Contains(TEXT("RearRight"))) WheelIdx = 3;
-		DetachedWheelIdx = WheelIdx;
-		if (WheelIdx >= 0 && WheelIdx < 4)
+		for (int32 SecIdx = 0; SecIdx < Mesh->GetNumSections(); ++SecIdx)
 		{
-			bWheelAttached[WheelIdx] = false;
-			if (WheelMeshes[WheelIdx]) WheelMeshes[WheelIdx]->SetVisibility(false);
+			const FProcMeshSection* Src = Mesh->GetProcMeshSection(SecIdx);
+			if (!Src || !Src->bSectionVisible || Src->ProcIndexBuffer.Num() == 0)
+			{
+				continue; // a blown tyre is a hidden section
+			}
+			FVDSCutSection& Cut = Out.AddDefaulted_GetRef();
+			Cut.Material = Mesh->GetMaterial(SecIdx);
+			for (const FProcMeshVertex& V : Src->ProcVertexBuffer)
+			{
+				Cut.Verts.Add(ToPart.TransformPosition(V.Position));
+				Cut.Normals.Add(ToPart.TransformVectorNoScale(V.Normal));
+				Cut.UVs.Add(V.UV0);
+				Cut.Colors.Add(V.Color);
+				Cut.Tangents.Add(FProcMeshTangent(ToPart.TransformVectorNoScale(V.Tangent.TangentX), V.Tangent.bFlipTangentY));
+			}
+			for (const uint32 Index : Src->ProcIndexBuffer)
+			{
+				Cut.Tris.Add(static_cast<int32>(Index));
+			}
 		}
 	}
 
+	float GetPartMassKg(VDS::DetachablePartId Part)
+	{
+		switch (Part)
+		{
+		case VDS::DetachablePartId::FrontBumper:
+		case VDS::DetachablePartId::RearBumper:     return 12.0f;
+		case VDS::DetachablePartId::Bonnet:
+		case VDS::DetachablePartId::BootLid:        return 18.0f;
+		case VDS::DetachablePartId::WingFrontLeft:
+		case VDS::DetachablePartId::WingFrontRight: return 7.0f;
+		default:                                    return 26.0f; // doors
+		}
+	}
+}
+
+void AVDSDestructibleVehicle::ReleaseLooseParts()
+{
+	if (LooseParts.Num() == 0)
+	{
+		return;
+	}
+	// Each turn sends one body mesh to the GPU again and spawns a few actors, so other cars take turns, one a frame.
+	static uint64 LastTurnFrame = 0;
+	if (bAIControlled)
+	{
+		if (LastTurnFrame == GFrameCounter)
+		{
+			return;
+		}
+		LastTurnFrame = GFrameCounter;
+	}
+	TRACE_CPUPROFILER_EVENT_SCOPE(VDS_ReleaseLooseParts);
+
+	using EPart = VDS::DetachablePartId;
+	constexpr int32 MaxPartsPerTurn = 6;
+	const int32 Num = FMath::Min(LooseParts.Num(), MaxPartsPerTurn);
+	TArray<uint8> Ids;
+	for (int32 i = 0; i < Num; ++i)
+	{
+		Ids.Add(LooseParts[i].Part);
+	}
+	TArray<TArray<FVDSCutSection>> Cuts;
+	Cuts.SetNum(Num);
+	if (DeformationComponent)
+	{
+		DeformationComponent->CutParts(Ids, Cuts);
+	}
+
+	for (int32 i = 0; i < Num; ++i)
+	{
+		const EPart Part = static_cast<EPart>(Ids[i]);
+		const FVector LocalVel = LooseParts[i].LocalVelCm;
+		if (Part >= EPart::WheelFrontLeft && Part <= EPart::WheelRearRight)
+		{
+			UProceduralMeshComponent* Wheel = WheelMeshes[Ids[i] - static_cast<uint8>(EPart::WheelFrontLeft)];
+			if (Wheel && Wheel->IsVisible())
+			{
+				TArray<FVDSCutSection> Sections;
+				AppendMeshSections(Wheel, FTransform::Identity, Sections);
+				Wheel->SetVisibility(false);
+				SpawnLoosePart(Sections, Wheel->GetComponentTransform(), false, 22.0f, LocalVel);
+			}
+			continue;
+		}
+
+		// The built-in body has some of its panels as separate meshes.
+		UProceduralMeshComponent* Panel = nullptr;
+		switch (Part)
+		{
+		case EPart::Bonnet:         Panel = BonnetMesh; break;
+		case EPart::FrontBumper:    Panel = FrontBumperMesh; break;
+		case EPart::RearBumper:     Panel = RearBumperMesh; break;
+		case EPart::DoorFrontLeft:  Panel = LeftDoorMesh; break;
+		case EPart::DoorFrontRight: Panel = RightDoorMesh; break;
+		default: break;
+		}
+		if (Panel && !bUsingImportedStaticMesh)
+		{
+			AppendMeshSections(Panel, Panel->GetRelativeTransform(), Cuts[i]);
+			Panel->SetVisibility(false);
+		}
+		SpawnLoosePart(Cuts[i], BodyMesh->GetComponentTransform(), true, GetPartMassKg(Part), LocalVel);
+	}
+	LooseParts.RemoveAt(0, Num);
+}
+
+void AVDSDestructibleVehicle::SpawnLoosePart(
+	const TArray<FVDSCutSection>& Sections,
+	const FTransform& MeshTransform,
+	bool bSheetMetal,
+	float MassKg,
+	const FVector& LocalVelCm)
+{
+	FBox Bounds(ForceInit);
+	for (const FVDSCutSection& Section : Sections)
+	{
+		Bounds += FBox(Section.Verts);
+	}
+	if (!Bounds.IsValid || Bounds.GetExtent().GetMax() < 8.0)
+	{
+		return; // nothing there, or only scraps
+	}
+
+	const FVector Location = MeshTransform.TransformPosition(Bounds.GetCenter());
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	if (AVDSDebrisPiece* Piece = World->SpawnActor<AVDSDebrisPiece>(SpawnLoc, T.Rotator(), Params))
+	if (AVDSDebrisPiece* Piece = GetWorld()->SpawnActor<AVDSDebrisPiece>(Location, MeshTransform.Rotator(), Params))
 	{
-		if (bIsWheel)
-		{
-			const bool bRimOnly = (DetachedWheelIdx >= 0 && DetachedWheelIdx < 4 && bTyreBlown[DetachedWheelIdx]);
-			Piece->InitialiseCylinderDebris(
-				bRimOnly ? (WheelRadiusCm * 0.62f) : WheelRadiusCm,
-				WheelWidthCm,
-				bRimOnly ? FLinearColor(0.72f, 0.75f, 0.78f) : FLinearColor(0.08f, 0.08f, 0.09f),
-				22.0f,
-				WorldVel,
-				FVector(220, 480, 140));
-			Piece->ApplyMaterialOverride(bRimOnly ? TEXT("/Game/Materials/M_VDS_Alloy.M_VDS_Alloy") : TEXT("/Game/Materials/M_VDS_Rubber.M_VDS_Rubber"));
-		}
-		else
-		{
-			const FVector HalfSize = NameStr.Contains(TEXT("Bumper"))
-				? FVector(16.0f, ChassisDimensionsCm.Y * 0.44f, 14.0f)
-				: (NameStr.Contains(TEXT("Bonnet")) ? FVector(52.0f, 64.0f, 6.0f) : FVector(46.0f, 8.0f, 34.0f));
-			Piece->InitialiseDebris(HalfSize, BodyPaintColour * 0.85f, 16.0f, WorldVel, FVector(180, -240, 190));
-		}
+		// The part leaves with the speed that its place on the car has, plus a little of its own.
+		const FVector Velocity = ChassisBox->GetPhysicsLinearVelocityAtPoint(Location)
+			+ ChassisBox->GetComponentTransform().TransformVectorNoScale(LocalVelCm);
+		const FVector Spin = ChassisBox->GetPhysicsAngularVelocityInDegrees()
+			+ FVector(FMath::FRandRange(-50.0f, 50.0f), FMath::FRandRange(-50.0f, 50.0f), FMath::FRandRange(-70.0f, 70.0f));
+		Piece->InitialiseVehiclePart(Sections, Bounds, bSheetMetal, MassKg, Velocity, Spin);
 		OnDebrisSpawned.Broadcast(Piece);
 	}
 }
@@ -2204,17 +2320,13 @@ void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector L
 	for (int32 s = 0; s < 8 && ShardsThisFrame < 16; ++s, ++ShardsThisFrame)
 	{
 		const FVector Jitter(FMath::FRandRange(-28.0f, 28.0f), FMath::FRandRange(-38.0f, 38.0f), FMath::FRandRange(10.0f, 38.0f));
-		const FVector Vel = BaseVel + FVector(FMath::FRandRange(-320.0f, 320.0f), FMath::FRandRange(-320.0f, 320.0f), FMath::FRandRange(140.0f, 420.0f));
+		const FVector Vel = BaseVel + FVector(FMath::FRandRange(-240.0f, 240.0f), FMath::FRandRange(-240.0f, 240.0f), FMath::FRandRange(20.0f, 160.0f));
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		if (AVDSDebrisPiece* Shard = World->SpawnActor<AVDSDebrisPiece>(BaseLoc + Jitter, FRotator(FMath::FRandRange(0.0f, 180.0f), FMath::FRandRange(0.0f, 180.0f), 0.0f), Params))
 		{
-			Shard->InitialiseDebris(FVector(12.0f, 9.0f, 2.0f), FLinearColor(0.55f, 0.78f, 0.92f), 1.5f, Vel, FVector(320, 410, -260));
-			// Shards land on the road but ignore cars, wheel traces and the camera.
-			Shard->CollisionBox->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
-			Shard->CollisionBox->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
-			Shard->CollisionBox->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
-			Shard->VisualMesh->SetCastShadow(false);
+			Shard->InitialiseShard(FMath::FRandRange(3.0f, 8.0f), FLinearColor(0.55f, 0.78f, 0.92f), 0.5f, Vel, FVector(320, 410, -260));
+			Shard->PassThroughVehicles();
 			Shard->ApplyMaterialOverride(TEXT("/Game/Materials/M_VDS_CrackedGlass.M_VDS_CrackedGlass"));
 			OnDebrisSpawned.Broadcast(Shard);
 		}

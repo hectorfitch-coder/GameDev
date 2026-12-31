@@ -51,6 +51,9 @@ namespace VDS
 		WheelFrontRight,
 		WheelRearLeft,
 		WheelRearRight,
+		BootLid,
+		WingFrontLeft,
+		WingFrontRight,
 		Count
 	};
 
