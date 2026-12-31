@@ -288,7 +288,13 @@ def build_smoke_flip(mat, texture):
              unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_PER_VERTEX_NON_DIRECTIONAL)
     colour, alpha = flipbook(mat, texture)
     vc = node(mat, unreal.MaterialExpressionVertexColor, -600, -350)
-    base = multiply(mat, vc, colour, -350, -250, a_out=RGB)
+    # The sheet is a dark grey (about 0.1 in linear light), which would turn white tyre smoke black.
+    # Lift it to a light shade between 0.45 and 1, and let the particle set the colour.
+    lifted = binary(mat, unreal.MaterialExpressionAdd, multiply(mat, colour, constant(mat, 5.0, -600, -500), -500, -450),
+                    constant(mat, 0.45, -600, -420), -450, -400)
+    shade = node(mat, unreal.MaterialExpressionClamp, -400, -350, min_default=0.0, max_default=1.0)
+    link(lifted, OUT, shade, ("", "Input"))
+    base = multiply(mat, vc, shade, -350, -250, a_out=RGB)
     output(base, OUT, unreal.MaterialProperty.MP_BASE_COLOR)
     output(constant(mat, 0.95, -350, -100), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
     opacity = multiply(mat, alpha, vc, -350, 100, b_out=ALPHA)

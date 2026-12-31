@@ -5,10 +5,10 @@
         {"source": 237375, "start": 0.395, "length": 0.7, "highpass": 90, "fade_out": 0.12}
       ],
       [
-        {"source": 592388, "start": 1.815, "length": 0.6, "highpass": 90, "fade_out": 0.12}
+        {"source": 592388, "start": 1.815, "length": 0.6, "highpass": 90, "lowpass": 6000, "fade_out": 0.12}
       ],
       [
-        {"source": 587443, "start": 0.795, "length": 0.41, "highpass": 90, "fade_out": 0.1, "pitch": 1.08}
+        {"source": 587443, "start": 0.795, "length": 0.41, "highpass": 90, "lowpass": 6000, "fade_out": 0.1}
       ],
       [
         {"source": 587442, "start": 2.935, "length": 0.8, "highpass": 90, "fade_out": 0.2, "pitch": 1.12}
@@ -52,7 +52,7 @@
     ]},
     "Crunch": {"loudness": -18, "variants": [
       [
-        {"source": 592388, "start": 1.255, "length": 0.75, "highpass": 200, "fade_out": 0.15},
+        {"source": 592388, "start": 1.255, "length": 0.54, "highpass": 200, "fade_out": 0.12},
         {"source": 104348, "start": 17.755, "length": 0.38, "gain": 0.4, "highpass": 200, "fade_out": 0.1}
       ],
       [
