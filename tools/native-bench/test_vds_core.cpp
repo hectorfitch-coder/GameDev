@@ -1288,16 +1288,24 @@ namespace
 	void TestCityDetail()
 	{
 		using namespace VDS;
-		Check(std::fabs(CityDrawDistanceCm(100.0f) - 42500.0f) < 0.1f, "A tower part is drawn to 425 times its radius");
+		Check(std::fabs(CityDrawDistanceCm(100.0f) - 25500.0f) < 0.1f, "A tower part is drawn to 255 times its radius");
 		const float PixelsAcross = 2.0f * 100.0f / CityDrawDistanceCm(100.0f) * 640.0f;
-		Check(PixelsAcross > 2.8f && PixelsAcross < 3.2f, "It is about 3 pixels across there at 1280 wide and 90 degrees");
+		Check(PixelsAcross > 4.8f && PixelsAcross < 5.2f, "It is about 5 pixels across there at 1280 wide and 90 degrees");
 		Check(CityDrawDistanceCm(0.0f) == CityMinDrawDistanceCm && CityDrawDistanceCm(20.0f) == CityMinDrawDistanceCm,
-			"Small parts are drawn to 150 m");
-		Check(CityDrawDistanceCm(5000.0f) == CityMaxDrawDistanceCm, "Large parts stop at 900 m");
-		Check(CityBoxStartCm(90000.0f) < 90000.0f && CityBoxStartCm(90000.0f) > 80000.0f, "The box starts a little before the walls stop");
+			"Small parts are drawn to 120 m");
+		Check(CityDrawDistanceCm(5000.0f) == CityMaxDrawDistanceCm, "Large parts stop at 500 m");
+		const float BoxStart = CityBoxStartCm(CityMaxDrawDistanceCm);
+		Check(BoxStart < CityMaxDrawDistanceCm && BoxStart > 45000.0f, "The box starts a little before the walls stop");
+		bool bSame = true;
+		for (const float Scale : { 0.4f, 1.0f, 3.0f, 10.0f })
+		{
+			bSame &= std::fabs(CityUnscaledCm(25500.0f, Scale) * Scale - 25500.0f) < 0.1f;
+		}
+		Check(bSame, "The view distance setting does not move where a tower part stops");
+		Check(std::isfinite(CityUnscaledCm(25500.0f, 0.0f)), "A view distance scale of nothing does not divide by nothing");
 		// A tower 50 m square and 400 m tall, wider of bounds than any expected, is not looked at from 1.3 km.
 		const float Radius = std::sqrt(2500.0f * 2500.0f * 2.0f + 20000.0f * 20000.0f);
-		Check(CityComponentDrawDistanceCm(CityMaxDrawDistanceCm, Radius) < 130000.0f, "The walls of a very tall tower are off at 1.3 km");
+		Check(CityComponentDrawDistanceCm(CityMaxDrawDistanceCm, Radius) < 75000.0f, "The walls of a very tall tower are off at 750 m");
 	}
 
 	void TestHills()

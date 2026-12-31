@@ -115,14 +115,11 @@ namespace
 		return RoadPositions(VDS::Road::BridgeX, VDS::Road::BridgeSpacing, VDS::Road::MinX + 5000.0f, VDS::Road::MaxX - 5000.0f);
 	}
 
-	/**
-	 * r.ViewDistanceScale shortens the walls' maximum draw distances but not a box's minimum one, so the boxes are
-	 * brought in to match. Never pushed out.
-	 */
+	/** The towers' draw distances are divided by this, so that they are the same at every view distance setting. */
 	float ViewDistanceScale()
 	{
 		const IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ViewDistanceScale"));
-		return Variable ? FMath::Clamp(Variable->GetFloat(), 0.0f, 1.0f) : 1.0f;
+		return Variable ? Variable->GetFloat() : 1.0f;
 	}
 
 	TArray<float> GantryXs()
@@ -565,7 +562,7 @@ void AVDSHighwayArena::GetStagingView(FVector& OutLoc, FRotator& OutRot) const
 void AVDSHighwayArena::UpdateRoad()
 {
 	UpdateRoadLights();
-	UpdateSkylineBoxStarts();
+	UpdateSkylineDrawDistances();
 	// Looked at here, four times a second, so that a new value shows without changing the time of day.
 	if (SkyFillApplied != CVarVDSSkyFill.GetValueOnGameThread())
 	{
@@ -580,17 +577,27 @@ void AVDSHighwayArena::UpdateRoad()
 	WrapTrafficAtRoadEnds();
 }
 
-void AVDSHighwayArena::UpdateSkylineBoxStarts()
+void AVDSHighwayArena::UpdateSkylineDrawDistances()
 {
 	const float Scale = ViewDistanceScale();
 	if (Scale == SkylineViewScale) return;
 	SkylineViewScale = Scale;
-	for (int32 i = 0; i < SkylineBoxes.Num(); ++i)
+	for (const FTowerPart& Part : SkylineParts)
 	{
-		if (!SkylineBoxes[i] || SkylineBoxStartCm[i] <= 0.0f) continue;
-		SkylineBoxes[i]->MinDrawDistance = SkylineBoxStartCm[i] * Scale;
-		SkylineBoxes[i]->MarkRenderStateDirty();
+		ApplyTowerDrawDistance(Part);
 	}
+}
+
+void AVDSHighwayArena::ApplyTowerDrawDistance(const FTowerPart& Part) const
+{
+	UStaticMeshComponent* Mesh = Part.Mesh.Get();
+	if (!Mesh) return;
+	if (UInstancedStaticMeshComponent* Instanced = Cast<UInstancedStaticMeshComponent>(Mesh))
+	{
+		const int32 Cull = FMath::RoundToInt32(VDS::CityUnscaledCm(Part.PartCm, SkylineViewScale));
+		Instanced->SetCullDistances(Cull, Cull);
+	}
+	Mesh->SetCullDistance(VDS::CityUnscaledCm(Part.ComponentCm, SkylineViewScale));
 }
 
 void AVDSHighwayArena::UpdateRoadLights()
@@ -1248,7 +1255,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		if (Box) Box->DestroyComponent();
 	}
 	SkylineBoxes.Reset();
-	SkylineBoxStartCm.Reset();
+	SkylineParts.Reset();
 	SkylineViewScale = ViewDistanceScale();
 
 	CityDetailBuilt = CVarVDSCityDetail.GetValueOnGameThread();
@@ -1326,10 +1333,10 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		MakeCheapToDraw(*Box);
 		if (BoxMaterials.Num() > 0) Box->SetMaterial(0, BoxMaterials[SkylineBoxes.Num() % BoxMaterials.Num()]);
-		Box->MinDrawDistance = MinDrawCm * SkylineViewScale;
+		// The view distance setting does not touch minimum draw distances.
+		Box->MinDrawDistance = MinDrawCm;
 		Box->RegisterComponent();
 		SkylineBoxes.Add(Box);
-		SkylineBoxStartCm.Add(MinDrawCm);
 	};
 
 	// Counts a tower's parts, and in the cheap city sets how far off each is drawn and stands a box in for it beyond that.
@@ -1340,7 +1347,8 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		int32 Instances = 0;
 		// The walls are taken to be the parts with the most surface between them.
 		float WallSurface = 0.0f;
-		float WallDrawCm = VDS::CityMaxDrawDistanceCm;
+		int32 Wall = INDEX_NONE;
+		const int32 FirstPart = SkylineParts.Num();
 		for (UStaticMeshComponent* Mesh : Meshes)
 		{
 			UInstancedStaticMeshComponent* Instanced = Cast<UInstancedStaticMeshComponent>(Mesh);
@@ -1362,20 +1370,22 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 				}
 			}
 			const float Radius = static_cast<float>(Mesh->GetStaticMesh()->GetBounds().SphereRadius) * Scale;
-			const float DrawCm = VDS::CityDrawDistanceCm(Radius);
 			const float Surface = Count * FMath::Square(Radius);
 			if (Surface > WallSurface)
 			{
 				WallSurface = Surface;
-				WallDrawCm = DrawCm;
+				Wall = SkylineParts.Num();
 			}
-			if (Instanced)
-			{
-				Instanced->SetCullDistances(FMath::RoundToInt32(DrawCm), FMath::RoundToInt32(DrawCm));
-			}
-			const float ComponentCm = VDS::CityComponentDrawDistanceCm(DrawCm, static_cast<float>(Mesh->Bounds.SphereRadius));
-			Mesh->SetCullDistance(ComponentCm);
+			SkylineParts.Add({ Mesh, VDS::CityDrawDistanceCm(Radius), 0.0f });
 			if (!bKeepShadow) Mesh->SetCastShadow(false);
+		}
+		// The walls go all the way to where the box takes over, however small their parts are.
+		if (Wall != INDEX_NONE) SkylineParts[Wall].PartCm = VDS::CityMaxDrawDistanceCm;
+		for (int32 i = FirstPart; i < SkylineParts.Num(); ++i)
+		{
+			FTowerPart& Part = SkylineParts[i];
+			Part.ComponentCm = VDS::CityComponentDrawDistanceCm(Part.PartCm, static_cast<float>(Part.Mesh->Bounds.SphereRadius));
+			ApplyTowerDrawDistance(Part);
 		}
 		TotalComponents += Meshes.Num();
 		TotalInstances += Instances;
@@ -1393,7 +1403,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			const FVector Offset = Bounds.GetCenter() - Bldg.GetActorLocation();
 			TowerShapes.Add(BldgClass, { Offset.RotateAngleAxis(-Bldg.GetActorRotation().Yaw, FVector::UpVector), Bounds.GetSize() });
 		}
-		AddBox(Bounds.GetCenter(), Bounds.GetSize(), VDS::CityBoxStartCm(WallDrawCm));
+		AddBox(Bounds.GetCenter(), Bounds.GetSize(), VDS::CityBoxStartCm(VDS::CityMaxDrawDistanceCm));
 	};
 
 	auto SpawnAlignedBuilding = [&](UClass* BldgClass, float WorldX, float TargetNearY, int32 SideSign, float YawDeg, bool bCenterOnY = false, bool bKeepShadow = false)

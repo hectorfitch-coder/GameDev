@@ -288,8 +288,17 @@ private:
 	void WrapTrafficAtRoadEnds();
 	/** Moves the spotlights to the lamp columns nearest the camera, with shadows from the two closest. */
 	void UpdateRoadLights();
-	/** Brings in the city boxes when the view distance setting changes. */
-	void UpdateSkylineBoxStarts();
+	/** A part of a city tower, and how far off it and its component are drawn. */
+	struct FTowerPart
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Mesh;
+		float PartCm = 0.0f;
+		float ComponentCm = 0.0f;
+	};
+
+	/** Sets the towers' draw distances again when the view distance setting changes. */
+	void UpdateSkylineDrawDistances();
+	void ApplyTowerDrawDistance(const FTowerPart& Part) const;
 
 	/** The first call builds the whole road; later ones only what a layout changes. */
 	void BuildHighwayGeometry();
@@ -401,8 +410,8 @@ private:
 	/** One plain box for each tower in the cheap city, drawn only from far off. */
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> SkylineBoxes;
-	/** Where each box takes over at full view distance, and the scale applied to it. */
-	TArray<float> SkylineBoxStartCm;
+	TArray<FTowerPart> SkylineParts;
+	/** The r.ViewDistanceScale that the parts' draw distances were last divided by. */
 	float SkylineViewScale = 1.0f;
 	/** The vds.CityDetail the city was built with. */
 	int32 CityDetailBuilt = -1;
