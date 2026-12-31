@@ -35,5 +35,5 @@
 
 - **Destructible SUV:** should its model files (about 150 MB) and plugin source be put in the public repository? Kept out for now.
 - **Test build 3 on an RTX card:** frame rate, which graphics card, and any faults. Waiting for feedback from the owner's brother.
-- **A cloud Windows PC with a GPU:** EC2 GPU limits are 0, but this account may already create one Amazon WorkSpaces `Graphics.g6`
-  desktop in London. Not priced or tried.
+- **A cloud Windows PC with a GPU:** EC2 GPU limits are 0. Amazon WorkSpaces allows one `Graphics.g6.2xlarge` (L4, 8 vCPUs, 32 GB) in
+  London now: $25 a month plus $2.93 an hour with AutoStop (31 December 2026, before tax). It needs a directory first. Not created.
