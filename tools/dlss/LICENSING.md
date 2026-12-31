@@ -22,10 +22,12 @@ Plugin source, `.lib` files, development (watermarked) DLLs, `.pdb` files, NVIDI
 
 ## Credit and conditions
 
-- Attribute the DLSS/NGX SDK and show NVIDIA's marks on the splash screen, in any about box and in the
-  credits. **The game has no splash, about or credits screen yet, so this is not done.**
-- NVIDIA must approve each use of its marks first: send samples two weeks ahead. No reply within ten
-  business days means **not approved**.
+- Attribute the DLSS/NGX SDK and show NVIDIA's marks in the credits, and on any splash screen or about box.
+  The game has neither of those two. **The credits page is not built yet**: it goes in the pause menu.
+- NVIDIA must approve each use of its marks. On 31 December 2026 the owner stated that NVIDIA has approved
+  the logo in `Content/NVIDIA/nvidia_logo.png` for this game. The approval itself has not been seen or filed here.
+- The logo file is kept out of Git. Do not publish a DLSS build until the credits page shows it and the
+  build has been tested.
 - If modified NVIDIA source is ever distributed, it must carry:
   "This software contains source code provided by NVIDIA Corporation."
 - Whoever gets the download must be bound by terms at least as protective of NVIDIA as its licence.

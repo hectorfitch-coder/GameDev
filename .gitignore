@@ -59,3 +59,6 @@ Thumbs.db
 .env.*
 *.pem
 *.key
+
+# NVIDIA logo for the DLSS build credits page. Shipped in the game, not in the source.
+ue5/*/Content/NVIDIA/
