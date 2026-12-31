@@ -2,6 +2,7 @@
 """Fit medal thresholds from -VDSModeBot logs and run the checks in docs/game-modes.md.
 
 Usage: fit_medals.py LOG [LOG ...]   or   fit_medals.py --self-test
+A log may hold several groups of runs, from one launch or many; each mode and layout is reported on its own.
 """
 import statistics
 import sys
@@ -155,6 +156,10 @@ def self_test():
     few = parse([line("human", 1, 5.0)])
     assert all(passed is None for _, passed, _ in checks("pileup", few))
     assert len(checks("setpiece", few)) == 6
+    # One launch with several groups gives one log with them one after another.
+    mixed = parse(lines + [line("human", 1, 7.0, mode="roadblock"), line("flat", 1, 3.0, mode="rushhour")] + lines[2:4])
+    assert [text.split(":")[0] for text in report(mixed).splitlines() if not text.startswith(" ")] == [
+        "pileup / tbone", "rushhour / tbone", "roadblock / tbone"]
     assert "not enough runs" in report(few)
     print("self-test passed")
 

@@ -5,8 +5,8 @@
 #include "VDSTypes.h"
 #include "Core/ChallengeRules.h"
 
-/** State of -VDSModeBot=<mode>,<layout>,<driver>,<runs>,<seed>, which plays runs back to back and then exits. */
-struct FVDSModeBot
+/** One <mode>,<layout>,<driver>,<runs>,<seed> of -VDSModeBot. */
+struct FVDSModeBotGroup
 {
 	enum class EDriver : uint8 { Idle, Flat, Human, NoBlast };
 
@@ -18,8 +18,19 @@ struct FVDSModeBot
 	FString DriverName;
 	int32 Runs = 0;
 	int32 Seed = 0;
+};
 
-	/** Runs started so far. */
+/**
+ * State of -VDSModeBot=<group>[;<group>...], which plays each group's runs back to back and then exits.
+ * The fields it inherits are those of the group being played.
+ */
+struct FVDSModeBot : FVDSModeBotGroup
+{
+	/** Groups still to play, in order. */
+	TArray<FVDSModeBotGroup> Waiting;
+	bool bStarted = false;
+
+	/** Runs of this group started so far. */
 	int32 Run = 0;
 	bool bAwaitingDrive = false;
 	bool bDone = false;

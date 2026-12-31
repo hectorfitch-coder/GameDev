@@ -61,6 +61,13 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 1. **Rules** live in `Core/ChallengeRules`, plain C++17 without Unreal, tested in `tools/native-bench`.
 2. **Automatic runs in Unreal:** `-VDSModeBot=<mode>,<layout>,<driver>,<runs>,<seed>` plays runs back to back, writes one CSV line for each, then exits.
    Drivers: `idle` (does nothing), `flat` (full throttle, straight), `human` (random delay, steering error and blast delay), `noblast` (as `human`, never blasts).
+   One launch can play several groups, separated by semicolons. Without rendering and with a fixed step it runs as fast as the PC allows,
+   with the same game time in each frame (PowerShell needs the quotes):
+   ```
+   UnrealEditor-Cmd.exe <uproject> -game -nullrhi -nosound -unattended -nosplash -benchmark -fps=30 "-VDSModeBot=pileup,tbone,human,20,1;pileup,headon40,human,20,1"
+   ```
+   Physics steps at 60 Hz whatever the frame rate, but the cars push on it once a frame, so compare a few runs with a normal launch before
+   trusting the scores; `-fps=60` is nearer to play and slower. The lines are in the log under `Saved/Logs`.
 3. **Medals** come from those lines through `tools/playtest/fit_medals.py`: bronze at the median `human` run, silver at the 80th percentile,
    gold at the 95th, platinum 10% above the best run seen.
 
