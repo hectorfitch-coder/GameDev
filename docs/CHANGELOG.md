@@ -253,7 +253,7 @@
 
 - Undamaged cars are drawn from one shared mesh per model and get their own copy only when first hit (`vds.IntactMeshes 0` switches it off to compare). `tools/assets/build_pbr_materials.py car-paint` rebuilds the paint material they need.
 - `Speed-Test.bat` (`-VDSSpeedTest`) measures the cost of each graphics setting on the PC it runs on and writes `Saved/SpeedTest`.
-- The DLSS launcher starts global illumination, reflections, shadows and fog at High. Epic's Lumen guide gives High for 60 frames a second and Epic for 30: https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-performance-guide-for-unreal-engine
+- The DLSS launcher starts global illumination, reflections, shadows, fog and view distance at High. Epic's Lumen guide gives High for 60 frames a second and Epic for 30: https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-performance-guide-for-unreal-engine
 - Removed `r.MegaLights.Enable`: UE 5.9 has no such setting, so MegaLights was never on. The real ones are `r.MegaLights.Allowed` and `r.MegaLights.EnableForProject`; the speed test measures it switched on.
 
 ## 2026-12-31 — Combined DLSS and destructible SUV build

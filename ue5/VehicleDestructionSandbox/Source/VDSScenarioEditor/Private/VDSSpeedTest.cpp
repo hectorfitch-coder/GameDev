@@ -42,7 +42,7 @@ namespace
 	// on its own whatever the launcher asks for. Every row but the first is without frame generation: the numbers are
 	// frames the game really made.
 	const TCHAR* const NoFrameGeneration = TEXT("r.Streamline.DLSSG.Enable 0; r.VSync 0; t.MaxFPS 0");
-	const TCHAR* const Maximum = TEXT("sg.GlobalIlluminationQuality 3; sg.ReflectionQuality 3; sg.ShadowQuality 3; r.VolumetricFog.GridPixelSize 8; "
+	const TCHAR* const Maximum = TEXT("sg.ViewDistanceQuality 3; sg.GlobalIlluminationQuality 3; sg.ReflectionQuality 3; sg.ShadowQuality 3; r.VolumetricFog.GridPixelSize 8; "
 		"r.VolumetricFog.GridSizeZ 128; sg.EffectsQuality 3; sg.PostProcessQuality 3; r.ScreenPercentage 67");
 	constexpr int32 FirstMaximumRow = 2;
 
@@ -64,6 +64,7 @@ namespace
 		{ TEXT("Half resolution before upscaling"),   TEXT("r.ScreenPercentage 50") },
 		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true },
 		{ TEXT("Maximum again"),                      TEXT(""), true },
+		{ TEXT("View distance Medium"),               TEXT("sg.ViewDistanceQuality 1"), true },
 	};
 
 	constexpr double SettleSeconds = 2.5;
