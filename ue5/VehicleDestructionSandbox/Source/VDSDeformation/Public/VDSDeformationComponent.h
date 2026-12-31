@@ -9,6 +9,7 @@
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnVDSPanelDetached, FName, PartName, FVector, LocalReleasePos, FVector, ImpulseVel);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnVDSGlassShattered, FName, PaneName, FVector, LocalCentre);
+DECLARE_DELEGATE(FOnVDSMeshNeeded);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnVDSDamageUpdated, float, TotalDamageRatio, float, PeakDisplacementMeters);
 
 /** One material's worth of a part cut from the body, in the body mesh's space and its current crumpled shape. */
@@ -60,6 +61,9 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "VDS|Events")
 	FOnVDSDamageUpdated OnDamageUpdated;
+
+	/** Called just before the bound mesh is crumpled or cut, so that the owner can build and bind it only then. */
+	FOnVDSMeshNeeded OnMeshNeeded;
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
 	void BindDeformableProceduralMesh(UProceduralMeshComponent* MeshComp, int32 SectionIndex = 0);

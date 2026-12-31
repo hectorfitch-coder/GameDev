@@ -117,6 +117,10 @@ void UVDSDeformationComponent::BindAllDeformableProceduralMeshSections(UProcedur
 
 void UVDSDeformationComponent::AssignParts(float BodyHalfWidthCm)
 {
+	if (BoundSections.Num() == 0)
+	{
+		return;
+	}
 	// Many cars share a few body meshes, and the section sizes tell those apart.
 	static TMap<uint32, TArray<uint8>> PartsByMesh;
 	uint32 Key = GetTypeHash(static_cast<uint8>(VehicleCategory));
@@ -176,6 +180,7 @@ void UVDSDeformationComponent::CutParts(TConstArrayView<uint8> PartIds, TArray<T
 {
 	Out.Reset();
 	Out.SetNum(PartIds.Num());
+	OnMeshNeeded.ExecuteIfBound();
 	UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
 	const bool bAnyToCut = MeshComp && BoundSections.ContainsByPredicate([&PartIds](const FVDSBoundMeshSection& Sec)
 	{
@@ -336,6 +341,7 @@ void UVDSDeformationComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 
 void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 {
+	OnMeshNeeded.ExecuteIfBound();
 	if (!Lattice.IsValid() || !BoundProcMesh.IsValid() || BoundSections.Num() == 0)
 	{
 		return;
@@ -595,12 +601,20 @@ float UVDSDeformationComponent::GetPartStressRatioByName(FName PartName) const
 	{
 		return 0.0f;
 	}
-	const FString NameStr = PartName.ToString();
-	if (NameStr.Contains(TEXT("FrontBumper")))    return Lattice->GetPartStressRatio(VDS::DetachablePartId::FrontBumper);
-	if (NameStr.Contains(TEXT("RearBumper")))     return Lattice->GetPartStressRatio(VDS::DetachablePartId::RearBumper);
-	if (NameStr.Contains(TEXT("Bonnet")))         return Lattice->GetPartStressRatio(VDS::DetachablePartId::Bonnet);
-	if (NameStr.Contains(TEXT("DoorFrontLeft")))  return Lattice->GetPartStressRatio(VDS::DetachablePartId::DoorFrontLeft);
-	if (NameStr.Contains(TEXT("DoorFrontRight"))) return Lattice->GetPartStressRatio(VDS::DetachablePartId::DoorFrontRight);
+	using EPart = VDS::DetachablePartId;
+	static const TPair<FName, EPart> Parts[] = {
+		{ TEXT("FrontBumper"),    EPart::FrontBumper },
+		{ TEXT("RearBumper"),     EPart::RearBumper },
+		{ TEXT("Bonnet"),         EPart::Bonnet },
+		{ TEXT("DoorFrontLeft"),  EPart::DoorFrontLeft },
+		{ TEXT("DoorFrontRight"), EPart::DoorFrontRight } };
+	for (const TPair<FName, EPart>& Part : Parts)
+	{
+		if (Part.Key == PartName)
+		{
+			return Lattice->GetPartStressRatio(Part.Value);
+		}
+	}
 	return 0.0f;
 }
 

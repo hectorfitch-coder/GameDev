@@ -116,6 +116,13 @@ void UVDSDriverMeshComponent::ConfigureForVehicleCategory(EVDSVehicleCategory Ca
 	}
 }
 
+namespace
+{
+	// Drivers sit behind glass, so they are not missed at a distance or in reflections. Each has a moving skeleton,
+	// which would otherwise be posed at any distance and rebuilt for ray tracing.
+	constexpr float DriverCullDistanceCm = 6000.0f;
+}
+
 void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 {
 	bVisualsBuilt = true;
@@ -164,6 +171,8 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 		BodyMeshComp->SetSkeletalMeshAsset(BodySK);
 		BodyMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		BodyMeshComp->SetCastShadow(false);
+		BodyMeshComp->SetCullDistance(DriverCullDistanceCm);
+		BodyMeshComp->bVisibleInRayTracing = false;
 		BodyMeshComp->SetVisibility(true);
 		BodyMeshComp->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 		BodyMeshComp->SetComponentTickInterval(1.0f / 15.0f);
@@ -187,6 +196,8 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 			TopClothingComp->SetLeaderPoseComponent(BodyMeshComp);
 			TopClothingComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			TopClothingComp->SetCastShadow(false);
+			TopClothingComp->SetCullDistance(DriverCullDistanceCm);
+			TopClothingComp->bVisibleInRayTracing = false;
 			TopClothingComp->RegisterComponent();
 			TopClothingComp->HideBoneByName(TEXT("thigh_l"), PBO_None);
 			TopClothingComp->HideBoneByName(TEXT("thigh_r"), PBO_None);
@@ -214,6 +225,8 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 				HeadMeshComp->SetStaticMesh(SphereMesh);
 				HeadMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 				HeadMeshComp->SetCastShadow(false);
+				HeadMeshComp->SetCullDistance(DriverCullDistanceCm);
+				HeadMeshComp->bVisibleInRayTracing = false;
 
 				UMaterialInterface* SkinBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SkinTone.M_VDS_SkinTone"));
 				if (!SkinBase)
@@ -250,6 +263,8 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 				HairHelmetComp->SetStaticMesh(HairSM);
 				HairHelmetComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 				HairHelmetComp->SetCastShadow(false);
+				HairHelmetComp->SetCullDistance(DriverCullDistanceCm);
+				HairHelmetComp->bVisibleInRayTracing = false;
 				HairHelmetComp->RegisterComponent();
 			}
 		}

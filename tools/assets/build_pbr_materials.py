@@ -7,9 +7,12 @@ PBR materials under /Game/Materials/.
 
 Run headless via:
   UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_pbr_materials.py" -unattended -nop4 -nosplash -NullRHI
+
+Add "car-paint" after the script's path, inside the quotes, to rebuild only the car paint. That needs no raw textures.
 """
 
 import os
+import sys
 import unreal
 
 PROJECT_DIR = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
@@ -182,8 +185,21 @@ def build_car_paint():
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
     mat.set_editor_property("two_sided", True)
 
-    vc = make_expr(mat, unreal.MaterialExpressionVertexColor, -400, -150)
-    MAT_LIB.connect_material_property(vc, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
+    # A deformable car carries its colour in its vertices. A shared mesh cannot, so an undamaged car sets it in custom
+    # primitive data 32 to 35, with 1 in the last. A mesh that sets none reads zeros and keeps its vertex colour.
+    vc = make_expr(mat, unreal.MaterialExpressionVertexColor, -800, -150)
+    shared = make_expr(mat, unreal.MaterialExpressionVectorParameter, -800, -350)
+    shared.set_editor_property("parameter_name", "SharedMeshPaint")
+    shared.set_editor_property("default_value", unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
+    shared.set_editor_property("use_custom_primitive_data", True)
+    shared.set_editor_property("primitive_data_index", 32)
+    paint = make_expr(mat, unreal.MaterialExpressionLinearInterpolate, -400, -200)
+    MAT_LIB.connect_material_expressions(vc, "RGB", paint, "A")
+    MAT_LIB.connect_material_expressions(shared, "RGB", paint, "B")
+    MAT_LIB.connect_material_expressions(shared, "A", paint, "Alpha")
+    MAT_LIB.connect_material_property(paint, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    # Without this the game draws undamaged cars without Nanite.
+    MAT_LIB.set_base_material_usage(mat, unreal.MaterialUsage.MATUSAGE_NANITE, True)
 
     metallic = make_expr(mat, unreal.MaterialExpressionConstant, -400, 0)
     metallic.set_editor_property("r", 0.65)
@@ -327,6 +343,10 @@ def build_vertex_color_pbr():
 
 
 def main():
+    if "car-paint" in sys.argv[1:]:
+        build_car_paint()
+        return
+
     ensure_dir(TEX_DEST)
     ensure_dir(MAT_DEST)
 
