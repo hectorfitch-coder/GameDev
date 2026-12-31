@@ -68,6 +68,14 @@
 - Started background **`BuildCookRun Win64 Development`** packaging with **`-ubtargs="-NoUBA"`** to bypass an ARM64 Prism `rc.exe` hook crash under UBA.
 - Updated `docs/dependencies-and-licenses.md` with optional unbundled entries for **NVIDIA DLSS 5 / Streamline UE 5.9 plugin** (proprietary Developer Portal licence, gated behind login + EULA) and free **Tailscale** for private Pixel Streaming.
 
+## 2026-12-31 (Cheaper towers, windowed boxes, batch bot runs and first medals; not compiled in Unreal yet)
+
+- City detail 1 draws tower parts down to about 5 pixels (at least 120 m) and walls to 500 m, the same at every view distance setting.
+- `tools/unreal/import_scenery.py` also makes `M_VDS_Facade` from a picture by `tools/assets/scenery/make_facade.py`; the far-off tower boxes use it, their windows lit from dusk.
+- `-VDSModeBot` takes several groups separated by semicolons, for headless fixed-step runs; the command is in `docs/game-modes.md`.
+- Medals are provisional figures from one to three runs each.
+- Head-On: lane 0 comes up from behind the player, so that a crash has traffic running into it.
+
 ## 2026-12-31 — CDO Cook Fix, Verified Standalone Win64 Build & Brother Distribution Zip
 
 - Fixed the single cook error (`FBodyInstance::GetSimplePhysicalMaterial : GEngine not initialized!`) by removing the redundant `ChassisBox->SetMassOverrideInKg(NAME_None, 1450.0f, true);` call from `AVDSDestructibleVehicle`'s constructor in `Source/VDSVehicles/Private/VDSDestructibleVehicle.cpp` (`ConfigureVehicle()` already applies the real category mass safely inside `BeginPlay()`).
