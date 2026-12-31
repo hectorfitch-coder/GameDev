@@ -14,6 +14,7 @@ ue5/*/.idea/
 ue5/*/.vscode/
 ue5/*/Content/ExternalActors/
 ue5/*/Content/ExternalObjects/
+ue5/*/Content/RawTextures/
 
 # Native C++ benchmark and build artifacts
 tools/native-bench/out/

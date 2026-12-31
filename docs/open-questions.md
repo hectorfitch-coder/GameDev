@@ -2,8 +2,9 @@
 
 ## Active Decisions & Cloud Operations (31 Dec 2026)
 
-1. **Playtest live browser build (LIVE!):** `https://d1vqyslcwi8mm5.cloudfront.net/` (`E38R4EQ6C3T51C`, S3 `pileup-lab-web-821421640982` `eu-west-2`, Brotli `64.73 MB` wire size, `COOP`/`COEP`/`CORP` verified `200 OK`). Open in Chrome or Edge and report load time, FPS, WebGPU compatibility, and crash feel on Snapdragon X!
-2. **AWS London GPU Quota Approvals (`CASE_OPENED` in `eu-west-2`):** Reply to AWS Support emails for Case **`179868143800636`** (`L-3819A6DF`, Spot G/VT `0`→`8` vCPUs) and Case **`179868143900226`** (`L-DB2E81BA`, On-Demand G/VT `0`→`8` vCPUs) if they asked anything. Once approved, we can spin up London `g5.xlarge` (`$0.31/hr`) or **`g7e.2xlarge` Blackwell 96 GB (`$1.44/hr` Win Spot)** for Pixel Streaming / DLSS 5.
+1. **Review the Visual Overhaul locally first:** Double-click `Play-Pileup-Lab-Standalone.bat` (`-dx11`, `1280×720`) to verify the 10 new PBR materials, removed checkerboard floor, balanced lighting, and fixed HUD layout. Say yes if you want us to re-bake the live CloudFront Wasm build (`https://d1vqyslcwi8mm5.cloudfront.net/`) with the new visuals (one-off AWS Spot build ~`£0.65`).
+2. **Playtest live browser build (currently pre-overhaul visuals):** `https://d1vqyslcwi8mm5.cloudfront.net/` (`E38R4EQ6C3T51C`, S3 `pileup-lab-web-821421640982` `eu-west-2`, Brotli `64.73 MB` wire size, `COOP`/`COEP`/`CORP` verified `200 OK`). Note: Chrome/Edge blocklists WebGPU on Qualcomm Adreno X1-45 by default (enable `chrome://flags/#enable-unsafe-webgpu` & `#ignore-gpu-blocklist` to test locally).
+3. **AWS London GPU Quota Approvals (`CASE_OPENED` in `eu-west-2`):** Reply to AWS Support emails for Case **`179868143800636`** (`L-3819A6DF`, Spot G/VT `0`→`8` vCPUs) and Case **`179868143900226`** (`L-DB2E81BA`, On-Demand G/VT `0`→`8` vCPUs) if they asked anything. Once approved, we can spin up London `g5.xlarge` (`$0.31/hr`) or **`g7e.2xlarge` Blackwell 96 GB (`$1.44/hr` Win Spot)** for Pixel Streaming / DLSS 5.
 
 ## Resolved / Ready to Playtest & Share
 

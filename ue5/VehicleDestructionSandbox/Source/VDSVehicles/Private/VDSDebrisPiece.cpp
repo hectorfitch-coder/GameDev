@@ -28,7 +28,11 @@ void AVDSDebrisPiece::ApplyDefaultMaterial()
 	static TWeakObjectPtr<UMaterialInterface> CachedMat;
 	if (!CachedMat.IsValid())
 	{
-		CachedMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+		CachedMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"));
+		if (!CachedMat.IsValid())
+		{
+			CachedMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+		}
 		if (!CachedMat.IsValid())
 		{
 			CachedMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"));

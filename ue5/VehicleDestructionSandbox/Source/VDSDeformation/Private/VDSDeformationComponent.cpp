@@ -32,81 +32,118 @@ void UVDSDeformationComponent::BeginPlay()
 	}
 }
 
+bool UVDSDeformationComponent::CaptureProcMeshSection(
+	UProceduralMeshComponent* MeshComp,
+	int32 SectionIndex,
+	FVDSBoundMeshSection& OutSection) const
+{
+	if (!MeshComp)
+	{
+		return false;
+	}
+	FProcMeshSection* Section = MeshComp->GetProcMeshSection(SectionIndex);
+	if (!Section || Section->ProcVertexBuffer.Num() == 0)
+	{
+		return false;
+	}
+
+	OutSection.SectionIndex = SectionIndex;
+	const int32 NumVerts = Section->ProcVertexBuffer.Num();
+	OutSection.RestVerticesCm.SetNumUninitialized(NumVerts);
+	OutSection.DeformedVerticesCm.SetNumUninitialized(NumVerts);
+	OutSection.CachedUVs.SetNumUninitialized(NumVerts);
+	OutSection.RestNormals.SetNumUninitialized(NumVerts);
+	OutSection.RestTangents.SetNumUninitialized(NumVerts);
+	for (int32 i = 0; i < NumVerts; ++i)
+	{
+		const FProcMeshVertex& V = Section->ProcVertexBuffer[i];
+		OutSection.RestVerticesCm[i] = V.Position;
+		OutSection.DeformedVerticesCm[i] = V.Position;
+		OutSection.CachedUVs[i] = V.UV0;
+		OutSection.RestNormals[i] = V.Normal;
+		OutSection.RestTangents[i] = V.Tangent;
+	}
+	const int32 NumIdx = Section->ProcIndexBuffer.Num();
+	OutSection.CachedTriangles.SetNumUninitialized(NumIdx);
+	for (int32 i = 0; i < NumIdx; ++i)
+	{
+		OutSection.CachedTriangles[i] = static_cast<int32>(Section->ProcIndexBuffer[i]);
+	}
+	return true;
+}
+
 void UVDSDeformationComponent::BindDeformableProceduralMesh(UProceduralMeshComponent* MeshComp, int32 SectionIndex)
 {
 	BoundProcMesh = MeshComp;
-	BoundSectionIndex = SectionIndex;
-	RestVerticesCm.Reset();
-	DeformedVerticesCm.Reset();
-	CachedTriangles.Reset();
-	CachedUVs.Reset();
-	RestNormals.Reset();
-	RestTangents.Reset();
+	BoundSections.Reset();
 
+	FVDSBoundMeshSection Captured;
+	if (CaptureProcMeshSection(MeshComp, SectionIndex, Captured))
+	{
+		BoundSections.Add(MoveTemp(Captured));
+	}
+}
+
+void UVDSDeformationComponent::BindAllDeformableProceduralMeshSections(UProceduralMeshComponent* MeshComp)
+{
+	BoundProcMesh = MeshComp;
+	BoundSections.Reset();
 	if (!MeshComp)
 	{
 		return;
 	}
 
-	if (FProcMeshSection* Section = MeshComp->GetProcMeshSection(SectionIndex))
+	const int32 NumSections = MeshComp->GetNumSections();
+	for (int32 SecIdx = 0; SecIdx < NumSections; ++SecIdx)
 	{
-		const int32 NumVerts = Section->ProcVertexBuffer.Num();
-		RestVerticesCm.SetNumUninitialized(NumVerts);
-		DeformedVerticesCm.SetNumUninitialized(NumVerts);
-		CachedUVs.SetNumUninitialized(NumVerts);
-		RestNormals.SetNumUninitialized(NumVerts);
-		RestTangents.SetNumUninitialized(NumVerts);
-		for (int32 i = 0; i < NumVerts; ++i)
+		FVDSBoundMeshSection Captured;
+		if (CaptureProcMeshSection(MeshComp, SecIdx, Captured))
 		{
-			const FProcMeshVertex& V = Section->ProcVertexBuffer[i];
-			RestVerticesCm[i] = V.Position;
-			DeformedVerticesCm[i] = V.Position;
-			CachedUVs[i] = V.UV0;
-			RestNormals[i] = V.Normal;
-			RestTangents[i] = V.Tangent;
-		}
-		const int32 NumIdx = Section->ProcIndexBuffer.Num();
-		CachedTriangles.SetNumUninitialized(NumIdx);
-		for (int32 i = 0; i < NumIdx; ++i)
-		{
-			CachedTriangles[i] = static_cast<int32>(Section->ProcIndexBuffer[i]);
+			BoundSections.Add(MoveTemp(Captured));
 		}
 	}
 }
 
 void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 {
-	if (!Lattice.IsValid() || !BoundProcMesh.IsValid() || RestVerticesCm.Num() == 0)
+	if (!Lattice.IsValid() || !BoundProcMesh.IsValid() || BoundSections.Num() == 0)
 	{
 		return;
 	}
 
 	UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
-	const int32 NumVerts = RestVerticesCm.Num();
-	for (int32 i = 0; i < NumVerts; ++i)
+	for (FVDSBoundMeshSection& Sec : BoundSections)
 	{
-		DeformedVerticesCm[i] = RestVerticesCm[i] + EvaluateLocalDisplacementCm(RestVerticesCm[i]);
-	}
+		const int32 NumVerts = Sec.RestVerticesCm.Num();
+		if (NumVerts == 0)
+		{
+			continue;
+		}
+		for (int32 i = 0; i < NumVerts; ++i)
+		{
+			Sec.DeformedVerticesCm[i] = Sec.RestVerticesCm[i] + EvaluateLocalDisplacementCm(Sec.RestVerticesCm[i]);
+		}
 
-	TArray<FVector> NewNormals;
-	TArray<FProcMeshTangent> NewTangents;
-	if (CachedTriangles.Num() >= 3)
-	{
-		UKismetProceduralMeshLibrary::CalculateTangentsForMesh(
-			DeformedVerticesCm,
-			CachedTriangles,
-			CachedUVs,
+		TArray<FVector> NewNormals;
+		TArray<FProcMeshTangent> NewTangents;
+		if (Sec.CachedTriangles.Num() >= 3)
+		{
+			UKismetProceduralMeshLibrary::CalculateTangentsForMesh(
+				Sec.DeformedVerticesCm,
+				Sec.CachedTriangles,
+				Sec.CachedUVs,
+				NewNormals,
+				NewTangents);
+		}
+
+		MeshComp->UpdateMeshSection_LinearColor(
+			Sec.SectionIndex,
+			Sec.DeformedVerticesCm,
 			NewNormals,
+			TArray<FVector2D>(),
+			TArray<FLinearColor>(),
 			NewTangents);
 	}
-
-	MeshComp->UpdateMeshSection_LinearColor(
-		BoundSectionIndex,
-		DeformedVerticesCm,
-		NewNormals,
-		TArray<FVector2D>(),
-		TArray<FLinearColor>(),
-		NewTangents);
 	Lattice->ClearDirty();
 }
 
@@ -115,15 +152,22 @@ void UVDSDeformationComponent::ResetDeformation()
 	if (Lattice.IsValid())
 	{
 		Lattice->Reset();
-		if (BoundProcMesh.IsValid() && RestVerticesCm.Num() > 0)
+		if (BoundProcMesh.IsValid())
 		{
-			BoundProcMesh->UpdateMeshSection_LinearColor(
-				BoundSectionIndex,
-				RestVerticesCm,
-				RestNormals,
-				TArray<FVector2D>(),
-				TArray<FLinearColor>(),
-				RestTangents);
+			UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
+			for (const FVDSBoundMeshSection& Sec : BoundSections)
+			{
+				if (Sec.RestVerticesCm.Num() > 0)
+				{
+					MeshComp->UpdateMeshSection_LinearColor(
+						Sec.SectionIndex,
+						Sec.RestVerticesCm,
+						Sec.RestNormals,
+						TArray<FVector2D>(),
+						TArray<FLinearColor>(),
+						Sec.RestTangents);
+				}
+			}
 		}
 		OnDamageUpdated.Broadcast(0.0f, 0.0f);
 	}

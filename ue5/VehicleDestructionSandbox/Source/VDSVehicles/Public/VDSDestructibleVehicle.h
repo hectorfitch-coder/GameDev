@@ -164,18 +164,12 @@ private:
 	void HandleGlassShattered(FName PaneName, FVector LocalCentre);
 
 	void RebuildBodyAndWheelMeshes();
-	void BuildSubdividedBoxSection(
-		const FVector& DimensionsCm,
-		TArray<FVector>& OutVerts,
-		TArray<int32>& OutTris,
-		TArray<FVector>& OutNormals,
-		TArray<FVector2D>& OutUVs,
-		TArray<FLinearColor>& OutColors,
-		TArray<struct FProcMeshTangent>& OutTangents);
+	void BuildSubdividedBoxSections(const FVector& DimensionsCm);
 	void BuildWheelCylinder(UProceduralMeshComponent* WheelComp, float RadiusCm, float WidthCm);
 	void UpdateSuspensionAndDrive(float DeltaSeconds);
 	void UpdateAICruise();
 	void ApplyBodyMaterial();
+	void ApplyWheelMaterial(UProceduralMeshComponent* WheelComp);
 
 	FVector ChassisDimensionsCm = FVector(450.0f, 185.0f, 145.0f);
 	float ChassisMassKg = 1450.0f;

@@ -138,3 +138,22 @@
   - `/VehicleDestructionSandbox/Binaries/Wasm/VehicleDestructionSandbox-Wasm-Shipping.wasm` → `200 OK`, `application/wasm`, `Content-Encoding: br` (`27,760,347` B / `26.47 MB`), `COOP/COEP/CORP`.
   - `/wasm-manifest.json` & `/wasm-cache.json` → `200 OK`, `application/json; charset=utf-8`, `no-cache`, `COOP/COEP/CORP`.
 - **Pre-flight checked:** `0` running EC2 instances; London (`eu-west-2`) GPU quotas `L-3819A6DF` (Case `179868143800636`) & `L-DB2E81BA` (Case `179868143900226`) still `CASE_OPENED` (`Value: 0.0`).
+
+## 2026-12-31 (Visual Overhaul — 4K CC0 Poly Haven PBR Textures, 10 Real UE 5.9 Materials, Multi-Section Deformation & HUD Fix)
+
+- **Root-cause fix for flat beige/white look (`ADR-014`):** `/Engine/BasicShapes/BasicShapeMaterial` ignored vertex colours, `Template_Default`'s `Floor` brown checkerboard clipped through at `Z=0`, daytime lighting/exposure was washed out (`SunIntensity=5.4`, `AutoExposureBias=+0.15`, headlights on), and top HUD cards overlapped at `1280×720`.
+- **Automated CC0 PBR pipeline:** Added `tools/assets/download_4k_pbr.ps1` (downloads 4K JPG `Diffuse`, `nor_dx`, `Rough`, plus `Metal` on `corrugated_iron` for `asphalt_02`, `concrete_wall_008`, `corrugated_iron`, `aerial_grass_rock` into Git-ignored `Content/RawTextures/`) and `tools/assets/build_pbr_materials.py` (enabled Editor-only `PythonScriptPlugin` in `.uproject`; added `+DirectoriesToAlwaysCook` for `/Game/Materials` and `/Game/Textures` in `DefaultGame.ini`).
+- **Generated 10 compiled UE 5.9 PBR `.uasset` materials (`-dx11 -AllowCommandletRendering`, `ExitCode=0`):** `M_VDS_Asphalt`, `M_VDS_Concrete`, `M_VDS_Steel`, `M_VDS_Grass`, `M_VDS_CarPaint` (`MSM_ClearCoat` + `VertexColor`), `M_VDS_CarGlass` (glossy dark tinted), `M_VDS_Rubber`, `M_VDS_Alloy`, `M_VDS_Emissive` (`8×` emissive headlights/taillights), `M_VDS_VertexColorPBR`. Largest texture `.uasset`: `17.00 MB` (in-game `max_texture_size=2048`).
+- **Multi-section deformation:** Added `BindAllDeformableProceduralMeshSections` to `UVDSDeformationComponent` so every material section on a vehicle body deforms seamlessly with recomputed normals/tangents and resets cleanly.
+- **Multi-section world, vehicle, prop, debris & HUD upgrades:**
+  - `AVDSHighwayArena`: destroys `Template_Default` `Floor`/`SkySphere` actors; splits `RoadVisualMesh` into 6 PBR sections (grass verges/berms, weathered asphalt deck, yellow/white lane lines, concrete Jersey barriers, steel gantries, green motorway signs with white borders); balances exposure (`-0.35`), bloom (`0.35`), vignette (`0.22`), sun (`Noon=3.2`, `GoldenHour=2.6`, `Dusk=1.1`, `Midnight=0.22`), and keeps headlights OFF during `Noon`/`GoldenHour` Clear/Overcast.
+  - `AVDSDestructibleVehicle`: splits `BodyMesh` into 4 PBR sections (Clear-Coat Paint, Glass, Rubber, Emissive) bound via `BindAllDeformableProceduralMeshSections`, and `WheelMeshes` into 2 sections (Rubber tyre + Alloy rim).
+  - `AVDSCrashProp` & `AVDSDebrisPiece`: assigned `M_VDS_Steel`/`M_VDS_Concrete`/`M_VDS_VertexColorPBR` with graceful `BasicShapeMaterial` fallbacks.
+  - `AVDSSandboxHUD`: resized top-left/top-right cards (`w=295`) and top-centre banner (`w<=520`, `ClipX-660`) for clean non-overlapping gaps at `1280×720`.
+- **Verification:**
+  - Native MSVC ARM64 tests: **`18 passed, 0 failed`** (`0.011 ms/frame` @ 100).
+  - Emscripten `6.0.10` Wasm SIMD128 tests: **`18 passed, 0 failed`** (`0.022 ms/frame` @ 100).
+  - `VehicleDestructionSandboxEditor Win64 Development -NoUBA`: **`Result: Succeeded`** (`18/18` actions, `57.17 s`).
+  - `BuildCookRun Win64 Development` (`-cook -allmaps -build -stage -pak -archive`): **`BUILD SUCCESSFUL`**, **`ExitCode=0`** (`2m 58s`); verified all 10 `M_VDS_*` shader maps compiled for both **`PCD3D_SM5`** and **`PCD3D_SM6`** (`588` cooked packages).
+  - Reverted UE 5.9 auto-appended `[AndroidFileServerEditor.AndroidFileServerRuntimeSettings]` token block from `Config/DefaultEngine.ini`.
+  - Rebuilt **`dist\Pileup-Lab-Win64.zip`**: **`571.87 MB`**, **`60` files**.

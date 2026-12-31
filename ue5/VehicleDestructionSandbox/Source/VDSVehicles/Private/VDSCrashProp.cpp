@@ -36,18 +36,42 @@ void AVDSCrashProp::BeginPlay()
 
 void AVDSCrashProp::ApplyDefaultMaterial()
 {
-	static TWeakObjectPtr<UMaterialInterface> CachedMat;
-	if (!CachedMat.IsValid())
+	if (!VisualMesh)
 	{
-		CachedMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-		if (!CachedMat.IsValid())
+		return;
+	}
+	auto LoadMat = [](const TCHAR* Path) -> UMaterialInterface*
+	{
+		if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, Path))
 		{
-			CachedMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"));
+			return Mat;
+		}
+		if (UMaterialInterface* Basic = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+		{
+			return Basic;
+		}
+		return LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"));
+	};
+
+	if (PropType == EVDSCrashPropType::LaunchRamp)
+	{
+		VisualMesh->SetMaterial(0, LoadMat(TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel")));
+		if (VisualMesh->GetNumSections() > 1)
+		{
+			VisualMesh->SetMaterial(1, LoadMat(TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR")));
 		}
 	}
-	if (CachedMat.IsValid() && VisualMesh)
+	else if (PropType == EVDSCrashPropType::ConcreteBlockade)
 	{
-		VisualMesh->SetMaterial(0, CachedMat.Get());
+		VisualMesh->SetMaterial(0, LoadMat(TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete")));
+		if (VisualMesh->GetNumSections() > 1)
+		{
+			VisualMesh->SetMaterial(1, LoadMat(TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR")));
+		}
+	}
+	else
+	{
+		VisualMesh->SetMaterial(0, LoadMat(TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR")));
 	}
 }
 
@@ -107,22 +131,21 @@ void AVDSCrashProp::BuildLaunchRampMesh()
 	const float HY = 220.0f;
 	const float H = 165.0f;
 
-	TArray<FVector> Verts;
-	TArray<int32> Tris;
-	TArray<FVector> Normals;
-	TArray<FVector2D> UVs;
-	TArray<FLinearColor> Colors;
-	TArray<FProcMeshTangent> Tangents;
+	// Section 0: Steel frame/dark deck stripes. Section 1: Yellow hazard stripes & wedges.
+	TArray<FVector> V0, V1; TArray<int32> T0, T1; TArray<FVector> N0, N1;
+	TArray<FVector2D> UV0, UV1; TArray<FLinearColor> C0, C1; TArray<FProcMeshTangent> Tan0, Tan1;
 
-	auto AddQuad = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FLinearColor& Col)
+	auto AddQuad = [&](bool bYellow, const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FLinearColor& Col)
 	{
+		auto& Verts = bYellow ? V1 : V0; auto& Tris = bYellow ? T1 : T0; auto& Normals = bYellow ? N1 : N0;
+		auto& UVs = bYellow ? UV1 : UV0; auto& Colors = bYellow ? C1 : C0; auto& Tangents = bYellow ? Tan1 : Tan0;
 		const FVector N = FVector::CrossProduct(C - A, B - A).GetSafeNormal();
 		const int32 Base = Verts.Num();
 		Verts.Add(A); Verts.Add(B); Verts.Add(C); Verts.Add(D);
 		UVs.Add(FVector2D(0.0f, 0.0f));
-		UVs.Add(FVector2D((B - A).Size() * 0.01f, 0.0f));
-		UVs.Add(FVector2D((B - A).Size() * 0.01f, (D - A).Size() * 0.01f));
-		UVs.Add(FVector2D(0.0f, (D - A).Size() * 0.01f));
+		UVs.Add(FVector2D((B - A).Size() * 0.004f, 0.0f));
+		UVs.Add(FVector2D((B - A).Size() * 0.004f, (D - A).Size() * 0.004f));
+		UVs.Add(FVector2D(0.0f, (D - A).Size() * 0.004f));
 		for (int32 i = 0; i < 4; ++i)
 		{
 			Normals.Add(N);
@@ -133,14 +156,16 @@ void AVDSCrashProp::BuildLaunchRampMesh()
 		Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
 	};
 
-	auto AddTri = [&](const FVector& A, const FVector& B, const FVector& C, const FLinearColor& Col)
+	auto AddTri = [&](bool bYellow, const FVector& A, const FVector& B, const FVector& C, const FLinearColor& Col)
 	{
+		auto& Verts = bYellow ? V1 : V0; auto& Tris = bYellow ? T1 : T0; auto& Normals = bYellow ? N1 : N0;
+		auto& UVs = bYellow ? UV1 : UV0; auto& Colors = bYellow ? C1 : C0; auto& Tangents = bYellow ? Tan1 : Tan0;
 		const FVector N = FVector::CrossProduct(C - A, B - A).GetSafeNormal();
 		const int32 Base = Verts.Num();
 		Verts.Add(A); Verts.Add(B); Verts.Add(C);
-		UVs.Add(FVector2D(A.X * 0.01f, A.Z * 0.01f));
-		UVs.Add(FVector2D(B.X * 0.01f, B.Z * 0.01f));
-		UVs.Add(FVector2D(C.X * 0.01f, C.Z * 0.01f));
+		UVs.Add(FVector2D(A.X * 0.004f, A.Z * 0.004f));
+		UVs.Add(FVector2D(B.X * 0.004f, B.Z * 0.004f));
+		UVs.Add(FVector2D(C.X * 0.004f, C.Z * 0.004f));
 		for (int32 i = 0; i < 3; ++i)
 		{
 			Normals.Add(N);
@@ -164,37 +189,38 @@ void AVDSCrashProp::BuildLaunchRampMesh()
 	// Sloped deck split into 4 stripes for strong depth/speed readability.
 	for (int32 s = 0; s < 4; ++s)
 	{
-		const float T0 = static_cast<float>(s) / 4.0f;
-		const float T1 = static_cast<float>(s + 1) / 4.0f;
-		const FVector A = FMath::Lerp(FL, TL, T0);
-		const FVector B = FMath::Lerp(FR, TR, T0);
-		const FVector C = FMath::Lerp(FR, TR, T1);
-		const FVector D = FMath::Lerp(FL, TL, T1);
-		AddQuad(A, D, C, B, (s % 2 == 0) ? Yellow : DarkSteel);
+		const float T0f = static_cast<float>(s) / 4.0f;
+		const float T1f = static_cast<float>(s + 1) / 4.0f;
+		const FVector A = FMath::Lerp(FL, TL, T0f);
+		const FVector B = FMath::Lerp(FR, TR, T0f);
+		const FVector C = FMath::Lerp(FR, TR, T1f);
+		const FVector D = FMath::Lerp(FL, TL, T1f);
+		const bool bYellow = (s % 2 == 0);
+		AddQuad(bYellow, A, D, C, B, bYellow ? Yellow : DarkSteel);
 	}
 
-	// Back wall, base, and side wedges.
-	AddQuad(BL, BR, TR, TL, Stripe);
-	AddQuad(FL, FR, BR, BL, DarkSteel);
-	AddTri(FL, BL, TL, Yellow);
-	AddTri(FR, TR, BR, Yellow);
+	// Back wall, base (steel section 0), and side wedges (yellow section 1).
+	AddQuad(false, BL, BR, TR, TL, Stripe);
+	AddQuad(false, FL, FR, BR, BL, DarkSteel);
+	AddTri(true, FL, BL, TL, Yellow);
+	AddTri(true, FR, TR, BR, Yellow);
 
 	VisualMesh->ClearAllMeshSections();
-	VisualMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, true);
+	VisualMesh->CreateMeshSection_LinearColor(0, V0, T0, N0, UV0, C0, Tan0, true);
+	VisualMesh->CreateMeshSection_LinearColor(1, V1, T1, N1, UV1, C1, Tan1, true);
 }
 
 void AVDSCrashProp::BuildConcreteBlockadeMesh()
 {
 	// 120 cm x 420 cm x 110 cm heavy concrete barrier with yellow/black hazard top cap.
-	TArray<FVector> Verts;
-	TArray<int32> Tris;
-	TArray<FVector> Normals;
-	TArray<FVector2D> UVs;
-	TArray<FLinearColor> Colors;
-	TArray<FProcMeshTangent> Tangents;
+	// Section 0: Concrete main block. Section 1: Yellow hazard top cap.
+	TArray<FVector> V0, V1; TArray<int32> T0, T1; TArray<FVector> N0, N1;
+	TArray<FVector2D> UV0, UV1; TArray<FLinearColor> C0, C1; TArray<FProcMeshTangent> Tan0, Tan1;
 
-	auto AddBox = [&](const FVector& Center, const FVector& Half, const FLinearColor& Col)
+	auto AddBox = [&](bool bCap, const FVector& Center, const FVector& Half, const FLinearColor& Col)
 	{
+		auto& Verts = bCap ? V1 : V0; auto& Tris = bCap ? T1 : T0; auto& Normals = bCap ? N1 : N0;
+		auto& UVs = bCap ? UV1 : UV0; auto& Colors = bCap ? C1 : C0; auto& Tangents = bCap ? Tan1 : Tan0;
 		auto AddQuad = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FVector& N)
 		{
 			const int32 Base = Verts.Num();
@@ -203,8 +229,8 @@ void AVDSCrashProp::BuildConcreteBlockadeMesh()
 			{
 				const FVector P = Verts[Base + i];
 				const FVector2D UV = (FMath::Abs(N.Z) > 0.5f)
-					? FVector2D(P.X * 0.01f, P.Y * 0.01f)
-					: (FMath::Abs(N.X) > 0.5f ? FVector2D(P.Y * 0.01f, P.Z * 0.01f) : FVector2D(P.X * 0.01f, P.Z * 0.01f));
+					? FVector2D(P.X * 0.004f, P.Y * 0.004f)
+					: (FMath::Abs(N.X) > 0.5f ? FVector2D(P.Y * 0.004f, P.Z * 0.004f) : FVector2D(P.X * 0.004f, P.Z * 0.004f));
 				Normals.Add(N);
 				Colors.Add(Col);
 				UVs.Add(UV);
@@ -221,11 +247,12 @@ void AVDSCrashProp::BuildConcreteBlockadeMesh()
 		AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, { 0, 0,-1 });
 	};
 
-	AddBox(FVector(0.0f, 0.0f, -8.0f), FVector(60.0f, 210.0f, 47.0f), FLinearColor(0.62f, 0.63f, 0.60f));
-	AddBox(FVector(0.0f, 0.0f, 47.0f), FVector(46.0f, 206.0f, 8.0f), FLinearColor(0.95f, 0.68f, 0.08f));
+	AddBox(false, FVector(0.0f, 0.0f, -8.0f), FVector(60.0f, 210.0f, 47.0f), FLinearColor(0.62f, 0.63f, 0.60f));
+	AddBox(true,  FVector(0.0f, 0.0f, 47.0f), FVector(46.0f, 206.0f, 8.0f), FLinearColor(0.95f, 0.68f, 0.08f));
 
 	VisualMesh->ClearAllMeshSections();
-	VisualMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
+	VisualMesh->CreateMeshSection_LinearColor(0, V0, T0, N0, UV0, C0, Tan0, false);
+	VisualMesh->CreateMeshSection_LinearColor(1, V1, T1, N1, UV1, C1, Tan1, false);
 }
 
 void AVDSCrashProp::BuildHazardDrumClusterMesh()

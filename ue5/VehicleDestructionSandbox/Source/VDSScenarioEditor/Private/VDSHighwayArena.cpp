@@ -15,7 +15,9 @@
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
@@ -81,34 +83,40 @@ void AVDSHighwayArena::BeginPlay()
 
 void AVDSHighwayArena::BuildHighwayGeometry()
 {
-	TArray<FVector> Verts;
-	TArray<int32> Tris;
-	TArray<FVector> Normals;
-	TArray<FVector2D> UVs;
-	TArray<FLinearColor> Colors;
-	TArray<FProcMeshTangent> Tangents;
-
-	auto AddBox = [&](const FVector& Center, const FVector& Half, const FLinearColor& Col)
+	struct FHighwaySectionBuf
 	{
+		TArray<FVector> Verts;
+		TArray<int32> Tris;
+		TArray<FVector> Normals;
+		TArray<FVector2D> UVs;
+		TArray<FLinearColor> Colors;
+		TArray<FProcMeshTangent> Tangents;
+	};
+
+	// 0: Grass verges, 1: Asphalt deck, 2: Lane lines, 3: Concrete barriers, 4: Steel gantries, 5: Motorway signs.
+	FHighwaySectionBuf Secs[6];
+
+	auto AddBox = [&](int32 SecIdx, const FVector& Center, const FVector& Half, const FLinearColor& Col, float UVScale = 0.004f)
+	{
+		FHighwaySectionBuf& S = Secs[SecIdx];
 		auto AddQuad = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FVector& N)
 		{
-			const int32 Base = Verts.Num();
-			Verts.Add(Center + A); Verts.Add(Center + B); Verts.Add(Center + C); Verts.Add(Center + D);
+			const int32 Base = S.Verts.Num();
+			S.Verts.Add(Center + A); S.Verts.Add(Center + B); S.Verts.Add(Center + C); S.Verts.Add(Center + D);
 			const FVector TangentDir = (B - A).GetSafeNormal();
 			for (int32 i = 0; i < 4; ++i)
 			{
-				const FVector P = Verts[Base + i];
-				// Metre-scaled world UVs ready for 8K CC0 Poly Haven PBR materials.
+				const FVector P = S.Verts[Base + i];
 				const FVector2D UV = (FMath::Abs(N.Z) > 0.5f)
-					? FVector2D(P.X * 0.01f, P.Y * 0.01f)
-					: (FMath::Abs(N.X) > 0.5f ? FVector2D(P.Y * 0.01f, P.Z * 0.01f) : FVector2D(P.X * 0.01f, P.Z * 0.01f));
-				Normals.Add(N);
-				Colors.Add(Col);
-				UVs.Add(UV);
-				Tangents.Add(FProcMeshTangent(TangentDir, false));
+					? FVector2D(P.X * UVScale, P.Y * UVScale)
+					: (FMath::Abs(N.X) > 0.5f ? FVector2D(P.Y * UVScale, P.Z * UVScale) : FVector2D(P.X * UVScale, P.Z * UVScale));
+				S.Normals.Add(N);
+				S.Colors.Add(Col);
+				S.UVs.Add(UV);
+				S.Tangents.Add(FProcMeshTangent(TangentDir, false));
 			}
-			Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
-			Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
+			S.Tris.Add(Base); S.Tris.Add(Base + 2); S.Tris.Add(Base + 1);
+			S.Tris.Add(Base); S.Tris.Add(Base + 3); S.Tris.Add(Base + 2);
 		};
 		AddQuad({ Half.X,-Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 1, 0, 0 });
 		AddQuad({-Half.X, Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, {-1, 0, 0 });
@@ -120,50 +128,67 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 	const float HalfLen = RoadLengthCm * 0.5f;
 	const float HalfW = RoadWidthCm * 0.5f;
 
-	// Surrounding ground plane so the horizon looks grounded.
-	AddBox(FVector(0.0f, 0.0f, -6.0f), FVector(HalfLen, 4000.0f, 4.0f), FLinearColor(0.22f, 0.25f, 0.18f));
-	// Asphalt 4-lane highway surface.
-	AddBox(FVector(0.0f, 0.0f, -2.0f), FVector(HalfLen, HalfW, 2.0f), FLinearColor(0.09f, 0.095f, 0.105f));
+	// Section 0: Wide surrounding grass ground & gentle verge berms so the horizon is richly textured.
+	AddBox(0, FVector(0.0f, 0.0f, -6.0f), FVector(HalfLen * 1.4f, 18000.0f, 4.0f), FLinearColor(0.20f, 0.28f, 0.16f), 0.0016f);
+	AddBox(0, FVector(0.0f, -HalfW - 420.0f, 14.0f), FVector(HalfLen, 260.0f, 18.0f), FLinearColor(0.20f, 0.28f, 0.16f), 0.0020f);
+	AddBox(0, FVector(0.0f,  HalfW + 420.0f, 14.0f), FVector(HalfLen, 260.0f, 18.0f), FLinearColor(0.20f, 0.28f, 0.16f), 0.0020f);
 
-	// Shoulder solid lines (left & right).
-	const FLinearColor ShoulderCol(0.88f, 0.72f, 0.18f);
-	AddBox(FVector(0.0f, -HalfW + 65.0f, 1.0f), FVector(HalfLen, 12.0f, 0.6f), ShoulderCol);
-	AddBox(FVector(0.0f,  HalfW - 65.0f, 1.0f), FVector(HalfLen, 12.0f, 0.6f), ShoulderCol);
+	// Section 1: Asphalt 4-lane highway surface (top at Z=0).
+	AddBox(1, FVector(0.0f, 0.0f, -2.0f), FVector(HalfLen, HalfW, 2.0f), FLinearColor(0.08f, 0.085f, 0.095f), 0.0025f);
 
-	// Dashed white lane dividers (3 inner lines for 4 lanes).
+	// Section 2: Crisp yellow shoulder lines + white dashed lane dividers (vertex-coloured PBR).
+	const FLinearColor ShoulderCol(0.92f, 0.72f, 0.12f);
+	AddBox(2, FVector(0.0f, -HalfW + 65.0f, 1.0f), FVector(HalfLen, 13.0f, 0.7f), ShoulderCol);
+	AddBox(2, FVector(0.0f,  HalfW - 65.0f, 1.0f), FVector(HalfLen, 13.0f, 0.7f), ShoulderCol);
+
 	const float DividerYs[3] = { -360.0f, 0.0f, 360.0f };
 	const FLinearColor DashCol(0.92f, 0.92f, 0.94f);
 	for (float X = -HalfLen + 400.0f; X < HalfLen - 400.0f; X += 1200.0f)
 	{
 		for (float Y : DividerYs)
 		{
-			AddBox(FVector(X, Y, 1.0f), FVector(280.0f, 9.0f, 0.6f), DashCol);
+			AddBox(2, FVector(X, Y, 1.0f), FVector(280.0f, 10.0f, 0.7f), DashCol);
 		}
 	}
 
-	// Concrete Jersey barriers along both shoulders.
-	const FLinearColor ConcreteCol(0.58f, 0.59f, 0.57f);
-	AddBox(FVector(0.0f, -HalfW - 45.0f, 65.0f), FVector(HalfLen, 45.0f, 65.0f), ConcreteCol);
-	AddBox(FVector(0.0f,  HalfW + 45.0f, 65.0f), FVector(HalfLen, 45.0f, 65.0f), ConcreteCol);
+	// Section 3: Concrete Jersey barriers along both shoulders.
+	const FLinearColor ConcreteCol(0.62f, 0.63f, 0.60f);
+	AddBox(3, FVector(0.0f, -HalfW - 45.0f, 65.0f), FVector(HalfLen, 45.0f, 65.0f), ConcreteCol, 0.004f);
+	AddBox(3, FVector(0.0f,  HalfW + 45.0f, 65.0f), FVector(HalfLen, 45.0f, 65.0f), ConcreteCol, 0.004f);
 
-	// Overhead highway gantries every 90 m for strong speed/distance perception.
+	// Section 4: Steel overhead gantries. Section 5: Green motorway signs with white borders.
 	const FLinearColor SteelCol(0.32f, 0.35f, 0.39f);
-	const FLinearColor SignGreen(0.06f, 0.32f, 0.16f);
+	const FLinearColor SignGreen(0.04f, 0.30f, 0.14f);
+	const FLinearColor SignBorder(0.90f, 0.92f, 0.94f);
 	for (float X = -HalfLen + 4500.0f; X < HalfLen - 3000.0f; X += 9000.0f)
 	{
-		AddBox(FVector(X, -HalfW - 120.0f, 410.0f), FVector(45.0f, 45.0f, 410.0f), SteelCol);
-		AddBox(FVector(X,  HalfW + 120.0f, 410.0f), FVector(45.0f, 45.0f, 410.0f), SteelCol);
-		AddBox(FVector(X, 0.0f, 790.0f), FVector(40.0f, HalfW + 165.0f, 35.0f), SteelCol);
-		AddBox(FVector(X - 55.0f, -280.0f, 720.0f), FVector(12.0f, 220.0f, 95.0f), SignGreen);
-		AddBox(FVector(X - 55.0f,  280.0f, 720.0f), FVector(12.0f, 220.0f, 95.0f), SignGreen);
+		AddBox(4, FVector(X, -HalfW - 120.0f, 410.0f), FVector(45.0f, 45.0f, 410.0f), SteelCol, 0.004f);
+		AddBox(4, FVector(X,  HalfW + 120.0f, 410.0f), FVector(45.0f, 45.0f, 410.0f), SteelCol, 0.004f);
+		AddBox(4, FVector(X, 0.0f, 790.0f), FVector(40.0f, HalfW + 165.0f, 35.0f), SteelCol, 0.004f);
+
+		AddBox(5, FVector(X - 52.0f, -280.0f, 720.0f), FVector(10.0f, 232.0f, 105.0f), SignBorder);
+		AddBox(5, FVector(X - 57.0f, -280.0f, 720.0f), FVector(10.0f, 218.0f, 92.0f), SignGreen);
+		AddBox(5, FVector(X - 52.0f,  280.0f, 720.0f), FVector(10.0f, 232.0f, 105.0f), SignBorder);
+		AddBox(5, FVector(X - 57.0f,  280.0f, 720.0f), FVector(10.0f, 218.0f, 92.0f), SignGreen);
 	}
 
 	RoadVisualMesh->ClearAllMeshSections();
-	RoadVisualMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
+	const TCHAR* MatPaths[6] = {
+		TEXT("/Game/Materials/M_VDS_Grass.M_VDS_Grass"),
+		TEXT("/Game/Materials/M_VDS_Asphalt.M_VDS_Asphalt"),
+		TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
+		TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
+		TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel"),
+		TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR")
+	};
+	UMaterialInterface* FallbackMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 
-	if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+	for (int32 i = 0; i < 6; ++i)
 	{
-		RoadVisualMesh->SetMaterial(0, Mat);
+		RoadVisualMesh->CreateMeshSection_LinearColor(
+			i, Secs[i].Verts, Secs[i].Tris, Secs[i].Normals, Secs[i].UVs, Secs[i].Colors, Secs[i].Tangents, false);
+		UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, MatPaths[i]);
+		RoadVisualMesh->SetMaterial(i, Mat ? Mat : FallbackMat);
 	}
 }
 
@@ -171,6 +196,21 @@ void AVDSHighwayArena::EnsureLightingActors()
 {
 	UWorld* World = GetWorld();
 	if (!World) return;
+
+	// Remove Template_Default's brown checkerboard Floor & SkySphere so they never clip through the highway.
+	TArray<AActor*> ActorsToDestroy;
+	for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
+	{
+		const FString Name = It->GetName();
+		if (Name.Contains(TEXT("Floor")) || Name.Contains(TEXT("SkySphere")))
+		{
+			ActorsToDestroy.Add(*It);
+		}
+	}
+	for (AActor* A : ActorsToDestroy)
+	{
+		A->Destroy();
+	}
 
 	SkyAtmosphere = Cast<ASkyAtmosphere>(UGameplayStatics::GetActorOfClass(World, ASkyAtmosphere::StaticClass()));
 	if (!SkyAtmosphere.IsValid())
@@ -248,11 +288,11 @@ void AVDSHighwayArena::EnsureLightingActors()
 		PostProcessVolume->bUnbound = true;
 		FPostProcessSettings& PP = PostProcessVolume->Settings;
 		PP.bOverride_BloomIntensity = true;
-		PP.BloomIntensity = 0.55f;
+		PP.BloomIntensity = 0.35f;
 		PP.bOverride_AutoExposureBias = true;
-		PP.AutoExposureBias = 0.15f;
+		PP.AutoExposureBias = -0.35f;
 		PP.bOverride_VignetteIntensity = true;
-		PP.VignetteIntensity = 0.28f;
+		PP.VignetteIntensity = 0.22f;
 		PP.bOverride_AmbientOcclusionIntensity = true;
 		PP.AmbientOcclusionIntensity = 0.65f;
 	}
@@ -773,16 +813,16 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 	switch (ActiveTimeOfDay)
 	{
 	case EVDSTimeOfDay::Noon:
-		Pitch = -58.0f; Yaw = -25.0f; SunIntensity = 7.2f; SunCol = FLinearColor(1.0f, 0.98f, 0.94f); SkyIntensity = 1.25f; FogDensity = 0.006f; GantryIntensity = 0.0f;
+		Pitch = -58.0f; Yaw = -25.0f; SunIntensity = 3.2f; SunCol = FLinearColor(1.0f, 0.98f, 0.94f); SkyIntensity = 0.85f; FogDensity = 0.005f; GantryIntensity = 0.0f;
 		break;
 	case EVDSTimeOfDay::GoldenHour:
-		Pitch = -14.0f; Yaw = -32.0f; SunIntensity = 5.4f; SunCol = FLinearColor(1.0f, 0.76f, 0.50f); SkyIntensity = 1.0f; FogDensity = 0.012f; GantryIntensity = 22000.0f;
+		Pitch = -18.0f; Yaw = -32.0f; SunIntensity = 2.6f; SunCol = FLinearColor(1.0f, 0.78f, 0.54f); SkyIntensity = 0.65f; FogDensity = 0.008f; GantryIntensity = 0.0f;
 		break;
 	case EVDSTimeOfDay::Dusk:
-		Pitch = -4.5f; Yaw = -45.0f; SunIntensity = 2.0f; SunCol = FLinearColor(0.95f, 0.44f, 0.30f); SkyIntensity = 0.55f; FogDensity = 0.022f; GantryIntensity = 85000.0f;
+		Pitch = -4.5f; Yaw = -45.0f; SunIntensity = 1.1f; SunCol = FLinearColor(0.95f, 0.44f, 0.30f); SkyIntensity = 0.35f; FogDensity = 0.018f; GantryIntensity = 65000.0f;
 		break;
 	case EVDSTimeOfDay::Midnight:
-		Pitch = 35.0f; Yaw = -45.0f; SunIntensity = 0.25f; SunCol = FLinearColor(0.45f, 0.58f, 0.90f); SkyIntensity = 0.16f; FogDensity = 0.018f; GantryIntensity = 135000.0f;
+		Pitch = 35.0f; Yaw = -45.0f; SunIntensity = 0.22f; SunCol = FLinearColor(0.45f, 0.58f, 0.90f); SkyIntensity = 0.15f; FogDensity = 0.016f; GantryIntensity = 115000.0f;
 		break;
 	}
 
@@ -846,14 +886,13 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 void AVDSHighwayArena::UpdateVehicleHeadlights()
 {
 	const bool bNeedLights =
-		ActiveTimeOfDay == EVDSTimeOfDay::GoldenHour ||
 		ActiveTimeOfDay == EVDSTimeOfDay::Dusk ||
 		ActiveTimeOfDay == EVDSTimeOfDay::Midnight ||
 		ActiveWeather == EVDSWeatherCondition::Rain ||
 		ActiveWeather == EVDSWeatherCondition::Fog;
 
-	const float Intensity = (ActiveTimeOfDay == EVDSTimeOfDay::Midnight) ? 62000.0f
-		: (ActiveTimeOfDay == EVDSTimeOfDay::Dusk ? 44000.0f : 22000.0f);
+	const float Intensity = (ActiveTimeOfDay == EVDSTimeOfDay::Midnight) ? 58000.0f
+		: (ActiveTimeOfDay == EVDSTimeOfDay::Dusk ? 40000.0f : 22000.0f);
 
 	int32 EnabledCount = 0;
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)

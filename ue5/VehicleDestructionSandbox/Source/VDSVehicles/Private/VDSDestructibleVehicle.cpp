@@ -108,24 +108,43 @@ void AVDSDestructibleVehicle::BeginPlay()
 	ConfigureVehicle(VehicleCategory, BodyPaintColour, bAIControlled, TargetCruiseSpeedMps, LaneCenterYCm);
 }
 
+namespace
+{
+	UMaterialInterface* LoadVDSMaterial(const TCHAR* AssetPath)
+	{
+		if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, AssetPath))
+		{
+			return Mat;
+		}
+		if (UMaterialInterface* Basic = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+		{
+			return Basic;
+		}
+		return LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"));
+	}
+}
+
 void AVDSDestructibleVehicle::ApplyBodyMaterial()
 {
-	static TWeakObjectPtr<UMaterialInterface> CachedMat;
-	if (!CachedMat.IsValid())
+	if (BodyMesh)
 	{
-		CachedMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-		if (!CachedMat.IsValid())
-		{
-			CachedMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"));
-		}
+		BodyMesh->SetMaterial(0, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CarPaint.M_VDS_CarPaint")));
+		BodyMesh->SetMaterial(1, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CarGlass.M_VDS_CarGlass")));
+		BodyMesh->SetMaterial(2, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_Rubber.M_VDS_Rubber")));
+		BodyMesh->SetMaterial(3, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_Emissive.M_VDS_Emissive")));
 	}
-	if (CachedMat.IsValid())
+	for (auto& W : WheelMeshes)
 	{
-		BodyMesh->SetMaterial(0, CachedMat.Get());
-		for (auto& W : WheelMeshes)
-		{
-			if (W) W->SetMaterial(0, CachedMat.Get());
-		}
+		ApplyWheelMaterial(W);
+	}
+}
+
+void AVDSDestructibleVehicle::ApplyWheelMaterial(UProceduralMeshComponent* WheelComp)
+{
+	if (WheelComp)
+	{
+		WheelComp->SetMaterial(0, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_Rubber.M_VDS_Rubber")));
+		WheelComp->SetMaterial(1, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_Alloy.M_VDS_Alloy")));
 	}
 }
 
@@ -207,22 +226,13 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 
 void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 {
-	TArray<FVector> Verts;
-	TArray<int32> Tris;
-	TArray<FVector> Normals;
-	TArray<FVector2D> UVs;
-	TArray<FLinearColor> Colors;
-	TArray<FProcMeshTangent> Tangents;
-
-	BuildSubdividedBoxSection(ChassisDimensionsCm, Verts, Tris, Normals, UVs, Colors, Tangents);
-
 	BodyMesh->ClearAllMeshSections();
-	BodyMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
+	BuildSubdividedBoxSections(ChassisDimensionsCm);
 	ApplyBodyMaterial();
 
 	if (DeformationComponent)
 	{
-		DeformationComponent->BindDeformableProceduralMesh(BodyMesh, 0);
+		DeformationComponent->BindAllDeformableProceduralMeshSections(BodyMesh);
 	}
 
 	for (int32 i = 0; i < 4; ++i)
@@ -235,18 +245,23 @@ void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 	}
 }
 
-void AVDSDestructibleVehicle::BuildSubdividedBoxSection(
-	const FVector& Dim,
-	TArray<FVector>& OutVerts,
-	TArray<int32>& OutTris,
-	TArray<FVector>& OutNormals,
-	TArray<FVector2D>& OutUVs,
-	TArray<FLinearColor>& OutColors,
-	TArray<FProcMeshTangent>& OutTangents)
+void AVDSDestructibleVehicle::BuildSubdividedBoxSections(const FVector& Dim)
 {
 	const float HX = Dim.X * 0.5f;
 	const float HY = Dim.Y * 0.5f;
 	const float HZ = Dim.Z * 0.5f;
+
+	struct FBodySectionBuf
+	{
+		TArray<FVector> Verts;
+		TArray<int32> Tris;
+		TArray<FVector> Normals;
+		TArray<FVector2D> UVs;
+		TArray<FLinearColor> Colors;
+		TArray<FProcMeshTangent> Tangents;
+	};
+	// 0: Clear-coat car paint, 1: Tinted automotive glass, 2: Matte rubber trim/bumpers, 3: Emissive headlights/taillights.
+	FBodySectionBuf Secs[4];
 
 	// Sculpt silhouette by tapering height/width slightly for realistic Car/SUV/Van/Bus/Lorry profiles.
 	auto SculptVertex = [&](const FVector& P) -> FVector
@@ -298,36 +313,51 @@ void AVDSDestructibleVehicle::BuildSubdividedBoxSection(
 		return Out;
 	};
 
-	auto VertexColourAt = [&](const FVector& P, const FVector& Normal) -> FLinearColor
+	auto ClassifyQuad = [&](const FVector& P, const FVector& Normal, FLinearColor& OutCol) -> int32
 	{
 		const float Ux = (P.X + HX) / FMath::Max(Dim.X, 1.0f);
 		const float Uy = FMath::Abs(P.Y) / FMath::Max(HY, 1.0f);
 		const float Uz = (P.Z + HZ) / FMath::Max(Dim.Z, 1.0f);
 
-		// Headlights (front) & taillights (rear).
-		if (Normal.X > 0.6f && Uz > 0.20f && Uz < 0.42f && Uy > 0.55f) return FLinearColor(1.0f, 0.95f, 0.72f);
-		if (Normal.X < -0.6f && Uz > 0.22f && Uz < 0.44f && Uy > 0.55f) return FLinearColor(0.95f, 0.08f, 0.05f);
+		// Section 3: Emissive headlights (front) & taillights (rear).
+		if (Normal.X > 0.6f && Uz > 0.18f && Uz < 0.46f && Uy > 0.52f)
+		{
+			OutCol = FLinearColor(1.0f, 0.94f, 0.72f);
+			return 3;
+		}
+		if (Normal.X < -0.6f && Uz > 0.20f && Uz < 0.48f && Uy > 0.52f)
+		{
+			OutCol = FLinearColor(1.0f, 0.06f, 0.04f);
+			return 3;
+		}
 
-		// Metallic bumpers / lower trim.
-		if (Uz < 0.19f) return FLinearColor(0.14f, 0.15f, 0.17f);
+		// Section 2: Matte rubber lower trim / bumpers / underbody.
+		if (Uz < 0.19f || Normal.Z < -0.5f)
+		{
+			OutCol = FLinearColor(0.08f, 0.08f, 0.09f);
+			return 2;
+		}
 
-		// Dark tinted windscreen & cabin glass band.
-		const bool bGlassHeight = (Uz > 0.55f && Uz < 0.88f);
-		const bool bWindscreen = (bGlassHeight && Ux > 0.56f && Ux < 0.82f && (Normal.X > 0.3f || Normal.Z > 0.5f));
-		const bool bSideGlass = (bGlassHeight && FMath::Abs(Normal.Y) > 0.6f && Ux > 0.18f && Ux < 0.72f &&
+		// Section 1: Dark glossy tinted windscreen & cabin glass band.
+		const bool bGlassHeight = (Uz > 0.52f && Uz < 0.90f);
+		const bool bWindscreen = (bGlassHeight && Ux > 0.55f && Ux < 0.86f && (Normal.X > 0.3f || Normal.Z > 0.5f));
+		const bool bSideGlass = (bGlassHeight && FMath::Abs(Normal.Y) > 0.6f && Ux > 0.16f && Ux < 0.74f &&
 			(VehicleCategory != EVDSVehicleCategory::Lorry || Ux > 0.74f));
 		const bool bRearGlass = (bGlassHeight && Normal.X < -0.5f && VehicleCategory != EVDSVehicleCategory::Van && VehicleCategory != EVDSVehicleCategory::Lorry);
 		if (bWindscreen || bSideGlass || bRearGlass)
 		{
-			return FLinearColor(0.08f, 0.14f, 0.22f);
+			OutCol = FLinearColor(0.04f, 0.08f, 0.12f);
+			return 1;
 		}
 
-		// Lorry trailer white/grey contrast.
+		// Section 0: Clear-coat paint (lorry trailer white/silver contrast).
 		if (VehicleCategory == EVDSVehicleCategory::Lorry && Ux < 0.70f && Uz > 0.22f)
 		{
-			return FLinearColor(0.84f, 0.86f, 0.88f);
+			OutCol = FLinearColor(0.84f, 0.86f, 0.88f);
+			return 0;
 		}
-		return BodyPaintColour;
+		OutCol = BodyPaintColour;
+		return 0;
 	};
 
 	const int32 SegX = 16;
@@ -338,33 +368,42 @@ void AVDSDestructibleVehicle::BuildSubdividedBoxSection(
 	{
 		const float UScaleM = static_cast<float>(UAxis.Size() * 0.01);
 		const float VScaleM = static_cast<float>(VAxis.Size() * 0.01);
-		const int32 Base = OutVerts.Num();
-		for (int32 Iv = 0; Iv <= Nv; ++Iv)
-		{
-			const float Tv = static_cast<float>(Iv) / Nv;
-			for (int32 Iu = 0; Iu <= Nu; ++Iu)
-			{
-				const float Tu = static_cast<float>(Iu) / Nu;
-				const FVector Raw = Origin + UAxis * Tu + VAxis * Tv;
-				const FVector Sculpted = SculptVertex(Raw);
-				OutVerts.Add(Sculpted);
-				OutNormals.Add(FaceNormal);
-				OutUVs.Add(FVector2D(Tu * UScaleM, Tv * VScaleM));
-				OutColors.Add(VertexColourAt(Raw, FaceNormal));
-				OutTangents.Add(FProcMeshTangent(UAxis.GetSafeNormal(), false));
-			}
-		}
-		const int32 Stride = Nu + 1;
+		const FProcMeshTangent Tang(UAxis.GetSafeNormal(), false);
 		for (int32 Iv = 0; Iv < Nv; ++Iv)
 		{
+			const float Tv0 = static_cast<float>(Iv) / Nv;
+			const float Tv1 = static_cast<float>(Iv + 1) / Nv;
 			for (int32 Iu = 0; Iu < Nu; ++Iu)
 			{
-				const int32 I00 = Base + Iv * Stride + Iu;
-				const int32 I10 = I00 + 1;
-				const int32 I01 = I00 + Stride;
-				const int32 I11 = I01 + 1;
-				OutTris.Add(I00); OutTris.Add(I11); OutTris.Add(I10);
-				OutTris.Add(I00); OutTris.Add(I01); OutTris.Add(I11);
+				const float Tu0 = static_cast<float>(Iu) / Nu;
+				const float Tu1 = static_cast<float>(Iu + 1) / Nu;
+
+				const FVector R00 = Origin + UAxis * Tu0 + VAxis * Tv0;
+				const FVector R10 = Origin + UAxis * Tu1 + VAxis * Tv0;
+				const FVector R01 = Origin + UAxis * Tu0 + VAxis * Tv1;
+				const FVector R11 = Origin + UAxis * Tu1 + VAxis * Tv1;
+				const FVector Center = (R00 + R11) * 0.5f;
+
+				FLinearColor Col;
+				const int32 SecIdx = ClassifyQuad(Center, FaceNormal, Col);
+				FBodySectionBuf& S = Secs[SecIdx];
+				const int32 Base = S.Verts.Num();
+				S.Verts.Add(SculptVertex(R00));
+				S.Verts.Add(SculptVertex(R10));
+				S.Verts.Add(SculptVertex(R01));
+				S.Verts.Add(SculptVertex(R11));
+				S.UVs.Add(FVector2D(Tu0 * UScaleM, Tv0 * VScaleM));
+				S.UVs.Add(FVector2D(Tu1 * UScaleM, Tv0 * VScaleM));
+				S.UVs.Add(FVector2D(Tu0 * UScaleM, Tv1 * VScaleM));
+				S.UVs.Add(FVector2D(Tu1 * UScaleM, Tv1 * VScaleM));
+				for (int32 k = 0; k < 4; ++k)
+				{
+					S.Normals.Add(FaceNormal);
+					S.Colors.Add(Col);
+					S.Tangents.Add(Tang);
+				}
+				S.Tris.Add(Base + 0); S.Tris.Add(Base + 3); S.Tris.Add(Base + 1);
+				S.Tris.Add(Base + 0); S.Tris.Add(Base + 2); S.Tris.Add(Base + 3);
 			}
 		}
 	};
@@ -375,21 +414,29 @@ void AVDSDestructibleVehicle::BuildSubdividedBoxSection(
 	AddFace({ HX,  HY, -HZ }, {-2 * HX, 0, 0 }, { 0, 0, 2 * HZ }, SegX, SegZ, { 0, 1, 0 });   // Right
 	AddFace({-HX, -HY,  HZ }, { 2 * HX, 0, 0 }, { 0, 2 * HY, 0 }, SegX, SegY, { 0, 0, 1 });   // Roof
 	AddFace({-HX,  HY, -HZ }, { 2 * HX, 0, 0 }, { 0,-2 * HY, 0 }, SegX, SegY, { 0, 0,-1 });   // Underbody
+
+	for (int32 i = 0; i < 4; ++i)
+	{
+		BodyMesh->CreateMeshSection_LinearColor(
+			i, Secs[i].Verts, Secs[i].Tris, Secs[i].Normals, Secs[i].UVs, Secs[i].Colors, Secs[i].Tangents, false);
+	}
 }
 
 void AVDSDestructibleVehicle::BuildWheelCylinder(UProceduralMeshComponent* WheelComp, float RadiusCm, float WidthCm)
 {
-	TArray<FVector> Verts;
-	TArray<int32> Tris;
-	TArray<FVector> Normals;
-	TArray<FVector2D> UVs;
-	TArray<FLinearColor> Colors;
-	TArray<FProcMeshTangent> Tangents;
+	// Section 0: Matte rubber tyre tread + outer sidewall ring. Section 1: Metallic alloy rim disc.
+	TArray<FVector> TyreV, RimV;
+	TArray<int32> TyreT, RimT;
+	TArray<FVector> TyreN, RimN;
+	TArray<FVector2D> TyreUV, RimUV;
+	TArray<FLinearColor> TyreC, RimC;
+	TArray<FProcMeshTangent> TyreTan, RimTan;
 
-	const int32 Segs = 14;
+	const int32 Segs = 16;
 	const float HalfW = WidthCm * 0.5f;
-	const FLinearColor TyreCol(0.06f, 0.06f, 0.07f);
-	const FLinearColor RimCol(0.68f, 0.70f, 0.73f);
+	const float RimR = RadiusCm * 0.62f;
+	const FLinearColor TyreCol(0.05f, 0.05f, 0.06f);
+	const FLinearColor RimCol(0.72f, 0.75f, 0.78f);
 
 	for (int32 i = 0; i < Segs; ++i)
 	{
@@ -402,29 +449,49 @@ void AVDSDestructibleVehicle::BuildWheelCylinder(UProceduralMeshComponent* Wheel
 		const FVector P0R(C0 * RadiusCm,  HalfW, S0 * RadiusCm);
 		const FVector P1R(C1 * RadiusCm,  HalfW, S1 * RadiusCm);
 		const FVector P1L(C1 * RadiusCm, -HalfW, S1 * RadiusCm);
+
+		const FVector R0L(C0 * RimR, -HalfW - 0.6f, S0 * RimR);
+		const FVector R0R(C0 * RimR,  HalfW + 0.6f, S0 * RimR);
+		const FVector R1R(C1 * RimR,  HalfW + 0.6f, S1 * RimR);
+		const FVector R1L(C1 * RimR, -HalfW - 0.6f, S1 * RimR);
 		const FVector OutN((C0 + C1) * 0.5f, 0.0f, (S0 + S1) * 0.5f);
 
-		const int32 Base = Verts.Num();
-		Verts.Add(P0L); Verts.Add(P0R); Verts.Add(P1R); Verts.Add(P1L);
-		for (int32 k = 0; k < 4; ++k) { Normals.Add(OutN); Colors.Add(TyreCol); UVs.Add(FVector2D::ZeroVector); Tangents.Add(FProcMeshTangent(1, 0, 0)); }
-		Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
-		Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
+		// Tread quad (tyre section 0).
+		const int32 Base = TyreV.Num();
+		TyreV.Add(P0L); TyreV.Add(P0R); TyreV.Add(P1R); TyreV.Add(P1L);
+		for (int32 k = 0; k < 4; ++k) { TyreN.Add(OutN); TyreC.Add(TyreCol); TyreUV.Add(FVector2D::ZeroVector); TyreTan.Add(FProcMeshTangent(1, 0, 0)); }
+		TyreT.Add(Base); TyreT.Add(Base + 2); TyreT.Add(Base + 1);
+		TyreT.Add(Base); TyreT.Add(Base + 3); TyreT.Add(Base + 2);
 
-		const FLinearColor HubCol = (i % 2 == 0) ? RimCol : TyreCol * 2.0f;
-		const int32 CapL = Verts.Num();
-		Verts.Add(FVector(0, -HalfW, 0)); Verts.Add(P1L); Verts.Add(P0L);
-		for (int32 k = 0; k < 3; ++k) { Normals.Add(FVector(0, -1, 0)); Colors.Add(HubCol); UVs.Add(FVector2D::ZeroVector); Tangents.Add(FProcMeshTangent(1, 0, 0)); }
-		Tris.Add(CapL); Tris.Add(CapL + 1); Tris.Add(CapL + 2);
+		// Sidewall rubber rings (tyre section 0).
+		const int32 SL = TyreV.Num();
+		TyreV.Add(R0L); TyreV.Add(R1L); TyreV.Add(P1L); TyreV.Add(P0L);
+		for (int32 k = 0; k < 4; ++k) { TyreN.Add(FVector(0, -1, 0)); TyreC.Add(TyreCol); TyreUV.Add(FVector2D::ZeroVector); TyreTan.Add(FProcMeshTangent(1, 0, 0)); }
+		TyreT.Add(SL); TyreT.Add(SL + 1); TyreT.Add(SL + 2);
+		TyreT.Add(SL); TyreT.Add(SL + 2); TyreT.Add(SL + 3);
 
-		const int32 CapR = Verts.Num();
-		Verts.Add(FVector(0, HalfW, 0)); Verts.Add(P0R); Verts.Add(P1R);
-		for (int32 k = 0; k < 3; ++k) { Normals.Add(FVector(0, 1, 0)); Colors.Add(HubCol); UVs.Add(FVector2D::ZeroVector); Tangents.Add(FProcMeshTangent(1, 0, 0)); }
-		Tris.Add(CapR); Tris.Add(CapR + 1); Tris.Add(CapR + 2);
+		const int32 SR = TyreV.Num();
+		TyreV.Add(R0R); TyreV.Add(P0R); TyreV.Add(P1R); TyreV.Add(R1R);
+		for (int32 k = 0; k < 4; ++k) { TyreN.Add(FVector(0, 1, 0)); TyreC.Add(TyreCol); TyreUV.Add(FVector2D::ZeroVector); TyreTan.Add(FProcMeshTangent(1, 0, 0)); }
+		TyreT.Add(SR); TyreT.Add(SR + 1); TyreT.Add(SR + 2);
+		TyreT.Add(SR); TyreT.Add(SR + 2); TyreT.Add(SR + 3);
+
+		// Metallic alloy rim caps (section 1).
+		const int32 CapL = RimV.Num();
+		RimV.Add(FVector(0, -HalfW - 0.6f, 0)); RimV.Add(R1L); RimV.Add(R0L);
+		for (int32 k = 0; k < 3; ++k) { RimN.Add(FVector(0, -1, 0)); RimC.Add(RimCol); RimUV.Add(FVector2D::ZeroVector); RimTan.Add(FProcMeshTangent(1, 0, 0)); }
+		RimT.Add(CapL); RimT.Add(CapL + 1); RimT.Add(CapL + 2);
+
+		const int32 CapR = RimV.Num();
+		RimV.Add(FVector(0, HalfW + 0.6f, 0)); RimV.Add(R0R); RimV.Add(R1R);
+		for (int32 k = 0; k < 3; ++k) { RimN.Add(FVector(0, 1, 0)); RimC.Add(RimCol); RimUV.Add(FVector2D::ZeroVector); RimTan.Add(FProcMeshTangent(1, 0, 0)); }
+		RimT.Add(CapR); RimT.Add(CapR + 1); RimT.Add(CapR + 2);
 	}
 
 	WheelComp->ClearAllMeshSections();
-	WheelComp->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
-	ApplyBodyMaterial();
+	WheelComp->CreateMeshSection_LinearColor(0, TyreV, TyreT, TyreN, TyreUV, TyreC, TyreTan, false);
+	WheelComp->CreateMeshSection_LinearColor(1, RimV, RimT, RimN, RimUV, RimC, RimTan, false);
+	ApplyWheelMaterial(WheelComp);
 }
 
 void AVDSDestructibleVehicle::Tick(float DeltaSeconds)

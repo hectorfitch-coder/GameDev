@@ -50,6 +50,9 @@ public:
 	void BindDeformableProceduralMesh(UProceduralMeshComponent* MeshComp, int32 SectionIndex = 0);
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
+	void BindAllDeformableProceduralMeshSections(UProceduralMeshComponent* MeshComp);
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
 	void ApplyLatticeToProceduralMesh();
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
@@ -73,13 +76,20 @@ private:
 
 	static VDS::VehicleCategory ToCoreCategory(EVDSVehicleCategory InCategory);
 
+	struct FVDSBoundMeshSection
+	{
+		int32 SectionIndex = 0;
+		TArray<FVector> RestVerticesCm;
+		TArray<FVector> DeformedVerticesCm;
+		TArray<int32> CachedTriangles;
+		TArray<FVector2D> CachedUVs;
+		TArray<FVector> RestNormals;
+		TArray<FProcMeshTangent> RestTangents;
+	};
+
+	bool CaptureProcMeshSection(UProceduralMeshComponent* MeshComp, int32 SectionIndex, FVDSBoundMeshSection& OutSection) const;
+
 	TUniquePtr<VDS::DeformationLattice> Lattice;
 	TWeakObjectPtr<UProceduralMeshComponent> BoundProcMesh;
-	int32 BoundSectionIndex = 0;
-	TArray<FVector> RestVerticesCm;
-	TArray<FVector> DeformedVerticesCm;
-	TArray<int32> CachedTriangles;
-	TArray<FVector2D> CachedUVs;
-	TArray<FVector> RestNormals;
-	TArray<FProcMeshTangent> RestTangents;
+	TArray<FVDSBoundMeshSection> BoundSections;
 };
