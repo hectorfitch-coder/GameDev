@@ -327,7 +327,7 @@ void AVDSSandboxHUD::DrawHUD()
 			else if (Run.GetState() == VDS::ChallengeState::Ready) RunLine = FString::Printf(TEXT("Crash within %.0f s"), FMath::CeilToFloat(Run.GetTimeLeft()));
 			else if (Spec.EscapesAllowed > 0) RunLine = FString::Printf(TEXT("Escapes left: %d"), Spec.EscapesAllowed - Run.GetEscapes());
 			else RunLine = TEXT("Chain reaction");
-			if (Spec.MaxBlastsPerRun != 0)
+			if (Spec.MaxBlastsPerRun != 0 && !Run.IsFinalSettle())
 			{
 				RunLine += Run.GetBlastsHeld() > 0 ? FString(TEXT(" | Blast ready [B]")) : FString::Printf(TEXT(" | Blasts used: %d"), Run.GetBlastsUsed());
 			}
@@ -416,6 +416,8 @@ void AVDSSandboxHUD::DrawHUD()
 		BarColor, Font, BarW - 2.0f * Pad);
 	AddRow(*this, Bar, bStaging
 		? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] AI Speed  |  M Mode  |  G Preset  |  L Time  |  E Weather")
+		: bMode && (Challenge->GetMode() == VDS::ChallengeMode::SetPiece || Challenge->GetRun().IsFinalSettle())
+			? TEXT("R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
 		: bMode ? TEXT("B Blast  |  R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
 		: TEXT("N Wave  |  T Slow-Mo  |  R Reset  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F5/F9 Save/Load  |  F6/F7 Replay"),
 		BarColor, Font, BarW - 2.0f * Pad);

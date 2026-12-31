@@ -11,6 +11,8 @@
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "ProceduralMeshComponent.h"
 
+FOnVDSDrumsSetOff AVDSCrashProp::OnDrumsSetOff;
+
 AVDSCrashProp::AVDSCrashProp()
 {
 	PrimaryActorTick.bCanEverTick = false;
@@ -487,6 +489,7 @@ void AVDSCrashProp::HandlePropHit(
 	}
 	if (PropType == EVDSCrashPropType::HazardDrumCluster && !bDetonated && ImpulseNs > 950.0f)
 	{
+		OnDrumsSetOff.Broadcast(GetWorld(), OtherActor);
 		TriggerHazardShockwave();
 	}
 }

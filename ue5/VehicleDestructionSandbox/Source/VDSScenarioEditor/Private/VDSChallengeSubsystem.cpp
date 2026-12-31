@@ -11,10 +11,8 @@
 namespace
 {
 	constexpr float FactsIntervalSec = 0.2f;
-	constexpr float MovingCmPerSec = 200.0f;
-	constexpr double InboundRangeCm = 15000.0;
-	constexpr double InboundHalfWidthCm = 300.0;
 	constexpr float TouchGapCm = 40.0f * 2.0f; // each box grows by 40 cm
+	constexpr float ContactGapCm = 10.0f;      // contact too light to damage either car
 	constexpr float BlastUpCmPerSec = 600.0f;
 	constexpr float BlastAlongCmPerSec = 700.0f;
 	constexpr float BlastSteerDeg = 60.0f;
@@ -46,6 +44,7 @@ void UVDSChallengeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	{
 		Scoring->OnScoreEvent.AddUObject(this, &UVDSChallengeSubsystem::HandleScoreEvent);
 	}
+	AVDSCrashProp::OnDrumsSetOff.AddUObject(this, &UVDSChallengeSubsystem::HandleDrumsSetOff);
 }
 
 void UVDSChallengeSubsystem::Deinitialize()
@@ -54,6 +53,7 @@ void UVDSChallengeSubsystem::Deinitialize()
 	{
 		Scoring->OnScoreEvent.RemoveAll(this);
 	}
+	AVDSCrashProp::OnDrumsSetOff.RemoveAll(this);
 	Super::Deinitialize();
 }
 
@@ -136,6 +136,7 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 			UpdateFacts(*Current);
 			UpdateRoadblockLine(*Current);
 		}
+		CheckContact(*Current);
 		Run.Tick(DeltaTime, Facts);
 		if (Run.ConsumeFinalBlast()) FireBlast();
 	}
@@ -166,45 +167,44 @@ void UVDSChallengeSubsystem::HandleScoreEvent(const VDS::CollisionScoreEvent& Ev
 	}
 }
 
+void UVDSChallengeSubsystem::HandleDrumsSetOff(const UWorld* World, const AActor* HitBy)
+{
+	const AVDSHighwayArena* Current = Arena.Get();
+	if (World == GetWorld() && Current && HitBy && HitBy == Current->GetPlayerVehicle())
+	{
+		Run.SetInvolved();
+	}
+}
+
+void UVDSChallengeSubsystem::CheckContact(const AVDSHighwayArena& InArena)
+{
+	const AVDSDestructibleVehicle* Player = InArena.GetPlayerVehicle();
+	if (!Player || Run.IsInvolved()) return;
+	const VDS::OrientedBox PlayerBox = GetBodyBox(*Player);
+	for (const AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
+	{
+		if (IsValid(Vehicle) && Vehicle != Player && VDS::BoxesWithin(PlayerBox, GetBodyBox(*Vehicle), ContactGapCm))
+		{
+			Run.SetInvolved();
+			return;
+		}
+	}
+}
+
 void UVDSChallengeSubsystem::UpdateFacts(const AVDSHighwayArena& InArena)
 {
 	const AVDSDestructibleVehicle* Player = InArena.GetPlayerVehicle();
-	TArray<const AVDSDestructibleVehicle*, TInlineAllocator<128>> Damaged;
-	TArray<const AVDSDestructibleVehicle*, TInlineAllocator<128>> Whole;
-	Facts = VDS::ChallengeFacts();
-	Facts.bMovingTrafficLeft = false;
-
+	TArray<VDS::ChallengeVehicle, TInlineAllocator<128>> Vehicles;
 	for (const AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
 	{
 		if (!IsValid(Vehicle) || !Vehicle->ChassisBox) continue;
-		const bool bDamaged = Run.IsDamaged(Vehicle->GetUniqueID()) || (Vehicle == Player && Vehicle->GetDamagePercent() > 0.0f);
-		const bool bMoving = Vehicle->ChassisBox->GetPhysicsLinearVelocity().SizeSquared() > FMath::Square(MovingCmPerSec);
-		if (bDamaged)
-		{
-			Damaged.Add(Vehicle);
-			Facts.bDamagedMoving |= bMoving;
-		}
-		else if (bMoving && Vehicle != Player)
-		{
-			Whole.Add(Vehicle);
-			Facts.bMovingTrafficLeft = true;
-		}
+		VDS::ChallengeVehicle& Entry = Vehicles.AddDefaulted_GetRef();
+		Entry.Box = GetBodyBox(*Vehicle);
+		Entry.Velocity = ToCore(Vehicle->ChassisBox->GetPhysicsLinearVelocity());
+		Entry.bPlayer = Vehicle == Player;
+		Entry.bWreck = Entry.bPlayer ? Vehicle->GetDamagePercent() > 0.0f : Run.IsWreck(Vehicle->GetUniqueID(), Vehicle->bYieldedToPhysics);
 	}
-
-	for (const AVDSDestructibleVehicle* Vehicle : Whole)
-	{
-		const FVector Heading = Vehicle->ChassisBox->GetPhysicsLinearVelocity().GetSafeNormal2D();
-		for (const AVDSDestructibleVehicle* Wreck : Damaged)
-		{
-			const FVector To = Wreck->GetActorLocation() - Vehicle->GetActorLocation();
-			const double Along = FVector::DotProduct(To, Heading);
-			if (Along > 0.0 && Along < InboundRangeCm && FMath::Abs(FVector::CrossProduct(Heading, To).Z) < InboundHalfWidthCm)
-			{
-				Facts.bTrafficInbound = true;
-				return;
-			}
-		}
-	}
+	Facts = VDS::GetChallengeFacts(Vehicles.GetData(), static_cast<size_t>(Vehicles.Num()));
 }
 
 void UVDSChallengeSubsystem::UpdateRoadblockLine(const AVDSHighwayArena& InArena)
@@ -220,7 +220,7 @@ void UVDSChallengeSubsystem::UpdateRoadblockLine(const AVDSHighwayArena& InArena
 		{
 			bool bAlready = false;
 			PastLine.Add(Id, &bAlready);
-			if (!bAlready) Run.VehiclePassed(Id);
+			if (!bAlready) Run.VehiclePassed(Id, Vehicle->bYieldedToPhysics);
 		}
 		else if (Location.X < LineX - 2000.0)
 		{
@@ -252,15 +252,19 @@ void UVDSChallengeSubsystem::FireBlast()
 	Player->ChassisBox->AddImpulse(Kick * MassScale, NAME_None, true);
 }
 
-int32 UVDSChallengeSubsystem::GetBestIndex() const
+FString UVDSChallengeSubsystem::GetBestKey() const
 {
-	return static_cast<int32>(Mode) * VDS::ChallengeLayoutCount + Run.GetSpec().Layout;
+	return FString::Printf(TEXT("%d:%d="), static_cast<int32>(Mode), Run.GetSpec().Layout);
 }
 
 double UVDSChallengeSubsystem::GetBestScore() const
 {
-	const TArray<double>& Best = UVDSPlayerSettings::Get()->BestScores;
-	return Best.IsValidIndex(GetBestIndex()) ? Best[GetBestIndex()] : 0.0;
+	const FString Key = GetBestKey();
+	for (const FString& Entry : UVDSPlayerSettings::Get()->BestScores)
+	{
+		if (Entry.StartsWith(Key)) return FCString::Atod(*Entry.RightChop(Key.Len()));
+	}
+	return 0.0;
 }
 
 void UVDSChallengeSubsystem::RecordResult()
@@ -268,10 +272,10 @@ void UVDSChallengeSubsystem::RecordResult()
 	bResultRecorded = true;
 	if (!bSaveBestScores || !bStandardSpeed || !bLayoutAsShipped || Run.GetScore() <= GetBestScore()) return;
 
-	TArray<double>& Best = UVDSPlayerSettings::Get()->BestScores;
-	const int32 Needed = VDS::ChallengeModeCount * VDS::ChallengeLayoutCount;
-	if (Best.Num() < Needed) Best.SetNumZeroed(Needed);
-	Best[GetBestIndex()] = Run.GetScore();
+	const FString Key = GetBestKey();
+	TArray<FString>& Best = UVDSPlayerSettings::Get()->BestScores;
+	Best.RemoveAll([&Key](const FString& Entry) { return Entry.StartsWith(Key); });
+	Best.Add(Key + FString::Printf(TEXT("%.0f"), Run.GetScore()));
 	bNewBest = true;
 	VDSGraphics::Save();
 }

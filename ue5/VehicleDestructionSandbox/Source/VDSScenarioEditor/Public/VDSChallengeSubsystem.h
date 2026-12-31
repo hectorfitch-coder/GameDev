@@ -51,11 +51,14 @@ public:
 
 private:
 	void HandleScoreEvent(const VDS::CollisionScoreEvent& Event);
+	void HandleDrumsSetOff(const UWorld* World, const AActor* HitBy);
+	void CheckContact(const AVDSHighwayArena& InArena);
 	void UpdateFacts(const AVDSHighwayArena& InArena);
 	void UpdateRoadblockLine(const AVDSHighwayArena& InArena);
 	void FireBlast();
 	void RecordResult();
-	int32 GetBestIndex() const;
+	/** "mode:layout=", the start of this run's entry in the saved best scores. */
+	FString GetBestKey() const;
 
 	VDS::ChallengeMode Mode = VDS::ChallengeMode::FreePlay;
 	VDS::ChallengeRun Run;

@@ -162,9 +162,12 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 			? FMath::FindDeltaAngleDegrees(static_cast<float>(Vehicle->GetActorRotation().Yaw), Bot.StartYaw) * 0.02f : 0.0f;
 		Steer = FMath::Clamp(Aim + Bot.SteerError, -1.0f, 1.0f);
 	}
-	Vehicle->ThrottleInput = bGo ? 1.0f : 0.0f;
-	Vehicle->SteerInput = Steer;
-	Vehicle->bHandbrake = false;
+	// Outside Rush Hour the driver gives up the car once the crash is under way.
+	const bool bStop = Bot.Mode != VDS::ChallengeMode::RushHour
+		&& Run.GetState() == VDS::ChallengeState::Live && Run.GetLiveElapsed() >= 3.0f;
+	Vehicle->ThrottleInput = bGo && !bStop ? 1.0f : 0.0f;
+	Vehicle->SteerInput = bStop ? 0.0f : Steer;
+	Vehicle->bHandbrake = bStop;
 	Vehicle->bBoost = false;
 
 	if (Bot.Driver == FVDSModeBot::EDriver::Human && Run.GetBlastsHeld() > 0)

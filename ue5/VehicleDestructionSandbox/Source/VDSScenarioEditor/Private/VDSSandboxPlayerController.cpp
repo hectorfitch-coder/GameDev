@@ -242,7 +242,9 @@ void AVDSSandboxPlayerController::LaunchDrivingMode()
 		}
 	}
 	if (GM) GM->BeginDriving();
-	SetToast(GetChallengeMode() == VDS::ChallengeMode::FreePlay ? TEXT("DRIVING: Shift Nitro | N Wave") : TEXT("DRIVING: Shift Nitro | B Blast"));
+	const VDS::ChallengeMode Mode = GetChallengeMode();
+	SetToast(Mode == VDS::ChallengeMode::FreePlay ? TEXT("DRIVING: Shift Nitro | N Wave")
+		: Mode == VDS::ChallengeMode::SetPiece ? TEXT("DRIVING: Shift Nitro") : TEXT("DRIVING: Shift Nitro | B Blast"));
 }
 
 void AVDSSandboxPlayerController::ToggleStagingOrDrive()
@@ -655,7 +657,17 @@ void AVDSSandboxPlayerController::CycleHeroVehicle()
 		{
 			if (AVDSHighwayArena* Arena = GM->GetArena())
 			{
-				Arena->CycleHeroVehicleCategory();
+				// In a mode a new car mid-run would be a free repair, so the run starts again.
+				const bool bRestart = !bInStagingMode && GetChallengeMode() != VDS::ChallengeMode::FreePlay;
+				if (bRestart)
+				{
+					Arena->SetHeroChoice((Arena->GetHeroChoice() + 1) % AVDSHighwayArena::GetHeroChoiceCount());
+					ResetScenario();
+				}
+				else
+				{
+					Arena->CycleHeroVehicleCategory();
+				}
 				const FString HeroName = AVDSHighwayArena::GetHeroChoiceName(Arena->GetHeroChoice());
 				SetToast(FString::Printf(TEXT("Hero Vehicle: %s"), *HeroName));
 			}
@@ -1201,9 +1213,10 @@ void AVDSSandboxPlayerController::Blast()
 {
 	UVDSChallengeSubsystem* Challenge = GetChallenge();
 	if (bInStagingMode || !Challenge || !Challenge->IsModeActive()) return;
-	if (!Challenge->TryBlast() && Challenge->GetRun().IsRunning())
+	const VDS::ChallengeRun& Run = Challenge->GetRun();
+	if (!Challenge->TryBlast() && Run.IsRunning() && Run.GetSpec().MaxBlastsPerRun != 0 && !Run.IsFinalSettle())
 	{
-		SetToast(Challenge->GetMode() == VDS::ChallengeMode::SetPiece ? TEXT("No blast in Set Piece") : TEXT("No blast ready: wreck more vehicles"));
+		SetToast(TEXT("No blast ready: wreck more vehicles"));
 	}
 }
 

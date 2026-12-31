@@ -2,6 +2,7 @@
 #pragma once
 
 #include "DeformationMath.h"
+#include <cstddef>
 #include <cstdint>
 #include <unordered_map>
 
@@ -67,6 +68,20 @@ namespace VDS
 		bool bMovingTrafficLeft = true;
 	};
 
+	/** One vehicle of the arena, for working out the facts. Centimetres, with the road surface at Z = 0. */
+	struct ChallengeVehicle
+	{
+		OrientedBox Box;
+		Vec3 Velocity; // cm/s
+		bool bPlayer = false;
+		bool bWreck = false;
+	};
+
+	/** True when a vehicle holding this velocity would meet Target within RangeCm. */
+	VDS_CORE_API bool IsInPath(const ChallengeVehicle& Mover, const OrientedBox& Target, float RangeCm);
+	/** Whether a wreck is still going to hit something, and what undamaged traffic is moving or heading for a wreck. */
+	VDS_CORE_API ChallengeFacts GetChallengeFacts(const ChallengeVehicle* Vehicles, size_t Count);
+
 	enum class ChallengeState : uint8_t { Idle, Ready, Live, Finished };
 	enum class ChallengeEnd : uint8_t { None, NoCrash, Settled, Cap, TimeUp, Escapes, NoTraffic };
 	enum class ChallengeMedal : uint8_t { None, Bronze, Silver, Gold, Platinum };
@@ -78,8 +93,11 @@ namespace VDS
 		void Reset();
 
 		void RecordDamage(const ChallengeDamage& Damage);
+		/** The player has touched traffic or set off drums. Traffic damage before this counts for nothing. */
+		void SetInvolved();
+		bool IsInvolved() const { return bInvolved; }
 		/** An AI vehicle has crossed the Roadblock line. */
-		void VehiclePassed(uint32_t VehicleId);
+		void VehiclePassed(uint32_t VehicleId, bool bYielded = false);
 		bool TryBlast();
 		void Tick(float DeltaSeconds, const ChallengeFacts& Facts);
 		/** True once, when Rush Hour's time is up and the car is to blast by itself. */
@@ -89,7 +107,8 @@ namespace VDS
 		ChallengeState GetState() const { return State; }
 		ChallengeEnd GetEndReason() const { return EndReason; }
 		bool IsRunning() const { return State == ChallengeState::Ready || State == ChallengeState::Live; }
-		bool IsDamaged(uint32_t VehicleId) const;
+		/** A damaged vehicle that has either yielded to physics or met the wreck test; others are still traffic. */
+		bool IsWreck(uint32_t VehicleId, bool bYielded) const;
 		double GetScore() const;
 		int GetWrecks() const { return Wrecks; }
 		int GetEscapes() const { return Escapes; }
@@ -97,6 +116,8 @@ namespace VDS
 		int GetBlastsUsed() const { return BlastsUsed; }
 		/** Seconds from the start of the run. */
 		float GetElapsed() const { return Elapsed; }
+		/** Seconds since the first wreck. Not kept for a timed run. */
+		float GetLiveElapsed() const { return LiveElapsed; }
 		/** Seconds until time is up, or until a run with no wreck or a live run is ended. */
 		float GetTimeLeft() const;
 		bool IsFinalSettle() const { return bFinalSettle; }
@@ -107,9 +128,11 @@ namespace VDS
 	private:
 		struct Vehicle
 		{
-			float Ratio = 0.0f;
+			float Ratio = 0.0f;        // all damage
+			float InvolvedRatio = 0.0f; // damage since the player was involved
 			double Value = 0.0;
 			bool bWrecked = false;
+			bool bCounted = false;     // in Wrecks
 			bool bTouched = false;
 		};
 
@@ -119,6 +142,7 @@ namespace VDS
 		ChallengeState State = ChallengeState::Idle;
 		ChallengeEnd EndReason = ChallengeEnd::None;
 		std::unordered_map<uint32_t, Vehicle> Vehicles; // every vehicle damaged this run
+		bool bInvolved = false;
 		double DamageValue = 0.0;
 		double EndBonus = 0.0;
 		int Wrecks = 0;

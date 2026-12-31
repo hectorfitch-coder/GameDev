@@ -31,6 +31,20 @@ namespace VDS
 		constexpr double PartValue = 850.0;  // as ChainReactionScorer
 		constexpr double GlassValue = 320.0;
 		constexpr float QuietRatio = 0.001f; // less than this is resting contact, not a crash
+
+		constexpr float MovingCmPerSec = 200.0f;
+		constexpr float InboundRangeCm = 15000.0f;
+		constexpr float RollingRangeCm = 6000.0f; // a moving wreck with nothing this close ahead is left to roll
+		constexpr float PathMarginCm = 20.0f;
+		constexpr float FallenZCm = -300.0f;
+
+		/** Half the box's width along a unit axis. */
+		float Reach(const OrientedBox& Box, const Vec3& Axis)
+		{
+			return Box.Half.x * std::fabs(Dot(Box.Axis[0], Axis))
+				+ Box.Half.y * std::fabs(Dot(Box.Axis[1], Axis))
+				+ Box.Half.z * std::fabs(Dot(Box.Axis[2], Axis));
+		}
 	}
 
 	bool ModeSupportsLayout(ChallengeMode Mode, int Layout)
@@ -114,6 +128,48 @@ namespace VDS
 		return true;
 	}
 
+	bool IsInPath(const ChallengeVehicle& Mover, const OrientedBox& Target, float RangeCm)
+	{
+		const Vec3 Flat(Mover.Velocity.x, Mover.Velocity.y, 0.0f);
+		if (LengthSq(Flat) < 1.0f) return false;
+		const Vec3 Ahead = Normalized(Flat);
+		const Vec3 Side(-Ahead.y, Ahead.x, 0.0f);
+		const Vec3 To = Target.Centre - Mover.Box.Centre;
+		const float Along = Dot(To, Ahead);
+		return Along > 0.0f && Along <= RangeCm
+			&& std::fabs(Dot(To, Side)) <= Reach(Mover.Box, Side) + Reach(Target, Side) + PathMarginCm;
+	}
+
+	ChallengeFacts GetChallengeFacts(const ChallengeVehicle* Vehicles, size_t Count)
+	{
+		ChallengeFacts Facts;
+		Facts.bMovingTrafficLeft = false;
+		for (size_t i = 0; i < Count; ++i)
+		{
+			const ChallengeVehicle& Mover = Vehicles[i];
+			if (Mover.Box.Centre.z < FallenZCm || LengthSq(Mover.Velocity) <= MovingCmPerSec * MovingCmPerSec) continue;
+			if (!Mover.bWreck)
+			{
+				if (Mover.bPlayer) continue;
+				Facts.bMovingTrafficLeft = true;
+			}
+			for (size_t j = 0; j < Count; ++j)
+			{
+				const ChallengeVehicle& Other = Vehicles[j];
+				if (i == j || Other.Box.Centre.z < FallenZCm) continue;
+				if (Mover.bWreck)
+				{
+					Facts.bDamagedMoving |= IsInPath(Mover, Other.Box, RollingRangeCm);
+				}
+				else if (Other.bWreck)
+				{
+					Facts.bTrafficInbound |= IsInPath(Mover, Other.Box, InboundRangeCm);
+				}
+			}
+		}
+		return Facts;
+	}
+
 	void ChallengeRun::Start(const ChallengeSpec& InSpec)
 	{
 		Reset();
@@ -132,30 +188,40 @@ namespace VDS
 		if (Damage.AddedRatio <= 0.0f && Damage.Parts == 0 && Damage.Glass == 0) return;
 		if (Damage.AddedRatio > QuietRatio || Damage.Parts > 0 || Damage.Glass > 0) QuietSeconds = 0.0f;
 
+		if (Damage.bIsPlayer || Damage.bTouchedByPlayer) bInvolved = true;
 		Vehicle& Hit = Vehicles[Damage.VehicleId];
 		if (Damage.bIsPlayer) return;
+
+		const float Added = std::max(0.0f, Damage.AddedRatio);
+		const float Before = Hit.Ratio;
+		Hit.Ratio = std::min(1.0f, Hit.Ratio + Added);
+		if (!bInvolved) return;
 
 		if (Spec.Mode == ChallengeMode::SetPiece && Damage.bTouchedByPlayer && !Hit.bTouched)
 		{
 			// Only what the chain reaches counts, so take back what it had already scored.
 			DamageValue -= Hit.Value;
-			if (Hit.bWrecked) --Wrecks;
-			Hit = Vehicle();
+			if (Hit.bCounted) --Wrecks;
+			Hit.Value = 0.0;
+			Hit.bCounted = false;
 			Hit.bTouched = true;
 		}
-		if (Hit.bTouched) return;
+		if (!Hit.bTouched)
+		{
+			const double Value = Damage.BaseValue * static_cast<double>(Hit.Ratio - Before)
+				+ static_cast<double>(Damage.Parts) * PartValue + static_cast<double>(Damage.Glass) * GlassValue;
+			Hit.Value += Value;
+			DamageValue += Value;
+		}
 
-		const float Before = Hit.Ratio;
-		Hit.Ratio = std::min(1.0f, Hit.Ratio + std::max(0.0f, Damage.AddedRatio));
-		const double Value = Damage.BaseValue * static_cast<double>(Hit.Ratio - Before)
-			+ static_cast<double>(Damage.Parts) * PartValue + static_cast<double>(Damage.Glass) * GlassValue;
-		Hit.Value += Value;
-		DamageValue += Value;
-
-		if (Hit.bWrecked || (Hit.Ratio < Spec.WreckRatio && Damage.Parts == 0)) return;
+		Hit.InvolvedRatio += Added;
+		if (Hit.bWrecked || (Hit.InvolvedRatio < Spec.WreckRatio && Damage.Parts == 0)) return;
 		Hit.bWrecked = true;
-		++Wrecks;
+		// Even a vehicle that does not count shows that there is a crash.
 		State = ChallengeState::Live;
+		if (Hit.bTouched) return;
+		Hit.bCounted = true;
+		++Wrecks;
 		const bool bMoreAllowed = Spec.MaxBlastsPerRun < 0 || BlastsUsed + BlastsHeld < Spec.MaxBlastsPerRun;
 		if (bMoreAllowed && BlastsHeld < Spec.MaxBlastsHeld && Wrecks % Spec.WrecksPerBlast == 0)
 		{
@@ -163,9 +229,14 @@ namespace VDS
 		}
 	}
 
-	void ChallengeRun::VehiclePassed(uint32_t VehicleId)
+	void ChallengeRun::SetInvolved()
 	{
-		if (Spec.Mode != ChallengeMode::Roadblock || State != ChallengeState::Live || IsDamaged(VehicleId)) return;
+		if (IsRunning()) bInvolved = true;
+	}
+
+	void ChallengeRun::VehiclePassed(uint32_t VehicleId, bool bYielded)
+	{
+		if (Spec.Mode != ChallengeMode::Roadblock || State != ChallengeState::Live || IsWreck(VehicleId, bYielded)) return;
 		if (++Escapes >= Spec.EscapesAllowed) Finish(ChallengeEnd::Escapes);
 	}
 
@@ -241,9 +312,10 @@ namespace VDS
 		}
 	}
 
-	bool ChallengeRun::IsDamaged(uint32_t VehicleId) const
+	bool ChallengeRun::IsWreck(uint32_t VehicleId, bool bYielded) const
 	{
-		return Vehicles.find(VehicleId) != Vehicles.end();
+		const auto Found = Vehicles.find(VehicleId);
+		return Found != Vehicles.end() && (bYielded || Found->second.bWrecked);
 	}
 
 	double ChallengeRun::GetScore() const

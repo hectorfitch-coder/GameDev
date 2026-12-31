@@ -65,9 +65,6 @@ namespace
 
 	constexpr float RoadblockPastJunctionCm = 6000.0f;
 
-	// Marks the actors the player placed.
-	const FName PlacedTag(TEXT("VDSPlaced"));
-
 	bool HasSideRoad(EVDSCrashPreset Preset)
 	{
 		return Preset == EVDSCrashPreset::JunctionTBone || Preset == EVDSCrashPreset::SlipRoadMerge;
@@ -1248,8 +1245,8 @@ void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset)
 		{
 			const int32 Lane = i % 4;
 			const int32 Row = (i - 3) / 4;
-			const bool bOncoming = (Lane == 3 && Row >= 4);
-			const float X = bOncoming ? (9200.0f + (Row - 4) * 1550.0f) : (6000.0f + Row * 1400.0f);
+			const bool bOncoming = (Lane == 3);
+			const float X = (bOncoming ? 9200.0f : 6000.0f) + Row * 1400.0f;
 			AddVeh(FVector(X, LaneYs[Lane], 105.0f), bOncoming ? 180.0f : 0.0f, ConvoyCycle[i % 8], bOncoming ? 1.0f : 0.45f, false, i);
 		}
 		AddProp(FVector(1950.0f, LaneYs[1], 0.0f), 0.0f, EVDSCrashPropType::LaunchRamp);
@@ -1265,8 +1262,8 @@ void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset)
 		{
 			const int32 Lane = i % 4;
 			const int32 Row = (i - 1) / 4;
-			const bool bOncoming = (Lane >= 2 && Row >= 6);
-			const float X = bOncoming ? (11000.0f + (Row - 6) * 1100.0f) : (2600.0f + Row * 1100.0f);
+			const bool bOncoming = (Lane >= 2);
+			const float X = (bOncoming ? 6400.0f : 2600.0f) + Row * 1100.0f;
 			AddVeh(FVector(X, LaneYs[Lane], 105.0f), bOncoming ? 180.0f : 0.0f, StandardCycle[i % 8], bOncoming ? 0.95f : 0.55f, false, i);
 		}
 		AddProp(FVector(1900.0f, LaneYs[1], 0.0f), 0.0f, EVDSCrashPropType::LaunchRamp);
@@ -1364,8 +1361,10 @@ void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset)
 				if (X < 2400.0 && FMath::Abs(Prop.Location.Y - LaneYs[1]) < 260.0) return false;
 				for (const FVDSStagedVehicleDef& Def : StagedVehicles)
 				{
-					const bool bSameWay = FMath::Abs(Def.YawDeg) < 45.0f && !Def.bIsPlayer && Def.SpeedFactor > 0.0f;
-					if (bSameWay && Def.Location.X < X && FMath::Abs(Prop.Location.Y - Def.Location.Y) < HalfSize(Def).Y + PropHalf.Y + 25.0) return false;
+					if (Def.bIsPlayer || Def.SpeedFactor <= 0.0f) continue;
+					const bool bSameWay = FMath::Abs(Def.YawDeg) < 45.0f;
+					const bool bOncoming = FMath::Abs(Def.YawDeg) > 135.0f;
+					if (((bSameWay && Def.Location.X < X) || (bOncoming && Def.Location.X > X)) && FMath::Abs(Prop.Location.Y - Def.Location.Y) < HalfSize(Def).Y + PropHalf.Y + 25.0) return false;
 				}
 			}
 			auto Overlaps = [&](const FVector& Loc, const FVector2D& Half)
@@ -1385,15 +1384,19 @@ void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset)
 		const double StartX = Prop.Location.X;
 		const double TryYs[] = { Prop.Location.Y, LaneYs[3], LaneYs[2], LaneYs[0] };
 		bool bPlaced = false;
-		for (int32 y = 0; y < (bDrums ? 4 : 1) && !bPlaced; ++y)
+		// With oncoming traffic, one lane at a time would send drums past the far end of it.
+		const bool bNearestFirst = bDrums && StagedVehicles.ContainsByPredicate([](const FVDSStagedVehicleDef& Def)
 		{
-			Prop.Location.Y = TryYs[y];
-			for (int32 Step = 0; Step < 1200 && !bPlaced; ++Step)
+			return Def.SpeedFactor > 0.0f && FMath::Abs(Def.YawDeg) > 135.0f;
+		});
+		const int32 Lanes = bDrums ? 4 : 1;
+		for (int32 Try = 0; Try < Lanes * 1200 && !bPlaced; ++Try)
+		{
+			Prop.Location.Y = TryYs[bNearestFirst ? Try % Lanes : Try / 1200];
+			const int32 Step = bNearestFirst ? Try / Lanes : Try % 1200;
+			for (const double X : { StartX - 25.0 * Step, StartX + 25.0 * Step })
 			{
-				for (const double X : { StartX - 25.0 * Step, StartX + 25.0 * Step })
-				{
-					if (X > 500.0 && IsFree(X)) { Prop.Location.X = X; bPlaced = true; break; }
-				}
+				if (X > 500.0 && IsFree(X)) { Prop.Location.X = X; bPlaced = true; break; }
 			}
 		}
 	}
@@ -1445,7 +1448,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 	}
 
 	int32 DriverSeed = 1;
-	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
+	for (FVDSStagedVehicleDef& Def : StagedVehicles)
 	{
 		const EVDSVehicleCategory EffectiveCat = Def.bIsPlayer ? HeroCategory : Def.Category;
 		const float CruiseMps = Def.bIsPlayer ? 0.0f : (StagedTrafficSpeedMps * Def.SpeedFactor);
@@ -1480,7 +1483,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 				Veh->ChassisBox->SetPhysicsLinearVelocity(Veh->GetActorForwardVector() * (CruiseMps * 100.0f));
 			}
 			Veh->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
-			if (Def.bPlaced) Veh->Tags.Add(PlacedTag);
+			Def.Actor = Veh;
 			SpawnedVehicles.Add(Veh);
 			if (Def.bIsPlayer)
 			{
@@ -1489,7 +1492,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 		}
 	}
 
-	for (const FVDSStagedPropDef& PDef : StagedProps)
+	for (FVDSStagedPropDef& PDef : StagedProps)
 	{
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
@@ -1497,7 +1500,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 		{
 			Prop->InitialiseProp(PDef.PropType);
 			Prop->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
-			if (PDef.bPlaced) Prop->Tags.Add(PlacedTag);
+			PDef.Actor = Prop;
 			SpawnedProps.Add(Prop);
 		}
 	}
@@ -1710,8 +1713,8 @@ AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& W
 		Def.bIsPlayer = false;
 		Def.PaintColour = Paint;
 		Def.bPlaced = true;
+		Def.Actor = Veh;
 		StagedVehicles.Add(Def);
-		Veh->Tags.Add(PlacedTag);
 		bLayoutEdited = true;
 
 		ActiveVehicleCount = SpawnedVehicles.Num();
@@ -1742,8 +1745,8 @@ AVDSCrashProp* AVDSHighwayArena::SpawnEditorPropAt(const FVector& WorldLoc, floa
 		Def.YawDeg = YawDeg;
 		Def.PropType = PropType;
 		Def.bPlaced = true;
+		Def.Actor = Prop;
 		StagedProps.Add(Def);
-		Prop->Tags.Add(PlacedTag);
 		bLayoutEdited = true;
 
 		ActivePropCount = SpawnedProps.Num();
@@ -1762,11 +1765,16 @@ bool AVDSHighwayArena::RemoveNearestStagedActor(const FVector& WorldLoc, float M
 	int32 BestVehIdx = INDEX_NONE;
 	int32 BestPropIdx = INDEX_NONE;
 	float BestDistSq = MaxDistanceCm * MaxDistanceCm;
+	auto IsPlaced = [this](const AActor* Actor)
+	{
+		return StagedVehicles.ContainsByPredicate([Actor](const FVDSStagedVehicleDef& Def) { return Def.bPlaced && Def.Actor.Get() == Actor; })
+			|| StagedProps.ContainsByPredicate([Actor](const FVDSStagedPropDef& Def) { return Def.bPlaced && Def.Actor.Get() == Actor; });
+	};
 
 	for (int32 i = 0; i < SpawnedVehicles.Num(); ++i)
 	{
 		AVDSDestructibleVehicle* V = SpawnedVehicles[i];
-		if (!V || V == PlayerVehicle.Get() || (bPlacedOnly && !V->ActorHasTag(PlacedTag))) continue;
+		if (!V || V == PlayerVehicle.Get() || (bPlacedOnly && !IsPlaced(V))) continue;
 		const float DistSq = FVector::DistSquared(V->GetActorLocation(), WorldLoc);
 		if (DistSq < BestDistSq)
 		{
@@ -1779,7 +1787,7 @@ bool AVDSHighwayArena::RemoveNearestStagedActor(const FVector& WorldLoc, float M
 	for (int32 i = 0; i < SpawnedProps.Num(); ++i)
 	{
 		AVDSCrashProp* P = SpawnedProps[i];
-		if (!P || (bPlacedOnly && !P->ActorHasTag(PlacedTag))) continue;
+		if (!P || (bPlacedOnly && !IsPlaced(P))) continue;
 		const float DistSq = FVector::DistSquared(P->GetActorLocation(), WorldLoc);
 		if (DistSq < BestDistSq)
 		{
@@ -1791,17 +1799,10 @@ bool AVDSHighwayArena::RemoveNearestStagedActor(const FVector& WorldLoc, float M
 
 	if (BestVehIdx != INDEX_NONE)
 	{
-		const FVector Loc = SpawnedVehicles[BestVehIdx]->GetActorLocation();
-		SpawnedVehicles[BestVehIdx]->Destroy();
+		AVDSDestructibleVehicle* Removed = SpawnedVehicles[BestVehIdx];
+		StagedVehicles.RemoveAll([Removed](const FVDSStagedVehicleDef& Def) { return Def.Actor.Get() == Removed; });
+		Removed->Destroy();
 		SpawnedVehicles.RemoveAt(BestVehIdx);
-		for (int32 j = StagedVehicles.Num() - 1; j >= 0; --j)
-		{
-			if (!StagedVehicles[j].bIsPlayer && (!bPlacedOnly || StagedVehicles[j].bPlaced) && FVector::DistSquared(StagedVehicles[j].Location, Loc) < 40000.0f)
-			{
-				StagedVehicles.RemoveAt(j);
-				break;
-			}
-		}
 		ActiveVehicleCount = SpawnedVehicles.Num();
 		bLayoutEdited = true;
 		return true;
@@ -1809,17 +1810,10 @@ bool AVDSHighwayArena::RemoveNearestStagedActor(const FVector& WorldLoc, float M
 
 	if (BestPropIdx != INDEX_NONE)
 	{
-		const FVector Loc = SpawnedProps[BestPropIdx]->GetActorLocation();
-		SpawnedProps[BestPropIdx]->Destroy();
+		AVDSCrashProp* Removed = SpawnedProps[BestPropIdx];
+		StagedProps.RemoveAll([Removed](const FVDSStagedPropDef& Def) { return Def.Actor.Get() == Removed; });
+		Removed->Destroy();
 		SpawnedProps.RemoveAt(BestPropIdx);
-		for (int32 j = StagedProps.Num() - 1; j >= 0; --j)
-		{
-			if ((!bPlacedOnly || StagedProps[j].bPlaced) && FVector::DistSquared(StagedProps[j].Location, Loc) < 40000.0f)
-			{
-				StagedProps.RemoveAt(j);
-				break;
-			}
-		}
 		ActivePropCount = SpawnedProps.Num();
 		bLayoutEdited = true;
 		return true;

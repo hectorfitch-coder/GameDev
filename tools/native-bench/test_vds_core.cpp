@@ -429,6 +429,7 @@ namespace
 	{
 		VDS::ChallengeRun Run;
 		Run.Start(VDS::GetChallengeSpec(Mode, Layout));
+		Run.SetInvolved();
 		return Run;
 	}
 
@@ -441,6 +442,107 @@ namespace
 	void Advance(VDS::ChallengeRun& Run, float Seconds, const VDS::ChallengeFacts& Facts = {})
 	{
 		for (int i = 0; i < static_cast<int>(Seconds * 10.0f + 0.5f); ++i) Run.Tick(0.1f, Facts);
+	}
+
+	/** A car-sized vehicle on the road, heading the way it moves or along X when still. */
+	VDS::ChallengeVehicle Car(float X, float Y, float SpeedX, bool bWreck = false, float YawDeg = 0.0f, float HalfLength = 225.0f)
+	{
+		const float Rad = YawDeg * 3.14159265f / 180.0f;
+		VDS::ChallengeVehicle V;
+		V.Box.Centre = { X, Y, 70.0f };
+		V.Box.Axis[0] = { std::cos(Rad), std::sin(Rad), 0.0f };
+		V.Box.Axis[1] = { -std::sin(Rad), std::cos(Rad), 0.0f };
+		V.Box.Axis[2] = { 0.0f, 0.0f, 1.0f };
+		V.Box.Half = { HalfLength, 92.0f, 70.0f };
+		V.Velocity = { SpeedX, 0.0f, 0.0f };
+		V.bWreck = bWreck;
+		return V;
+	}
+
+	VDS::ChallengeFacts FactsOf(const std::vector<VDS::ChallengeVehicle>& Vehicles)
+	{
+		return VDS::GetChallengeFacts(Vehicles.data(), Vehicles.size());
+	}
+
+	void TestChallengeFacts()
+	{
+		const VDS::ChallengeVehicle Wreck = Car(5000.0f, 65.0f, 0.0f, true);
+		const VDS::ChallengeFacts Clear = FactsOf({ Wreck, Car(1000.0f, 360.0f, 2000.0f) });
+		Check(!Clear.bTrafficInbound && Clear.bMovingTrafficLeft && !Clear.bDamagedMoving, "Traffic in the next lane with clear space is not inbound");
+		{
+			VDS::ChallengeRun Run = StartRun(VDS::ChallengeMode::PileUp, 0);
+			Damage(Run, 1);
+			Advance(Run, 4.2f, Clear);
+			Check(Run.GetEndReason() == VDS::ChallengeEnd::Settled, "A car looping past a wreck with clear space lets the run settle");
+		}
+		Check(FactsOf({ Wreck, Car(1000.0f, 0.0f, 2000.0f) }).bTrafficInbound, "Traffic in the wreck's lane is inbound");
+		Check(FactsOf({ Car(5000.0f, 0.0f, 0.0f, true, 90.0f, 600.0f), Car(1000.0f, 540.0f, 2000.0f) }).bTrafficInbound,
+			"A lorry lying across the road is inbound for the lanes it covers");
+		Check(FactsOf({ Wreck, Car(9000.0f, 0.0f, -2000.0f) }).bTrafficInbound, "Oncoming traffic is inbound");
+		Check(!FactsOf({ Wreck, Car(6000.0f, 0.0f, 2000.0f) }).bTrafficInbound && !FactsOf({ Wreck, Car(4000.0f, 0.0f, -2000.0f) }).bTrafficInbound,
+			"A vehicle already past is not inbound");
+		Check(!FactsOf({ Car(30000.0f, 0.0f, 0.0f, true), Car(1000.0f, 0.0f, 2000.0f) }).bTrafficInbound, "Nothing beyond 150 m is inbound");
+
+		const VDS::ChallengeVehicle Rolling = Car(1000.0f, 0.0f, 500.0f, true);
+		Check(!FactsOf({ Rolling }).bDamagedMoving && !FactsOf({ Rolling, Car(8000.0f, 0.0f, 0.0f) }).bDamagedMoving
+			&& !FactsOf({ Rolling, Car(3000.0f, 400.0f, 0.0f) }).bDamagedMoving, "A wreck rolling on alone does not hold the run open");
+		Check(FactsOf({ Rolling, Car(6000.0f, 0.0f, 0.0f) }).bDamagedMoving, "A wreck with something to hit within 60 m does");
+		VDS::ChallengeVehicle Fallen = Car(1000.0f, 0.0f, 500.0f, true);
+		Fallen.Box.Centre.z = -400.0f;
+		const VDS::ChallengeFacts Below = FactsOf({ Fallen, Car(2000.0f, 0.0f, 0.0f, true) });
+		Check(!Below.bDamagedMoving && !Below.bTrafficInbound, "Vehicles that have fallen below the road are ignored");
+	}
+
+	void TestChallengeInvolvement()
+	{
+		using Mode = VDS::ChallengeMode;
+		using State = VDS::ChallengeState;
+		{
+			VDS::ChallengeRun Run;
+			Run.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			Damage(Run, 1, 0.5f);
+			Damage(Run, 2, 0.5f);
+			Check(Run.GetState() == State::Ready && Run.GetScore() == 0.0 && !Run.IsInvolved(), "Traffic crashing by itself scores nothing");
+			Damage(Run, 9, 0.1f, true);
+			Check(Run.IsInvolved() && Run.GetScore() == 0.0 && Run.GetWrecks() == 0, "Earlier damage does not count once the player is involved");
+			Damage(Run, 1, 0.1f);
+			Check(Run.GetWrecks() == 1 && std::fabs(Run.GetScore() - 6000.0) < 0.01, "Only damage after involvement scores");
+		}
+		{
+			VDS::ChallengeRun Run;
+			Run.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			Damage(Run, 1, 0.1f, false, true);
+			Check(Run.IsInvolved() && Run.GetWrecks() == 1, "Touching a vehicle involves the player");
+			Advance(Run, 1.0f);
+			VDS::ChallengeRun Drums;
+			Drums.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			Drums.SetInvolved();
+			Damage(Drums, 1);
+			Check(Drums.GetWrecks() == 1, "Setting off drums involves the player");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::Roadblock, 0);
+			Damage(Run, 1);
+			Damage(Run, 2, 0.02f);
+			Check(Run.IsWreck(1, false) && !Run.IsWreck(2, false) && Run.IsWreck(2, true) && !Run.IsWreck(3, true),
+				"A lightly damaged vehicle is a wreck only once it has yielded");
+			Run.VehiclePassed(2, false);
+			Run.VehiclePassed(2, true);
+			Check(Run.GetEscapes() == 1, "A lightly damaged vehicle that drives on is an escape");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::SetPiece, 2);
+			Damage(Run, 1, 0.02f, false, true);
+			const bool bReady = Run.GetState() == State::Ready;
+			Damage(Run, 1, 0.1f, false, true);
+			Check(bReady && Run.GetState() == State::Live && Run.GetWrecks() == 0 && Run.GetScore() == 0.0,
+				"Set Piece: a wrecked touched vehicle makes the run live without counting");
+			Advance(Run, 40.0f);
+			Check(Run.GetEndReason() == VDS::ChallengeEnd::Settled, "Set Piece: that run does not end as no crash");
+			VDS::ChallengeRun Part = StartRun(Mode::SetPiece, 2);
+			Part.RecordDamage({ 1, false, true, 10000.0, 0.0f, 1, 0, 0.0f });
+			Check(Part.GetState() == State::Live && Part.GetWrecks() == 0, "Set Piece: a touched vehicle losing a part makes the run live");
+		}
 	}
 
 	void TestChallengeRules()
@@ -479,7 +581,7 @@ namespace
 			Run.RecordDamage({ 2, false, false, 10000.0, 0.0f, 1, 1, 0.0f });
 			Check(Run.GetWrecks() == 2 && std::fabs(Run.GetScore() - 15000.0 - 5000.0 - 850.0 - 320.0) < 0.01, "A lost part wrecks; parts and glass score");
 			Damage(Run, 9, 0.5f, true);
-			Check(Run.GetWrecks() == 2 && std::fabs(Run.GetScore() - 21170.0) < 0.01 && Run.IsDamaged(9), "The player's own damage never scores");
+			Check(Run.GetWrecks() == 2 && std::fabs(Run.GetScore() - 21170.0) < 0.01 && Run.IsWreck(9, true), "The player's own damage never scores");
 		}
 		{
 			VDS::ChallengeRun Run = StartRun(Mode::SetPiece, 2);
@@ -531,7 +633,7 @@ namespace
 			Damage(Run, 2, 1.0f);
 			Run.VehiclePassed(3);
 			Advance(Run, 5.0f);
-			Check(!Run.TryBlast() && Run.GetScore() == 0.0 && Run.GetWrecks() == 0 && Run.GetEndReason() == End::NoCrash && !Run.IsDamaged(2),
+			Check(!Run.TryBlast() && Run.GetScore() == 0.0 && Run.GetWrecks() == 0 && Run.GetEndReason() == End::NoCrash && !Run.IsWreck(2, true),
 				"Events after the run has finished change nothing");
 		}
 		{
@@ -643,6 +745,8 @@ int main()
 	TestStrainStressAndDeformedBounds();
 	TestInjuryModel();
 	TestChallengeRules();
+	TestChallengeFacts();
+	TestChallengeInvolvement();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

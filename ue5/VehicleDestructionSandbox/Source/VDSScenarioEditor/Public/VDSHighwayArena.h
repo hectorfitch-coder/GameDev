@@ -48,6 +48,9 @@ struct FVDSStagedVehicleDef
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	bool bPlaced = false;
 
+	/** The vehicle last spawned from this entry. */
+	TWeakObjectPtr<AActor> Actor;
+
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	FLinearColor PaintColour = FLinearColor(0.75f, 0.14f, 0.12f);
 };
@@ -68,6 +71,8 @@ struct FVDSStagedPropDef
 
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	bool bPlaced = false;
+
+	TWeakObjectPtr<AActor> Actor;
 };
 
 /**

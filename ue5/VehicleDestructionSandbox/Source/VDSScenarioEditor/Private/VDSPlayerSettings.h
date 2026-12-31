@@ -39,8 +39,8 @@ public:
 	UPROPERTY(config) bool bAutoSlowMo = true;
 	UPROPERTY(config) int32 CameraMode = 1;
 
-	/** Best score of each game mode and layout. */
-	UPROPERTY(config) TArray<double> BestScores;
+	/** One "mode:layout=score" entry each. Strings with their key, as the ini can drop repeated values. */
+	UPROPERTY(config) TArray<FString> BestScores;
 
 	static UVDSPlayerSettings* Get();
 
