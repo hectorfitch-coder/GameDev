@@ -3,6 +3,7 @@
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "KismetProceduralMeshLibrary.h"
 #include "ProceduralMeshComponent.h"
 
 UVDSDeformationComponent::UVDSDeformationComponent()
@@ -37,6 +38,10 @@ void UVDSDeformationComponent::BindDeformableProceduralMesh(UProceduralMeshCompo
 	BoundSectionIndex = SectionIndex;
 	RestVerticesCm.Reset();
 	DeformedVerticesCm.Reset();
+	CachedTriangles.Reset();
+	CachedUVs.Reset();
+	RestNormals.Reset();
+	RestTangents.Reset();
 
 	if (!MeshComp)
 	{
@@ -48,10 +53,23 @@ void UVDSDeformationComponent::BindDeformableProceduralMesh(UProceduralMeshCompo
 		const int32 NumVerts = Section->ProcVertexBuffer.Num();
 		RestVerticesCm.SetNumUninitialized(NumVerts);
 		DeformedVerticesCm.SetNumUninitialized(NumVerts);
+		CachedUVs.SetNumUninitialized(NumVerts);
+		RestNormals.SetNumUninitialized(NumVerts);
+		RestTangents.SetNumUninitialized(NumVerts);
 		for (int32 i = 0; i < NumVerts; ++i)
 		{
-			RestVerticesCm[i] = Section->ProcVertexBuffer[i].Position;
-			DeformedVerticesCm[i] = RestVerticesCm[i];
+			const FProcMeshVertex& V = Section->ProcVertexBuffer[i];
+			RestVerticesCm[i] = V.Position;
+			DeformedVerticesCm[i] = V.Position;
+			CachedUVs[i] = V.UV0;
+			RestNormals[i] = V.Normal;
+			RestTangents[i] = V.Tangent;
+		}
+		const int32 NumIdx = Section->ProcIndexBuffer.Num();
+		CachedTriangles.SetNumUninitialized(NumIdx);
+		for (int32 i = 0; i < NumIdx; ++i)
+		{
+			CachedTriangles[i] = static_cast<int32>(Section->ProcIndexBuffer[i]);
 		}
 	}
 }
@@ -70,13 +88,25 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 		DeformedVerticesCm[i] = RestVerticesCm[i] + EvaluateLocalDisplacementCm(RestVerticesCm[i]);
 	}
 
+	TArray<FVector> NewNormals;
+	TArray<FProcMeshTangent> NewTangents;
+	if (CachedTriangles.Num() >= 3)
+	{
+		UKismetProceduralMeshLibrary::CalculateTangentsForMesh(
+			DeformedVerticesCm,
+			CachedTriangles,
+			CachedUVs,
+			NewNormals,
+			NewTangents);
+	}
+
 	MeshComp->UpdateMeshSection_LinearColor(
 		BoundSectionIndex,
 		DeformedVerticesCm,
-		TArray<FVector>(),
+		NewNormals,
 		TArray<FVector2D>(),
 		TArray<FLinearColor>(),
-		TArray<FProcMeshTangent>());
+		NewTangents);
 	Lattice->ClearDirty();
 }
 
@@ -90,10 +120,10 @@ void UVDSDeformationComponent::ResetDeformation()
 			BoundProcMesh->UpdateMeshSection_LinearColor(
 				BoundSectionIndex,
 				RestVerticesCm,
-				TArray<FVector>(),
+				RestNormals,
 				TArray<FVector2D>(),
 				TArray<FLinearColor>(),
-				TArray<FProcMeshTangent>());
+				RestTangents);
 		}
 		OnDamageUpdated.Broadcast(0.0f, 0.0f);
 	}

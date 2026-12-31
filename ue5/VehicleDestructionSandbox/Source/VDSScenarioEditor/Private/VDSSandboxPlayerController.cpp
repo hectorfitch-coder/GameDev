@@ -19,11 +19,21 @@ void AVDSSandboxPlayerController::SetupInputComponent()
 	Super::SetupInputComponent();
 	if (!InputComponent) return;
 
+	// Phase transitions (Staging Time <-> Driving Time).
+	InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleStagingOrDrive).bExecuteWhenPaused = true;
+	InputComponent->BindKey(EKeys::F1, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleStagingOrDrive).bExecuteWhenPaused = true;
+	InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleStagingOrDrive).bExecuteWhenPaused = true;
+
 	InputComponent->BindKey(EKeys::C, IE_Pressed, this, &AVDSSandboxPlayerController::CycleCamera);
 	InputComponent->BindKey(EKeys::V, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleSpectator);
-	InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleEditor);
 	InputComponent->BindKey(EKeys::G, IE_Pressed, this, &AVDSSandboxPlayerController::CycleTrafficCount);
 	InputComponent->BindKey(EKeys::E, IE_Pressed, this, &AVDSSandboxPlayerController::CycleWeather);
+	InputComponent->BindKey(EKeys::L, IE_Pressed, this, &AVDSSandboxPlayerController::CycleTimeOfDay);
+	InputComponent->BindKey(EKeys::H, IE_Pressed, this, &AVDSSandboxPlayerController::CycleHeroVehicle);
+	InputComponent->BindKey(EKeys::N, IE_Pressed, this, &AVDSSandboxPlayerController::TriggerRunawayWave);
+	InputComponent->BindKey(EKeys::RightBracket, IE_Pressed, this, &AVDSSandboxPlayerController::IncreaseTrafficSpeed);
+	InputComponent->BindKey(EKeys::LeftBracket, IE_Pressed, this, &AVDSSandboxPlayerController::DecreaseTrafficSpeed);
+
 	InputComponent->BindKey(EKeys::T, IE_Pressed, this, &AVDSSandboxPlayerController::CycleSlowMo);
 	InputComponent->BindKey(EKeys::P, IE_Pressed, this, &AVDSSandboxPlayerController::TogglePause).bExecuteWhenPaused = true;
 	InputComponent->BindKey(EKeys::R, IE_Pressed, this, &AVDSSandboxPlayerController::ResetScenario).bExecuteWhenPaused = true;
@@ -32,25 +42,144 @@ void AVDSSandboxPlayerController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::F6, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleReplayRecord);
 	InputComponent->BindKey(EKeys::F7, IE_Pressed, this, &AVDSSandboxPlayerController::PlayLastReplay);
 
+	// Staging placement & rotation.
 	InputComponent->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &AVDSSandboxPlayerController::EditorPlaceVehicle);
 	InputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &AVDSSandboxPlayerController::EditorDeleteVehicle);
+	InputComponent->BindKey(EKeys::MouseScrollUp, IE_Pressed, this, &AVDSSandboxPlayerController::RotatePlacementCW);
+	InputComponent->BindKey(EKeys::MouseScrollDown, IE_Pressed, this, &AVDSSandboxPlayerController::RotatePlacementCCW);
+	InputComponent->BindKey(EKeys::Q, IE_Pressed, this, &AVDSSandboxPlayerController::RotatePlacementCCW);
+	InputComponent->BindKey(EKeys::Z, IE_Pressed, this, &AVDSSandboxPlayerController::RotatePlacementCW);
 
+	// Staging brushes: 1-5 vehicles, 6-8 big-crash props.
 	InputComponent->BindKey(EKeys::One, IE_Pressed, this, &AVDSSandboxPlayerController::SelectCar);
 	InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &AVDSSandboxPlayerController::SelectSUV);
 	InputComponent->BindKey(EKeys::Three, IE_Pressed, this, &AVDSSandboxPlayerController::SelectVan);
 	InputComponent->BindKey(EKeys::Four, IE_Pressed, this, &AVDSSandboxPlayerController::SelectBus);
 	InputComponent->BindKey(EKeys::Five, IE_Pressed, this, &AVDSSandboxPlayerController::SelectLorry);
+	InputComponent->BindKey(EKeys::Six, IE_Pressed, this, &AVDSSandboxPlayerController::SelectLaunchRamp);
+	InputComponent->BindKey(EKeys::Seven, IE_Pressed, this, &AVDSSandboxPlayerController::SelectConcreteBlockade);
+	InputComponent->BindKey(EKeys::Eight, IE_Pressed, this, &AVDSSandboxPlayerController::SelectHazardDrumCluster);
 
 	// Gamepad convenience bindings.
 	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Right, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleSpectator);
 	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Top, IE_Pressed, this, &AVDSSandboxPlayerController::CycleCamera);
-	InputComponent->BindKey(EKeys::Gamepad_Special_Right, IE_Pressed, this, &AVDSSandboxPlayerController::ResetScenario);
+	InputComponent->BindKey(EKeys::Gamepad_Special_Right, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleStagingOrDrive);
 }
 
 void AVDSSandboxPlayerController::SetToast(const FString& Msg)
 {
 	StatusToast = Msg;
 	ToastTimer = 2.8f;
+}
+
+void AVDSSandboxPlayerController::SelectBrush(EVDSStagingBrush Brush)
+{
+	SelectedBrush = Brush;
+	switch (Brush)
+	{
+	case EVDSStagingBrush::Car:               SelectedSpawnCategory = EVDSVehicleCategory::Car; SetToast(TEXT("Brush: [1] Car")); break;
+	case EVDSStagingBrush::SUV:               SelectedSpawnCategory = EVDSVehicleCategory::SUV; SetToast(TEXT("Brush: [2] SUV")); break;
+	case EVDSStagingBrush::Van:               SelectedSpawnCategory = EVDSVehicleCategory::Van; SetToast(TEXT("Brush: [3] Van")); break;
+	case EVDSStagingBrush::Bus:               SelectedSpawnCategory = EVDSVehicleCategory::Bus; SetToast(TEXT("Brush: [4] Bus")); break;
+	case EVDSStagingBrush::Lorry:             SelectedSpawnCategory = EVDSVehicleCategory::Lorry; SetToast(TEXT("Brush: [5] Lorry")); break;
+	case EVDSStagingBrush::LaunchRamp:        SetToast(TEXT("Brush: [6] Launch Ramp")); break;
+	case EVDSStagingBrush::ConcreteBlockade:  SetToast(TEXT("Brush: [7] Concrete Blockade")); break;
+	case EVDSStagingBrush::HazardDrumCluster: SetToast(TEXT("Brush: [8] Hazard Drum Cluster")); break;
+	}
+}
+
+void AVDSSandboxPlayerController::EnsureOverviewCamera()
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+
+	const FVector OverviewLoc(-1200.0f, -650.0f, 1100.0f);
+	const FRotator OverviewRot(-22.0f, 12.0f, 0.0f);
+
+	if (!FreeSpectatorPawn.IsValid())
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		FreeSpectatorPawn = World->SpawnActor<AVDSSpectatorPawn>(OverviewLoc, OverviewRot, Params);
+	}
+	else
+	{
+		FreeSpectatorPawn->SetActorLocationAndRotation(OverviewLoc, OverviewRot);
+	}
+	if (FreeSpectatorPawn.IsValid())
+	{
+		Possess(FreeSpectatorPawn.Get());
+		SetControlRotation(OverviewRot);
+	}
+}
+
+void AVDSSandboxPlayerController::EnterStagingMode(bool bRebuildStaged)
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+
+	UGameplayStatics::SetGamePaused(World, false);
+	UGameplayStatics::SetGlobalTimeDilation(World, 1.0f);
+	SlowMoIndex = 0;
+
+	AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode());
+	AVDSHighwayArena* Arena = GM ? GM->GetArena() : nullptr;
+
+	if (Arena)
+	{
+		if (bRebuildStaged)
+		{
+			Arena->RebuildFromStagedLayout(true);
+		}
+		else
+		{
+			Arena->FreezeAllForStaging();
+		}
+	}
+
+	bInStagingMode = true;
+	bInEditorMode = true;
+	bInSpectatorMode = false;
+	EnsureOverviewCamera();
+	if (GM) GM->SetGamePhase(EVDSGamePhase::ScenarioSetup);
+	SetToast(TEXT("STAGING TIME: Build crash, then press ENTER to drive!"));
+}
+
+void AVDSSandboxPlayerController::LaunchDrivingMode()
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+
+	UGameplayStatics::SetGamePaused(World, false);
+	AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode());
+	AVDSHighwayArena* Arena = GM ? GM->GetArena() : nullptr;
+
+	bInStagingMode = false;
+	bInEditorMode = false;
+	bInSpectatorMode = false;
+
+	if (Arena)
+	{
+		Arena->StartDrivingPhase();
+		if (Arena->GetPlayerVehicle())
+		{
+			Possess(Arena->GetPlayerVehicle());
+		}
+	}
+	if (GM) GM->BeginDriving();
+	SetToast(TEXT("DRIVING TIME! Hold Shift for Nitro Ram, N for Runaway Wave!"));
+}
+
+void AVDSSandboxPlayerController::ToggleStagingOrDrive()
+{
+	if (bInStagingMode)
+	{
+		LaunchDrivingMode();
+	}
+	else
+	{
+		EnterStagingMode(true);
+	}
 }
 
 void AVDSSandboxPlayerController::PlayerTick(float DeltaTime)
@@ -66,7 +195,7 @@ void AVDSSandboxPlayerController::PlayerTick(float DeltaTime)
 	float MouseX = 0.0f, MouseY = 0.0f;
 	GetInputMouseDelta(MouseX, MouseY);
 
-	if (bInSpectatorMode || bInEditorMode)
+	if (bInSpectatorMode || bInStagingMode)
 	{
 		HandleSpectatorMove(DeltaTime);
 		if (FMath::Abs(MouseX) > 0.01f || FMath::Abs(MouseY) > 0.01f)
@@ -108,7 +237,7 @@ void AVDSSandboxPlayerController::HandleSpectatorMove(float DeltaTime)
 	if (!P) return;
 
 	const bool bFast = IsInputKeyDown(EKeys::LeftShift);
-	const float Speed = bFast ? 4800.0f : 1900.0f;
+	const float Speed = bFast ? 5600.0f : 2200.0f;
 
 	FVector Move = FVector::ZeroVector;
 	const FRotator ViewRot = GetControlRotation();
@@ -118,8 +247,8 @@ void AVDSSandboxPlayerController::HandleSpectatorMove(float DeltaTime)
 	if (IsInputKeyDown(EKeys::S)) Move -= Fwd;
 	if (IsInputKeyDown(EKeys::D)) Move += Right;
 	if (IsInputKeyDown(EKeys::A)) Move -= Right;
-	if (IsInputKeyDown(EKeys::SpaceBar) || IsInputKeyDown(EKeys::Q)) Move += FVector::UpVector;
-	if (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::Z)) Move -= FVector::UpVector;
+	if (IsInputKeyDown(EKeys::SpaceBar)) Move += FVector::UpVector;
+	if (IsInputKeyDown(EKeys::LeftControl)) Move -= FVector::UpVector;
 
 	if (!Move.IsNearlyZero())
 	{
@@ -129,6 +258,11 @@ void AVDSSandboxPlayerController::HandleSpectatorMove(float DeltaTime)
 
 void AVDSSandboxPlayerController::ToggleSpectator()
 {
+	if (bInStagingMode)
+	{
+		LaunchDrivingMode();
+	}
+
 	UWorld* World = GetWorld();
 	AVDSSandboxGameMode* GM = World ? Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()) : nullptr;
 	AVDSHighwayArena* Arena = GM ? GM->GetArena() : nullptr;
@@ -152,6 +286,7 @@ void AVDSSandboxPlayerController::ToggleSpectator()
 			Possess(FreeSpectatorPawn.Get());
 			SetControlRotation(Rot);
 			bInSpectatorMode = true;
+			bInStagingMode = false;
 			bInEditorMode = false;
 			if (GM) GM->EnterSpectatorMode();
 		}
@@ -159,53 +294,8 @@ void AVDSSandboxPlayerController::ToggleSpectator()
 	else
 	{
 		bInSpectatorMode = false;
+		bInStagingMode = false;
 		bInEditorMode = false;
-		if (Arena && Arena->GetPlayerVehicle())
-		{
-			Possess(Arena->GetPlayerVehicle());
-			if (GM) GM->BeginDriving();
-		}
-	}
-}
-
-void AVDSSandboxPlayerController::ToggleEditor()
-{
-	UWorld* World = GetWorld();
-	AVDSSandboxGameMode* GM = World ? Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()) : nullptr;
-	AVDSHighwayArena* Arena = GM ? GM->GetArena() : nullptr;
-
-	if (!bInEditorMode)
-	{
-		if (!bInSpectatorMode)
-		{
-			FVector Loc; FRotator Rot;
-			GetPlayerViewPoint(Loc, Rot);
-			Loc += FVector(-400.0f, 0.0f, 520.0f);
-			Rot = FRotator(-24.0f, 0.0f, 0.0f);
-			if (!FreeSpectatorPawn.IsValid())
-			{
-				FActorSpawnParameters Params;
-				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-				FreeSpectatorPawn = World->SpawnActor<AVDSSpectatorPawn>(Loc, Rot, Params);
-			}
-			else
-			{
-				FreeSpectatorPawn->SetActorLocationAndRotation(Loc, Rot);
-			}
-			if (FreeSpectatorPawn.IsValid())
-			{
-				Possess(FreeSpectatorPawn.Get());
-				SetControlRotation(Rot);
-			}
-		}
-		bInEditorMode = true;
-		bInSpectatorMode = false;
-		if (GM) GM->SetGamePhase(EVDSGamePhase::ScenarioSetup);
-	}
-	else
-	{
-		bInEditorMode = false;
-		bInSpectatorMode = false;
 		if (Arena && Arena->GetPlayerVehicle())
 		{
 			Possess(Arena->GetPlayerVehicle());
@@ -224,19 +314,32 @@ void AVDSSandboxPlayerController::CycleCamera()
 
 void AVDSSandboxPlayerController::CycleTrafficCount()
 {
-	static const int32 Presets[3] = { 10, 25, 50 };
-	TrafficPresetIndex = (TrafficPresetIndex + 1) % 3;
+	static const EVDSCrashPreset Presets[5] = {
+		EVDSCrashPreset::HighwayPileup15,
+		EVDSCrashPreset::RushHourGridlock30,
+		EVDSCrashPreset::OncomingHeadOn40,
+		EVDSCrashPreset::MegaConvoyRamps55,
+		EVDSCrashPreset::StressPileup100
+	};
+	PresetIndex = (PresetIndex + 1) % 5;
 	if (UWorld* World = GetWorld())
 	{
 		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
 		{
 			if (AVDSHighwayArena* Arena = GM->GetArena())
 			{
-				AVDSDestructibleVehicle* PlayerVeh = Arena->BuildScenario(Presets[TrafficPresetIndex]);
-				if (PlayerVeh) Possess(PlayerVeh);
-				bInEditorMode = false;
-				bInSpectatorMode = false;
-				SetToast(FString::Printf(TEXT("Scenario rebuilt: %d vehicles"), Presets[TrafficPresetIndex]));
+				AVDSDestructibleVehicle* PlayerVeh = Arena->BuildPreset(Presets[PresetIndex], bInStagingMode);
+				if (bInStagingMode)
+				{
+					EnsureOverviewCamera();
+				}
+				else if (PlayerVeh)
+				{
+					Possess(PlayerVeh);
+					bInSpectatorMode = false;
+				}
+				const FString PresetName = StaticEnum<EVDSCrashPreset>()->GetDisplayNameTextByValue(static_cast<int64>(Presets[PresetIndex])).ToString();
+				SetToast(FString::Printf(TEXT("Preset: %s"), *PresetName));
 			}
 		}
 	}
@@ -254,6 +357,102 @@ void AVDSSandboxPlayerController::CycleWeather()
 			}
 		}
 	}
+}
+
+void AVDSSandboxPlayerController::CycleTimeOfDay()
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
+		{
+			if (AVDSHighwayArena* Arena = GM->GetArena())
+			{
+				Arena->CycleTimeOfDay();
+				const FString ToD = StaticEnum<EVDSTimeOfDay>()->GetDisplayNameTextByValue(static_cast<int64>(Arena->ActiveTimeOfDay)).ToString();
+				SetToast(FString::Printf(TEXT("Time of Day: %s"), *ToD));
+			}
+		}
+	}
+}
+
+void AVDSSandboxPlayerController::CycleHeroVehicle()
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
+		{
+			if (AVDSHighwayArena* Arena = GM->GetArena())
+			{
+				Arena->CycleHeroVehicleCategory();
+				const FString HeroName = StaticEnum<EVDSVehicleCategory>()->GetDisplayNameTextByValue(static_cast<int64>(Arena->HeroCategory)).ToString();
+				SetToast(FString::Printf(TEXT("Hero Vehicle: %s"), *HeroName));
+			}
+		}
+	}
+}
+
+void AVDSSandboxPlayerController::IncreaseTrafficSpeed()
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
+		{
+			if (AVDSHighwayArena* Arena = GM->GetArena())
+			{
+				Arena->AdjustTrafficSpeedMps(3.0f);
+				SetToast(FString::Printf(TEXT("AI Traffic Speed: %.0f km/h"), Arena->StagedTrafficSpeedMps * 3.6f));
+			}
+		}
+	}
+}
+
+void AVDSSandboxPlayerController::DecreaseTrafficSpeed()
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
+		{
+			if (AVDSHighwayArena* Arena = GM->GetArena())
+			{
+				Arena->AdjustTrafficSpeedMps(-3.0f);
+				SetToast(FString::Printf(TEXT("AI Traffic Speed: %.0f km/h"), Arena->StagedTrafficSpeedMps * 3.6f));
+			}
+		}
+	}
+}
+
+void AVDSSandboxPlayerController::TriggerRunawayWave()
+{
+	if (bInStagingMode)
+	{
+		SetToast(TEXT("Press ENTER first to launch Driving Time!"));
+		return;
+	}
+	if (UWorld* World = GetWorld())
+	{
+		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
+		{
+			if (AVDSHighwayArena* Arena = GM->GetArena())
+			{
+				Arena->SpawnRunawayConvoyWave();
+				SetToast(TEXT("RUNAWAY CONVOY WAVE INCOMING (130 km/h)!"));
+			}
+		}
+	}
+}
+
+void AVDSSandboxPlayerController::RotatePlacementCW()
+{
+	if (!bInStagingMode) return;
+	PlacementYawDeg = FMath::Fmod(PlacementYawDeg + 15.0f + 360.0f, 360.0f);
+	SetToast(FString::Printf(TEXT("Placement Yaw: %.0f deg"), PlacementYawDeg));
+}
+
+void AVDSSandboxPlayerController::RotatePlacementCCW()
+{
+	if (!bInStagingMode) return;
+	PlacementYawDeg = FMath::Fmod(PlacementYawDeg - 15.0f + 360.0f, 360.0f);
+	SetToast(FString::Printf(TEXT("Placement Yaw: %.0f deg"), PlacementYawDeg));
 }
 
 void AVDSSandboxPlayerController::CycleSlowMo()
@@ -280,19 +479,25 @@ void AVDSSandboxPlayerController::ResetScenario()
 
 	if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
 	{
-		GM->ResetCurrentScenario();
 		if (AVDSHighwayArena* Arena = GM->GetArena())
 		{
-			if (Arena->GetPlayerVehicle())
+			// Preserve the player's custom staged vehicles & props on reset!
+			AVDSDestructibleVehicle* PlayerVeh = Arena->RebuildFromStagedLayout(bInStagingMode);
+			if (bInStagingMode)
 			{
-				Possess(Arena->GetPlayerVehicle());
-				bInEditorMode = false;
+				EnsureOverviewCamera();
+				GM->SetGamePhase(EVDSGamePhase::ScenarioSetup);
+				SetToast(TEXT("Staged layout restored"));
+			}
+			else if (PlayerVeh)
+			{
+				Possess(PlayerVeh);
 				bInSpectatorMode = false;
 				GM->BeginDriving();
+				SetToast(TEXT("Scenario reset (staged setup preserved)"));
 			}
 		}
 	}
-	SetToast(TEXT("Scenario reset"));
 }
 
 void AVDSSandboxPlayerController::SaveScenario()
@@ -314,7 +519,10 @@ void AVDSSandboxPlayerController::LoadScenario()
 		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
 		{
 			const bool bOk = GM->GetArena() && GM->GetArena()->LoadQuickScenario();
-			if (bOk && GM->GetArena()->GetPlayerVehicle()) Possess(GM->GetArena()->GetPlayerVehicle());
+			if (bOk && !bInStagingMode && GM->GetArena()->GetPlayerVehicle())
+			{
+				Possess(GM->GetArena()->GetPlayerVehicle());
+			}
 			SetToast(bOk ? TEXT("Loaded Saved/Scenarios/quick.json") : TEXT("No quick.json found"));
 		}
 	}
@@ -356,13 +564,13 @@ void AVDSSandboxPlayerController::PlayLastReplay()
 
 void AVDSSandboxPlayerController::EditorPlaceVehicle()
 {
-	if (!bInEditorMode) return;
+	if (!bInStagingMode) return;
 	UWorld* World = GetWorld();
 	if (!World) return;
 
 	FVector Loc; FRotator Rot;
 	GetPlayerViewPoint(Loc, Rot);
-	const FVector End = Loc + Rot.Vector() * 18000.0f;
+	const FVector End = Loc + Rot.Vector() * 22000.0f;
 
 	FHitResult Hit;
 	if (World->LineTraceSingleByChannel(Hit, Loc, End, ECC_Visibility))
@@ -371,8 +579,29 @@ void AVDSSandboxPlayerController::EditorPlaceVehicle()
 		{
 			if (AVDSHighwayArena* Arena = GM->GetArena())
 			{
-				Arena->SpawnEditorVehicleAt(Hit.ImpactPoint, 0.0f, SelectedSpawnCategory);
-				SetToast(TEXT("Vehicle placed"));
+				switch (SelectedBrush)
+				{
+				case EVDSStagingBrush::Car:
+				case EVDSStagingBrush::SUV:
+				case EVDSStagingBrush::Van:
+				case EVDSStagingBrush::Bus:
+				case EVDSStagingBrush::Lorry:
+					Arena->SpawnEditorVehicleAt(Hit.ImpactPoint, PlacementYawDeg, SelectedSpawnCategory);
+					SetToast(FString::Printf(TEXT("Placed vehicle (Yaw %.0f deg)"), PlacementYawDeg));
+					break;
+				case EVDSStagingBrush::LaunchRamp:
+					Arena->SpawnEditorPropAt(Hit.ImpactPoint, PlacementYawDeg, EVDSCrashPropType::LaunchRamp);
+					SetToast(TEXT("Placed Launch Ramp"));
+					break;
+				case EVDSStagingBrush::ConcreteBlockade:
+					Arena->SpawnEditorPropAt(Hit.ImpactPoint, PlacementYawDeg, EVDSCrashPropType::ConcreteBlockade);
+					SetToast(TEXT("Placed Concrete Blockade"));
+					break;
+				case EVDSStagingBrush::HazardDrumCluster:
+					Arena->SpawnEditorPropAt(Hit.ImpactPoint, PlacementYawDeg, EVDSCrashPropType::HazardDrumCluster);
+					SetToast(TEXT("Placed Hazard Drum Cluster"));
+					break;
+				}
 			}
 		}
 	}
@@ -380,13 +609,13 @@ void AVDSSandboxPlayerController::EditorPlaceVehicle()
 
 void AVDSSandboxPlayerController::EditorDeleteVehicle()
 {
-	if (!bInEditorMode) return;
+	if (!bInStagingMode) return;
 	UWorld* World = GetWorld();
 	if (!World) return;
 
 	FVector Loc; FRotator Rot;
 	GetPlayerViewPoint(Loc, Rot);
-	const FVector End = Loc + Rot.Vector() * 18000.0f;
+	const FVector End = Loc + Rot.Vector() * 22000.0f;
 
 	FHitResult Hit;
 	if (World->LineTraceSingleByChannel(Hit, Loc, End, ECC_Visibility))
@@ -395,8 +624,8 @@ void AVDSSandboxPlayerController::EditorDeleteVehicle()
 		{
 			if (AVDSHighwayArena* Arena = GM->GetArena())
 			{
-				const bool bRemoved = Arena->RemoveNearestVehicle(Hit.ImpactPoint, 900.0f);
-				SetToast(bRemoved ? TEXT("Vehicle removed") : TEXT("No AI vehicle nearby"));
+				const bool bRemoved = Arena->RemoveNearestStagedActor(Hit.ImpactPoint, 950.0f);
+				SetToast(bRemoved ? TEXT("Removed staged object") : TEXT("No AI vehicle or prop nearby"));
 			}
 		}
 	}

@@ -42,7 +42,7 @@ echo Launching Pileup Lab expecting an existing signalling server at ws://127.0.
 
 :launch
 echo Launching Pileup Lab as MAX RTX Pixel Streaming host (-dx12 -RenderOffscreen)...
-start "Pileup Lab Streamer" "%GAME_EXE%" -dx12 -PixelStreamingURL=ws://127.0.0.1:8888 -RenderOffscreen -ResX=1920 -ResY=1080 -AudioMixer -PixelStreamingEncoderCodec=H264 -ExecCmds="sg.ViewDistanceQuality 4, sg.AntiAliasingQuality 4, sg.ShadowQuality 4, sg.GlobalIlluminationQuality 4, sg.ReflectionQuality 4, sg.PostProcessQuality 4, sg.TextureQuality 4, sg.EffectsQuality 4, sg.FoliageQuality 4, sg.ShadingQuality 4, r.ScreenPercentage 100"
+start "Pileup Lab Streamer" "%GAME_EXE%" -dx12 -PixelStreamingURL=ws://127.0.0.1:8888 -RenderOffscreen -ResX=1920 -ResY=1080 -AudioMixer -PixelStreamingEncoderCodec=H264 -ExecCmds="sg.ViewDistanceQuality 4, sg.AntiAliasingQuality 4, sg.ShadowQuality 4, sg.GlobalIlluminationQuality 4, sg.ReflectionQuality 4, sg.PostProcessQuality 4, sg.TextureQuality 4, sg.EffectsQuality 4, sg.FoliageQuality 4, sg.ShadingQuality 4, r.ScreenPercentage 100, r.MegaLights.Enable 1, r.Lumen.HardwareRayTracing.LightingMode 2, r.MaxAnisotropy 16, r.VolumetricCloud 1, r.VolumetricFog 1, r.Streaming.PoolSize 6144"
 echo.
 echo Open http://localhost (or http://^<host-tailscale-ip^>) in Chrome/Edge to play!
 exit /b 0

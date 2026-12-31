@@ -1,6 +1,5 @@
 #include "VDSSandboxHUD.h"
 #include "VDSDestructibleVehicle.h"
-#include "VDSGameMode.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxGameMode.h"
 #include "VDSSandboxPlayerController.h"
@@ -23,17 +22,17 @@ void AVDSSandboxHUD::DrawHUD()
 	AVDSHighwayArena* Arena = GM ? GM->GetArena() : nullptr;
 
 	// --- Top-left status card ---
-	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.78f), 20.0f, 20.0f, 340.0f, 152.0f);
+	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.80f), 20.0f, 20.0f, 360.0f, 174.0f);
 	DrawText(TEXT("PILEUP LAB"), FLinearColor(0.98f, 0.62f, 0.14f), 34.0f, 30.0f, MedFont, 1.0f);
 
-	FString PhaseStr = TEXT("DRIVING");
+	FString PhaseStr = TEXT("DRIVING TIME");
 	if (PC)
 	{
-		if (PC->bInEditorMode) PhaseStr = TEXT("SCENARIO EDITOR");
-		else if (PC->bInSpectatorMode) PhaseStr = TEXT("FREE SPECTATOR");
+		if (PC->bInStagingMode) PhaseStr = TEXT("STAGING TIME");
+		else if (PC->bInSpectatorMode) PhaseStr = TEXT("SPECTATOR / PHYSICS");
 		else if (UGameplayStatics::IsGamePaused(World)) PhaseStr = TEXT("PAUSED");
 	}
-	DrawText(FString::Printf(TEXT("Mode: %s"), *PhaseStr), FLinearColor::White, 34.0f, 58.0f, Font, 1.0f);
+	DrawText(FString::Printf(TEXT("Phase: %s"), *PhaseStr), FLinearColor::White, 34.0f, 58.0f, Font, 1.0f);
 
 	float SpeedKmh = 0.0f;
 	float DamagePct = 0.0f;
@@ -52,12 +51,22 @@ void AVDSSandboxHUD::DrawHUD()
 	DrawText(FString::Printf(TEXT("Speed: %.0f km/h  |  Chassis Damage: %.1f%%"), SpeedKmh, DamagePct), FLinearColor(0.82f, 0.90f, 1.0f), 34.0f, 78.0f, Font, 1.0f);
 
 	FString WeatherStr = TEXT("Clear");
+	FString ToDStr = TEXT("Golden Hour");
+	FString PresetStr = TEXT("Highway Pileup (15)");
 	float Friction = 0.92f;
 	int32 VehCount = 0;
+	int32 PropCount = 0;
+	float AISpeedKmh = 94.0f;
+	FString HeroStr = TEXT("SUV");
 	if (Arena)
 	{
 		VehCount = Arena->ActiveVehicleCount;
+		PropCount = Arena->ActivePropCount;
 		Friction = Arena->ActiveRoadFriction;
+		AISpeedKmh = Arena->StagedTrafficSpeedMps * 3.6f;
+		ToDStr = StaticEnum<EVDSTimeOfDay>()->GetDisplayNameTextByValue(static_cast<int64>(Arena->ActiveTimeOfDay)).ToString();
+		PresetStr = StaticEnum<EVDSCrashPreset>()->GetDisplayNameTextByValue(static_cast<int64>(Arena->ActivePreset)).ToString();
+		HeroStr = StaticEnum<EVDSVehicleCategory>()->GetDisplayNameTextByValue(static_cast<int64>(Arena->HeroCategory)).ToString();
 		switch (Arena->ActiveWeather)
 		{
 		case EVDSWeatherCondition::Overcast: WeatherStr = TEXT("Overcast"); break;
@@ -66,22 +75,45 @@ void AVDSSandboxHUD::DrawHUD()
 		default: WeatherStr = TEXT("Clear"); break;
 		}
 	}
-	DrawText(FString::Printf(TEXT("Cam: %s  |  Vehicles: %d"), *CamStr, VehCount), FLinearColor(0.82f, 0.85f, 0.90f), 34.0f, 98.0f, Font, 1.0f);
-	DrawText(FString::Printf(TEXT("Weather: %s (Grip %.2f)  |  Time: %.2fx"), *WeatherStr, Friction, UGameplayStatics::GetGlobalTimeDilation(World)), FLinearColor(0.82f, 0.85f, 0.90f), 34.0f, 118.0f, Font, 1.0f);
+	DrawText(FString::Printf(TEXT("Preset: %s"), *PresetStr), FLinearColor(0.95f, 0.86f, 0.56f), 34.0f, 98.0f, Font, 1.0f);
+	DrawText(FString::Printf(TEXT("Vehicles: %d  |  Props: %d  |  Cam: %s"), VehCount, PropCount, *CamStr), FLinearColor(0.82f, 0.85f, 0.90f), 34.0f, 118.0f, Font, 1.0f);
+	DrawText(FString::Printf(TEXT("%s / %s (Grip %.2f)  |  Time: %.2fx"), *ToDStr, *WeatherStr, Friction, UGameplayStatics::GetGlobalTimeDilation(World)), FLinearColor(0.82f, 0.85f, 0.90f), 34.0f, 138.0f, Font, 1.0f);
 
-	if (PC && PC->bInEditorMode)
+	if (PC && !PC->StatusToast.IsEmpty())
 	{
-		const FString CatName = StaticEnum<EVDSVehicleCategory>()->GetDisplayNameTextByValue(static_cast<int64>(PC->SelectedSpawnCategory)).ToString();
-		DrawText(FString::Printf(TEXT("Spawn Brush: [%s]  (1-5 switch, LMB place, RMB delete)"), *CatName), FLinearColor(0.45f, 0.96f, 0.62f), 34.0f, 140.0f, Font, 1.0f);
+		DrawText(PC->StatusToast, FLinearColor(0.45f, 0.96f, 0.62f), 34.0f, 162.0f, Font, 1.0f);
 	}
-	else if (PC && !PC->StatusToast.IsEmpty())
+
+	// --- Top-centre unmistakable Phase Banner ---
+	const float BannerW = 540.0f;
+	const float BannerX = (Canvas->ClipX - BannerW) * 0.5f;
+	if (PC && PC->bInStagingMode)
 	{
-		DrawText(PC->StatusToast, FLinearColor(0.45f, 0.96f, 0.62f), 34.0f, 140.0f, Font, 1.0f);
+		const FString BrushName = StaticEnum<EVDSStagingBrush>()->GetDisplayNameTextByValue(static_cast<int64>(PC->SelectedBrush)).ToString();
+		DrawRect(FLinearColor(0.08f, 0.14f, 0.06f, 0.86f), BannerX, 20.0f, BannerW, 56.0f);
+		DrawText(TEXT("STAGING TIME -- BUILD YOUR CRASH  |  Press ENTER to START DRIVING"), FLinearColor(0.48f, 1.0f, 0.58f), BannerX + 20.0f, 28.0f, Font, 1.0f);
+		DrawText(
+			FString::Printf(TEXT("Brush: [%s]  |  Yaw: %.0f deg  |  Hero: %s  |  AI Speed: %.0f km/h"), *BrushName, PC->PlacementYawDeg, *HeroStr, AISpeedKmh),
+			FLinearColor(0.92f, 0.96f, 0.92f),
+			BannerX + 20.0f,
+			48.0f,
+			Font,
+			1.0f);
+	}
+	else if (PC && PC->bInSpectatorMode)
+	{
+		DrawRect(FLinearColor(0.08f, 0.10f, 0.18f, 0.84f), BannerX, 20.0f, BannerW, 42.0f);
+		DrawText(TEXT("PHYSICS SIMULATION (SPECTATOR)  |  N: Runaway Wave  |  T: Slow-Mo  |  V: Drive  |  Tab: Staging"), FLinearColor(0.68f, 0.86f, 1.0f), BannerX + 16.0f, 34.0f, Font, 1.0f);
+	}
+	else
+	{
+		DrawRect(FLinearColor(0.18f, 0.07f, 0.04f, 0.82f), BannerX, 20.0f, BannerW, 42.0f);
+		DrawText(TEXT("DRIVING TIME -- SMASH THE PILEUP  |  Shift: Nitro Ram  |  N: Runaway Wave  |  Tab: Staging"), FLinearColor(1.0f, 0.72f, 0.36f), BannerX + 16.0f, 34.0f, Font, 1.0f);
 	}
 
 	// --- Top-right fictional property-damage scoreboard ---
 	const float RightX = Canvas->ClipX - 350.0f;
-	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.78f), RightX, 20.0f, 330.0f, 134.0f);
+	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.80f), RightX, 20.0f, 330.0f, 134.0f);
 	DrawText(TEXT("PROPERTY DAMAGE"), FLinearColor(0.98f, 0.62f, 0.14f), RightX + 14.0f, 30.0f, MedFont, 1.0f);
 
 	if (World)
@@ -96,22 +128,19 @@ void AVDSSandboxHUD::DrawHUD()
 		}
 	}
 
-	// --- Scenario Editor centre crosshair ---
-	if (PC && PC->bInEditorMode)
+	// --- Staging placement crosshair ---
+	if (PC && PC->bInStagingMode)
 	{
 		const float CX = Canvas->ClipX * 0.5f;
 		const float CY = Canvas->ClipY * 0.5f;
-		DrawLine(CX - 12.0f, CY, CX + 12.0f, CY, FLinearColor(0.45f, 0.96f, 0.62f), 2.0f);
-		DrawLine(CX, CY - 12.0f, CX, CY + 12.0f, FLinearColor(0.45f, 0.96f, 0.62f), 2.0f);
+		DrawLine(CX - 14.0f, CY, CX + 14.0f, CY, FLinearColor(0.48f, 1.0f, 0.58f), 2.0f);
+		DrawLine(CX, CY - 14.0f, CX, CY + 14.0f, FLinearColor(0.48f, 1.0f, 0.58f), 2.0f);
 	}
 
-	// --- Bottom keybind bar ---
-	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.78f), 20.0f, Canvas->ClipY - 46.0f, Canvas->ClipX - 40.0f, 30.0f);
-	DrawText(
-		TEXT("WASD Drive  |  Shift Boost  |  Space Handbrake  |  C Cam  |  V Spectator  |  Tab Editor (1-5/LMB/RMB)  |  G 10/25/50  |  E Weather  |  T Slow-Mo  |  P Pause  |  R Reset  |  F5/F9 Save/Load  |  F6/F7 Replay"),
-		FLinearColor(0.88f, 0.90f, 0.94f),
-		34.0f,
-		Canvas->ClipY - 38.0f,
-		Font,
-		1.0f);
+	// --- Context-aware bottom keybind bar ---
+	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), 20.0f, Canvas->ClipY - 46.0f, Canvas->ClipX - 40.0f, 30.0f);
+	const FString BarText = (PC && PC->bInStagingMode)
+		? TEXT("ENTER/Tab Start Driving  |  WASD/Space/Ctrl Fly  |  1-5 Vehicles  |  6 Ramp  |  7 Blockade  |  8 Hazard Drums  |  LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] AI Speed  |  G Preset  |  L Time  |  E Weather")
+		: TEXT("WASD Drive  |  Shift Nitro Ram  |  Space Handbrake  |  N Runaway Wave  |  C Cam  |  V Spectator  |  Tab/ENTER Staging  |  G Preset  |  L Time  |  E Weather  |  T Slow-Mo  |  P Pause  |  R Reset  |  F5/F9 Save/Load  |  F6/F7 Replay");
+	DrawText(BarText, FLinearColor(0.88f, 0.90f, 0.94f), 32.0f, Canvas->ClipY - 38.0f, Font, 1.0f);
 }

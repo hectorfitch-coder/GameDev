@@ -1,0 +1,392 @@
+#include "VDSCrashProp.h"
+#include "VDSDebrisPiece.h"
+#include "VDSDeformationComponent.h"
+#include "VDSDestructibleVehicle.h"
+#include "Components/BoxComponent.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Materials/MaterialInterface.h"
+#include "ProceduralMeshComponent.h"
+
+AVDSCrashProp::AVDSCrashProp()
+{
+	PrimaryActorTick.bCanEverTick = false;
+
+	CollisionBox = CreateDefaultSubobject<UBoxComponent>(TEXT("CollisionBox"));
+	CollisionBox->InitBoxExtent(FVector(100.0f, 100.0f, 60.0f));
+	CollisionBox->SetCollisionProfileName(TEXT("BlockAll"));
+	CollisionBox->SetSimulatePhysics(false);
+	SetRootComponent(CollisionBox);
+
+	VisualMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("VisualMesh"));
+	VisualMesh->SetupAttachment(CollisionBox);
+	VisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	VisualMesh->bUseAsyncCooking = false;
+}
+
+void AVDSCrashProp::BeginPlay()
+{
+	Super::BeginPlay();
+	CollisionBox->OnComponentHit.AddDynamic(this, &AVDSCrashProp::HandlePropHit);
+	if (!bInitialised)
+	{
+		InitialiseProp(PropType);
+	}
+}
+
+void AVDSCrashProp::ApplyDefaultMaterial()
+{
+	static TWeakObjectPtr<UMaterialInterface> CachedMat;
+	if (!CachedMat.IsValid())
+	{
+		CachedMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+		if (!CachedMat.IsValid())
+		{
+			CachedMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"));
+		}
+	}
+	if (CachedMat.IsValid() && VisualMesh)
+	{
+		VisualMesh->SetMaterial(0, CachedMat.Get());
+	}
+}
+
+void AVDSCrashProp::InitialiseProp(EVDSCrashPropType InType)
+{
+	PropType = InType;
+	bInitialised = true;
+	bDetonated = false;
+
+	if (InType == EVDSCrashPropType::LaunchRamp)
+	{
+		// Ramp uses complex triangle collision on VisualMesh so vehicles drive smoothly up the slope.
+		CollisionBox->SetSimulatePhysics(false);
+		CollisionBox->SetNotifyRigidBodyCollision(false);
+		CollisionBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		VisualMesh->bUseComplexAsSimpleCollision = true;
+		VisualMesh->SetCollisionProfileName(TEXT("BlockAll"));
+		VisualMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		BuildLaunchRampMesh();
+	}
+	else if (InType == EVDSCrashPropType::ConcreteBlockade)
+	{
+		VisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		CollisionBox->SetBoxExtent(FVector(60.0f, 210.0f, 55.0f), true);
+		CollisionBox->SetCollisionProfileName(TEXT("PhysicsActor"));
+		CollisionBox->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		CollisionBox->SetSimulatePhysics(true);
+		CollisionBox->SetEnableGravity(true);
+		CollisionBox->SetNotifyRigidBodyCollision(false);
+		CollisionBox->SetLinearDamping(0.35f);
+		CollisionBox->SetAngularDamping(0.85f);
+		CollisionBox->SetMassOverrideInKg(NAME_None, 3200.0f, true);
+		BuildConcreteBlockadeMesh();
+	}
+	else // HazardDrumCluster
+	{
+		VisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		CollisionBox->SetBoxExtent(FVector(95.0f, 95.0f, 55.0f), true);
+		CollisionBox->SetCollisionProfileName(TEXT("PhysicsActor"));
+		CollisionBox->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		CollisionBox->SetSimulatePhysics(true);
+		CollisionBox->SetEnableGravity(true);
+		CollisionBox->SetNotifyRigidBodyCollision(true);
+		CollisionBox->SetLinearDamping(0.25f);
+		CollisionBox->SetAngularDamping(0.65f);
+		CollisionBox->SetMassOverrideInKg(NAME_None, 460.0f, true);
+		BuildHazardDrumClusterMesh();
+	}
+
+	ApplyDefaultMaterial();
+}
+
+void AVDSCrashProp::BuildLaunchRampMesh()
+{
+	// 740 cm long x 440 cm wide x 165 cm high angled steel ramp.
+	const float HX = 370.0f;
+	const float HY = 220.0f;
+	const float H = 165.0f;
+
+	TArray<FVector> Verts;
+	TArray<int32> Tris;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UVs;
+	TArray<FLinearColor> Colors;
+	TArray<FProcMeshTangent> Tangents;
+
+	auto AddQuad = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FLinearColor& Col)
+	{
+		const FVector N = FVector::CrossProduct(C - A, B - A).GetSafeNormal();
+		const int32 Base = Verts.Num();
+		Verts.Add(A); Verts.Add(B); Verts.Add(C); Verts.Add(D);
+		UVs.Add(FVector2D(0.0f, 0.0f));
+		UVs.Add(FVector2D((B - A).Size() * 0.01f, 0.0f));
+		UVs.Add(FVector2D((B - A).Size() * 0.01f, (D - A).Size() * 0.01f));
+		UVs.Add(FVector2D(0.0f, (D - A).Size() * 0.01f));
+		for (int32 i = 0; i < 4; ++i)
+		{
+			Normals.Add(N);
+			Colors.Add(Col);
+			Tangents.Add(FProcMeshTangent((B - A).GetSafeNormal(), false));
+		}
+		Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
+		Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
+	};
+
+	auto AddTri = [&](const FVector& A, const FVector& B, const FVector& C, const FLinearColor& Col)
+	{
+		const FVector N = FVector::CrossProduct(C - A, B - A).GetSafeNormal();
+		const int32 Base = Verts.Num();
+		Verts.Add(A); Verts.Add(B); Verts.Add(C);
+		UVs.Add(FVector2D(A.X * 0.01f, A.Z * 0.01f));
+		UVs.Add(FVector2D(B.X * 0.01f, B.Z * 0.01f));
+		UVs.Add(FVector2D(C.X * 0.01f, C.Z * 0.01f));
+		for (int32 i = 0; i < 3; ++i)
+		{
+			Normals.Add(N);
+			Colors.Add(Col);
+			Tangents.Add(FProcMeshTangent(1, 0, 0));
+		}
+		Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
+	};
+
+	const FVector FL(-HX, -HY, 0.0f);
+	const FVector FR(-HX,  HY, 0.0f);
+	const FVector BL( HX, -HY, 0.0f);
+	const FVector BR( HX,  HY, 0.0f);
+	const FVector TL( HX, -HY, H);
+	const FVector TR( HX,  HY, H);
+
+	const FLinearColor Yellow(0.95f, 0.72f, 0.08f);
+	const FLinearColor DarkSteel(0.22f, 0.24f, 0.28f);
+	const FLinearColor Stripe(0.10f, 0.10f, 0.12f);
+
+	// Sloped deck split into 4 stripes for strong depth/speed readability.
+	for (int32 s = 0; s < 4; ++s)
+	{
+		const float T0 = static_cast<float>(s) / 4.0f;
+		const float T1 = static_cast<float>(s + 1) / 4.0f;
+		const FVector A = FMath::Lerp(FL, TL, T0);
+		const FVector B = FMath::Lerp(FR, TR, T0);
+		const FVector C = FMath::Lerp(FR, TR, T1);
+		const FVector D = FMath::Lerp(FL, TL, T1);
+		AddQuad(A, D, C, B, (s % 2 == 0) ? Yellow : DarkSteel);
+	}
+
+	// Back wall, base, and side wedges.
+	AddQuad(BL, BR, TR, TL, Stripe);
+	AddQuad(FL, FR, BR, BL, DarkSteel);
+	AddTri(FL, BL, TL, Yellow);
+	AddTri(FR, TR, BR, Yellow);
+
+	VisualMesh->ClearAllMeshSections();
+	VisualMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, true);
+}
+
+void AVDSCrashProp::BuildConcreteBlockadeMesh()
+{
+	// 120 cm x 420 cm x 110 cm heavy concrete barrier with yellow/black hazard top cap.
+	TArray<FVector> Verts;
+	TArray<int32> Tris;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UVs;
+	TArray<FLinearColor> Colors;
+	TArray<FProcMeshTangent> Tangents;
+
+	auto AddBox = [&](const FVector& Center, const FVector& Half, const FLinearColor& Col)
+	{
+		auto AddQuad = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FVector& N)
+		{
+			const int32 Base = Verts.Num();
+			Verts.Add(Center + A); Verts.Add(Center + B); Verts.Add(Center + C); Verts.Add(Center + D);
+			for (int32 i = 0; i < 4; ++i)
+			{
+				const FVector P = Verts[Base + i];
+				const FVector2D UV = (FMath::Abs(N.Z) > 0.5f)
+					? FVector2D(P.X * 0.01f, P.Y * 0.01f)
+					: (FMath::Abs(N.X) > 0.5f ? FVector2D(P.Y * 0.01f, P.Z * 0.01f) : FVector2D(P.X * 0.01f, P.Z * 0.01f));
+				Normals.Add(N);
+				Colors.Add(Col);
+				UVs.Add(UV);
+				Tangents.Add(FProcMeshTangent(1, 0, 0));
+			}
+			Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
+			Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
+		};
+		AddQuad({ Half.X,-Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 1, 0, 0 });
+		AddQuad({-Half.X, Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, {-1, 0, 0 });
+		AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, { 0, 1, 0 });
+		AddQuad({ Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 0,-1, 0 });
+		AddQuad({-Half.X,-Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { Half.X, Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, { 0, 0, 1 });
+		AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, { 0, 0,-1 });
+	};
+
+	AddBox(FVector(0.0f, 0.0f, -8.0f), FVector(60.0f, 210.0f, 47.0f), FLinearColor(0.62f, 0.63f, 0.60f));
+	AddBox(FVector(0.0f, 0.0f, 47.0f), FVector(46.0f, 206.0f, 8.0f), FLinearColor(0.95f, 0.68f, 0.08f));
+
+	VisualMesh->ClearAllMeshSections();
+	VisualMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
+}
+
+void AVDSCrashProp::BuildHazardDrumClusterMesh()
+{
+	// Cluster of 4 pressurised bright orange/amber industrial hazard drums.
+	TArray<FVector> Verts;
+	TArray<int32> Tris;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UVs;
+	TArray<FLinearColor> Colors;
+	TArray<FProcMeshTangent> Tangents;
+
+	const FVector Offsets[4] = {
+		FVector(-46.0f, -46.0f, 0.0f),
+		FVector( 46.0f, -46.0f, 0.0f),
+		FVector(-46.0f,  46.0f, 0.0f),
+		FVector( 46.0f,  46.0f, 0.0f)
+	};
+
+	const int32 Segs = 12;
+	const float R = 36.0f;
+	const float HalfH = 52.0f;
+	const FLinearColor DrumOrange(0.96f, 0.30f, 0.04f);
+	const FLinearColor BandYellow(0.98f, 0.84f, 0.14f);
+
+	for (int32 d = 0; d < 4; ++d)
+	{
+		const FVector C = Offsets[d];
+		for (int32 i = 0; i < Segs; ++i)
+		{
+			const float A0 = (2.0f * PI * i) / Segs;
+			const float A1 = (2.0f * PI * (i + 1)) / Segs;
+			const float C0 = FMath::Cos(A0), S0 = FMath::Sin(A0);
+			const float C1 = FMath::Cos(A1), S1 = FMath::Sin(A1);
+
+			const FVector P0B = C + FVector(C0 * R, S0 * R, -HalfH);
+			const FVector P1B = C + FVector(C1 * R, S1 * R, -HalfH);
+			const FVector P1T = C + FVector(C1 * R, S1 * R,  HalfH);
+			const FVector P0T = C + FVector(C0 * R, S0 * R,  HalfH);
+			const FVector N((C0 + C1) * 0.5f, (S0 + S1) * 0.5f, 0.0f);
+			const FLinearColor Col = (i % 3 == 0) ? BandYellow : DrumOrange;
+
+			const int32 Base = Verts.Num();
+			Verts.Add(P0B); Verts.Add(P1B); Verts.Add(P1T); Verts.Add(P0T);
+			UVs.Add(FVector2D(static_cast<float>(i) / Segs, 0.0f));
+			UVs.Add(FVector2D(static_cast<float>(i + 1) / Segs, 0.0f));
+			UVs.Add(FVector2D(static_cast<float>(i + 1) / Segs, 1.0f));
+			UVs.Add(FVector2D(static_cast<float>(i) / Segs, 1.0f));
+			for (int32 k = 0; k < 4; ++k)
+			{
+				Normals.Add(N);
+				Colors.Add(Col);
+				Tangents.Add(FProcMeshTangent(0, 0, 1));
+			}
+			Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
+			Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
+
+			// Top cap
+			const int32 Cap = Verts.Num();
+			Verts.Add(C + FVector(0, 0, HalfH));
+			Verts.Add(P0T);
+			Verts.Add(P1T);
+			for (int32 k = 0; k < 3; ++k)
+			{
+				Normals.Add(FVector::UpVector);
+				Colors.Add(DrumOrange);
+				UVs.Add(FVector2D(0.5f, 0.5f));
+				Tangents.Add(FProcMeshTangent(1, 0, 0));
+			}
+			Tris.Add(Cap); Tris.Add(Cap + 2); Tris.Add(Cap + 1);
+		}
+	}
+
+	VisualMesh->ClearAllMeshSections();
+	VisualMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
+}
+
+void AVDSCrashProp::HandlePropHit(
+	UPrimitiveComponent* /*HitComponent*/,
+	AActor* /*OtherActor*/,
+	UPrimitiveComponent* /*OtherComp*/,
+	FVector NormalImpulse,
+	const FHitResult& /*Hit*/)
+{
+	if (PropType == EVDSCrashPropType::HazardDrumCluster && !bDetonated && NormalImpulse.Size() * 0.01f > 950.0f)
+	{
+		TriggerHazardShockwave();
+	}
+}
+
+void AVDSCrashProp::TriggerHazardShockwave()
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+	bDetonated = true;
+
+	const FVector MyLoc = GetActorLocation();
+	constexpr float ShockRadiusCm = 1600.0f;
+
+	// Emergent pure-physics shockwave launches and crumples nearby vehicles.
+	for (TActorIterator<AVDSDestructibleVehicle> It(World); It; ++It)
+	{
+		AVDSDestructibleVehicle* Veh = *It;
+		if (!Veh || !Veh->ChassisBox) continue;
+		const FVector VehLoc = Veh->GetActorLocation();
+		const float Dist = FVector::Dist(VehLoc, MyLoc);
+		if (Dist < ShockRadiusCm)
+		{
+			const float Falloff = 1.0f - (Dist / ShockRadiusCm);
+			const FVector RadialDir = ((VehLoc - MyLoc).GetSafeNormal() + FVector(0.0f, 0.0f, 0.55f)).GetSafeNormal();
+			Veh->bYieldedToPhysics = true;
+			if (!Veh->bStagingFrozen && Veh->ChassisBox->IsSimulatingPhysics())
+			{
+				Veh->ChassisBox->AddImpulse(RadialDir * (1350.0f * Falloff), NAME_None, true);
+				Veh->ChassisBox->AddAngularImpulseInDegrees(
+					FVector(FMath::FRandRange(-180.0f, 180.0f), FMath::FRandRange(-220.0f, 220.0f), FMath::FRandRange(-140.0f, 140.0f)) * Falloff,
+					NAME_None,
+					true);
+			}
+			if (Veh->DeformationComponent)
+			{
+				Veh->DeformationComponent->ApplyWorldImpact(MyLoc, RadialDir * (420000.0f * Falloff), 1.8f);
+			}
+		}
+	}
+
+	// Scatter nearby debris too.
+	for (TActorIterator<AVDSDebrisPiece> It(World); It; ++It)
+	{
+		AVDSDebrisPiece* Piece = *It;
+		if (!Piece || !Piece->CollisionBox || !Piece->CollisionBox->IsSimulatingPhysics()) continue;
+		const float Dist = FVector::Dist(Piece->GetActorLocation(), MyLoc);
+		if (Dist < ShockRadiusCm)
+		{
+			const float Falloff = 1.0f - (Dist / ShockRadiusCm);
+			const FVector Dir = ((Piece->GetActorLocation() - MyLoc).GetSafeNormal() + FVector(0.0f, 0.0f, 0.65f)).GetSafeNormal();
+			Piece->CollisionBox->AddImpulse(Dir * (1100.0f * Falloff), NAME_None, true);
+		}
+	}
+
+	// Spawn 8 tumbling drum/metal shards.
+	for (int32 i = 0; i < 8; ++i)
+	{
+		const FVector Jitter(FMath::FRandRange(-80.0f, 80.0f), FMath::FRandRange(-80.0f, 80.0f), FMath::FRandRange(20.0f, 90.0f));
+		const FVector Vel(FMath::FRandRange(-900.0f, 900.0f), FMath::FRandRange(-900.0f, 900.0f), FMath::FRandRange(450.0f, 1150.0f));
+		const FVector Ang(FMath::FRandRange(-420.0f, 420.0f), FMath::FRandRange(-420.0f, 420.0f), FMath::FRandRange(-420.0f, 420.0f));
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		if (AVDSDebrisPiece* Piece = World->SpawnActor<AVDSDebrisPiece>(MyLoc + Jitter, FRotator(FMath::FRandRange(0.0f, 180.0f), FMath::FRandRange(0.0f, 180.0f), 0.0f), Params))
+		{
+			if (i < 4)
+			{
+				Piece->InitialiseCylinderDebris(28.0f, 70.0f, FLinearColor(0.96f, 0.30f, 0.04f), 26.0f, Vel, Ang);
+			}
+			else
+			{
+				Piece->InitialiseDebris(FVector(24.0f, 18.0f, 4.0f), FLinearColor(0.98f, 0.72f, 0.14f), 8.0f, Vel, Ang);
+			}
+			OnDebrisSpawned.Broadcast(Piece);
+		}
+	}
+
+	Destroy();
+}

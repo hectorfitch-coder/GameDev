@@ -9,7 +9,10 @@ class AVDSSpectatorPawn;
 
 /**
  * Ready-to-play keyboard, mouse, and gamepad controller for Pileup Lab.
- * Requires zero manual Input Mapping Context asset setup for Milestone 1.
+ * Owns the two-stage gameplay loop:
+ *   STAGING TIME (build/rotate vehicles & crash props, tune speed/hero/preset)
+ *     -> Enter/Tab/F1 ->
+ *   DRIVING TIME (high-speed Nitro Ram, Runaway Convoy waves, emergent pileups).
  */
 UCLASS()
 class VDSSCENARIOEDITOR_API AVDSSandboxPlayerController : public APlayerController
@@ -23,13 +26,28 @@ public:
 	bool bInSpectatorMode = false;
 
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|State")
-	bool bInEditorMode = false;
+	bool bInStagingMode = true;
 
-	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Editor")
+	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|State")
+	bool bInEditorMode = true;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
+	EVDSStagingBrush SelectedBrush = EVDSStagingBrush::Car;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
 	EVDSVehicleCategory SelectedSpawnCategory = EVDSVehicleCategory::Car;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
+	float PlacementYawDeg = 0.0f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|UI")
 	FString StatusToast;
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Phase")
+	void EnterStagingMode(bool bRebuildStaged = false);
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Phase")
+	void LaunchDrivingMode();
 
 	virtual void PlayerTick(float DeltaTime) override;
 
@@ -39,10 +57,17 @@ protected:
 private:
 	void SetToast(const FString& Msg);
 	void ToggleSpectator();
-	void ToggleEditor();
+	void ToggleStagingOrDrive();
 	void CycleCamera();
 	void CycleTrafficCount();
 	void CycleWeather();
+	void CycleTimeOfDay();
+	void CycleHeroVehicle();
+	void IncreaseTrafficSpeed();
+	void DecreaseTrafficSpeed();
+	void TriggerRunawayWave();
+	void RotatePlacementCW();
+	void RotatePlacementCCW();
 	void CycleSlowMo();
 	void TogglePause();
 	void ResetScenario();
@@ -52,19 +77,25 @@ private:
 	void PlayLastReplay();
 	void EditorPlaceVehicle();
 	void EditorDeleteVehicle();
-	void SelectCar() { SelectedSpawnCategory = EVDSVehicleCategory::Car; SetToast(TEXT("Brush: Car")); }
-	void SelectSUV() { SelectedSpawnCategory = EVDSVehicleCategory::SUV; SetToast(TEXT("Brush: SUV")); }
-	void SelectVan() { SelectedSpawnCategory = EVDSVehicleCategory::Van; SetToast(TEXT("Brush: Van")); }
-	void SelectBus() { SelectedSpawnCategory = EVDSVehicleCategory::Bus; SetToast(TEXT("Brush: Bus")); }
-	void SelectLorry() { SelectedSpawnCategory = EVDSVehicleCategory::Lorry; SetToast(TEXT("Brush: Lorry")); }
+
+	void SelectBrush(EVDSStagingBrush Brush);
+	void SelectCar() { SelectBrush(EVDSStagingBrush::Car); }
+	void SelectSUV() { SelectBrush(EVDSStagingBrush::SUV); }
+	void SelectVan() { SelectBrush(EVDSStagingBrush::Van); }
+	void SelectBus() { SelectBrush(EVDSStagingBrush::Bus); }
+	void SelectLorry() { SelectBrush(EVDSStagingBrush::Lorry); }
+	void SelectLaunchRamp() { SelectBrush(EVDSStagingBrush::LaunchRamp); }
+	void SelectConcreteBlockade() { SelectBrush(EVDSStagingBrush::ConcreteBlockade); }
+	void SelectHazardDrumCluster() { SelectBrush(EVDSStagingBrush::HazardDrumCluster); }
 
 	void HandleSpectatorMove(float DeltaTime);
+	void EnsureOverviewCamera();
 
 	UPROPERTY()
 	TWeakObjectPtr<AVDSSpectatorPawn> FreeSpectatorPawn;
 
 	int32 SlowMoIndex = 0;
-	int32 TrafficPresetIndex = 0;
+	int32 PresetIndex = 0;
 	bool bRecordingReplay = false;
 	float ToastTimer = 0.0f;
 };

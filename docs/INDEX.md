@@ -1,7 +1,7 @@
 # Vehicle Destruction Sandbox — Documentation Index
 
 **Target engine:** Unreal Engine 5.9 (locked; no engine substitution).  
-**Last updated:** 31 December 2026.
+**Last updated:** 31 December 2026 (Staging → Driving upgrade, peak UE 5.9 + 8K VT pipeline, rebuilt `Pileup-Lab-Win64.zip`).
 
 ## Status Snapshot
 
@@ -14,7 +14,8 @@
   - `PixelStreaming2` enabled in `VehicleDestructionSandbox.uproject`; `dist/` added to `.gitignore`.
   - Root [`Play-Pileup-Lab-Standalone.bat`](../Play-Pileup-Lab-Standalone.bat) ready for Editor-free Snapdragon X play (`-dx11`, `1280×720`, low scalability).
   - **`tools/pixel-streaming/` kit ready** for Hector's brother's confirmed **Windows x64 + NVIDIA RTX 50-series (Blackwell) + 32 GB RAM** PC (`Play-Pileup-Lab-MAX-RTX.bat`, `Start-Pixel-Streaming-Host.bat`, `PIXEL-STREAMING-GUIDE.md`, `README-FOR-BROTHER.txt`, `AGENT-DLSS5-HANDOFF.md`).
-  - **Win64 Packaging Status:** **COMPLETE (`BUILD SUCCESSFUL`, `ExitCode=0`, 31 Dec 2026).** Standalone executable verified at `dist\Win64\VehicleDestructionSandbox.exe` (UE 5.9 `-archive` flat layout); brother distribution zip built and verified at **`dist\Pileup-Lab-Win64.zip`** (**`538.62 MB`**, **`56` files**, includes all 4 helper scripts/guides at root).
+  - **Win64 Packaging Status:** **COMPLETE (`BUILD SUCCESSFUL`, `ExitCode=0`, 31 Dec 2026, upgraded build).** `VehicleDestructionSandboxEditor` compiled cleanly (25/25 actions) and `BuildCookRun` succeeded in `4m2s`; brother distribution zip rebuilt and verified at **`dist\Pileup-Lab-Win64.zip`** (**`538.8 MB`**, **`56` files**, includes all 4 helper scripts/guides at root).
+- **Peak UE 5.9 + 8K Texture Pipeline (`ADR-011`):** MegaLights, Lumen HWRT Hit Lighting (`LightingMode=2`), deformed normal/tangent recomputation, `16×8×6` vehicles with metre-scaled world UVs, `ASkyAtmosphere` + `AVolumetricCloud` + Volumetric Fog + ACES PostProcess + gantry spotlights + headlights, and `MaxLODSize=8192` Virtual Texturing live now. See [`docs/peak-graphics-8k-guide.md`](peak-graphics-8k-guide.md) and `tools/assets/fetch_polyhaven_8k.ps1`.
 - **GitHub Remote:** `https://github.com/hectorfitch-coder/GameDev` (private, `main`).
 - **Primary Browser Target (£0 Static Hosting):** **UE 5.9 Native WebAssembly + WebGPU** (`ADR-006`, `ADR-008`). £0 static hosting with COOP/COEP `_headers`, pinned `emsdk 6.0.10`. Complemented by optional zero-cost private **Pixel Streaming** (`ADR-010`) from the RTX 50-series rig.
 - **One-Time Brother Wasm Build Kit:** Ready at `tools/wasm-build/` (`build_ue59_wasm.ps1` with `-UseInstalledEngine` and `-MakeInstalledBuild`, plus `BORROWED-PC-CHECKLIST.md`).
@@ -26,7 +27,7 @@
 |---|---|
 | [`README.md`](../README.md) | Overview, repo layout, play options, quick-start commands |
 | [`CHANGELOG.md`](CHANGELOG.md) | Chronological summary of changes |
-| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (`ADR-001`–`ADR-010`) |
+| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (`ADR-001`–`ADR-011`) |
 | [`open-questions.md`](open-questions.md) | Unresolved questions & sign-offs awaiting Hector |
 | [`handover.md`](handover.md) | Next-session continuity handover |
 | [`environment-blockers.md`](environment-blockers.md) | Exact local UE 5.9 hardware/software blockers & unblocking options |
@@ -37,10 +38,11 @@
 | [`../tools/pixel-streaming/README-FOR-BROTHER.txt`](../tools/pixel-streaming/README-FOR-BROTHER.txt) | Plain-text extract-and-play guide shipped inside the brother zip |
 | [`../tools/pixel-streaming/AGENT-DLSS5-HANDOFF.md`](../tools/pixel-streaming/AGENT-DLSS5-HANDOFF.md) | Antigravity handoff for optional NVIDIA DLSS 5 on RTX 50-series (Blackwell) |
 | [`../tools/wasm-build/BORROWED-PC-CHECKLIST.md`](../tools/wasm-build/BORROWED-PC-CHECKLIST.md) | "Compile Once, Create Forever" checklist for Path A (local Launcher) & Path B (brother's x64 PC) |
+| [`peak-graphics-8k-guide.md`](peak-graphics-8k-guide.md) | Peak UE 5.9 RTX + 8K CC0 Poly Haven Virtual Texture & DLSS 5 pipeline guide |
 | [`benchmarks/initial-deformation-benchmark.md`](benchmarks/initial-deformation-benchmark.md) | Measured 10/25/50/100-vehicle native C++17 core results |
 
 ## Recommended Next Steps
 
-1. Smoke-test **[`Play-Pileup-Lab-Standalone.bat`](../Play-Pileup-Lab-Standalone.bat)** (`-dx11`, `1280×720`, zero Editor overhead) on Hector's Snapdragon X laptop and gather driving/crumple feedback.
-2. Send **`dist\Pileup-Lab-Win64.zip`** (`538.62 MB`, `56` files) to Hector's brother's **Windows x64 + RTX 50-series (Blackwell) + 32 GB RAM** rig for MAX RTX testing, optional free Tailscale Pixel Streaming, and optional Antigravity **`AGENT-DLSS5-HANDOFF.md`** integration.
-3. Keep scenarios runtime JSON-driven so unlimited new highway crashes can be authored without recompiling C++.
+1. Smoke-test **[`Play-Pileup-Lab-Standalone.bat`](../Play-Pileup-Lab-Standalone.bat)** (`-dx11`, `1280×720`, MegaLights/Clouds/Fog disabled) on Hector's Snapdragon X laptop to verify Staging Time → Driving Time feel.
+2. Send **`dist\Pileup-Lab-Win64.zip`** (`538.8 MB`, `56` files) to Hector's brother's **Windows x64 + RTX 50-series (Blackwell) + 32 GB RAM** rig for MAX RTX testing, optional free Tailscale Pixel Streaming, and optional Antigravity **`AGENT-DLSS5-HANDOFF.md`** integration.
+3. Run `tools/assets/fetch_polyhaven_8k.ps1 -Resolution 8k` (or `-Resolution 4k`) when ready to import real 8K CC0 PBR asphalt/concrete/iron maps + EXR HDRI per [`peak-graphics-8k-guide.md`](peak-graphics-8k-guide.md).

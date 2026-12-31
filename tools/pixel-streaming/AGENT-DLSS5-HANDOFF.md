@@ -10,7 +10,8 @@
 - **UE Project:** `ue5/VehicleDestructionSandbox/VehicleDestructionSandbox.uproject`
 - **Engine:** **Unreal Engine 5.9.0** (`++UE5+Release-5.9`, CL `61469031`)
 - **Confirmed Target Host:** **Windows x64 (`AMD64`) + NVIDIA RTX 50-series (Blackwell) + 32 GB RAM** — full hardware support for **DLSS 5 (3D-Guided Neural Rendering)**, Multi Frame Generation, Ray Reconstruction, MAX RTX Lumen HWRT/Nanite/VSM, NVENC Pixel Streaming, and UE 5.9 Wasm/WebGPU compilation.
-- **Current Graphics State (`Config/DefaultEngine.ini`):** Already configured for **MAX UE 5.9 RTX graphics** — `DX12 SM6`, Lumen GI & Reflections (`HardwareRayTracing=True`), Nanite, Virtual Shadow Maps, Cinematic TSR (`r.AntiAliasingMethod=4`), while keeping `SM5` (`-dx11`) so Hector's Snapdragon X ARM64 laptop fallback continues to work.
+- **Current Graphics State (`Config/DefaultEngine.ini` + `Config/DefaultDeviceProfiles.ini`):** Already configured for **peak UE 5.9 RTX graphics & 8K Virtual Texturing** — `DX12 SM6`, **MegaLights (`r.MegaLights.Enable=1`)**, **Lumen HWRT Hit Lighting (`LightingMode=2`)**, Nanite (`MaxPixelsPerEdge=1`), Virtual Shadow Maps (`MaxPhysicalPages=8192`), `ASkyAtmosphere` + `AVolumetricCloud` + Volumetric Fog (`GridPixelSize=4`) + ACES PostProcess, `r.VirtualTextures=True` + `MaxLODSize=8192` + `r.MaxAnisotropy=16`, and Cinematic TSR (`r.AntiAliasingMethod=4`), while keeping `SM5` (`-dx11`) so Hector's Snapdragon X ARM64 laptop fallback continues to work.
+- **8K Texture Pipeline:** Run `tools\assets\fetch_polyhaven_8k.ps1 -Resolution 8k` and follow `docs/peak-graphics-8k-guide.md` to import CC0 8K Poly Haven PBR maps + HDRI into UE 5.9 as Virtual Textures (our procedural highway & vehicles already generate metre-scaled world UVs and recomputed deformed normals/tangents).
 - **Pixel Streaming:** `PixelStreaming2` plugin is enabled in `.uproject`.
 
 ## Step 1 — Pre-Flight Hardware & Environment Check

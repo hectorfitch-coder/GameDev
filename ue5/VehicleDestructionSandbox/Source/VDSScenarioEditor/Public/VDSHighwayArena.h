@@ -7,17 +7,61 @@
 
 class ADirectionalLight;
 class AExponentialHeightFog;
+class APostProcessVolume;
+class ASkyAtmosphere;
 class ASkyLight;
+class AVolumetricCloud;
+class AVDSCrashProp;
 class AVDSDebrisPiece;
 class AVDSDestructibleVehicle;
 class UBoxComponent;
 class UProceduralMeshComponent;
+class USpotLightComponent;
+
+USTRUCT(BlueprintType)
+struct FVDSStagedVehicleDef
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	FVector Location = FVector::ZeroVector;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	float YawDeg = 0.0f;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	EVDSVehicleCategory Category = EVDSVehicleCategory::Car;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	float SpeedFactor = 1.0f;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	bool bIsPlayer = false;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	FLinearColor PaintColour = FLinearColor(0.75f, 0.14f, 0.12f);
+};
+
+USTRUCT(BlueprintType)
+struct FVDSStagedPropDef
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	FVector Location = FVector::ZeroVector;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	float YawDeg = 0.0f;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
+	EVDSCrashPropType PropType = EVDSCrashPropType::LaunchRamp;
+};
 
 /**
  * Procedurally constructs Pileup Lab's fictional 4-lane closed-course highway testbed
- * (600 m road deck, dashed lane markings, concrete Jersey barriers, overhead gantries,
- * destructible water barrels, and weather lighting), owns spawned vehicles and pooled debris,
- * and supports instant reset, runtime scenario editing, and JSON save/load.
+ * with peak UE 5.9 atmosphere (SkyAtmosphere, VolumetricCloud, VolumetricFog, real-time
+ * SkyLight, ACES PostProcessVolume, MegaLights gantry spotlights), persistent Staging Time
+ * layouts, 5 curated big-crash presets, runaway convoy waves, and pooled debris.
  */
 UCLASS()
 class VDSSCENARIOEDITOR_API AVDSHighwayArena : public AActor
@@ -40,16 +84,55 @@ public:
 	TObjectPtr<UBoxComponent> RightBarrierCollision;
 
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Scenario")
-	int32 ActiveVehicleCount = 10;
+	int32 ActiveVehicleCount = 15;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Scenario")
+	int32 ActivePropCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Scenario")
+	EVDSCrashPreset ActivePreset = EVDSCrashPreset::HighwayPileup15;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Scenario")
+	EVDSVehicleCategory HeroCategory = EVDSVehicleCategory::SUV;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
+	float StagedTrafficSpeedMps = 26.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
+	bool bIsStagingFrozen = true;
 
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Environment")
 	EVDSWeatherCondition ActiveWeather = EVDSWeatherCondition::Clear;
 
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Environment")
+	EVDSTimeOfDay ActiveTimeOfDay = EVDSTimeOfDay::GoldenHour;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Environment")
 	float ActiveRoadFriction = 0.92f;
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
-	AVDSDestructibleVehicle* BuildScenario(int32 VehicleCount = 10);
+	AVDSDestructibleVehicle* BuildScenario(int32 VehicleCount = 15);
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
+	AVDSDestructibleVehicle* BuildPreset(EVDSCrashPreset Preset, bool bFreezeForStaging = true);
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
+	AVDSDestructibleVehicle* RebuildFromStagedLayout(bool bFreezeForStaging);
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Staging")
+	void StartDrivingPhase();
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Staging")
+	void FreezeAllForStaging();
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Staging")
+	void CycleHeroVehicleCategory();
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Staging")
+	void AdjustTrafficSpeedMps(float DeltaMps);
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Staging")
+	void SpawnRunawayConvoyWave();
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
 	void ResetAllVehiclesAndDebris();
@@ -58,13 +141,25 @@ public:
 	AVDSDestructibleVehicle* SpawnEditorVehicleAt(const FVector& WorldLoc, float YawDeg, EVDSVehicleCategory Category);
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
+	AVDSCrashProp* SpawnEditorPropAt(const FVector& WorldLoc, float YawDeg, EVDSCrashPropType PropType);
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
 	bool RemoveNearestVehicle(const FVector& WorldLoc, float MaxDistanceCm = 600.0f);
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
+	bool RemoveNearestStagedActor(const FVector& WorldLoc, float MaxDistanceCm = 900.0f);
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Environment")
 	void CycleWeather();
 
-	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Environment")
 	void ApplyWeather(EVDSWeatherCondition Weather);
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Environment")
+	void CycleTimeOfDay();
+
+	UFUNCTION(BlueprintCallable, Category = "PileupLab|Environment")
+	void ApplyTimeOfDay(EVDSTimeOfDay TimeOfDay);
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
 	bool SaveQuickScenario();
@@ -85,21 +180,34 @@ private:
 	void BuildHighwayGeometry();
 	void BuildRoadsideBarrels();
 	void EnsureLightingActors();
+	void ApplyEnvironmentLighting();
+	void UpdateVehicleHeadlights();
 	void ClearVehicles();
+	void ClearProps();
 	void ClearDebris();
 	void SpawnFleetFromSubsystem();
+	void PopulatePresetLayout(EVDSCrashPreset Preset);
 
 	static FLinearColor PaintColourForIndex(int32 Index, EVDSVehicleCategory Category);
 
 	static constexpr float RoadLengthCm = 60000.0f; // 600 m fictional closed-course highway
 	static constexpr float RoadWidthCm = 1600.0f;   // 4 lanes x 3.6 m + shoulders
-	static constexpr int32 MaxPooledDebris = 220;
+	static constexpr int32 MaxPooledDebris = 450;
+
+	TArray<FVDSStagedVehicleDef> StagedVehicles;
+	TArray<FVDSStagedPropDef> StagedProps;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSDestructibleVehicle>> SpawnedVehicles;
 
 	UPROPERTY()
+	TArray<TObjectPtr<AVDSCrashProp>> SpawnedProps;
+
+	UPROPERTY()
 	TArray<TObjectPtr<AVDSDebrisPiece>> ActiveDebris;
+
+	UPROPERTY()
+	TArray<TObjectPtr<USpotLightComponent>> GantryLights;
 
 	UPROPERTY()
 	TWeakObjectPtr<AVDSDestructibleVehicle> PlayerVehicle;
@@ -111,5 +219,14 @@ private:
 	TWeakObjectPtr<ASkyLight> SkyLight;
 
 	UPROPERTY()
+	TWeakObjectPtr<ASkyAtmosphere> SkyAtmosphere;
+
+	UPROPERTY()
+	TWeakObjectPtr<AVolumetricCloud> VolumetricCloud;
+
+	UPROPERTY()
 	TWeakObjectPtr<AExponentialHeightFog> HeightFog;
+
+	UPROPERTY()
+	TWeakObjectPtr<APostProcessVolume> PostProcessVolume;
 };

@@ -2,11 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "ProceduralMeshComponent.h"
 #include "VDSTypes.h"
 #include "Core/DeformationLattice.h"
 #include "VDSDeformationComponent.generated.h"
-
-class UProceduralMeshComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnVDSPanelDetached, FName, PartName, FVector, LocalReleasePos, FVector, ImpulseVel);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnVDSGlassShattered, FName, PaneName, FVector, LocalCentre);
@@ -79,4 +78,8 @@ private:
 	int32 BoundSectionIndex = 0;
 	TArray<FVector> RestVerticesCm;
 	TArray<FVector> DeformedVerticesCm;
+	TArray<int32> CachedTriangles;
+	TArray<FVector2D> CachedUVs;
+	TArray<FVector> RestNormals;
+	TArray<FProcMeshTangent> RestTangents;
 };

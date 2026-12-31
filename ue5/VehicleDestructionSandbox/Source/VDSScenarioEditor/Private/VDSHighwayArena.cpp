@@ -1,4 +1,5 @@
 #include "VDSHighwayArena.h"
+#include "VDSCrashProp.h"
 #include "VDSDebrisPiece.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSScenarioSubsystem.h"
@@ -6,9 +7,13 @@
 #include "Components/BoxComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/SpotLightComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -42,6 +47,28 @@ AVDSHighwayArena::AVDSHighwayArena()
 	RoadVisualMesh->SetRelativeLocation(FVector(0.0f, 0.0f, 50.0f));
 	RoadVisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	RoadVisualMesh->bUseAsyncCooking = false;
+
+	// 10 MegaLights-ready gantry highway spotlights (5 gantries x 2 downward lamps).
+	const float GantryXs[5] = { -16500.0f, -7500.0f, 1500.0f, 10500.0f, 19500.0f };
+	for (int32 g = 0; g < 5; ++g)
+	{
+		for (int32 s = 0; s < 2; ++s)
+		{
+			const FName LightName(*FString::Printf(TEXT("GantryLight_%d_%d"), g, s));
+			USpotLightComponent* Spot = CreateDefaultSubobject<USpotLightComponent>(LightName);
+			Spot->SetupAttachment(RoadVisualMesh);
+			Spot->SetRelativeLocation(FVector(GantryXs[g], (s == 0) ? -420.0f : 420.0f, 750.0f));
+			Spot->SetRelativeRotation(FRotator(-82.0f, 0.0f, 0.0f));
+			Spot->SetInnerConeAngle(28.0f);
+			Spot->SetOuterConeAngle(58.0f);
+			Spot->SetAttenuationRadius(3200.0f);
+			Spot->SetLightColor(FLinearColor(1.0f, 0.88f, 0.68f));
+			Spot->SetIntensity(0.0f);
+			Spot->SetCastShadows(true);
+			Spot->SetVisibility(false);
+			GantryLights.Add(Spot);
+		}
+	}
 }
 
 void AVDSHighwayArena::BeginPlay()
@@ -49,7 +76,7 @@ void AVDSHighwayArena::BeginPlay()
 	Super::BeginPlay();
 	BuildHighwayGeometry();
 	EnsureLightingActors();
-	ApplyWeather(ActiveWeather);
+	ApplyEnvironmentLighting();
 }
 
 void AVDSHighwayArena::BuildHighwayGeometry()
@@ -67,7 +94,19 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 		{
 			const int32 Base = Verts.Num();
 			Verts.Add(Center + A); Verts.Add(Center + B); Verts.Add(Center + C); Verts.Add(Center + D);
-			for (int32 i = 0; i < 4; ++i) { Normals.Add(N); Colors.Add(Col); UVs.Add(FVector2D::ZeroVector); Tangents.Add(FProcMeshTangent(1, 0, 0)); }
+			const FVector TangentDir = (B - A).GetSafeNormal();
+			for (int32 i = 0; i < 4; ++i)
+			{
+				const FVector P = Verts[Base + i];
+				// Metre-scaled world UVs ready for 8K CC0 Poly Haven PBR materials.
+				const FVector2D UV = (FMath::Abs(N.Z) > 0.5f)
+					? FVector2D(P.X * 0.01f, P.Y * 0.01f)
+					: (FMath::Abs(N.X) > 0.5f ? FVector2D(P.Y * 0.01f, P.Z * 0.01f) : FVector2D(P.X * 0.01f, P.Z * 0.01f));
+				Normals.Add(N);
+				Colors.Add(Col);
+				UVs.Add(UV);
+				Tangents.Add(FProcMeshTangent(TangentDir, false));
+			}
 			Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
 			Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
 		};
@@ -133,14 +172,41 @@ void AVDSHighwayArena::EnsureLightingActors()
 	UWorld* World = GetWorld();
 	if (!World) return;
 
+	SkyAtmosphere = Cast<ASkyAtmosphere>(UGameplayStatics::GetActorOfClass(World, ASkyAtmosphere::StaticClass()));
+	if (!SkyAtmosphere.IsValid())
+	{
+		SkyAtmosphere = World->SpawnActor<ASkyAtmosphere>(FVector::ZeroVector, FRotator::ZeroRotator);
+	}
+
+	VolumetricCloud = Cast<AVolumetricCloud>(UGameplayStatics::GetActorOfClass(World, AVolumetricCloud::StaticClass()));
+	if (!VolumetricCloud.IsValid())
+	{
+		VolumetricCloud = World->SpawnActor<AVolumetricCloud>(FVector::ZeroVector, FRotator::ZeroRotator);
+	}
+	if (VolumetricCloud.IsValid())
+	{
+		if (UVolumetricCloudComponent* CloudComp = VolumetricCloud->FindComponentByClass<UVolumetricCloudComponent>())
+		{
+			if (UMaterialInterface* CloudMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst")))
+			{
+				CloudComp->SetMaterial(CloudMat);
+			}
+		}
+	}
+
 	SunLight = Cast<ADirectionalLight>(UGameplayStatics::GetActorOfClass(World, ADirectionalLight::StaticClass()));
 	if (!SunLight.IsValid())
 	{
-		SunLight = World->SpawnActor<ADirectionalLight>(FVector(0, 0, 2000), FRotator(-42.0f, -35.0f, 0.0f));
-		if (SunLight.IsValid())
+		SunLight = World->SpawnActor<ADirectionalLight>(FVector(0, 0, 2000), FRotator(-14.0f, -32.0f, 0.0f));
+	}
+	if (SunLight.IsValid())
+	{
+		if (UDirectionalLightComponent* DirComp = Cast<UDirectionalLightComponent>(SunLight->GetLightComponent()))
 		{
-			SunLight->GetLightComponent()->SetMobility(EComponentMobility::Movable);
-			SunLight->GetLightComponent()->SetIntensity(3.4f);
+			DirComp->SetMobility(EComponentMobility::Movable);
+			DirComp->SetAtmosphereSunLight(true);
+			DirComp->SetAtmosphereSunLightIndex(0);
+			DirComp->SetCastShadows(true);
 		}
 	}
 
@@ -148,11 +214,15 @@ void AVDSHighwayArena::EnsureLightingActors()
 	if (!SkyLight.IsValid())
 	{
 		SkyLight = World->SpawnActor<ASkyLight>(FVector(0, 0, 2200), FRotator::ZeroRotator);
-		if (SkyLight.IsValid())
+	}
+	if (SkyLight.IsValid())
+	{
+		if (USkyLightComponent* SkyComp = SkyLight->GetLightComponent())
 		{
-			SkyLight->GetLightComponent()->SetMobility(EComponentMobility::Movable);
-			SkyLight->GetLightComponent()->SetIntensity(1.1f);
-			SkyLight->GetLightComponent()->RecaptureSky();
+			SkyComp->SetMobility(EComponentMobility::Movable);
+			SkyComp->SetRealTimeCapture(true);
+			SkyComp->SetIntensity(1.15f);
+			SkyComp->RecaptureSky();
 		}
 	}
 
@@ -160,10 +230,31 @@ void AVDSHighwayArena::EnsureLightingActors()
 	if (!HeightFog.IsValid())
 	{
 		HeightFog = World->SpawnActor<AExponentialHeightFog>(FVector::ZeroVector, FRotator::ZeroRotator);
-		if (HeightFog.IsValid())
-		{
-			HeightFog->GetComponent()->SetMobility(EComponentMobility::Movable);
-		}
+	}
+	if (HeightFog.IsValid() && HeightFog->GetComponent())
+	{
+		HeightFog->GetComponent()->SetMobility(EComponentMobility::Movable);
+		HeightFog->GetComponent()->SetVolumetricFog(true);
+		HeightFog->GetComponent()->SetVolumetricFogDistance(18000.0f);
+	}
+
+	PostProcessVolume = Cast<APostProcessVolume>(UGameplayStatics::GetActorOfClass(World, APostProcessVolume::StaticClass()));
+	if (!PostProcessVolume.IsValid())
+	{
+		PostProcessVolume = World->SpawnActor<APostProcessVolume>(FVector::ZeroVector, FRotator::ZeroRotator);
+	}
+	if (PostProcessVolume.IsValid())
+	{
+		PostProcessVolume->bUnbound = true;
+		FPostProcessSettings& PP = PostProcessVolume->Settings;
+		PP.bOverride_BloomIntensity = true;
+		PP.BloomIntensity = 0.55f;
+		PP.bOverride_AutoExposureBias = true;
+		PP.AutoExposureBias = 0.15f;
+		PP.bOverride_VignetteIntensity = true;
+		PP.VignetteIntensity = 0.28f;
+		PP.bOverride_AmbientOcclusionIntensity = true;
+		PP.AmbientOcclusionIntensity = 0.65f;
 	}
 }
 
@@ -191,7 +282,7 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 
 FLinearColor AVDSHighwayArena::PaintColourForIndex(int32 Index, EVDSVehicleCategory Category)
 {
-	if (Index == 0) return FLinearColor(0.84f, 0.14f, 0.12f); // Hero red SUV
+	if (Index == 0) return FLinearColor(0.84f, 0.14f, 0.12f); // Hero red
 	if (Category == EVDSVehicleCategory::Bus) return FLinearColor(0.90f, 0.68f, 0.10f);
 	if (Category == EVDSVehicleCategory::Lorry) return FLinearColor(0.18f, 0.34f, 0.68f);
 	static const FLinearColor Palette[] = {
@@ -205,10 +296,146 @@ FLinearColor AVDSHighwayArena::PaintColourForIndex(int32 Index, EVDSVehicleCateg
 	return Palette[Index % UE_ARRAY_COUNT(Palette)];
 }
 
+void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset)
+{
+	StagedVehicles.Reset();
+	StagedProps.Reset();
+
+	const float LaneYs[4] = { -540.0f, -180.0f, 180.0f, 540.0f };
+	const EVDSVehicleCategory StandardCycle[8] = {
+		EVDSVehicleCategory::Car, EVDSVehicleCategory::SUV, EVDSVehicleCategory::Car, EVDSVehicleCategory::Van,
+		EVDSVehicleCategory::Car, EVDSVehicleCategory::Bus, EVDSVehicleCategory::SUV, EVDSVehicleCategory::Lorry
+	};
+	const EVDSVehicleCategory ConvoyCycle[8] = {
+		EVDSVehicleCategory::Lorry, EVDSVehicleCategory::Bus, EVDSVehicleCategory::Lorry, EVDSVehicleCategory::SUV,
+		EVDSVehicleCategory::Bus, EVDSVehicleCategory::Lorry, EVDSVehicleCategory::Van, EVDSVehicleCategory::Lorry
+	};
+
+	auto AddVeh = [&](const FVector& Loc, float YawDeg, EVDSVehicleCategory Cat, float SpeedFactor, bool bPlayer, int32 ColourIdx)
+	{
+		FVDSStagedVehicleDef Def;
+		Def.Location = Loc;
+		Def.YawDeg = YawDeg;
+		Def.Category = Cat;
+		Def.SpeedFactor = SpeedFactor;
+		Def.bIsPlayer = bPlayer;
+		Def.PaintColour = PaintColourForIndex(bPlayer ? 0 : ColourIdx, Cat);
+		StagedVehicles.Add(Def);
+	};
+
+	auto AddProp = [&](const FVector& Loc, float YawDeg, EVDSCrashPropType Type)
+	{
+		FVDSStagedPropDef Def;
+		Def.Location = Loc;
+		Def.YawDeg = YawDeg;
+		Def.PropType = Type;
+		StagedProps.Add(Def);
+	};
+
+	// Hero player vehicle always starts at X=0 in Lane 1.
+	AddVeh(FVector(0.0f, LaneYs[1], 105.0f), 0.0f, HeroCategory, 0.0f, true, 0);
+
+	if (Preset == EVDSCrashPreset::HighwayPileup15)
+	{
+		for (int32 i = 1; i < 15; ++i)
+		{
+			const int32 Lane = i % 4;
+			const int32 Row = (i - 1) / 4;
+			AddVeh(FVector(2800.0f + Row * 1250.0f, LaneYs[Lane], 105.0f), 0.0f, StandardCycle[i % 8], (Row < 2) ? 0.35f : 0.72f, false, i);
+		}
+		AddProp(FVector(1850.0f, LaneYs[1], 0.0f), 0.0f, EVDSCrashPropType::LaunchRamp);
+		AddProp(FVector(4600.0f, 0.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+	}
+	else if (Preset == EVDSCrashPreset::RushHourGridlock30)
+	{
+		for (int32 i = 1; i < 30; ++i)
+		{
+			const int32 Lane = i % 4;
+			const int32 Row = (i - 1) / 4;
+			AddVeh(FVector(2400.0f + Row * 850.0f, LaneYs[Lane], 105.0f), 0.0f, StandardCycle[i % 8], (Row < 3) ? 0.12f : 0.48f, false, i);
+		}
+		AddProp(FVector(2050.0f, LaneYs[0], 56.0f), 0.0f, EVDSCrashPropType::ConcreteBlockade);
+		AddProp(FVector(2050.0f, LaneYs[3], 56.0f), 0.0f, EVDSCrashPropType::ConcreteBlockade);
+		AddProp(FVector(3800.0f, -180.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+		AddProp(FVector(5800.0f,  180.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+	}
+	else if (Preset == EVDSCrashPreset::OncomingHeadOn40)
+	{
+		for (int32 i = 1; i < 40; ++i)
+		{
+			const int32 Lane = i % 4;
+			const int32 Row = (i - 1) / 4;
+			const bool bOncoming = (Lane >= 2);
+			const float X = bOncoming ? (6400.0f + Row * 1300.0f) : (2600.0f + Row * 1250.0f);
+			const float Yaw = bOncoming ? 180.0f : 0.0f;
+			AddVeh(FVector(X, LaneYs[Lane], 105.0f), Yaw, StandardCycle[i % 8], bOncoming ? 1.0f : 0.55f, false, i);
+		}
+		AddProp(FVector(1900.0f, LaneYs[2], 0.0f), 0.0f, EVDSCrashPropType::LaunchRamp);
+		AddProp(FVector(4200.0f, 0.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+		AddProp(FVector(7600.0f, 180.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+	}
+	else if (Preset == EVDSCrashPreset::MegaConvoyRamps55)
+	{
+		// Two jackknifed sideways lorries forming an unmissable wall across the highway.
+		AddVeh(FVector(4200.0f, -220.0f, 105.0f), 90.0f, EVDSVehicleCategory::Lorry, 0.0f, false, 1);
+		AddVeh(FVector(5100.0f,  260.0f, 105.0f), 90.0f, EVDSVehicleCategory::Lorry, 0.0f, false, 2);
+		for (int32 i = 3; i < 55; ++i)
+		{
+			const int32 Lane = i % 4;
+			const int32 Row = (i - 3) / 4;
+			const bool bOncoming = (Lane == 3 && Row >= 4);
+			const float X = bOncoming ? (9200.0f + (Row - 4) * 1550.0f) : (6000.0f + Row * 1400.0f);
+			AddVeh(FVector(X, LaneYs[Lane], 105.0f), bOncoming ? 180.0f : 0.0f, ConvoyCycle[i % 8], bOncoming ? 1.0f : 0.45f, false, i);
+		}
+		AddProp(FVector(1950.0f, LaneYs[1], 0.0f), 0.0f, EVDSCrashPropType::LaunchRamp);
+		AddProp(FVector(3100.0f, LaneYs[2], 0.0f), 0.0f, EVDSCrashPropType::LaunchRamp);
+		AddProp(FVector(4000.0f, -540.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+		AddProp(FVector(4700.0f,  0.0f,   56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+		AddProp(FVector(6900.0f, -180.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+		AddProp(FVector(8600.0f,  360.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+	}
+	else // StressPileup100
+	{
+		for (int32 i = 1; i < 100; ++i)
+		{
+			const int32 Lane = i % 4;
+			const int32 Row = (i - 1) / 4;
+			const bool bOncoming = (Lane >= 2 && Row >= 6);
+			const float X = bOncoming ? (11000.0f + (Row - 6) * 1100.0f) : (2600.0f + Row * 1100.0f);
+			AddVeh(FVector(X, LaneYs[Lane], 105.0f), bOncoming ? 180.0f : 0.0f, StandardCycle[i % 8], bOncoming ? 0.95f : 0.55f, false, i);
+		}
+		AddProp(FVector(1900.0f, LaneYs[1], 0.0f), 0.0f, EVDSCrashPropType::LaunchRamp);
+		AddProp(FVector(5200.0f, LaneYs[2], 0.0f), 0.0f, EVDSCrashPropType::LaunchRamp);
+		AddProp(FVector(4200.0f, -180.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+		AddProp(FVector(6800.0f,  180.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+		AddProp(FVector(9600.0f, -180.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+		AddProp(FVector(12200.0f, 180.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
+	}
+}
+
+AVDSDestructibleVehicle* AVDSHighwayArena::BuildPreset(EVDSCrashPreset Preset, bool bFreezeForStaging)
+{
+	ActivePreset = Preset;
+	PopulatePresetLayout(Preset);
+	return RebuildFromStagedLayout(bFreezeForStaging);
+}
+
 AVDSDestructibleVehicle* AVDSHighwayArena::BuildScenario(int32 VehicleCount)
 {
-	ActiveVehicleCount = FMath::Clamp(VehicleCount, 2, 100);
+	if (VehicleCount >= 80) ActivePreset = EVDSCrashPreset::StressPileup100;
+	else if (VehicleCount >= 48) ActivePreset = EVDSCrashPreset::MegaConvoyRamps55;
+	else if (VehicleCount >= 35) ActivePreset = EVDSCrashPreset::OncomingHeadOn40;
+	else if (VehicleCount >= 22) ActivePreset = EVDSCrashPreset::RushHourGridlock30;
+	else ActivePreset = EVDSCrashPreset::HighwayPileup15;
+
+	return BuildPreset(ActivePreset, bIsStagingFrozen);
+}
+
+AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeForStaging)
+{
+	bIsStagingFrozen = bFreezeForStaging;
 	ClearVehicles();
+	ClearProps();
 	ClearDebris();
 
 	UWorld* World = GetWorld();
@@ -220,59 +447,151 @@ AVDSDestructibleVehicle* AVDSHighwayArena::BuildScenario(int32 VehicleCount)
 	}
 	if (UVDSScenarioSubsystem* Scenario = World->GetSubsystem<UVDSScenarioSubsystem>())
 	{
-		Scenario->LoadDefaultHighwayScenario(ActiveVehicleCount);
+		Scenario->LoadDefaultHighwayScenario(FMath::Max(2, StagedVehicles.Num()));
 	}
 
-	const float LaneYs[4] = { -540.0f, -180.0f, 180.0f, 540.0f };
-	const EVDSVehicleCategory Cycle[8] = {
-		EVDSVehicleCategory::Car, EVDSVehicleCategory::SUV, EVDSVehicleCategory::Car, EVDSVehicleCategory::Van,
-		EVDSVehicleCategory::Car, EVDSVehicleCategory::Bus, EVDSVehicleCategory::SUV, EVDSVehicleCategory::Lorry
-	};
-
-	for (int32 i = 0; i < ActiveVehicleCount; ++i)
+	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
 	{
-		const bool bIsPlayer = (i == 0);
-		const int32 Lane = bIsPlayer ? 1 : (i % 4);
-		const int32 Row = bIsPlayer ? 0 : ((i - 1) / 4);
-		const EVDSVehicleCategory Cat = bIsPlayer ? EVDSVehicleCategory::SUV : Cycle[i % 8];
-
-		// Extra spacing for long buses & lorries to avoid spawn overlap.
-		const float X = bIsPlayer ? 0.0f : (2600.0f + Row * 1450.0f);
-		const float Y = LaneYs[Lane];
-		const float Z = 105.0f;
-		const float SpeedMps = bIsPlayer ? 0.0f : ((Row < 3) ? 8.0f : 14.0f + Lane * 1.2f);
-
+		const EVDSVehicleCategory EffectiveCat = Def.bIsPlayer ? HeroCategory : Def.Category;
+		const float CruiseMps = Def.bIsPlayer ? 0.0f : (StagedTrafficSpeedMps * Def.SpeedFactor);
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-		if (AVDSDestructibleVehicle* Veh = World->SpawnActor<AVDSDestructibleVehicle>(FVector(X, Y, Z), FRotator::ZeroRotator, Params))
+		if (AVDSDestructibleVehicle* Veh = World->SpawnActor<AVDSDestructibleVehicle>(Def.Location, FRotator(0.0f, Def.YawDeg, 0.0f), Params))
 		{
 			Veh->RoadFrictionMultiplier = ActiveRoadFriction;
-			Veh->ConfigureVehicle(Cat, PaintColourForIndex(i, Cat), !bIsPlayer, SpeedMps, Y);
-			Veh->ChassisBox->SetPhysicsLinearVelocity(FVector(SpeedMps * 100.0f, 0.0f, 0.0f));
+			Veh->ConfigureVehicle(EffectiveCat, Def.PaintColour, !Def.bIsPlayer, CruiseMps, static_cast<float>(Def.Location.Y));
+			Veh->SetDesiredHeading(Def.YawDeg, Def.Location);
+			Veh->SetStagingFrozen(bFreezeForStaging);
+			if (!bFreezeForStaging && CruiseMps > 0.1f)
+			{
+				Veh->ChassisBox->SetPhysicsLinearVelocity(Veh->GetActorForwardVector() * (CruiseMps * 100.0f));
+			}
 			Veh->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
 			SpawnedVehicles.Add(Veh);
-			if (bIsPlayer)
+			if (Def.bIsPlayer)
 			{
 				PlayerVehicle = Veh;
 			}
 		}
 	}
 
+	for (const FVDSStagedPropDef& PDef : StagedProps)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+		if (AVDSCrashProp* Prop = World->SpawnActor<AVDSCrashProp>(PDef.Location, FRotator(0.0f, PDef.YawDeg, 0.0f), Params))
+		{
+			Prop->InitialiseProp(PDef.PropType);
+			Prop->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
+			SpawnedProps.Add(Prop);
+		}
+	}
+
+	ActiveVehicleCount = SpawnedVehicles.Num();
+	ActivePropCount = SpawnedProps.Num();
 	BuildRoadsideBarrels();
+	UpdateVehicleHeadlights();
 	return PlayerVehicle.Get();
+}
+
+void AVDSHighwayArena::StartDrivingPhase()
+{
+	bIsStagingFrozen = false;
+	for (int32 i = 0; i < SpawnedVehicles.Num(); ++i)
+	{
+		AVDSDestructibleVehicle* V = SpawnedVehicles[i];
+		if (!V) continue;
+		V->SetStagingFrozen(false);
+		if (V->bAIControlled && V->TargetCruiseSpeedMps > 0.1f)
+		{
+			V->ChassisBox->SetPhysicsLinearVelocity(V->GetActorForwardVector() * (V->TargetCruiseSpeedMps * 100.0f));
+		}
+	}
+	UpdateVehicleHeadlights();
+}
+
+void AVDSHighwayArena::FreezeAllForStaging()
+{
+	bIsStagingFrozen = true;
+	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
+	{
+		if (V) V->SetStagingFrozen(true);
+	}
+}
+
+void AVDSHighwayArena::CycleHeroVehicleCategory()
+{
+	const uint8 Next = (static_cast<uint8>(HeroCategory) + 1) % 5;
+	HeroCategory = static_cast<EVDSVehicleCategory>(Next);
+
+	for (FVDSStagedVehicleDef& Def : StagedVehicles)
+	{
+		if (Def.bIsPlayer)
+		{
+			Def.Category = HeroCategory;
+		}
+	}
+	if (PlayerVehicle.IsValid())
+	{
+		PlayerVehicle->ConfigureVehicle(HeroCategory, FLinearColor(0.84f, 0.14f, 0.12f), false, 0.0f, static_cast<float>(PlayerVehicle->GetActorLocation().Y));
+		PlayerVehicle->SetStagingFrozen(bIsStagingFrozen);
+		UpdateVehicleHeadlights();
+	}
+}
+
+void AVDSHighwayArena::AdjustTrafficSpeedMps(float DeltaMps)
+{
+	StagedTrafficSpeedMps = FMath::Clamp(StagedTrafficSpeedMps + DeltaMps, 10.0f, 45.0f);
+	for (int32 i = 0; i < SpawnedVehicles.Num() && i < StagedVehicles.Num(); ++i)
+	{
+		if (SpawnedVehicles[i] && SpawnedVehicles[i]->bAIControlled)
+		{
+			SpawnedVehicles[i]->TargetCruiseSpeedMps = StagedTrafficSpeedMps * StagedVehicles[i].SpeedFactor;
+		}
+	}
+}
+
+void AVDSHighwayArena::SpawnRunawayConvoyWave()
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+
+	const float LaneYs[4] = { -540.0f, -180.0f, 180.0f, 540.0f };
+	const EVDSVehicleCategory WaveCats[4] = {
+		EVDSVehicleCategory::Lorry,
+		EVDSVehicleCategory::SUV,
+		EVDSVehicleCategory::Bus,
+		EVDSVehicleCategory::Lorry
+	};
+
+	const float SpawnBaseX = PlayerVehicle.IsValid()
+		? FMath::Clamp(static_cast<float>(PlayerVehicle->GetActorLocation().X) - 3600.0f, -14000.0f, 8000.0f)
+		: -2400.0f;
+	constexpr float WaveSpeedMps = 36.0f; // ~130 km/h runaway convoy
+
+	for (int32 i = 0; i < 4; ++i)
+	{
+		const FVector Loc(SpawnBaseX - i * 280.0f, LaneYs[i], 105.0f);
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+		if (AVDSDestructibleVehicle* V = World->SpawnActor<AVDSDestructibleVehicle>(Loc, FRotator::ZeroRotator, Params))
+		{
+			V->RoadFrictionMultiplier = ActiveRoadFriction;
+			V->ConfigureVehicle(WaveCats[i], PaintColourForIndex(SpawnedVehicles.Num() + i, WaveCats[i]), true, WaveSpeedMps, LaneYs[i]);
+			V->SetDesiredHeading(0.0f, Loc);
+			V->SetStagingFrozen(false);
+			V->ChassisBox->SetPhysicsLinearVelocity(FVector(WaveSpeedMps * 100.0f, 0.0f, 0.0f));
+			V->SetHeadlightsEnabled(true, 32000.0f);
+			V->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
+			SpawnedVehicles.Add(V);
+		}
+	}
+	ActiveVehicleCount = SpawnedVehicles.Num();
 }
 
 void AVDSHighwayArena::ResetAllVehiclesAndDebris()
 {
-	ClearDebris();
-	if (UWorld* World = GetWorld())
-	{
-		if (UVDSScoringSubsystem* Scoring = World->GetSubsystem<UVDSScoringSubsystem>())
-		{
-			Scoring->ResetScoring();
-		}
-	}
-	BuildScenario(ActiveVehicleCount);
+	RebuildFromStagedLayout(bIsStagingFrozen);
 }
 
 AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& WorldLoc, float YawDeg, EVDSVehicleCategory Category)
@@ -280,23 +599,78 @@ AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& W
 	UWorld* World = GetWorld();
 	if (!World) return nullptr;
 
+	// Sideways vehicles act as parked roadblocks; forward/oncoming vehicles cruise along their heading.
+	const bool bForwardOrOncoming =
+		FMath::Abs(FMath::FindDeltaAngleDegrees(YawDeg, 0.0f)) <= 35.0f ||
+		FMath::Abs(FMath::FindDeltaAngleDegrees(YawDeg, 180.0f)) <= 35.0f;
+	const float SpeedFactor = bForwardOrOncoming ? 1.0f : 0.0f;
+	const FVector SpawnLoc = WorldLoc + FVector(0.0f, 0.0f, 110.0f);
+	const FLinearColor Paint = PaintColourForIndex(SpawnedVehicles.Num(), Category);
+
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-	if (AVDSDestructibleVehicle* Veh = World->SpawnActor<AVDSDestructibleVehicle>(WorldLoc + FVector(0, 0, 115.0f), FRotator(0.0f, YawDeg, 0.0f), Params))
+	if (AVDSDestructibleVehicle* Veh = World->SpawnActor<AVDSDestructibleVehicle>(SpawnLoc, FRotator(0.0f, YawDeg, 0.0f), Params))
 	{
 		Veh->RoadFrictionMultiplier = ActiveRoadFriction;
-		Veh->ConfigureVehicle(Category, PaintColourForIndex(SpawnedVehicles.Num(), Category), true, 12.0f, static_cast<float>(WorldLoc.Y));
+		Veh->ConfigureVehicle(Category, Paint, true, StagedTrafficSpeedMps * SpeedFactor, static_cast<float>(SpawnLoc.Y));
+		Veh->SetDesiredHeading(YawDeg, SpawnLoc);
+		Veh->SetStagingFrozen(bIsStagingFrozen);
 		Veh->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
 		SpawnedVehicles.Add(Veh);
+
+		FVDSStagedVehicleDef Def;
+		Def.Location = SpawnLoc;
+		Def.YawDeg = YawDeg;
+		Def.Category = Category;
+		Def.SpeedFactor = SpeedFactor;
+		Def.bIsPlayer = false;
+		Def.PaintColour = Paint;
+		StagedVehicles.Add(Def);
+
 		ActiveVehicleCount = SpawnedVehicles.Num();
+		UpdateVehicleHeadlights();
 		return Veh;
+	}
+	return nullptr;
+}
+
+AVDSCrashProp* AVDSHighwayArena::SpawnEditorPropAt(const FVector& WorldLoc, float YawDeg, EVDSCrashPropType PropType)
+{
+	UWorld* World = GetWorld();
+	if (!World) return nullptr;
+
+	const float ZOffset = (PropType == EVDSCrashPropType::LaunchRamp) ? 0.0f : 56.0f;
+	const FVector SpawnLoc(WorldLoc.X, WorldLoc.Y, ZOffset);
+
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	if (AVDSCrashProp* Prop = World->SpawnActor<AVDSCrashProp>(SpawnLoc, FRotator(0.0f, YawDeg, 0.0f), Params))
+	{
+		Prop->InitialiseProp(PropType);
+		Prop->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
+		SpawnedProps.Add(Prop);
+
+		FVDSStagedPropDef Def;
+		Def.Location = SpawnLoc;
+		Def.YawDeg = YawDeg;
+		Def.PropType = PropType;
+		StagedProps.Add(Def);
+
+		ActivePropCount = SpawnedProps.Num();
+		return Prop;
 	}
 	return nullptr;
 }
 
 bool AVDSHighwayArena::RemoveNearestVehicle(const FVector& WorldLoc, float MaxDistanceCm)
 {
-	int32 BestIdx = INDEX_NONE;
+	return RemoveNearestStagedActor(WorldLoc, MaxDistanceCm);
+}
+
+bool AVDSHighwayArena::RemoveNearestStagedActor(const FVector& WorldLoc, float MaxDistanceCm)
+{
+	int32 BestVehIdx = INDEX_NONE;
+	int32 BestPropIdx = INDEX_NONE;
 	float BestDistSq = MaxDistanceCm * MaxDistanceCm;
 
 	for (int32 i = 0; i < SpawnedVehicles.Num(); ++i)
@@ -307,17 +681,58 @@ bool AVDSHighwayArena::RemoveNearestVehicle(const FVector& WorldLoc, float MaxDi
 		if (DistSq < BestDistSq)
 		{
 			BestDistSq = DistSq;
-			BestIdx = i;
+			BestVehIdx = i;
+			BestPropIdx = INDEX_NONE;
 		}
 	}
 
-	if (BestIdx != INDEX_NONE)
+	for (int32 i = 0; i < SpawnedProps.Num(); ++i)
 	{
-		SpawnedVehicles[BestIdx]->Destroy();
-		SpawnedVehicles.RemoveAt(BestIdx);
+		AVDSCrashProp* P = SpawnedProps[i];
+		if (!P) continue;
+		const float DistSq = FVector::DistSquared(P->GetActorLocation(), WorldLoc);
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			BestPropIdx = i;
+			BestVehIdx = INDEX_NONE;
+		}
+	}
+
+	if (BestVehIdx != INDEX_NONE)
+	{
+		const FVector Loc = SpawnedVehicles[BestVehIdx]->GetActorLocation();
+		SpawnedVehicles[BestVehIdx]->Destroy();
+		SpawnedVehicles.RemoveAt(BestVehIdx);
+		for (int32 j = StagedVehicles.Num() - 1; j >= 0; --j)
+		{
+			if (!StagedVehicles[j].bIsPlayer && FVector::DistSquared(StagedVehicles[j].Location, Loc) < 40000.0f)
+			{
+				StagedVehicles.RemoveAt(j);
+				break;
+			}
+		}
 		ActiveVehicleCount = SpawnedVehicles.Num();
 		return true;
 	}
+
+	if (BestPropIdx != INDEX_NONE)
+	{
+		const FVector Loc = SpawnedProps[BestPropIdx]->GetActorLocation();
+		SpawnedProps[BestPropIdx]->Destroy();
+		SpawnedProps.RemoveAt(BestPropIdx);
+		for (int32 j = StagedProps.Num() - 1; j >= 0; --j)
+		{
+			if (FVector::DistSquared(StagedProps[j].Location, Loc) < 40000.0f)
+			{
+				StagedProps.RemoveAt(j);
+				break;
+			}
+		}
+		ActivePropCount = SpawnedProps.Num();
+		return true;
+	}
+
 	return false;
 }
 
@@ -330,47 +745,123 @@ void AVDSHighwayArena::CycleWeather()
 void AVDSHighwayArena::ApplyWeather(EVDSWeatherCondition Weather)
 {
 	ActiveWeather = Weather;
-	float SunIntensity = 3.6f;
-	float FogDensity = 0.008f;
-	FLinearColor SunCol(1.0f, 0.96f, 0.88f);
-	float Pitch = -42.0f;
+	ApplyEnvironmentLighting();
+}
 
-	switch (Weather)
+void AVDSHighwayArena::CycleTimeOfDay()
+{
+	const uint8 Next = (static_cast<uint8>(ActiveTimeOfDay) + 1) % 4;
+	ApplyTimeOfDay(static_cast<EVDSTimeOfDay>(Next));
+}
+
+void AVDSHighwayArena::ApplyTimeOfDay(EVDSTimeOfDay TimeOfDay)
+{
+	ActiveTimeOfDay = TimeOfDay;
+	ApplyEnvironmentLighting();
+}
+
+void AVDSHighwayArena::ApplyEnvironmentLighting()
+{
+	float SunIntensity = 5.2f;
+	float Pitch = -14.0f;
+	float Yaw = -32.0f;
+	FLinearColor SunCol(1.0f, 0.78f, 0.56f);
+	float SkyIntensity = 1.0f;
+	float FogDensity = 0.012f;
+	float GantryIntensity = 18000.0f;
+
+	switch (ActiveTimeOfDay)
+	{
+	case EVDSTimeOfDay::Noon:
+		Pitch = -58.0f; Yaw = -25.0f; SunIntensity = 7.2f; SunCol = FLinearColor(1.0f, 0.98f, 0.94f); SkyIntensity = 1.25f; FogDensity = 0.006f; GantryIntensity = 0.0f;
+		break;
+	case EVDSTimeOfDay::GoldenHour:
+		Pitch = -14.0f; Yaw = -32.0f; SunIntensity = 5.4f; SunCol = FLinearColor(1.0f, 0.76f, 0.50f); SkyIntensity = 1.0f; FogDensity = 0.012f; GantryIntensity = 22000.0f;
+		break;
+	case EVDSTimeOfDay::Dusk:
+		Pitch = -4.5f; Yaw = -45.0f; SunIntensity = 2.0f; SunCol = FLinearColor(0.95f, 0.44f, 0.30f); SkyIntensity = 0.55f; FogDensity = 0.022f; GantryIntensity = 85000.0f;
+		break;
+	case EVDSTimeOfDay::Midnight:
+		Pitch = 35.0f; Yaw = -45.0f; SunIntensity = 0.25f; SunCol = FLinearColor(0.45f, 0.58f, 0.90f); SkyIntensity = 0.16f; FogDensity = 0.018f; GantryIntensity = 135000.0f;
+		break;
+	}
+
+	switch (ActiveWeather)
 	{
 	case EVDSWeatherCondition::Clear:
-		ActiveRoadFriction = 0.92f; SunIntensity = 3.6f; FogDensity = 0.008f; SunCol = FLinearColor(1.0f, 0.96f, 0.88f); Pitch = -42.0f;
+		ActiveRoadFriction = 0.92f;
 		break;
 	case EVDSWeatherCondition::Overcast:
-		ActiveRoadFriction = 0.84f; SunIntensity = 1.6f; FogDensity = 0.025f; SunCol = FLinearColor(0.76f, 0.80f, 0.88f); Pitch = -55.0f;
+		ActiveRoadFriction = 0.84f; SunIntensity *= 0.45f; FogDensity += 0.018f;
 		break;
 	case EVDSWeatherCondition::Rain:
-		ActiveRoadFriction = 0.56f; SunIntensity = 1.1f; FogDensity = 0.055f; SunCol = FLinearColor(0.62f, 0.72f, 0.86f); Pitch = -60.0f;
+		ActiveRoadFriction = 0.56f; SunIntensity *= 0.32f; FogDensity += 0.042f; GantryIntensity = FMath::Max(GantryIntensity, 60000.0f);
 		break;
 	case EVDSWeatherCondition::Fog:
-		ActiveRoadFriction = 0.76f; SunIntensity = 0.95f; FogDensity = 0.14f; SunCol = FLinearColor(0.80f, 0.82f, 0.86f); Pitch = -28.0f;
+		ActiveRoadFriction = 0.76f; SunIntensity *= 0.36f; FogDensity += 0.11f; GantryIntensity = FMath::Max(GantryIntensity, 75000.0f);
 		break;
 	}
 
 	if (SunLight.IsValid())
 	{
-		SunLight->SetActorRotation(FRotator(Pitch, -35.0f, 0.0f));
+		SunLight->SetActorRotation(FRotator(Pitch, Yaw, 0.0f));
 		SunLight->GetLightComponent()->SetIntensity(SunIntensity);
 		SunLight->GetLightComponent()->SetLightColor(SunCol);
 	}
-	if (HeightFog.IsValid())
+	if (SkyLight.IsValid())
+	{
+		SkyLight->GetLightComponent()->SetIntensity(SkyIntensity);
+		SkyLight->GetLightComponent()->RecaptureSky();
+	}
+	if (HeightFog.IsValid() && HeightFog->GetComponent())
 	{
 		HeightFog->GetComponent()->SetFogDensity(FogDensity);
+		HeightFog->GetComponent()->SetVolumetricFog(true);
 	}
+	const bool bGantryOn = GantryIntensity > 100.0f;
+	for (USpotLightComponent* Spot : GantryLights)
+	{
+		if (Spot)
+		{
+			Spot->SetIntensity(GantryIntensity);
+			Spot->SetVisibility(bGantryOn);
+		}
+	}
+
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
 		if (V) V->RoadFrictionMultiplier = ActiveRoadFriction;
 	}
+	UpdateVehicleHeadlights();
+
 	if (UWorld* World = GetWorld())
 	{
 		if (UVDSScenarioSubsystem* Scenario = World->GetSubsystem<UVDSScenarioSubsystem>())
 		{
-			Scenario->SetEnvironment(Weather, 14.5f, ActiveRoadFriction);
+			Scenario->SetEnvironment(ActiveWeather, 14.5f, ActiveRoadFriction);
 		}
+	}
+}
+
+void AVDSHighwayArena::UpdateVehicleHeadlights()
+{
+	const bool bNeedLights =
+		ActiveTimeOfDay == EVDSTimeOfDay::GoldenHour ||
+		ActiveTimeOfDay == EVDSTimeOfDay::Dusk ||
+		ActiveTimeOfDay == EVDSTimeOfDay::Midnight ||
+		ActiveWeather == EVDSWeatherCondition::Rain ||
+		ActiveWeather == EVDSWeatherCondition::Fog;
+
+	const float Intensity = (ActiveTimeOfDay == EVDSTimeOfDay::Midnight) ? 62000.0f
+		: (ActiveTimeOfDay == EVDSTimeOfDay::Dusk ? 44000.0f : 22000.0f);
+
+	int32 EnabledCount = 0;
+	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
+	{
+		if (!V) continue;
+		const bool bEnable = bNeedLights && (!V->bAIControlled || EnabledCount < 12);
+		V->SetHeadlightsEnabled(bEnable, Intensity);
+		if (bEnable && V->bAIControlled) ++EnabledCount;
 	}
 }
 
@@ -426,6 +917,16 @@ void AVDSHighwayArena::ClearVehicles()
 	PlayerVehicle.Reset();
 }
 
+void AVDSHighwayArena::ClearProps()
+{
+	for (AVDSCrashProp* P : SpawnedProps)
+	{
+		if (P) P->Destroy();
+	}
+	SpawnedProps.Reset();
+	ActivePropCount = 0;
+}
+
 void AVDSHighwayArena::ClearDebris()
 {
 	for (AVDSDebrisPiece* D : ActiveDebris)
@@ -437,5 +938,5 @@ void AVDSHighwayArena::ClearDebris()
 
 void AVDSHighwayArena::SpawnFleetFromSubsystem()
 {
-	BuildScenario(ActiveVehicleCount);
+	RebuildFromStagedLayout(bIsStagingFrozen);
 }

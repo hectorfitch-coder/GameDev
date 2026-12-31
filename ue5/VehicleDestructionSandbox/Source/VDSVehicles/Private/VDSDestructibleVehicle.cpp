@@ -4,6 +4,7 @@
 #include "Core/DeformationLattice.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Materials/MaterialInterface.h"
@@ -71,6 +72,26 @@ AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 	ExteriorCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("ExteriorCamera"));
 	ExteriorCamera->SetupAttachment(ExteriorSpringArm, USpringArmComponent::SocketName);
 	ExteriorCamera->SetActive(false);
+
+	LeftHeadlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("LeftHeadlight"));
+	LeftHeadlight->SetupAttachment(ChassisBox);
+	LeftHeadlight->SetVisibility(false);
+	LeftHeadlight->SetCastShadows(true);
+	LeftHeadlight->SetInnerConeAngle(16.0f);
+	LeftHeadlight->SetOuterConeAngle(36.0f);
+	LeftHeadlight->SetAttenuationRadius(6500.0f);
+	LeftHeadlight->SetLightColor(FLinearColor(1.0f, 0.96f, 0.86f));
+	LeftHeadlight->SetIntensity(24000.0f);
+
+	RightHeadlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("RightHeadlight"));
+	RightHeadlight->SetupAttachment(ChassisBox);
+	RightHeadlight->SetVisibility(false);
+	RightHeadlight->SetCastShadows(true);
+	RightHeadlight->SetInnerConeAngle(16.0f);
+	RightHeadlight->SetOuterConeAngle(36.0f);
+	RightHeadlight->SetAttenuationRadius(6500.0f);
+	RightHeadlight->SetLightColor(FLinearColor(1.0f, 0.96f, 0.86f));
+	RightHeadlight->SetIntensity(24000.0f);
 }
 
 void AVDSDestructibleVehicle::BeginPlay()
@@ -162,6 +183,18 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	ChaseSpringArm->SocketOffset = FVector(0.0f, 0.0f, FMath::Max(190.0f, ChassisDimensionsCm.Z * 1.15f));
 	FirstPersonCamera->SetRelativeLocation(FVector(ChassisDimensionsCm.X * 0.12f, -ChassisDimensionsCm.Y * 0.22f, BoxHalf.Z * 0.92f));
 	ExteriorSpringArm->TargetArmLength = FMath::Max(440.0f, ChassisDimensionsCm.X * 1.15f);
+
+	DesiredHeadingYawDeg = static_cast<float>(GetActorRotation().Yaw);
+	LaneOriginWorld = GetActorLocation();
+
+	if (LeftHeadlight && RightHeadlight)
+	{
+		const float LightX = BoxHalf.X + 8.0f;
+		const float LightY = BoxHalf.Y * 0.68f;
+		const float LightZ = -BoxHalf.Z * 0.15f;
+		LeftHeadlight->SetRelativeLocationAndRotation(FVector(LightX, -LightY, LightZ), FRotator(-6.0f, 0.0f, 0.0f));
+		RightHeadlight->SetRelativeLocationAndRotation(FVector(LightX,  LightY, LightZ), FRotator(-6.0f, 0.0f, 0.0f));
+	}
 
 	if (DeformationComponent)
 	{
@@ -297,12 +330,14 @@ void AVDSDestructibleVehicle::BuildSubdividedBoxSection(
 		return BodyPaintColour;
 	};
 
-	const int32 SegX = 10;
-	const int32 SegY = 5;
-	const int32 SegZ = 4;
+	const int32 SegX = 16;
+	const int32 SegY = 8;
+	const int32 SegZ = 6;
 
 	auto AddFace = [&](const FVector& Origin, const FVector& UAxis, const FVector& VAxis, int32 Nu, int32 Nv, const FVector& FaceNormal)
 	{
+		const float UScaleM = static_cast<float>(UAxis.Size() * 0.01);
+		const float VScaleM = static_cast<float>(VAxis.Size() * 0.01);
 		const int32 Base = OutVerts.Num();
 		for (int32 Iv = 0; Iv <= Nv; ++Iv)
 		{
@@ -314,7 +349,7 @@ void AVDSDestructibleVehicle::BuildSubdividedBoxSection(
 				const FVector Sculpted = SculptVertex(Raw);
 				OutVerts.Add(Sculpted);
 				OutNormals.Add(FaceNormal);
-				OutUVs.Add(FVector2D(Tu, Tv));
+				OutUVs.Add(FVector2D(Tu * UScaleM, Tv * VScaleM));
 				OutColors.Add(VertexColourAt(Raw, FaceNormal));
 				OutTangents.Add(FProcMeshTangent(UAxis.GetSafeNormal(), false));
 			}
@@ -396,6 +431,11 @@ void AVDSDestructibleVehicle::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
+	if (bStagingFrozen)
+	{
+		return;
+	}
+
 	if (bAIControlled)
 	{
 		UpdateAICruise();
@@ -403,23 +443,67 @@ void AVDSDestructibleVehicle::Tick(float DeltaSeconds)
 	UpdateSuspensionAndDrive(DeltaSeconds);
 }
 
-void AVDSDestructibleVehicle::UpdateAICruise()
+void AVDSDestructibleVehicle::SetStagingFrozen(bool bFrozen)
 {
-	if (bYieldedToPhysics)
+	bStagingFrozen = bFrozen;
+	if (!ChassisBox) return;
+
+	if (bFrozen)
 	{
+		ChassisBox->SetPhysicsLinearVelocity(FVector::ZeroVector);
+		ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		ChassisBox->SetSimulatePhysics(false);
 		ThrottleInput = 0.0f;
 		SteerInput = 0.0f;
 		bHandbrake = false;
+		bBoost = false;
+	}
+	else
+	{
+		ChassisBox->SetSimulatePhysics(true);
+		ChassisBox->WakeAllRigidBodies();
+	}
+}
+
+void AVDSDestructibleVehicle::SetDesiredHeading(float InYawDeg, const FVector& InLaneOrigin)
+{
+	DesiredHeadingYawDeg = InYawDeg;
+	LaneOriginWorld = InLaneOrigin;
+}
+
+void AVDSDestructibleVehicle::SetHeadlightsEnabled(bool bEnabled, float Intensity)
+{
+	if (LeftHeadlight)
+	{
+		LeftHeadlight->SetIntensity(Intensity);
+		LeftHeadlight->SetVisibility(bEnabled);
+	}
+	if (RightHeadlight)
+	{
+		RightHeadlight->SetIntensity(Intensity);
+		RightHeadlight->SetVisibility(bEnabled);
+	}
+}
+
+void AVDSDestructibleVehicle::UpdateAICruise()
+{
+	if (bYieldedToPhysics || TargetCruiseSpeedMps <= 0.1f)
+	{
+		ThrottleInput = 0.0f;
+		SteerInput = 0.0f;
+		bHandbrake = (TargetCruiseSpeedMps <= 0.1f && !bYieldedToPhysics);
 		bBoost = false;
 		return;
 	}
 
 	const float ForwardSpeedMps = FVector::DotProduct(ChassisBox->GetPhysicsLinearVelocity(), GetActorForwardVector()) * 0.01f;
 	const float SpeedError = TargetCruiseSpeedMps - ForwardSpeedMps;
-	ThrottleInput = (SpeedError > 0.4f) ? FMath::Clamp(SpeedError * 0.14f, 0.0f, 0.9f) : ((SpeedError < -1.5f) ? -0.4f : 0.18f);
+	ThrottleInput = (SpeedError > 0.4f) ? FMath::Clamp(SpeedError * 0.16f, 0.0f, 1.0f) : ((SpeedError < -1.5f) ? -0.4f : 0.22f);
 
-	const float LateralErrCm = LaneCenterYCm - static_cast<float>(GetActorLocation().Y);
-	const float YawErrDeg = -static_cast<float>(GetActorRotation().Yaw);
+	const FRotator TargetRot(0.0f, DesiredHeadingYawDeg, 0.0f);
+	const FVector TargetRight = TargetRot.RotateVector(FVector::RightVector);
+	const float LateralErrCm = static_cast<float>(FVector::DotProduct(LaneOriginWorld - GetActorLocation(), TargetRight));
+	const float YawErrDeg = FMath::FindDeltaAngleDegrees(static_cast<float>(GetActorRotation().Yaw), DesiredHeadingYawDeg);
 	SteerInput = FMath::Clamp(LateralErrCm * 0.002f + YawErrDeg * 0.025f, -0.6f, 0.6f);
 	bHandbrake = false;
 	bBoost = false;
@@ -443,7 +527,7 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 	const float DamperC = Mass * 4.2f;
 	const float MaxTraceLen = SuspensionRestLengthCm + WheelRadiusCm;
 	const float DriveAccelBase = (VehicleCategory == EVDSVehicleCategory::Bus || VehicleCategory == EVDSVehicleCategory::Lorry) ? 820.0f : 1480.0f;
-	const float EffectiveAccel = bBoost ? DriveAccelBase * 1.65f : DriveAccelBase;
+	const float EffectiveAccel = bBoost ? DriveAccelBase * 2.15f : DriveAccelBase;
 	const float LateralGrip = (bHandbrake ? 1.8f : 7.8f) * FMath::Clamp(RoadFrictionMultiplier, 0.25f, 1.25f);
 
 	int32 GroundedWheels = 0;
@@ -506,6 +590,12 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 		}
 	}
 
+	if (GroundedWheels > 0 && bBoost && ThrottleInput > 0.2f)
+	{
+		// Nitro Ram Overdrive helps hero SUVs/Lorries reach 150-190 km/h for massive pileups.
+		ChassisBox->AddForce(Fwd * (Mass * 420.0f));
+	}
+
 	if (GroundedWheels > 0 && FMath::Abs(SteerInput) > 0.01f && FMath::Abs(ForwardSpeedCm) > 40.0f)
 	{
 		const float DirSign = (ForwardSpeedCm >= 0.0f) ? 1.0f : -1.0f;
@@ -517,17 +607,43 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 
 void AVDSDestructibleVehicle::HandleChassisHit(
 	UPrimitiveComponent* /*HitComponent*/,
-	AActor* /*OtherActor*/,
+	AActor* OtherActor,
 	UPrimitiveComponent* /*OtherComp*/,
 	FVector NormalImpulse,
 	const FHitResult& Hit)
 {
-	if (NormalImpulse.Size() * 0.01f > 1800.0f)
+	if (bStagingFrozen)
+	{
+		return;
+	}
+
+	if (NormalImpulse.Size() * 0.01f > 1300.0f)
 	{
 		bYieldedToPhysics = true;
 		if (DeformationComponent)
 		{
 			DeformationComponent->ApplyWorldImpact(Hit.ImpactPoint, NormalImpulse, 1.15f);
+		}
+	}
+
+	// Nitro Ram Overdrive punch-through creates bigger multi-car chain reactions.
+	if (!bAIControlled && bBoost && GetSpeedKmh() > 65.0f)
+	{
+		if (AVDSDestructibleVehicle* OtherVeh = Cast<AVDSDestructibleVehicle>(OtherActor))
+		{
+			if (OtherVeh->ChassisBox && OtherVeh->ChassisBox->IsSimulatingPhysics())
+			{
+				const float MassRatio = FMath::Clamp(ChassisMassKg / FMath::Max(OtherVeh->ChassisMassKg, 800.0f), 0.45f, 2.2f);
+				const FVector RamVel = GetActorForwardVector() * (780.0f * MassRatio) + FVector(0.0f, 0.0f, 260.0f * MassRatio);
+				OtherVeh->bYieldedToPhysics = true;
+				OtherVeh->ChassisBox->AddImpulse(RamVel, NAME_None, true);
+				if (OtherVeh->DeformationComponent)
+				{
+					OtherVeh->DeformationComponent->ApplyWorldImpact(Hit.ImpactPoint, NormalImpulse * 1.45f, 1.35f);
+				}
+				// Preserve slight forward punch so the player ploughs through the queue.
+				ChassisBox->AddImpulse(GetActorForwardVector() * 190.0f, NAME_None, true);
+			}
 		}
 	}
 }
@@ -585,7 +701,7 @@ void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector L
 	const FVector BaseLoc = T.TransformPosition(LocalCentre);
 	const FVector BaseVel = ChassisBox->GetPhysicsLinearVelocity();
 
-	for (int32 s = 0; s < 4; ++s)
+	for (int32 s = 0; s < 7; ++s)
 	{
 		const FVector Jitter(FMath::FRandRange(-25.0f, 25.0f), FMath::FRandRange(-35.0f, 35.0f), FMath::FRandRange(10.0f, 35.0f));
 		const FVector Vel = BaseVel + FVector(FMath::FRandRange(-280.0f, 280.0f), FMath::FRandRange(-280.0f, 280.0f), FMath::FRandRange(120.0f, 380.0f));
@@ -607,8 +723,12 @@ void AVDSDestructibleVehicle::ResetVehicle(
 {
 	SetActorTransform(ResetTransform, false, nullptr, ETeleportType::TeleportPhysics);
 	ConfigureVehicle(InCategory, BodyPaintColour, bInAIControlled, InitialSpeedMps, static_cast<float>(ResetTransform.GetLocation().Y));
-	ChassisBox->SetPhysicsLinearVelocity(ResetTransform.GetRotation().GetForwardVector() * (InitialSpeedMps * 100.0f));
-	ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+	SetDesiredHeading(static_cast<float>(ResetTransform.Rotator().Yaw), ResetTransform.GetLocation());
+	if (!bStagingFrozen)
+	{
+		ChassisBox->SetPhysicsLinearVelocity(ResetTransform.GetRotation().GetForwardVector() * (InitialSpeedMps * 100.0f));
+		ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+	}
 	ThrottleInput = 0.0f;
 	SteerInput = 0.0f;
 	bHandbrake = false;

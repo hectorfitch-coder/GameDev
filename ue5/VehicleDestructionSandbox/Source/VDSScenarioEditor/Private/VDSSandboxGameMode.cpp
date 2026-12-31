@@ -27,14 +27,14 @@ void AVDSSandboxGameMode::BeginPlay()
 
 	if (HighwayArena.IsValid())
 	{
-		if (AVDSDestructibleVehicle* PlayerVeh = HighwayArena->BuildScenario(10))
+		// Start directly in STAGING TIME with the Highway Pileup (15) preset frozen for building.
+		HighwayArena->BuildPreset(EVDSCrashPreset::HighwayPileup15, true);
+		SetGamePhase(EVDSGamePhase::ScenarioSetup);
+
+		if (AVDSSandboxPlayerController* SandboxPC = Cast<AVDSSandboxPlayerController>(World->GetFirstPlayerController()))
 		{
-			if (APlayerController* PC = World->GetFirstPlayerController())
-			{
-				PC->Possess(PlayerVeh);
-			}
+			SandboxPC->EnterStagingMode(false);
 		}
-		BeginDriving();
 	}
 }
 

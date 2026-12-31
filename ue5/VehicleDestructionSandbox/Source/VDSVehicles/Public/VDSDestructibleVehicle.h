@@ -8,6 +8,7 @@
 class UBoxComponent;
 class UCameraComponent;
 class UProceduralMeshComponent;
+class USpotLightComponent;
 class USpringArmComponent;
 class UVDSDeformationComponent;
 class AVDSDebrisPiece;
@@ -56,6 +57,12 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Camera")
 	TObjectPtr<UCameraComponent> ExteriorCamera;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Lights")
+	TObjectPtr<USpotLightComponent> LeftHeadlight;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Lights")
+	TObjectPtr<USpotLightComponent> RightHeadlight;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Config")
 	EVDSVehicleCategory VehicleCategory = EVDSVehicleCategory::Car;
 
@@ -76,6 +83,15 @@ public:
 
 	UPROPERTY(BlueprintReadOnly, Category = "VDS|AI")
 	bool bYieldedToPhysics = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|Staging")
+	bool bStagingFrozen = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|AI")
+	float DesiredHeadingYawDeg = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|AI")
+	FVector LaneOriginWorld = FVector::ZeroVector;
 
 	UPROPERTY(BlueprintReadOnly, Category = "VDS|Camera")
 	EVDSCameraMode ActiveCameraMode = EVDSCameraMode::ThirdPerson;
@@ -103,6 +119,15 @@ public:
 		float InitialSpeedMps,
 		EVDSVehicleCategory InCategory,
 		bool bInAIControlled);
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|Staging")
+	void SetStagingFrozen(bool bFrozen);
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|AI")
+	void SetDesiredHeading(float InYawDeg, const FVector& InLaneOrigin);
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|Lights")
+	void SetHeadlightsEnabled(bool bEnabled, float Intensity = 24000.0f);
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Camera")
 	void SetCameraMode(EVDSCameraMode NewMode);

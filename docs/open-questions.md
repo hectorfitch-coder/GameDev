@@ -2,14 +2,11 @@
 
 ## Resolved / Ready to Playtest & Share
 
-1. **Win64 packaging & brother zip (Resolved 31 Dec 2026):** `BuildCookRun Win64 Development` succeeded (`ExitCode=0`, 3m0s) after removing the redundant constructor `SetMassOverrideInKg` call. `dist\Pileup-Lab-Win64.zip` is built and verified (**`538.62 MB`**, **`56` files**).
-2. **Confirm ARM64 `-dx11` behaviour after MAX RTX `DefaultEngine.ini` changes:** Verify both `Play-Pileup-Lab-Standalone.bat` (`-dx11`, `1280×720`, zero Editor overhead) and `Play-Pileup-Lab.bat` (Editor with `-dx11`) start cleanly on Snapdragon X without attempting DX12 SM6 Hardware Ray Tracing.
-3. **Playtest locally:** Run `Play-Pileup-Lab-Standalone.bat` or `Play-Pileup-Lab.bat` → Play (`Alt+P`), and verify driving feel, suspension stiffness, crumple depth, detached panels/wheels, AI pile-up cascade speed, and Scenario Editor placement on Snapdragon X (`-dx11`).
-4. **Send brother zip:** Transfer **`dist\Pileup-Lab-Win64.zip`** (`538.62 MB`) to Hector's brother's **Windows x64 + NVIDIA RTX 50-series (Blackwell) + 32 GB RAM** PC to:
-   - Smoke-test `Play-Pileup-Lab-MAX-RTX.bat` (DX12 SM6, Lumen HWRT, Nanite, VSM, Cinematic TSR).
-   - Optionally install free Tailscale + Epic's MIT `PixelStreamingInfrastructure` and test 60 FPS private browser streaming via `Start-Pixel-Streaming-Host.bat`.
-   - Optionally run an Antigravity agent with `AGENT-DLSS5-HANDOFF.md` to integrate **NVIDIA DLSS 5 / Streamline** (requires his NVIDIA Developer Portal login + EULA acceptance).
-5. **Tell us what feels off** (e.g. steering sensitivity, vehicle speed, crumple softness, camera lag, debris count) so we tune it before swapping in realistic meshes.
+1. **Staging → Driving, Bigger Crashes & Peak UE 5.9 + 8K VT rebuild (Resolved 31 Dec 2026):** `VehicleDestructionSandboxEditor` compiled (25/25, `ExitCode=0`), `BuildCookRun` succeeded (`ExitCode=0`, `4m2s`), native + Wasm SIMD128 suites both passed `18/18`, and `dist\Pileup-Lab-Win64.zip` is rebuilt and verified (**`538.8 MB`**, **`56` files**).
+2. **Download real 8K CC0 Poly Haven textures?** Ask Hector whether to run `tools\assets\fetch_polyhaven_8k.ps1 -Resolution 8k` now (or `-Resolution 4k` to save disk/VRAM on the laptop).
+3. **Confirm ARM64 `-dx11` behaviour with updated launchers:** Verify `Play-Pileup-Lab-Standalone.bat` (`-dx11`, `1280×720`, `r.MegaLights.Enable 0`, `r.VolumetricCloud 0`, `r.VolumetricFog 0`, `r.Streaming.PoolSize 512`) runs smoothly on Snapdragon X.
+4. **Send rebuilt brother zip:** Transfer **`dist\Pileup-Lab-Win64.zip`** (`538.8 MB`) to Hector's brother's **Windows x64 + NVIDIA RTX 50-series (Blackwell) + 32 GB RAM** PC to test `Play-Pileup-Lab-MAX-RTX.bat` (MegaLights, Lumen HWRT Hit Lighting, Volumetric Clouds/Fog, 8K VT LODs, Staging → Driving), optional Tailscale Pixel Streaming, and optional `AGENT-DLSS5-HANDOFF.md` DLSS 5 integration.
+5. **Playtest feedback:** Check steering sensitivity, Nitro Ram punch-through feel, Hazard Drum Cluster shockwave radius, and Launch Ramp angle.
 
 ## Next Polish Steps (Milestone 2)
 

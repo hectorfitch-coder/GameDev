@@ -1,0 +1,66 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "VDSTypes.h"
+#include "VDSCrashProp.generated.h"
+
+class AVDSDebrisPiece;
+class UBoxComponent;
+class UProceduralMeshComponent;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnVDSCrashPropDebris, AVDSDebrisPiece*, DebrisPiece);
+
+/**
+ * Interactive crash prop for Pileup Lab Staging Time & bigger emergent chain reactions:
+ *  - LaunchRamp: sloped steel wedge with complex collision for airborne highway slams.
+ *  - ConcreteBlockade: heavy 3,200 kg moveable concrete highway barricade.
+ *  - HazardDrumCluster: pressurised industrial drum cluster triggering a pure physics
+ *    kinetic shockwave (no human injury modelling) that launches and crumples nearby vehicles.
+ */
+UCLASS()
+class VDSVEHICLES_API AVDSCrashProp : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AVDSCrashProp();
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Prop")
+	TObjectPtr<UBoxComponent> CollisionBox;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Prop")
+	TObjectPtr<UProceduralMeshComponent> VisualMesh;
+
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|Prop")
+	EVDSCrashPropType PropType = EVDSCrashPropType::LaunchRamp;
+
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|Prop")
+	bool bDetonated = false;
+
+	UPROPERTY(BlueprintAssignable, Category = "VDS|Prop")
+	FOnVDSCrashPropDebris OnDebrisSpawned;
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|Prop")
+	void InitialiseProp(EVDSCrashPropType InType);
+
+protected:
+	virtual void BeginPlay() override;
+
+private:
+	UFUNCTION()
+	void HandlePropHit(
+		UPrimitiveComponent* HitComponent,
+		AActor* OtherActor,
+		UPrimitiveComponent* OtherComp,
+		FVector NormalImpulse,
+		const FHitResult& Hit);
+
+	void TriggerHazardShockwave();
+	void BuildLaunchRampMesh();
+	void BuildConcreteBlockadeMesh();
+	void BuildHazardDrumClusterMesh();
+	void ApplyDefaultMaterial();
+
+	bool bInitialised = false;
+};

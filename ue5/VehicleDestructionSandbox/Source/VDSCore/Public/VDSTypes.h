@@ -40,6 +40,46 @@ enum class EVDSCameraMode : uint8
 	FreeSpectator UMETA(DisplayName = "Free Spectator")
 };
 
+UENUM(BlueprintType)
+enum class EVDSCrashPropType : uint8
+{
+	LaunchRamp        UMETA(DisplayName = "Launch Ramp"),
+	ConcreteBlockade  UMETA(DisplayName = "Concrete Blockade"),
+	HazardDrumCluster UMETA(DisplayName = "Hazard Drum Cluster")
+};
+
+UENUM(BlueprintType)
+enum class EVDSStagingBrush : uint8
+{
+	Car               UMETA(DisplayName = "Car"),
+	SUV               UMETA(DisplayName = "SUV"),
+	Van               UMETA(DisplayName = "Van"),
+	Bus               UMETA(DisplayName = "Bus"),
+	Lorry             UMETA(DisplayName = "Lorry"),
+	LaunchRamp        UMETA(DisplayName = "Launch Ramp"),
+	ConcreteBlockade  UMETA(DisplayName = "Concrete Blockade"),
+	HazardDrumCluster UMETA(DisplayName = "Hazard Drum Cluster")
+};
+
+UENUM(BlueprintType)
+enum class EVDSCrashPreset : uint8
+{
+	HighwayPileup15   UMETA(DisplayName = "Highway Pileup (15)"),
+	RushHourGridlock30 UMETA(DisplayName = "Rush-Hour Gridlock (30)"),
+	OncomingHeadOn40  UMETA(DisplayName = "Oncoming Head-On (40)"),
+	MegaConvoyRamps55 UMETA(DisplayName = "Mega Convoy & Ramps (55)"),
+	StressPileup100   UMETA(DisplayName = "Stress Pileup (100)")
+};
+
+UENUM(BlueprintType)
+enum class EVDSTimeOfDay : uint8
+{
+	Noon       UMETA(DisplayName = "Noon"),
+	GoldenHour UMETA(DisplayName = "Golden Hour"),
+	Dusk       UMETA(DisplayName = "Dusk"),
+	Midnight   UMETA(DisplayName = "Midnight")
+};
+
 // Fictional property-damage telemetry (explicitly no human injury or fatality metrics).
 USTRUCT(BlueprintType)
 struct VDSCORE_API FVDSDamageTelemetry
