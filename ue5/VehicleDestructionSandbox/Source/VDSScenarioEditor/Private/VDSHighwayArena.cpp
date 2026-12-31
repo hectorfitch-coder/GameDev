@@ -323,7 +323,7 @@ static TAutoConsoleVariable<int32> CVarVDSRealTimeSky(
 
 static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 	TEXT("vds.CityDetail"), 1,
-	TEXT("City towers. 2: in full. 1: small parts stop drawing at a distance, plain boxes stand in beyond, and there are fewer further along. ")
+	TEXT("City towers. 2: in full. 1: small parts stop drawing at a distance, plain boxes stand in beyond, and the further groups are boxes only. ")
 	TEXT("0: none. Applies on the next layout build or restart."));
 
 AVDSHighwayArena::AVDSHighwayArena()
@@ -1136,8 +1136,31 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 	}
 
 	TMap<UClass*, int32> ClassInstances;
+	// Each class's size, and the middle of it as seen from the actor, for standing a box in without the tower.
+	struct FTowerShape
+	{
+		FVector Centre;
+		FVector Size;
+	};
+	TMap<UClass*, FTowerShape> TowerShapes;
 	int32 TotalComponents = 0;
 	int32 TotalInstances = 0;
+
+	auto AddBox = [&](const FVector& Centre, const FVector& Size, float MinDrawCm)
+	{
+		UStaticMeshComponent* Box = NewObject<UStaticMeshComponent>(this);
+		Box->SetMobility(EComponentMobility::Static);
+		Box->SetStaticMesh(BoxMesh);
+		// The engine cube is 100 cm each way.
+		Box->SetRelativeLocation(Centre);
+		Box->SetRelativeScale3D(FVector(Size.X * 0.94, Size.Y * 0.94, Size.Z) / 100.0);
+		Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		MakeCheapToDraw(*Box);
+		if (BoxMaterials.Num() > 0) Box->SetMaterial(0, BoxMaterials[SkylineBoxes.Num() % BoxMaterials.Num()]);
+		Box->MinDrawDistance = MinDrawCm;
+		Box->RegisterComponent();
+		SkylineBoxes.Add(Box);
+	};
 
 	// Counts a tower's parts, and in the cheap city sets how far off each is drawn and stands a box in for it beyond that.
 	auto FinishTower = [&](AActor& Bldg, UClass* BldgClass, bool bKeepShadow)
@@ -1180,8 +1203,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			{
 				Instanced->SetCullDistances(FMath::RoundToInt32(DrawCm), FMath::RoundToInt32(DrawCm));
 			}
-			// A component is measured from the middle of its bounds, so its nearest parts are closer than that.
-			const float ComponentCm = DrawCm + static_cast<float>(Mesh->Bounds.SphereRadius);
+			const float ComponentCm = VDS::CityComponentDrawDistanceCm(DrawCm, static_cast<float>(Mesh->Bounds.SphereRadius));
 			Mesh->LDMaxDrawDistance = ComponentCm;
 			Mesh->SetCullDistance(ComponentCm);
 			if (!bKeepShadow) Mesh->SetCastShadow(false);
@@ -1196,19 +1218,13 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 
 		const FBox Bounds = Bldg.GetComponentsBoundingBox(true);
 		if (!bCheap || !BoxMesh || !Bounds.IsValid) return;
-		UStaticMeshComponent* Box = NewObject<UStaticMeshComponent>(this);
-		Box->SetMobility(EComponentMobility::Static);
-		Box->SetStaticMesh(BoxMesh);
-		// The engine cube is 100 cm each way.
-		const FVector Size = Bounds.GetSize();
-		Box->SetRelativeLocation(Bounds.GetCenter());
-		Box->SetRelativeScale3D(FVector(Size.X * 0.94, Size.Y * 0.94, Size.Z) / 100.0);
-		Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		MakeCheapToDraw(*Box);
-		if (BoxMaterials.Num() > 0) Box->SetMaterial(0, BoxMaterials[SkylineBoxes.Num() % BoxMaterials.Num()]);
-		Box->MinDrawDistance = VDS::CityBoxStartCm(WallDrawCm);
-		Box->RegisterComponent();
-		SkylineBoxes.Add(Box);
+		// The front rows stand square to the road, so their size is the class's own.
+		if (!TowerShapes.Contains(BldgClass))
+		{
+			const FVector Offset = Bounds.GetCenter() - Bldg.GetActorLocation();
+			TowerShapes.Add(BldgClass, { Offset.RotateAngleAxis(-Bldg.GetActorRotation().Yaw, FVector::UpVector), Bounds.GetSize() });
+		}
+		AddBox(Bounds.GetCenter(), Bounds.GetSize(), VDS::CityBoxStartCm(WallDrawCm));
 	};
 
 	auto SpawnAlignedBuilding = [&](UClass* BldgClass, float WorldX, float TargetNearY, int32 SideSign, float YawDeg, bool bCenterOnY = false, bool bKeepShadow = false)
@@ -1298,34 +1314,37 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		}
 	}
 
-	// Two smaller groups further along the road. The cheap city has fewer there, of the towers with the fewest parts.
-	// Every class has been counted by now, as the front rows use them all.
-	TArray<UClass*> Lightest = LoadedClasses;
-	Lightest.Sort([&ClassInstances](UClass& L, UClass& R) { return ClassInstances.FindRef(&L) < ClassInstances.FindRef(&R); });
-	int32 LightIdx = 0;
+	// The towers further off. The cheap city never spawns them, so none of their parts are ever looked at: each is
+	// only its box, the size of its class as measured in the front rows.
+	auto AddDistantTower = [&](UClass* BldgClass, float WorldX, float TargetNearY, int32 SideSign, float YawDeg, bool bCenterOnY = false)
+	{
+		if (!bCheap)
+		{
+			SpawnAlignedBuilding(BldgClass, WorldX, TargetNearY, SideSign, YawDeg, bCenterOnY);
+			return;
+		}
+		const FTowerShape* Shape = TowerShapes.Find(BldgClass);
+		if (!Shape || !BoxMesh) return;
+		const FVector Offset = Shape->Centre.RotateAngleAxis(YawDeg, FVector::UpVector);
+		FVector Size = Shape->Size;
+		if (FMath::IsNearlyEqual(FMath::Fmod(YawDeg, 180.0f), 90.0f, 1.0f)) Swap(Size.X, Size.Y);
+		const double Y = bCenterOnY ? TargetNearY + Offset.Y : TargetNearY + SideSign * Size.Y * 0.5;
+		AddBox(FVector(WorldX + Offset.X, Y, Size.Z * 0.5), Size, 0.0f);
+	};
+
+	// Two smaller groups further along the road.
 	for (const float GroupX : { 140000.0f, 280000.0f })
 	{
 		for (int32 Side = -1; Side <= 1; Side += 2)
 		{
 			const float Yaw = (Side > 0) ? 180.0f : 0.0f;
-			if (bCheap)
-			{
-				const int32 Choices = FMath::Min(3, Lightest.Num());
-				for (const int32 Bay : { 0, 2 })
-				{
-					const float NearEdgeY = Side * (SidewalkOuterY + 240.0f + ((Bay % 3) * 260.0f));
-					SpawnAlignedBuilding(Lightest[LightIdx++ % Choices], GroupX + Bay * 3450.0f, NearEdgeY, Side, Yaw, false);
-				}
-				SpawnAlignedBuilding(Lightest[LightIdx++ % Choices], GroupX + 5200.0f, Side * (SidewalkOuterY + 4600.0f), Side, Yaw, false);
-				continue;
-			}
 			for (int32 Bay = 0; Bay < 4; ++Bay)
 			{
 				const float NearEdgeY = Side * (SidewalkOuterY + 240.0f + ((Bay % 3) * 260.0f));
-				SpawnAlignedBuilding(LoadedClasses[PickIdx++ % LoadedClasses.Num()], GroupX + Bay * 3450.0f, NearEdgeY, Side, Yaw, false);
+				AddDistantTower(LoadedClasses[PickIdx++ % LoadedClasses.Num()], GroupX + Bay * 3450.0f, NearEdgeY, Side, Yaw);
 			}
 			const int32 ClsIdx = TallIndices[(Side > 0 ? 3 : 1)] % LoadedClasses.Num();
-			SpawnAlignedBuilding(LoadedClasses[ClsIdx], GroupX + 5200.0f, Side * (SidewalkOuterY + 4600.0f), Side, Yaw, false);
+			AddDistantTower(LoadedClasses[ClsIdx], GroupX + 5200.0f, Side * (SidewalkOuterY + 4600.0f), Side, Yaw);
 		}
 	}
 
@@ -1334,13 +1353,13 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 	for (int32 i = 0; i < 5; ++i)
 	{
 		const int32 ClsIdx = TallIndices[i % 5] % LoadedClasses.Num();
-		SpawnAlignedBuilding(LoadedClasses[ClsIdx], VDS::Road::MaxX + 5000.0f + ((i & 1) ? 1800.0f : 0.0f), EndCapYs[i], 1, 90.0f * (i % 4), true);
+		AddDistantTower(LoadedClasses[ClsIdx], VDS::Road::MaxX + 5000.0f + ((i & 1) ? 1800.0f : 0.0f), EndCapYs[i], 1, 90.0f * (i % 4), true);
 	}
 	const float RearCapYs[3] = { -4200.0f, 0.0f, 4200.0f };
 	for (int32 i = 0; i < 3; ++i)
 	{
 		const int32 ClsIdx = TallIndices[(i + 1) % 5] % LoadedClasses.Num();
-		SpawnAlignedBuilding(LoadedClasses[ClsIdx], VDS::Road::MinX - 7500.0f, RearCapYs[i], -1, 90.0f * (i % 4), true);
+		AddDistantTower(LoadedClasses[ClsIdx], VDS::Road::MinX - 7500.0f, RearCapYs[i], -1, 90.0f * (i % 4), true);
 	}
 
 	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Spawned %d CitySampleBuildings BPP_* skyline actors (%d unique lightweight classes)."),

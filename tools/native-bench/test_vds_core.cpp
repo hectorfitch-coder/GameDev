@@ -1099,6 +1099,9 @@ namespace
 			"Small parts are drawn to 150 m");
 		Check(CityDrawDistanceCm(5000.0f) == CityMaxDrawDistanceCm, "Large parts stop at 900 m");
 		Check(CityBoxStartCm(90000.0f) < 90000.0f && CityBoxStartCm(90000.0f) > 80000.0f, "The box starts a little before the walls stop");
+		// A tower 50 m square and 400 m tall, wider of bounds than any expected, is not looked at from 1.3 km.
+		const float Radius = std::sqrt(2500.0f * 2500.0f * 2.0f + 20000.0f * 20000.0f);
+		Check(CityComponentDrawDistanceCm(CityMaxDrawDistanceCm, Radius) < 130000.0f, "The walls of a very tall tower are off at 1.3 km");
 	}
 
 	void TestRandomRebuildsAndPlacements()

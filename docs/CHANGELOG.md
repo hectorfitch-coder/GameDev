@@ -291,6 +291,7 @@
 - Lamp posts and barrels stand next to the barriers.
 - The drums of the contraflow layouts stand on the hard shoulders, at least 6 m from ramps.
 - Roadblock counts an escape only for a vehicle that was still short of the junction at the first wreck, or has gone round the loop since.
+
 ## 2026-12-31 (Road ends, involvement and scoring; not compiled in Unreal yet)
 
 - Traffic that has to stop at an end of the road queues up instead of running into the one ahead, and the junction loop takes it before it gets there.
@@ -309,5 +310,5 @@
 - Skyline buildings are Static once placed, with no ticking.
 - The sky light is still captured continuously, which Unreal spreads over frames; `vds.RealTimeSky 0` captures only on a weather or time change.
 - The runaway wave arrives a vehicle every third frame, and distant vehicles are ruled out early in contact and path checks.
-- `vds.CityDetail` (default 1) stops drawing small tower parts at a distance, puts plain boxes beyond, drops most tower shadows and thins the further groups; 2 is the city as before.
+- `vds.CityDetail` (default 1) stops drawing small tower parts at a distance, puts plain boxes beyond, drops most tower shadows and never spawns the further groups or the end towers, which are plain boxes even close to; 2 is the city as before.
 - The gantry boards name invented places, with distances in km and the exit on the driver's left.

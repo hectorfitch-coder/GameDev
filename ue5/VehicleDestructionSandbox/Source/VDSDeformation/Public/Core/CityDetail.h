@@ -16,6 +16,15 @@ namespace VDS
 		return std::clamp(RadiusCm * CityDrawDistancePerRadius, CityMinDrawDistanceCm, CityMaxDrawDistanceCm);
 	}
 
+	/**
+	 * The distance past which a whole component of parts is not looked at. It is measured from the middle of its
+	 * bounds, so its nearest parts are closer than that by the radius.
+	 */
+	constexpr float CityComponentDrawDistanceCm(float PartDrawDistanceCm, float BoundsRadiusCm)
+	{
+		return PartDrawDistanceCm + BoundsRadiusCm;
+	}
+
 	/** Where a tower's plain box takes over: a little before its walls stop, so that there is no hole. */
 	constexpr float CityBoxStartCm(float WallDrawDistanceCm)
 	{
