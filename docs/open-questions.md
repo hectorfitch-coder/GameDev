@@ -1,8 +1,8 @@
 # Open Questions & Next Moves
 
-## Active Cloud Operations (31 Dec 2026)
+## Active Decisions & Cloud Operations (31 Dec 2026)
 
-1. **AWS Spot UE 5.9 Wasm Build (`RunId: 20261231-052432`, `i-041aeeadc137975f5`, `eu-west-2b`, `280 GB gp3`):** **Final Run 5 running with `-package` flag!** Run 4 (`20261231-035302`) passed build (`848/848` `wasm32` lowered Memory64), cook (`522` packages, WebGPU shaders), pak (`8.35 MB` + `25.53 MB` IoStore), and stage — missing only `-package` for `-archive`. Monitor via `tools/wasm-build/aws_spot_ue59_wasm.ps1 -CheckStatus -RunId 20261231-052432` (45-min check scheduled). Once `RESULT=SUCCESS`, download `Pileup-Lab-Wasm.zip` via `-Download` and deploy to **Itch.io** or **AWS S3 + CloudFront**.
+1. **Choose permanent £0 host for `dist\Wasm\Pileup-Lab-Wasm.zip` (`109.95 MB`, COMPLETE!):** Deploy to **Itch.io** (fastest: tick `SharedArrayBuffer support`, zero billing) OR **AWS S3 + CloudFront** (always-free 1 TB/mo, serves `.wasm.br` directly with `Content-Encoding: br` + COOP/COEP headers policy). Note: exceeds Cloudflare Pages' `25 MiB` per-file cap (`ADR-013`).
 2. **AWS GPU Quota Approvals (`CASE_OPENED` in `eu-west-2`):** Wait for `L-3819A6DF` (`347c72c234b0479b974257272e98fab979Hy1mKe`) and `L-DB2E81BA` (`5661e905b96b44ca8550274e3e3c447dvXAIz0mp`) to approve `0` → `8` vCPUs. Once approved, decide whether to spin up `g5.xlarge` (A10G, `$0.31/hr` Win Spot) or **`g7e.2xlarge` (RTX PRO 6000 Blackwell 96 GB, `$1.44/hr` Win Spot)** for cloud Pixel Streaming / DLSS 5.
 
 ## Resolved / Ready to Playtest & Share

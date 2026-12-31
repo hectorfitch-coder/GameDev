@@ -110,3 +110,17 @@
   - Instance **`i-0ff79d92a810caae9`** in **`eu-west-2b`** (`32 vCPUs`, `64 GB RAM`, `250 GB gp3` encrypted `DeleteOnTermination=true`, IMDSv2 required, `MaxPrice=0.80`, `shutdown -h +240`, `InstanceInitiatedShutdownBehavior=terminate`).
   - Confirmed boot (`PHASE:SYSTEM_DEPS`, `2.0G/242G` disk, `1.1Gi/61Gi` RAM) and **immediately deleted `s3://pileup-lab-wasm-build-821421640982/tmp/20261231-014551/bootstrap.sh`** so zero GitHub tokens remain in S3.
   - Scheduled automatic 20-minute status check-in.
+
+## 2026-12-31 (SUCCESS — UE 5.9 Shipping WebAssembly + WebGPU Build Complete!)
+
+- **AWS Spot Run 5 (`RunId: 20261231-052432`, `i-041aeeadc137975f5`, `eu-west-2b`, `c7i.8xlarge`) SUCCEEDED (`PHASE:DONE RESULT=SUCCESS exit=0`)** and auto-terminated cleanly at `06:49:51Z` (`85 mins` ≈ `$0.78` / `~62p`). Total across all runs (Runs 1–5) ≈ `~$2.45` (`~£1.95`).
+- **Root fixes applied across Runs 1–5 (`5f1013d`):**
+  1. Kept `shred -u /tmp/bootstrap.sh` strictly inside `EXIT` trap (avoiding non-root permission error & lazy bash EOF).
+  2. Installed Ubuntu 24.04 headless GTK3/ATK/X11/Vulkan runtime libs (`libatk1.0-0t64`, `libgtk-3-0t64`, etc.) + `brotli zstd` so `UnrealEditor-Cmd` loads `libUnrealEditor-MainFrame.so` cleanly (`MainFrame deps OK`).
+  3. Added required **`-package`** flag to `BuildCookRun` (both in Run 5 and committed to `tools/wasm-build/build_ue59_wasm.ps1`).
+- **Downloaded & verified local artifact:** **`dist\Wasm\Pileup-Lab-Wasm.zip`** (**`109.95 MB`**, `115,293,724` bytes, **`55` files**):
+  - `index.html`, `_headers` (COOP/COEP), `sw.js`, `wasm-play.js`, `wasm-compat.js`.
+  - `VehicleDestructionSandbox-Wasm-Shipping.wasm` (`143.71 MB` raw / **`26.47 MB` Brotli `.wasm.br`** — lowered 32-bit Memory64, runs in all Chromium browsers).
+  - `VehicleDestructionSandbox-Wasm.ucas` (`25.53 MB`), `VehicleDestructionSandbox-Wasm.pak` (`8.88 MB`), `SF_WEBGPU_ES3_1_DEFERRED` WebGPU shaders (+ `.br` pre-compressed).
+- **Hosting note:** Largest file (`26.47 MB` `.wasm.br` / `143.71 MB` `.wasm`) exceeds Cloudflare Pages' `25 MiB` per-file limit → host permanently for £0 on **Itch.io** (built-in `SharedArrayBuffer` toggle, up to 1 GB) or **AWS S3 + CloudFront** (always-free 1 TB/mo egress).
+- **GPU quotas (`eu-west-2`):** `L-3819A6DF` & `L-DB2E81BA` remain `CASE_OPENED`.

@@ -102,3 +102,11 @@ Append-only. Never edit existing accepted decisions; supersede them with a new A
   3. **Wasm renderer isolation:** Keep desktop MAX RTX defaults untouched in `DefaultEngine.ini` and isolate WebGPU/Mobile Forward overrides in `Config/Wasm/WasmEngine.ini`.
   4. **Free AWS GPU quota unlock:** Submit `L-3819A6DF` (Spot G/VT) and `L-DB2E81BA` (On-Demand G/VT) increases to `8` vCPUs in `eu-west-2`, covering `g5.xlarge` (A10G), `g6.xlarge` (L4), and `g7e.2xlarge` (RTX PRO 6000 Blackwell 96 GB GDDR7).
 - **Consequences:** Completely removes dependence on Hector's brother's PC for both Wasm browser compilation (~£0.70–£1.00 once, then £0 static hosting) and future Blackwell cloud GPU Pixel Streaming / DLSS 5 experimentation.
+
+
+## ADR-013 — Permanent Wasm/WebGPU Hosting Target (Itch.io or AWS S3 + CloudFront) After Shipping Build Verified
+- **Date:** 2026-12-31
+- **Status:** Accepted
+- **Context:** Run 5 (`20261231-052432`) produced the verified UE 5.9.0 Shipping WebAssembly + WebGPU package (`dist\Wasm\Pileup-Lab-Wasm.zip`, `109.95 MB`, `55` files). Because `VehicleDestructionSandbox-Wasm-Shipping.wasm` is `143.71 MB` raw (`26.47 MB` Brotli `.wasm.br`) and `.ucas` is `25.53 MB`, the package exceeds Cloudflare Pages' `25 MiB` per-file limit.
+- **Decision:** Keep `_headers` bundled for COOP/COEP compatibility, and target **Itch.io** (built-in `SharedArrayBuffer` toggle, free up to 1 GB) or **AWS S3 + CloudFront** (always-free 1 TB/mo transfer, serving `.br` with `Content-Encoding: br` and COOP/COEP response headers policy) for permanent zero-cost public browser hosting instead of Cloudflare Pages.
+- **Consequences:** Full UE 5.9 Shipping WebGPU build (`wasm32` lowered Memory64) can be played online at £0/mo without splitting files or involving Hector's brother's PC.
