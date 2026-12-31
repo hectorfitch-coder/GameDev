@@ -14,6 +14,7 @@
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/ScopeExit.h"
 #include "ProceduralMeshComponent.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
@@ -44,6 +45,8 @@ namespace
 	float GVDSAutoScale = 1.0f;
 	/** Above zero while an effects test runs, which must measure every effect in full. */
 	int32 GVDSAutoHeld = 0;
+	/** Time spent in AVDSCrashFXActor::Tick so far, for the effects test. */
+	double GVDSTickSeconds = 0.0;
 
 	float GetVDSUserScale()
 	{
@@ -149,6 +152,21 @@ namespace
 			}
 		}
 	};
+
+	/** One empty batch shared by every rebuild, which all run on the game thread one after another, so that none allocates each frame. */
+	FVDSQuadBatch& GetVDSScratchBatch()
+	{
+		static FVDSQuadBatch Batch;
+		Batch.Verts.Reset();
+		Batch.Normals.Reset();
+		Batch.UV0.Reset();
+		Batch.UV1.Reset();
+		Batch.UV2.Reset();
+		Batch.UV3.Reset();
+		Batch.Colors.Reset();
+		Batch.Tangents.Reset();
+		return Batch;
+	}
 
 	/** The corners of one flipbook cell, in the order of a billboard's corners: bottom left, bottom right, top right, top left. */
 	void GetVDSFlipUVs(int32 Frame, int32 Columns, int32 Rows, bool bMirror, FVector2D (&Out)[4])
@@ -288,6 +306,7 @@ namespace
 		double StepStart = 0.0;
 		double LastTime = 0.0;
 		double WorstMs = 0.0;
+		double TickSecondsBefore = 0.0;
 		int32 Step = -1;
 		int32 Frames = 0;
 		bool bPictured = false;
@@ -354,20 +373,22 @@ namespace
 		void During(UVDSCrashFXSubsystem* FX, float Elapsed, float Delta) const
 		{
 			const FVector Along = Spot + Side * (Elapsed * 500.0f - 500.0f);
+			// Sixty a second at any frame rate, so that runs can be compared.
+			const int32 Due = FMath::Clamp(FMath::FloorToInt32(Elapsed * 60.0f) - FMath::FloorToInt32((Elapsed - Delta) * 60.0f), 0, 6);
 			if (Step == 6)
 			{
 				FX->AddSkidSegment(Along - Side * FMath::Max(Delta * 500.0f, 9.0f), Along);
-				FX->SpawnSmokePuff(Along + FVector(0.0f, 0.0f, 14.0f), FVector(0.0f, 0.0f, 65.0f), FLinearColor(0.84f, 0.84f, 0.86f, 0.42f), 26.0f, 115.0f, 0.95f);
+				for (int32 i = 0; i < Due; ++i) FX->SpawnSmokePuff(Along + FVector(0.0f, 0.0f, 14.0f), FVector(0.0f, 0.0f, 65.0f), FLinearColor(0.84f, 0.84f, 0.86f, 0.42f), 26.0f, 115.0f, 0.95f);
 				FX->ReportLoop(FX, EVDSSound::TyreScreech, Along, 0.6f, 1.0f);
 			}
 			else if (Step == 7)
 			{
-				FX->SpawnSparkBurst(Along + FVector(0.0f, 0.0f, 10.0f), FVector::UpVector, Side * 700.0f, 3, 0.7f);
+				for (int32 i = 0; i < Due; ++i) FX->SpawnSparkBurst(Along + FVector(0.0f, 0.0f, 10.0f), FVector::UpVector, Side * 700.0f, 3, 0.7f);
 				FX->ReportLoop(FX, EVDSSound::MetalScrape, Along, 0.7f, 1.0f);
 			}
 			else if (Step == 8)
 			{
-				FX->SpawnFirePuff(Spot + FMath::VRand() * 25.0f + FVector(0.0f, 0.0f, 60.0f), FVector(0.0f, 0.0f, 160.0f), 60.0f, 150.0f, 0.7f);
+				for (int32 i = 0; i < Due; ++i) FX->SpawnFirePuff(Spot + FMath::VRand() * 25.0f + FVector(0.0f, 0.0f, 60.0f), FVector(0.0f, 0.0f, 160.0f), 60.0f, 150.0f, 0.7f);
 				FX->ReportLoop(FX, EVDSSound::FireLoop, Spot, 0.8f, 1.0f);
 			}
 		}
@@ -394,7 +415,9 @@ namespace
 			{
 				if (Step >= 0)
 				{
-					UE_LOG(LogTemp, Display, TEXT("[VDSFXTest] %s: %.2f ms a frame, worst %.2f ms, %d frames"), Name(Step), Elapsed * 1000.0f / FMath::Max(Frames, 1), WorstMs, Frames);
+					const int32 Count = FMath::Max(Frames, 1);
+					UE_LOG(LogTemp, Display, TEXT("[VDSFXTest] %s: %.2f ms a frame, worst %.2f ms, %d frames, %.3f ms a frame in the effects actor"),
+						Name(Step), Elapsed * 1000.0f / Count, WorstMs, Frames, (GVDSTickSeconds - TickSecondsBefore) * 1000.0 / Count);
 				}
 				++Step;
 				if (!Name(Step))
@@ -409,6 +432,7 @@ namespace
 				StepStart = Now;
 				Frames = 0;
 				WorstMs = 0.0;
+				TickSecondsBefore = GVDSTickSeconds;
 				bPictured = false;
 				Begin(FX);
 				return true;
@@ -959,6 +983,8 @@ void AVDSCrashFXActor::ClearAll()
 void AVDSCrashFXActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	const double TickStart = FPlatformTime::Seconds();
+	ON_SCOPE_EXIT { GVDSTickSeconds += FPlatformTime::Seconds() - TickStart; };
 	const float Dt = FMath::Clamp(DeltaSeconds, 0.0f, 0.05f);
 
 	// Update sparks with gravity, drag and a bounce off the ground.
@@ -1123,7 +1149,7 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 	FRotator CamRot = FRotator::ZeroRotator;
 	GetVDSViewPoint(GetWorld(), CamLoc, CamRot);
 
-	FVDSQuadBatch Batch;
+	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	for (const FSparkParticle& P : Sparks)
 	{
 		const float AgeFrac = P.Age / P.Lifetime;
@@ -1179,7 +1205,7 @@ void AVDSCrashFXActor::RebuildSmokeMesh()
 	}
 	Order.Sort([&DistanceSq](int32 A, int32 B) { return DistanceSq[A] > DistanceSq[B]; });
 
-	FVDSQuadBatch Batch;
+	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	for (const int32 Index : Order)
 	{
 		const FSmokeParticle& P = Smoke[Index];
@@ -1227,7 +1253,7 @@ void AVDSCrashFXActor::RebuildBitsMesh()
 		return;
 	}
 
-	FVDSQuadBatch Batch;
+	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	for (const FBitParticle& B : Bits)
 	{
 		const float Shrink = FMath::Clamp((VDSBitLifeSeconds - B.Age) / VDSBitShrinkSeconds, 0.0f, 1.0f);
@@ -1472,7 +1498,7 @@ void AVDSCrashFXActor::RebuildSkidsMesh()
 		return;
 	}
 
-	FVDSQuadBatch Batch;
+	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	for (const FSkidSegment& Seg : Skids)
 	{
 		const FVector Dir = (Seg.End - Seg.Start).GetSafeNormal2D();
@@ -1495,7 +1521,7 @@ void AVDSCrashFXActor::RebuildPuddlesMesh()
 		return;
 	}
 
-	FVDSQuadBatch Batch;
+	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	for (const FFluidPuddle& P : Puddles)
 	{
 		const float R = P.CurrentRadiusCm;
@@ -1515,7 +1541,7 @@ void AVDSCrashFXActor::RebuildBloodMesh()
 		return;
 	}
 
-	FVDSQuadBatch Batch;
+	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	const FLinearColor Blood(0.09f, 0.002f, 0.002f, 0.92f);
 	for (const FBloodMark& Mark : BloodMarks)
 	{
@@ -1544,7 +1570,7 @@ void AVDSCrashFXActor::RebuildFireMesh()
 	const FVector Up = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
 	const FVector Facing = -FRotationMatrix(CamRot).GetUnitAxis(EAxis::X);
 
-	FVDSQuadBatch Batch;
+	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	for (const FFireParticle& F : Fire)
 	{
 		const float T = F.Age / F.Lifetime;
