@@ -38,6 +38,8 @@ enum class EVDSSound : uint8
 	TruckIdle,
 	TruckHigh,
 	RoadNoise,
+	ScenicHit,
+	Groan,
 	Count
 };
 
@@ -373,7 +375,7 @@ public:
 	bool IsPointOnFluidPuddle(const FVector& WorldPos) const;
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
-	void PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps);
+	void PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps, bool bScenery = false);
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
 	void PlayGlassShatterSound(const FVector& WorldPos);
@@ -439,8 +441,8 @@ private:
 	void LoadSoundBanks();
 	void CreateSoundSettings();
 	USoundBase* PickSound(EVDSSound Kind);
-	void PlayPicked(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall);
-	void PlayLater(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, float DelaySeconds);
+	void PlayPicked(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, bool bGroan = false);
+	void PlayLater(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, float DelaySeconds, bool bGroan = false);
 	float DistanceToListener(const FVector& WorldPos) const;
 
 	UPROPERTY()
@@ -465,6 +467,9 @@ private:
 	TObjectPtr<USoundConcurrency> SmallConcurrency;
 
 	UPROPERTY()
+	TObjectPtr<USoundConcurrency> GroanConcurrency;
+
+	UPROPERTY()
 	TObjectPtr<UMaterialInterface> CrackedGlassMat;
 
 	UPROPERTY()
@@ -479,6 +484,7 @@ private:
 	bool bAudioLoaded = false;
 	bool bAssetsPreloaded = false;
 	VDS::VoiceBudget CrashBudget;
+	VDS::GroanRule Groans;
 	/** Times and places of recent glass breaks. */
 	TArray<TPair<double, FVector>> RecentGlass;
 	/** Raised when the FX are cleared, so that sounds still waiting to play are dropped. */
@@ -494,6 +500,7 @@ private:
 		float DelayLeft = 0.0f;
 		uint32 Generation = 0;
 		bool bSmall = false;
+		bool bGroan = false;
 	};
 	TArray<FPendingSound> PendingSounds;
 	double PendingSeconds = 0.0;

@@ -526,6 +526,21 @@ def synth_debris(rng, variant):
     return metal * 0.5 + grit * 0.4
 
 
+def synth_thud(rng, variant):
+    """Concrete taking a blow: a short low knock with no ring to it."""
+    n = n_of(0.6)
+    knock = sweep(n, 120.0 - 12 * variant, 52.0, 22.0) * decay(n, 0.07, 0.002)
+    slab = normalise(noise(rng, n, 70.0, 600.0, 2)) * decay(n, 0.05, 0.001)
+    return knock + slab * 0.8
+
+
+def synth_grit(rng, variant):
+    """Chips and dust shaken off the face of it."""
+    n = n_of(0.9)
+    return grains(rng, n, 70 + 10 * variant, 0.01, 0.65,
+                  lambda: normalise(noise(rng, n_of(0.014), 500.0, 3000.0)) * decay(n_of(0.014), 0.003))
+
+
 # Interface cues are all in D major. Partial ratios are those of a small struck bar, not a sine beep.
 NOTES = {"D3": 146.83, "D4": 293.66, "A4": 440.0, "D5": 587.33, "F#5": 739.99, "A5": 880.0,
          "D6": 1174.66, "F#6": 1479.98, "A6": 1760.0}
@@ -583,7 +598,7 @@ def synth_ui(rng, cue):
 SYNTHS = {
     "explosion": synth_explosion, "blowout": synth_blowout, "lowboom": synth_lowboom,
     "fire": synth_fire, "road": synth_road, "panel": synth_panel, "wheel": synth_wheel,
-    "debris": synth_debris,
+    "debris": synth_debris, "thud": synth_thud, "grit": synth_grit,
     "truck_idle": lambda rng, _v: synth_truck(rng, 600.0, 4.0),
     "truck_high": lambda rng, _v: synth_truck(rng, 1900.0, 4.0),
 }
