@@ -2,6 +2,8 @@
 
 ## Active Decisions & Cloud Operations (31 Dec 2026)
 
+- **Crash tests without nitro:** the game has no switch for it. `Test-Build.ps1` will use `-VDSNoNitro` once the game has it. Impact speed is not logged either.
+
 1. **Play the GTA 6 / RAGE 9 Crash Pack right now (`ADR-016`):** Double-click `Play-Pileup-Lab-Standalone.bat` (`-dx11`, `1280×720`, **sound ON!**) and test tyre blowouts to sparking rims, oil/coolant puddles causing spin-outs, engine-bay fire, flickering headlights, swinging front doors, glossy debris, and 10 procedural crash sounds. Say yes if you want us to re-bake the live CloudFront Wasm build (`https://d1vqyslcwi8mm5.cloudfront.net/`) once you approve the feel.
 2. **City Sample assets (resolved 31 Dec 2026, `ADR-017`):** added and wired. **Still open:** the wreckage screenshot and final damage summary were not reached in the last showcase run; true DX12 max graphics is untested (needs AirGPU or the RTX 50-series PC); the zip is now 3.8 GB, so choose how to send it.
 3. **Playtest live browser build (currently pre-overhaul visuals):** `https://d1vqyslcwi8mm5.cloudfront.net/` (`E38R4EQ6C3T51C`, S3 `pileup-lab-web-821421640982` `eu-west-2`, Brotli `64.73 MB` wire size, `COOP`/`COEP`/`CORP` verified `200 OK`). Note: Chrome/Edge blocklists WebGPU on Qualcomm Adreno X1-45 by default (`chrome://flags/#enable-unsafe-webgpu` & `#ignore-gpu-blocklist`).

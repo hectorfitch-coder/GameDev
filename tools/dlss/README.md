@@ -4,8 +4,8 @@ The normal game does not use any of this.
 
 1. Download NVIDIA's "DLSS 4.5 Plugin 8.9.1" zip for UE 5.9 from NVIDIA's developer site.
 2. `pwsh tools\dlss\Setup-DLSS.ps1 -Zip <path to the zip>`
-3. `pwsh tools\dlss\Build-DLSS.ps1`
-4. `Play-Pileup-Lab-DLSS.bat`
+3. `pwsh tools\dlss\Build-DLSS.ps1`. Each run makes a new folder, `dist\Win64-DLSS-<date>-<time>`.
+4. Run the `Play-Pileup-Lab-DLSS.bat` in that folder.
 
 To play on another PC, copy the whole folder that holds the packaged `VehicleDestructionSandbox.exe` and the
 copy of `Play-Pileup-Lab-DLSS.bat` next to it, then run that copy. Starting the exe directly leaves DLSS off.

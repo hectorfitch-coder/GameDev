@@ -1,9 +1,13 @@
 <#
 .SYNOPSIS
-  Packages the optional DLSS test build into dist\Win64-DLSS. The normal build is unchanged.
+  Packages the optional DLSS test build into a new folder, dist\Win64-DLSS-<date>-<time>, or dist\<OutputName>.
+  It stops if that folder exists, so a build that was tested or released is never overwritten. The normal build is unchanged.
   It overwrites this checkout's editor binaries: rebuild normally before using it for the normal game.
 #>
-param([string]$EngineDir = "$HOME\Epic Games\UE_5.9")
+param(
+    [string]$EngineDir = "$HOME\Epic Games\UE_5.9",
+    [ValidatePattern('^[\w.-]+$')][string]$OutputName = "Win64-DLSS-$(Get-Date -Format 'yyyyMMdd-HHmm')"
+)
 
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -24,7 +28,8 @@ $Logo = Join-Path $Root 'ue5\VehicleDestructionSandbox\Content\NVIDIA\nvidia_log
 if (-not (Test-Path -LiteralPath $Logo)) { throw "NVIDIA logo missing: $Logo (the credits page needs it)." }
 
 $Plugins = 'DLSS', 'StreamlineCore', 'StreamlineDLSSG', 'StreamlineReflex', 'StreamlineNGXCommon', 'VDSNeuralRendering'
-$Archive = Join-Path $Root 'dist\Win64-DLSS'
+$Archive = Join-Path $Root "dist\$OutputName"
+if (Test-Path -LiteralPath $Archive) { throw "$Archive exists. Choose another -OutputName: finished builds are not overwritten." }
 
 # The .uproject leaves these plugins off. UnrealBuildTool reads -EnablePlugin, the cooker reads -EnablePlugins.
 # -ubtargs reaches only the game target, so build the editor (the cooker) with the plugins first,
@@ -67,4 +72,4 @@ Copy-Item (Join-Path $Root 'Play-Pileup-Lab-DLSS.bat') $Exe.DirectoryName -Force
 
 $Forbidden = Get-ChildItem -LiteralPath $Archive -Recurse -Filter 'nvngx_dlssnr.dll'
 if ($Forbidden) { throw "nvngx_dlssnr.dll must not be in the build: $($Forbidden.FullName -join ', ')" }
-Write-Host "DLSS build: $Archive. Start it with Play-Pileup-Lab-DLSS.bat (also copied to $($Exe.DirectoryName))."
+Write-Host "DLSS build: $Archive. Start it with the Play-Pileup-Lab-DLSS.bat in $($Exe.DirectoryName)."

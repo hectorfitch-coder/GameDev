@@ -257,3 +257,8 @@
 - The package holds no `SecurityToken` from `DefaultEngine.ini`, no plugin source and no SUV source models.
 - Published as the pre-release [`dlss-suv-test-1`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-1). GitHub's size and SHA-256 for every part match the originals, and the files download without signing in.
 - DLSS and frame generation have been seen working on an RTX 5070 Ti in the previous DLSS build. This combined build has not been tried on an RTX card yet.
+
+## 2026-12-31 — Repeatable build check
+
+- `tools/build-check/Test-Build.ps1` runs the same three crashes in a packaged build and saves frame times, speed, loose parts, errors and screenshots to one results file. Use `-Baseline` to compare with an earlier build. Tested on saved logs and a made-up profile; not yet run against the game.
+- `tools/dlss/Build-DLSS.ps1` now packages into a new dated folder and stops if the folder exists.

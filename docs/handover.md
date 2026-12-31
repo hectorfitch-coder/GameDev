@@ -7,6 +7,8 @@
 
 ## Where Things Stand
 
+- **Combining the improvement branches:** package with `Build-DLSS.ps1`, then run `tools/build-check/Test-Build.ps1` on `dlss-suv-test-1` and on the new build. The check needs the PC to itself.
+
 - **Combined DLSS and destructible SUV build (31 December 2026):** built from `bbfab7d`, crash-tested and split into release parts in `dist\release-dlss-suv`. Published as [`dlss-suv-test-1`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-1). DLSS and frame generation have been seen working on an RTX 5070 Ti in the previous DLSS build. This combined build has not been tried on an RTX card yet. The local `dlss-test-1` package is now `dist\Win64-DLSS-test-1-20261231`.
 
 - **`test-3` is published** (31 December 2026) and the owner's brother is testing it on his RTX PC.
