@@ -71,6 +71,25 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 3. **Medals** come from those lines through `tools/playtest/fit_medals.py`: bronze at the median `human` run, silver at the 80th percentile,
    gold at the 95th, platinum 10% above the best run seen.
 
+**Medals now: provisional, not fitted.** They are judged from one to three runs each, some made before the blast bonus, and scaled by the
+number of vehicles where there were none. They stand until there are 20 runs per driver.
+
+| Mode | Layout | Bronze | Silver | Gold | Platinum |
+|---|---|---|---|---|---|
+| Pile-Up | Junction T-Bone | £450k | £620k | £800k | £1.0m |
+| Pile-Up | Slip-Road Merge | £450k | £620k | £800k | £1.0m |
+| Pile-Up | Highway Pileup (15) | £200k | £300k | £400k | £550k |
+| Pile-Up | Rush-Hour Gridlock (30) | £300k | £450k | £600k | £800k |
+| Pile-Up | Head-On (40) | £80k | £130k | £190k | £280k |
+| Pile-Up | Convoy (55) | £200k | £350k | £550k | £850k |
+| Pile-Up | Stress (100) | £300k | £600k | £1.0m | £1.6m |
+| Rush Hour | Junction T-Bone | £450k | £650k | £850k | £1.1m |
+| Rush Hour | Slip-Road Merge | £450k | £650k | £850k | £1.1m |
+| Roadblock | Junction T-Bone | £300k | £500k | £750k | £1.0m |
+| Roadblock | Slip-Road Merge | £300k | £500k | £750k | £1.0m |
+| Set Piece | Highway Pileup (15) | £100k | £150k | £220k | £300k |
+| Set Piece | Rush-Hour Gridlock (30) | £350k | £500k | £650k | £850k |
+
 A mode passes when all of these hold on each of its layouts, over at least 20 `human` runs:
 
 | Check | Pass |

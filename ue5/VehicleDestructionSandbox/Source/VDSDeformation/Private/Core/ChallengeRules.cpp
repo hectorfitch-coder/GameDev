@@ -11,21 +11,22 @@ namespace VDS
 			double Medals[4];
 		};
 
-		// Placeholders until the automatic runs: replace with the output of tools/playtest/fit_medals.py.
+		// Provisional, not fitted: judged from one to three runs each, and scaled by the number of vehicles where there
+		// were none. Replace with the output of tools/playtest/fit_medals.py after 20 runs per driver.
 		const MedalRow MedalTable[] = {
-			{ ChallengeMode::PileUp, 0, { 100000.0, 200000.0, 300000.0, 450000.0 } },
-			{ ChallengeMode::PileUp, 1, { 100000.0, 200000.0, 300000.0, 450000.0 } },
-			{ ChallengeMode::PileUp, 2, { 100000.0, 200000.0, 300000.0, 450000.0 } },
-			{ ChallengeMode::PileUp, 3, { 150000.0, 300000.0, 450000.0, 600000.0 } },
-			{ ChallengeMode::PileUp, 4, { 150000.0, 300000.0, 450000.0, 600000.0 } },
-			{ ChallengeMode::PileUp, 5, { 200000.0, 400000.0, 600000.0, 800000.0 } },
-			{ ChallengeMode::PileUp, 6, { 200000.0, 400000.0, 600000.0, 800000.0 } },
-			{ ChallengeMode::RushHour, 0, { 200000.0, 400000.0, 600000.0, 900000.0 } },
-			{ ChallengeMode::RushHour, 1, { 200000.0, 400000.0, 600000.0, 900000.0 } },
-			{ ChallengeMode::Roadblock, 0, { 100000.0, 200000.0, 300000.0, 400000.0 } },
-			{ ChallengeMode::Roadblock, 1, { 100000.0, 200000.0, 300000.0, 400000.0 } },
-			{ ChallengeMode::SetPiece, 2, { 80000.0, 160000.0, 250000.0, 350000.0 } },
-			{ ChallengeMode::SetPiece, 3, { 120000.0, 240000.0, 360000.0, 500000.0 } },
+			{ ChallengeMode::PileUp, 0, { 450000.0, 620000.0, 800000.0, 1000000.0 } },
+			{ ChallengeMode::PileUp, 1, { 450000.0, 620000.0, 800000.0, 1000000.0 } },
+			{ ChallengeMode::PileUp, 2, { 200000.0, 300000.0, 400000.0, 550000.0 } },
+			{ ChallengeMode::PileUp, 3, { 300000.0, 450000.0, 600000.0, 800000.0 } },
+			{ ChallengeMode::PileUp, 4, { 80000.0, 130000.0, 190000.0, 280000.0 } },
+			{ ChallengeMode::PileUp, 5, { 200000.0, 350000.0, 550000.0, 850000.0 } },
+			{ ChallengeMode::PileUp, 6, { 300000.0, 600000.0, 1000000.0, 1600000.0 } },
+			{ ChallengeMode::RushHour, 0, { 450000.0, 650000.0, 850000.0, 1100000.0 } },
+			{ ChallengeMode::RushHour, 1, { 450000.0, 650000.0, 850000.0, 1100000.0 } },
+			{ ChallengeMode::Roadblock, 0, { 300000.0, 500000.0, 750000.0, 1000000.0 } },
+			{ ChallengeMode::Roadblock, 1, { 300000.0, 500000.0, 750000.0, 1000000.0 } },
+			{ ChallengeMode::SetPiece, 2, { 100000.0, 150000.0, 220000.0, 300000.0 } },
+			{ ChallengeMode::SetPiece, 3, { 350000.0, 500000.0, 650000.0, 850000.0 } },
 		};
 
 		constexpr double PartValue = 850.0;  // as ChainReactionScorer
