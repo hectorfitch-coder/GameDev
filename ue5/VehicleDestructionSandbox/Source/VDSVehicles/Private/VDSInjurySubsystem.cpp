@@ -220,6 +220,16 @@ void UVDSInjurySubsystem::ClearGore()
 	}
 }
 
+void UVDSInjurySubsystem::ForgetDriver(UVDSDriverMeshComponent* Driver)
+{
+	HurtDrivers.Remove(Driver);
+	if (PlayerDriver.Get() == Driver)
+	{
+		PlayerDriver.Reset();
+	}
+	bSummaryDirty = true;
+}
+
 void UVDSInjurySubsystem::ResetAll()
 {
 	ClearGore();

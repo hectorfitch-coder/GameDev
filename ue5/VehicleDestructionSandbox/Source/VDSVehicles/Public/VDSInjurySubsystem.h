@@ -46,6 +46,8 @@ public:
 	void UnregisterPerson(UVDSRagdollComponent* Person);
 	void ApplyShockwave(const FVector& Origin, float RadiusCm, float PeakSpeedCmPerSec);
 	void ReportDriver(AVDSDestructibleVehicle* Vehicle, UVDSDriverMeshComponent* Driver);
+	/** The driver was replaced by an unhurt one, so drop them from the totals. */
+	void ForgetDriver(UVDSDriverMeshComponent* Driver);
 
 	/** A person became an active ragdoll: freezes the oldest if there are too many. */
 	void NotifyActivated(UVDSRagdollComponent* Person);
