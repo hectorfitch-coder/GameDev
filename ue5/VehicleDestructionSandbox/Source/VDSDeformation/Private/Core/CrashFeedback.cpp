@@ -258,7 +258,7 @@ namespace VDS
 			// Only frames that are slow themselves count, not the quick ones while a hitch wears off.
 			if (FrameSeconds > SlowAbove)
 			{
-				SlowFor += Fed;
+				SlowFor += FrameSeconds;
 			}
 			if (SlowFor >= 0.5f)
 			{

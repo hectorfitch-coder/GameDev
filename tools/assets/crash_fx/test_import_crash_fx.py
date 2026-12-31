@@ -208,6 +208,15 @@ def main():
         for path in ("/Game/Audio/UI_TargetHit", "/Game/Textures/T_VDS_SmokeFlip", materials[3]):
             assert Fake(no_save=[path]).run() is not None, path
 
+        # Named banks alone, leaving the rest as it was.
+        os.environ["VDS_FX_ONLY"] = "Crunch, WindLoop"
+        few = Fake(existing=materials)
+        assert few.run() is None and not few.reset
+        assert set(few.saved) == {f"/Game/Audio/SFX_{n}" for n in ("Crunch_01", "Crunch_02", "WindLoop_01")}, few.saved
+        os.environ["VDS_FX_ONLY"] = "Wind"
+        assert Fake(existing=materials).run() is not None
+        del os.environ["VDS_FX_ONLY"]
+
         # A flipbook whose grid the C++ cannot read.
         os.rename(os.path.join(tex, "sub", "FireBall01_8x8.tga"), os.path.join(tex, "sub", "FireBall01_16x4.tga"))
         bad = Fake()

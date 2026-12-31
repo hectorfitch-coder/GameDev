@@ -7,7 +7,9 @@ and builds the four materials that draw them. Touches no other asset and no conf
     UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=<this file>
 
 VDS_FX_WAVS and VDS_FX_TEXTURES override the input folders (default: wavs and
-sources beside this script). Any failure is logged and raised at the end.
+sources beside this script). VDS_FX_ONLY takes sound banks, such as WindLoop,Groan:
+only those are imported, and the textures and materials are left alone, because every
+import saves its assets again. Any failure is logged and raised at the end.
 """
 
 import os
@@ -100,7 +102,7 @@ def import_file(path, dest_dir, name):
 
 # --- sounds -------------------------------------------------------------------
 
-def import_sounds(folder):
+def import_sounds(folder, only=()):
     if not os.path.isdir(folder):
         fail(f"WAV folder not found: {folder}")
         return
@@ -127,8 +129,13 @@ def import_sounds(folder):
         if f"UI_{cue}" not in found:
             fail(f"missing UI_{cue}.wav")
 
+    for bank in only:
+        if bank not in LOOP_BANKS + ONE_SHOT_BANKS:
+            fail(f"VDS_FX_ONLY: no sound bank called {bank}")
     ensure_dir(AUDIO_DEST)
     for name, path in found.items():
+        if only and name[4:-3] not in only:
+            continue
         try:
             wave = import_file(path, AUDIO_DEST, name)
             set_prop(wave, ("looping",), name in loops)
@@ -376,10 +383,12 @@ def main():
     wavs = os.environ.get("VDS_FX_WAVS") or os.path.join(SCRIPT_DIR, "wavs")
     textures = os.environ.get("VDS_FX_TEXTURES") or os.path.join(SCRIPT_DIR, "sources")
 
-    import_sounds(wavs)
+    only = tuple(b.strip() for b in os.environ.get("VDS_FX_ONLY", "").split(",") if b.strip())
 
-    for key, mat_name, builder in (("smoke", "M_VDS_SmokeFlip", build_smoke_flip),
-                                   ("fire", "M_VDS_FireFlip", build_fire_flip)):
+    import_sounds(wavs, only)
+
+    for key, mat_name, builder in () if only else (("smoke", "M_VDS_SmokeFlip", build_smoke_flip),
+                                                   ("fire", "M_VDS_FireFlip", build_fire_flip)):
         try:
             texture = import_flipbook(textures, *FLIPBOOKS[key])
         except Exception as e:
@@ -388,8 +397,9 @@ def main():
             continue
         build_material(mat_name, builder, texture)
 
-    build_material("M_VDS_CrashBits", build_crash_bits)
-    build_material("M_VDS_SkidMark", build_skid_mark)
+    if not only:
+        build_material("M_VDS_CrashBits", build_crash_bits)
+        build_material("M_VDS_SkidMark", build_skid_mark)
 
     if ERRORS:
         raise RuntimeError(f"[VDS] Crash FX import failed with {len(ERRORS)} error(s):\n" + "\n".join(ERRORS))
