@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/SceneComponent.h"
+#include "Core/InjuryModel.h"
 #include "VDSTypes.h"
 #include "VDSDriverHelper.generated.h"
 
@@ -40,6 +41,12 @@ public:
 	/** Computes clean cabin driver-seat local offset (cm) for each vehicle category. */
 	static FVector GetCabinSeatOffsetForCategory(EVDSVehicleCategory Category);
 
+	/** A belted driver's injuries from the car's own change of speed and the crush at the seat. */
+	void ApplyCrash(float DeltaVMps, float CabinCrushM);
+	const VDS::InjuryModel& GetInjuries() const { return Injuries; }
+
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
 protected:
 	void BuildDriverVisuals(int32 VariantSeed);
 
@@ -57,4 +64,9 @@ protected:
 
 	UPROPERTY(Transient)
 	bool bVisualsBuilt = false;
+
+	VDS::InjuryModel Injuries;
+	FVector SeatedLocation = FVector::ZeroVector;
+	FRotator SeatedRotation = FRotator::ZeroRotator;
+	float SlumpAlpha = 0.0f;
 };

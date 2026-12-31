@@ -1,4 +1,5 @@
 #include "VDSUrbanPedestrian.h"
+#include "VDSRagdollComponent.h"
 #include "Animation/AnimSequence.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -58,6 +59,13 @@ AVDSUrbanPedestrian::AVDSUrbanPedestrian()
 	}
 	HeadMeshComp->SetVisibleInRayTracing(false);
 	HairHelmetComp->SetVisibleInRayTracing(false);
+
+	RagdollComp = CreateDefaultSubobject<UVDSRagdollComponent>(TEXT("Ragdoll"));
+}
+
+bool AVDSUrbanPedestrian::IsStandingPerson() const
+{
+	return RagdollComp->IsStanding() && RagdollComp->GetInjuries().MaxAis() == 0;
 }
 
 void AVDSUrbanPedestrian::InitialisePedestrian(
@@ -273,6 +281,8 @@ void AVDSUrbanPedestrian::InitialisePedestrian(
 	{
 		P->SetCullDistance(15000.0f);
 	}
+
+	RagdollComp->Setup(BodyMeshComp, TopMeshComp, BottomMeshComp, ShoesMeshComp, bFemale, VariantSeed);
 }
 
 void AVDSUrbanPedestrian::Tick(float DeltaSeconds)

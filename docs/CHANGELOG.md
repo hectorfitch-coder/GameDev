@@ -225,3 +225,8 @@
 - **Highway and junction (compiled, not play-tested):** open motorway setting with hard shoulders and grass banks, plus two start layouts: Junction T-Bone (new default) and Slip-Road Merge.
 - **Junction test (packaged build):** the SUV left the side road at 84 km/h and hit crossing traffic side-on; 3 vehicles damaged, no early explosions, no crash or graphics error. Frame rate on an RTX card is still unmeasured.
 - **Downloads:** packaged games are published as GitHub releases (`test-1`, then `test-2` with the ramp, drum, denting and junction changes).
+
+- **People, injuries and dismemberment merged (compiles; not yet tested in game).** People struck by vehicles, debris or
+  blasts ragdoll, with injuries worked out from published crash-test limits. `vds.Gore 0/1` switches blood and lost limbs.
+  `vds.RoadPeople` sets where people stand: 0 pavements and bridges, 1 also hard shoulders (default), 2 also crossing
+  the road. `-VDSPersonTest` puts one person in the path of the car for the automated test.

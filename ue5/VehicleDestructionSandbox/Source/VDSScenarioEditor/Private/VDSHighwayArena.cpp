@@ -4,6 +4,8 @@
 #include "VDSDebrisPiece.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSDriverHelper.h"
+#include "VDSInjurySubsystem.h"
+#include "VDSRagdollComponent.h"
 #include "VDSScenarioSubsystem.h"
 #include "VDSScoringSubsystem.h"
 #include "VDSUrbanPedestrian.h"
@@ -23,8 +25,11 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
 #include "TimerManager.h"
@@ -97,6 +102,10 @@ namespace
 	}
 }
 
+static TAutoConsoleVariable<int32> CVarVDSRoadPeople(
+	TEXT("vds.RoadPeople"), 1,
+	TEXT("0: people only on pavements and bridges. 1: also on the hard shoulders. 2: also crossing the carriageway. Applies on the next rebuild."));
+
 AVDSHighwayArena::AVDSHighwayArena()
 {
 	PrimaryActorTick.bCanEverTick = false;
@@ -142,6 +151,34 @@ AVDSHighwayArena::AVDSHighwayArena()
 	RoadVisualMesh->SetRelativeLocation(FVector(0.0f, 0.0f, 50.0f));
 	RoadVisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	RoadVisualMesh->bUseAsyncCooking = false;
+
+	// The same places and sizes as the visuals in BuildHighwayGeometry.
+	{
+		const float HalfLen = RoadLengthCm * 0.5f;
+		const float HalfW = RoadWidthCm * 0.5f;
+		auto AddPersonOnly = [this](const FVector& Centre, const FVector& Half)
+		{
+			UBoxComponent* Box = CreateDefaultSubobject<UBoxComponent>(FName(*FString::Printf(TEXT("PersonOnlyCollider%d"), PersonOnlyColliders.Num())));
+			Box->SetupAttachment(RoadVisualMesh);
+			Box->InitBoxExtent(Half);
+			Box->SetRelativeLocation(Centre);
+			Box->SetCollisionObjectType(ECC_WorldStatic);
+			Box->SetCollisionResponseToAllChannels(ECR_Ignore);
+			Box->SetCollisionResponseToChannel(ECC_VDSPerson, ECR_Block);
+			Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+			Box->SetGenerateOverlapEvents(false);
+			PersonOnlyColliders.Add(Box);
+		};
+		AddPersonOnly(FVector(0.0f, -HalfW - 480.0f, 8.0f), FVector(HalfLen, 395.0f, 8.0f));
+		AddPersonOnly(FVector(0.0f,  HalfW + 480.0f, 8.0f), FVector(HalfLen, 395.0f, 8.0f));
+		for (const float WorldX : { 2600.0f, 9600.0f, 17600.0f })
+		{
+			const float LX = WorldX - RoadLengthCm * 0.35f;
+			AddPersonOnly(FVector(LX, 0.0f, 702.0f), FVector(210.0f, HalfW + 520.0f, 18.0f));
+			AddPersonOnly(FVector(LX - 196.0f, 0.0f, 756.0f), FVector(14.0f, HalfW + 520.0f, 36.0f));
+			AddPersonOnly(FVector(LX + 196.0f, 0.0f, 756.0f), FVector(14.0f, HalfW + 520.0f, 36.0f));
+		}
+	}
 
 	// 10 MegaLights-ready gantry highway spotlights (5 gantries x 2 downward lamps).
 	const float GantryXs[5] = { -16500.0f, -7500.0f, 1500.0f, 10500.0f, 19500.0f };
@@ -762,6 +799,41 @@ void AVDSHighwayArena::BuildStreetFurniture()
 	}
 }
 
+AVDSUrbanPedestrian* AVDSHighwayArena::SpawnPedestrian(int32 SpawnIndex)
+{
+	const FPedestrianSpawn& Spawn = PedestrianSpawns[SpawnIndex];
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AVDSUrbanPedestrian* Ped = GetWorld()->SpawnActor<AVDSUrbanPedestrian>(Spawn.Start, FRotator(0.0f, Spawn.YawDeg, 0.0f), Params);
+	if (Ped)
+	{
+		Ped->InitialisePedestrian(Spawn.Seed, Spawn.bWalk, Spawn.Start, Spawn.End, Spawn.WalkSpeedCm);
+	}
+	return Ped;
+}
+
+void AVDSHighwayArena::RespawnStruckPedestrians()
+{
+	if (RoadPeopleSpawned != CVarVDSRoadPeople.GetValueOnGameThread())
+	{
+		SpawnUrbanPedestrians();
+		return;
+	}
+	for (int32 i = 0; i < UrbanPedestrians.Num() && i < PedestrianSpawns.Num(); ++i)
+	{
+		AVDSUrbanPedestrian* Ped = UrbanPedestrians[i];
+		if (Ped && Ped->IsStandingPerson())
+		{
+			continue;
+		}
+		if (Ped)
+		{
+			Ped->Destroy();
+		}
+		UrbanPedestrians[i] = SpawnPedestrian(i);
+	}
+}
+
 void AVDSHighwayArena::SpawnUrbanPedestrians()
 {
 	UWorld* World = GetWorld();
@@ -772,6 +844,7 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 		if (P) P->Destroy();
 	}
 	UrbanPedestrians.Reset();
+	PedestrianSpawns.Reset();
 
 	const float HalfW = RoadWidthCm * 0.5f;
 	int32 Seed = 101;
@@ -783,13 +856,15 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 		if (Pos.Y < -HalfW && Pos.Z < 100.0f && GetNearSideGap(RoadLayoutPreset, HalfW + 220.0f, HalfW + 370.0f, GapMin, GapMax)
 			&& FMath::Max(Pos.X, bWalk ? EndPos.X : Pos.X) > GapMin - 60.0f && Pos.X < GapMax + 60.0f) return;
 
-		FActorSpawnParameters Params;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		if (AVDSUrbanPedestrian* Ped = World->SpawnActor<AVDSUrbanPedestrian>(Pos, FRotator(0.0f, YawDeg, 0.0f), Params))
-		{
-			Ped->InitialisePedestrian(Seed++, bWalk, Pos, EndPos, 118.0f + (Seed % 4) * 12.0f);
-			UrbanPedestrians.Add(Ped);
-		}
+		FPedestrianSpawn Spawn;
+		Spawn.Start = Pos;
+		Spawn.End = EndPos;
+		Spawn.YawDeg = YawDeg;
+		Spawn.bWalk = bWalk;
+		Spawn.Seed = Seed++;
+		Spawn.WalkSpeedCm = 118.0f + (Seed % 4) * 12.0f;
+		PedestrianSpawns.Add(Spawn);
+		UrbanPedestrians.Add(SpawnPedestrian(PedestrianSpawns.Num() - 1));
 	};
 
 	// 18 pedestrians strictly on the elevated sidewalks behind the left & right concrete barriers.
@@ -824,6 +899,28 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 	}
 
 	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Spawned %d safe sidewalk/overpass urban pedestrians."), UrbanPedestrians.Num());
+
+	// Automated test: one person in the path of the car leaving the junction.
+	if (FParse::Param(FCommandLine::Get(), TEXT("VDSPersonTest")))
+	{
+		SpawnPed(FVector(8000.0f, -950.0f, 0.0f), 0.0f, false, FVector::ZeroVector);
+	}
+
+	RoadPeopleSpawned = CVarVDSRoadPeople.GetValueOnGameThread();
+	if (RoadPeopleSpawned > 0)
+	{
+		const float ShoulderXs[4] = { 1200.0f, 4200.0f, 7400.0f, 11800.0f };
+		for (int32 i = 0; i < 4; ++i)
+		{
+			const float Side = (i % 2 == 0) ? -1.0f : 1.0f;
+			SpawnPed(FVector(ShoulderXs[i], Side * 740.0f, 0.0f), -Side * 90.0f, false, FVector::ZeroVector);
+		}
+		if (RoadPeopleSpawned >= 2)
+		{
+			SpawnPed(FVector(5600.0f, -700.0f, 0.0f), 90.0f, true, FVector(5600.0f, 700.0f, 0.0f));
+			SpawnPed(FVector(13200.0f, 700.0f, 0.0f), -90.0f, true, FVector(13200.0f, -700.0f, 0.0f));
+		}
+	}
 }
 
 void AVDSHighwayArena::EnsureLightingActors()
@@ -1261,6 +1358,13 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 
 	UWorld* World = GetWorld();
 	if (!World) return nullptr;
+
+	// Loose limbs, blood and the injury report go; then anyone who was struck stands again.
+	if (UVDSInjurySubsystem* Injury = World->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->ResetAll();
+	}
+	RespawnStruckPedestrians();
 
 	if (UVDSScoringSubsystem* Scoring = World->GetSubsystem<UVDSScoringSubsystem>())
 	{
