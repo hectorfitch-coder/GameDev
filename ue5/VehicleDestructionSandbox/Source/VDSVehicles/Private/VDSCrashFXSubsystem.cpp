@@ -8,6 +8,8 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/WorldSettings.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformMisc.h"
+#include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
@@ -15,6 +17,7 @@
 #include "Sound/SoundBase.h"
 #include "Sound/SoundConcurrency.h"
 #include "Stats/Stats.h"
+#include "UnrealClient.h"
 
 DECLARE_STATS_GROUP(TEXT("VDS FX"), STATGROUP_VDSFX, STATCAT_Advanced);
 DECLARE_CYCLE_STAT(TEXT("Particle rebuild"), STAT_VDSParticleRebuild, STATGROUP_VDSFX);
@@ -252,6 +255,173 @@ namespace
 			return false;
 		}), Seconds);
 	}
+
+	/**
+	 * VDS.FXTest [quit]: every effect and most sounds in turn in front of the camera, one every two seconds, with a
+	 * picture of each and its frame times in the log. The first step does nothing, to compare the others with.
+	 */
+	struct FVDSFXTest
+	{
+		static constexpr float StepSeconds = 2.0f;
+		TWeakObjectPtr<UWorld> World;
+		FVector Spot = FVector::ZeroVector;
+		FVector Side = FVector::RightVector;
+		double StepStart = 0.0;
+		double LastTime = 0.0;
+		double WorstMs = 0.0;
+		int32 Step = -1;
+		int32 Frames = 0;
+		bool bPictured = false;
+		bool bQuit = false;
+
+		static const TCHAR* Name(int32 Index)
+		{
+			static const TCHAR* const Names[] = { TEXT("Nothing"), TEXT("Light"), TEXT("Medium"), TEXT("Heavy"), TEXT("Glass"), TEXT("Skids"),
+				TEXT("Scrape"), TEXT("Fire"), TEXT("Blowout"), TEXT("Explosion"), TEXT("Parts"), TEXT("Pileup"), TEXT("After") };
+			return Index >= 0 && Index < UE_ARRAY_COUNT(Names) ? Names[Index] : nullptr;
+		}
+
+		void Hit(UVDSCrashFXSubsystem* FX, const FVector& Pos, float DeltaVMps) const
+		{
+			const FVector Normal = (FVector::UpVector * 0.4f - Side).GetSafeNormal();
+			const FVector Velocity = Side * (DeltaVMps * 60.0f);
+			FX->SpawnSparkBurst(Pos, Normal, Velocity, FMath::Clamp(static_cast<int32>(DeltaVMps * 2.8f), 8, 48), 1.2f);
+			for (int32 i = 0; i < FMath::Clamp(static_cast<int32>(DeltaVMps / 3.0f), 2, 6); ++i)
+			{
+				FX->SpawnSmokePuff(Pos + FMath::VRand() * 35.0f, FVector(0.0f, 0.0f, 80.0f), FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, 1.2f);
+			}
+			FX->SpawnBits(Pos, Velocity, Normal, FMath::Clamp(static_cast<int32>(DeltaVMps * 2.5f), 5, 30), FLinearColor(0.5f, 0.03f, 0.02f), 1.5f, 5.0f, 420.0f);
+			if (DeltaVMps >= 12.0f) FX->FlashAt(Pos);
+			FX->PlayCrashSound(Pos, DeltaVMps);
+		}
+
+		void Begin(UVDSCrashFXSubsystem* FX) const
+		{
+			const FVector Pos = Spot + FVector(0.0f, 0.0f, 70.0f);
+			switch (Step)
+			{
+			case 1: Hit(FX, Pos, 3.5f); break;
+			case 2: Hit(FX, Pos, 9.0f); break;
+			case 3: Hit(FX, Pos, 18.0f); break;
+			case 4:
+				FX->SpawnBits(Pos, Side * 200.0f, FVector::UpVector, 90, FLinearColor(0.62f, 0.74f, 0.78f), 1.0f, 3.0f, 260.0f);
+				FX->PlayGlassShatterSound(Pos);
+				break;
+			case 8: FX->PlayTyreBlowoutSound(Pos); break;
+			case 9:
+				FX->SpawnExplosion(Pos, 600.0f);
+				FX->PlayShockwaveSound(Pos);
+				break;
+			case 10:
+				FX->PlayPartLanding(Pos, 4.0f, false);
+				FX->PlayPartLanding(Pos + Side * 200.0f, 5.0f, true);
+				break;
+			case 11:
+				for (int32 i = 0; i < 12; ++i) Hit(FX, Pos + Side * (i * 160.0f - 880.0f), 6.0f + i);
+				break;
+			default: break;
+			}
+		}
+
+		void During(UVDSCrashFXSubsystem* FX, float Elapsed, float Delta) const
+		{
+			const FVector Along = Spot + Side * (Elapsed * 500.0f - 500.0f);
+			if (Step == 5)
+			{
+				FX->AddSkidSegment(Along - Side * FMath::Max(Delta * 500.0f, 9.0f), Along);
+				FX->SpawnSmokePuff(Along + FVector(0.0f, 0.0f, 14.0f), FVector(0.0f, 0.0f, 65.0f), FLinearColor(0.84f, 0.84f, 0.86f, 0.42f), 26.0f, 115.0f, 0.95f);
+				FX->ReportLoop(FX, EVDSSound::TyreScreech, Along, 0.6f, 1.0f);
+			}
+			else if (Step == 6)
+			{
+				FX->SpawnSparkBurst(Along + FVector(0.0f, 0.0f, 10.0f), FVector::UpVector, Side * 700.0f, 3, 0.7f);
+				FX->ReportLoop(FX, EVDSSound::MetalScrape, Along, 0.7f, 1.0f);
+			}
+			else if (Step == 7)
+			{
+				FX->SpawnFirePuff(Spot + FMath::VRand() * 25.0f + FVector(0.0f, 0.0f, 60.0f), FVector(0.0f, 0.0f, 160.0f), 60.0f, 150.0f, 0.7f);
+				FX->ReportLoop(FX, EVDSSound::FireLoop, Spot, 0.8f, 1.0f);
+			}
+		}
+
+		/** False when the test is over. */
+		bool Tick()
+		{
+			UWorld* Current = World.Get();
+			UVDSCrashFXSubsystem* FX = Current && !Current->bIsTearingDown ? Current->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
+			if (!FX)
+			{
+				return false;
+			}
+			const double Now = FPlatformTime::Seconds();
+			const float Delta = static_cast<float>(Now - LastTime);
+			LastTime = Now;
+			if (Step >= 0)
+			{
+				++Frames;
+				WorstMs = FMath::Max(WorstMs, Delta * 1000.0);
+			}
+			const float Elapsed = static_cast<float>(Now - StepStart);
+			if (Step < 0 || Elapsed >= StepSeconds)
+			{
+				if (Step >= 0)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[VDSFXTest] %s: %.2f ms a frame, worst %.2f ms, %d frames"), Name(Step), Elapsed * 1000.0f / FMath::Max(Frames, 1), WorstMs, Frames);
+				}
+				++Step;
+				if (!Name(Step))
+				{
+					UE_LOG(LogTemp, Display, TEXT("[VDSFXTest] Finished"));
+					if (bQuit) FPlatformMisc::RequestExit(false);
+					return false;
+				}
+				StepStart = Now;
+				Frames = 0;
+				WorstMs = 0.0;
+				bPictured = false;
+				Begin(FX);
+				return true;
+			}
+			During(FX, Elapsed, Delta);
+			if (!bPictured && Elapsed >= (Step == 5 || Step == 7 ? 1.2f : 0.25f))
+			{
+				bPictured = true;
+				FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("VDS_FX_%02d_%s.png"), Step, Name(Step)), false, false);
+			}
+			return true;
+		}
+	};
+
+	void RunVDSFXTest(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		if (!PC)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("VDS.FXTest needs a running game with a player."));
+			return;
+		}
+		TSharedRef<FVDSFXTest> Test = MakeShared<FVDSFXTest>();
+		Test->World = World;
+		Test->bQuit = Args.Num() > 0 && Args[0] == TEXT("quit");
+		Test->LastTime = FPlatformTime::Seconds();
+		FVector Eye;
+		FRotator Look;
+		PC->GetPlayerViewPoint(Eye, Look);
+		const FVector Ahead = Eye + Look.Vector().GetSafeNormal2D() * 700.0f;
+		Test->Side = FRotationMatrix(FRotator(0.0f, Look.Yaw, 0.0f)).GetUnitAxis(EAxis::Y);
+		Test->Spot = FVector(Ahead.X, Ahead.Y, 0.0);
+		FHitResult Ground;
+		if (World->LineTraceSingleByObjectType(Ground, Ahead + FVector(0.0f, 0.0f, 100.0f), Ahead - FVector(0.0f, 0.0f, 3000.0f), FCollisionObjectQueryParams(ECC_WorldStatic)))
+		{
+			Test->Spot = Ground.ImpactPoint;
+		}
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Test](float) { return Test->Tick(); }));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs GVDSFXTestCommand(
+		TEXT("VDS.FXTest"),
+		TEXT("VDS.FXTest [quit] shows and plays each crash effect in turn, with pictures and frame times, and can then close the game."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunVDSFXTest));
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSRecordAudioCommand(
 		TEXT("VDS.RecordAudio"),
