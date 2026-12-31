@@ -144,6 +144,41 @@ namespace VDS
 		return Chosen;
 	}
 
+	bool GroanRule::Accept(double Now, CrashTier Tier, float Random01, float& OutDelaySeconds)
+	{
+		if (Now < LastGroan)
+		{
+			Reset(); // the level was restarted
+		}
+		if (Tier != CrashTier::Heavy || (bHasGroaned && Now - LastGroan < 1.5))
+		{
+			return false;
+		}
+		LastGroan = Now;
+		bHasGroaned = true;
+		OutDelaySeconds = 0.1f + 0.15f * FeedbackClamp(FeedbackPositive(Random01), 0.0f, 1.0f);
+		return true;
+	}
+
+	void GroanRule::Reset()
+	{
+		LastGroan = 0.0;
+		bHasGroaned = false;
+	}
+
+	float CrashDipGain(float SecondsSinceBlow)
+	{
+		constexpr float HoldSeconds = 0.5f;
+		constexpr float ReturnSeconds = 0.8f;
+		if (!(SecondsSinceBlow >= 0.0f) || SecondsSinceBlow >= HoldSeconds + ReturnSeconds)
+		{
+			return 1.0f;
+		}
+		// Evenly in decibels on the way back.
+		const float Left = FeedbackClamp((HoldSeconds + ReturnSeconds - SecondsSinceBlow) / ReturnSeconds, 0.0f, 1.0f);
+		return std::pow(10.0f, -5.0f * Left / 20.0f);
+	}
+
 	bool ImpactGate::Accept(double Now, float DeltaVMps)
 	{
 		if (Now < LastSeen)

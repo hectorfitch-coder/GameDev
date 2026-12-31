@@ -27,6 +27,22 @@ namespace VDS
 	VDS_CORE_API CrashTier TierOf(float DeltaVMps);
 	VDS_CORE_API CrashMix PlanCrash(float DeltaVMps);
 
+	/** When crushed metal groans: after a heavy blow, and no more than once in 1.5 s in the whole world. */
+	class VDS_CORE_API GroanRule
+	{
+	public:
+		/** Random01 picks the delay, 0.1 to 0.25 s. */
+		bool Accept(double Now, CrashTier Tier, float Random01, float& OutDelaySeconds);
+		void Reset();
+
+	private:
+		double LastGroan = 0.0;
+		bool bHasGroaned = false;
+	};
+
+	/** How far the player's engine and road noise dip under a heavy blow: 5 dB for 0.5 s, then back over 0.8 s. */
+	VDS_CORE_API float CrashDipGain(float SecondsSinceBlow);
+
 	/** One per emitter. A crushing contact reports a hit every physics step; this lets through only new blows. */
 	class VDS_CORE_API ImpactGate
 	{

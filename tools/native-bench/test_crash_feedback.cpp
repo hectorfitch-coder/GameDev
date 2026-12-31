@@ -196,6 +196,29 @@ namespace
 			"Protected pieces stop only when nothing else is left");
 	}
 
+	void TestGroanAndDip()
+	{
+		VDS::GroanRule Groan;
+		float Delay = -1.0f;
+		Check(!Groan.Accept(1.0, VDS::CrashTier::Medium, 0.5f, Delay), "Only a heavy blow makes metal groan");
+		Check(Groan.Accept(1.0, VDS::CrashTier::Heavy, 0.0f, Delay) && std::fabs(Delay - 0.1f) < 1.0e-6f, "A heavy blow does, after 0.1 s");
+		Check(!Groan.Accept(2.4, VDS::CrashTier::Heavy, 0.5f, Delay), "Not again within 1.5 s");
+		Check(Groan.Accept(2.5, VDS::CrashTier::Heavy, 1.0f, Delay) && std::fabs(Delay - 0.25f) < 1.0e-6f, "Again after 1.5 s, up to 0.25 s later");
+		Check(Groan.Accept(0.2, VDS::CrashTier::Heavy, 0.5f, Delay), "The rule starts again when time goes backwards");
+		Groan.Reset();
+		Check(Groan.Accept(0.3, VDS::CrashTier::Heavy, 0.5f, Delay), "Reset allows one at once");
+
+		const float Low = std::pow(10.0f, -0.25f);
+		Check(std::fabs(VDS::CrashDipGain(0.0f) - Low) < 1.0e-5f && std::fabs(VDS::CrashDipGain(0.49f) - Low) < 1.0e-5f, "Loops dip by 5 dB for 0.5 s");
+		Check(VDS::CrashDipGain(0.9f) > Low && VDS::CrashDipGain(0.9f) < 1.0f && VDS::CrashDipGain(1.31f) == 1.0f, "and are back 0.8 s later");
+		bool bRises = true;
+		for (int i = 1; i <= 200; ++i)
+		{
+			bRises = bRises && VDS::CrashDipGain(0.01f * static_cast<float>(i)) >= VDS::CrashDipGain(0.01f * static_cast<float>(i - 1));
+		}
+		Check(bRises && VDS::CrashDipGain(-1.0f) == 1.0f, "without ever falling again");
+	}
+
 	float LayerVolume(const VDS::CrashMix& Mix, VDS::CrashLayerKind Kind)
 	{
 		for (int i = 0; i < Mix.Count; ++i)
@@ -400,6 +423,7 @@ int main()
 	TestImpactGateWithHeavyNoise();
 	TestLoopVoiceChoice();
 	TestDebrisChoice();
+	TestGroanAndDip();
 	TestPlan();
 	TestVoiceBudget();
 	TestEngine();

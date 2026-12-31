@@ -1628,6 +1628,8 @@ void UVDSCrashFXSubsystem::LoadSoundBanks()
 		{ TEXT("TruckIdle"), nullptr },
 		{ TEXT("TruckHigh"), nullptr },
 		{ TEXT("RoadNoise"), nullptr },
+		{ TEXT("ScenicHit"), nullptr },
+		{ TEXT("Groan"), nullptr },
 	};
 	static_assert(UE_ARRAY_COUNT(Names) == static_cast<int32>(EVDSSound::Count), "One name for each EVDSSound");
 
@@ -1981,7 +1983,7 @@ void UVDSCrashFXSubsystem::PlayTyreBlowoutSound(const FVector& WorldPos)
 	PlayPicked(PickSound(EVDSSound::TyreBlowout), WorldPos, 1.05f, FMath::FRandRange(0.92f, 1.12f), false);
 }
 
-void UVDSCrashFXSubsystem::PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps)
+void UVDSCrashFXSubsystem::PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps, bool bScenery)
 {
 	UWorld* World = GetWorld();
 	if (!World) return;
@@ -2005,12 +2007,23 @@ void UVDSCrashFXSubsystem::PlayCrashSound(const FVector& WorldPos, float ImpactD
 		case VDS::CrashLayerKind::Body:
 			Kind = Mix.Tier == VDS::CrashTier::Heavy ? EVDSSound::CrashHeavy
 				: (Mix.Tier == VDS::CrashTier::Medium ? EVDSSound::CrashMedium : EVDSSound::CrashLight);
+			// A barrier or wall gives a duller knock than another car's body.
+			if (bScenery && GetSound(EVDSSound::ScenicHit))
+			{
+				Kind = EVDSSound::ScenicHit;
+			}
 			break;
 		case VDS::CrashLayerKind::Crunch:     Kind = EVDSSound::Crunch; break;
 		case VDS::CrashLayerKind::DebrisTail: Kind = EVDSSound::DebrisTail; bSmall = true; break;
 		case VDS::CrashLayerKind::LowBoom:    Kind = EVDSSound::LowBoom; break;
 		}
 		PlayLater(PickSound(Kind), WorldPos, Layer.Volume, FMath::FRandRange(0.94f, 1.06f), bSmall, Layer.DelaySeconds);
+	}
+
+	float GroanDelay = 0.0f;
+	if (GetSound(EVDSSound::Groan) && Groans.Accept(World->GetRealTimeSeconds(), Mix.Tier, FMath::FRand(), GroanDelay))
+	{
+		PlayLater(PickSound(EVDSSound::Groan), WorldPos, 0.45f, FMath::FRandRange(0.92f, 1.08f), true, GroanDelay);
 	}
 }
 
@@ -2073,6 +2086,7 @@ void UVDSCrashFXSubsystem::ClearAllFX()
 	++SoundGeneration;
 	PendingSounds.Reset();
 	CrashBudget.Reset();
+	Groans.Reset();
 	RecentGlass.Reset();
 	if (FXActor.IsValid())
 	{

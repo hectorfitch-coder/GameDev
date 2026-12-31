@@ -34,7 +34,7 @@ SCRAPES = (530075, 422437, 422431, 104348)
 TYRES = (71741, 76806)
 ENGINES = {391671: 140.0}  # made-up firing frequency of the fake
 AT_LEAST = dict(CrashLight=4, CrashMedium=4, CrashHeavy=4, GlassBreak=4, PanelDrop=4, Crunch=3, DebrisTail=3,
-                GlassTinkle=3, Explosion=3, LowBoom=2, WheelDrop=2, TyreBlowout=2)
+                GlassTinkle=3, Explosion=3, LowBoom=2, WheelDrop=2, TyreBlowout=2, ScenicHit=4, Groan=3)
 LOOPS = ("TyreScreech", "MetalScrape", "FireLoop", "EngineIdle", "EngineLow", "EngineHigh",
          "TruckIdle", "TruckHigh", "RoadNoise")
 FIRING = dict(EngineIdle=900 / 15, EngineLow=2600 / 30, EngineHigh=5000 / 30, TruckIdle=600 / 20,
@@ -148,7 +148,7 @@ def main():
         return [w for w in re.findall(r"^\s*(\w+)\s*,?", body, re.M) if w != "Count"]
 
     banks, cues = enum("EVDSSound"), enum("EVDSUICue")
-    assert len(banks) == 21 and len(cues) == 8, (banks, cues)
+    assert len(banks) == 23 and len(cues) == 8, (banks, cues)
     assert set(recipes["banks"]) == set(banks), set(recipes["banks"]) ^ set(banks)
     assert set(recipes["ui"]["cues"]) == set(cues)
     for bank in banks:
@@ -162,6 +162,10 @@ def main():
     layers = [l for b in recipes["banks"].values() for v in b["variants"] for l in v if "source" in l]
     assert not any(ms.null_fields(j) for j in ms.jobs_from(recipes))
     assert {l["source"] for l in layers} == set(CRASHES + GLASS + SCRAPES + TYRES) | set(ENGINES)
+    # A groan is slow bending: it swells rather than strikes, and lasts 1.2 to 2 s.
+    for variant in recipes["banks"]["Groan"]["variants"]:
+        assert all(l["fade_in"] >= 0.06 and 0.4 <= l["pitch"] <= 0.6 and l["lowpass"] <= 1800 for l in variant)
+        assert 1.2 <= max(l.get("delay", 0.0) + l["length"] / l["pitch"] for l in variant) <= 2.0
 
     with tempfile.TemporaryDirectory() as temp:
         sources, first, second, spare = (os.path.join(temp, n) for n in ("sources", "a", "b", "c"))

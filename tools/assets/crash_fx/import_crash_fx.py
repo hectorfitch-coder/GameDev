@@ -34,7 +34,8 @@ MAT_DEST = "/Game/Materials"
 LOOP_BANKS = ("TyreScreech", "MetalScrape", "FireLoop", "EngineIdle", "EngineLow",
               "EngineHigh", "TruckIdle", "TruckHigh", "RoadNoise")
 ONE_SHOT_BANKS = ("CrashLight", "CrashMedium", "CrashHeavy", "Crunch", "DebrisTail", "LowBoom",
-                  "GlassBreak", "GlassTinkle", "PanelDrop", "WheelDrop", "TyreBlowout", "Explosion")
+                  "GlassBreak", "GlassTinkle", "PanelDrop", "WheelDrop", "TyreBlowout", "Explosion",
+                  "ScenicHit", "Groan")
 UI_CUES = ("CountdownTick", "BlastReady", "TargetHit", "ResultNone", "ResultBronze",
            "ResultSilver", "ResultGold", "ResultPlatinum")
 

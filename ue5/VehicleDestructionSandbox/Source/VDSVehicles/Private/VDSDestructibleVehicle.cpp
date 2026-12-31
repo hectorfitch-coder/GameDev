@@ -430,6 +430,7 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	}
 	Shake.Reset();
 	ImpactFXGate.Reset();
+	LoopDipAge = 100.0f;
 	bAudioInitialised = false; // the engine sounds depend on the kind of vehicle
 	// The hull is shaped for the old body.
 	SetPersonHullActive(false);
@@ -1880,7 +1881,10 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	DriveVDSLoop(ScreechAudioComp, bScreeching, ScreechVolume, ScreechPitch);
 	DriveVDSLoop(ScrapeAudioComp, bGrinding, ScrapeVolume, ScrapePitch);
 	const float SpeedNorm = FMath::Clamp(SpeedKmh / 150.0f, 0.0f, 1.0f);
-	DriveVDSLoop(RoadAudioComp, bLive && SpeedKmh > 8.0f, 0.5f * SpeedNorm, FMath::Lerp(0.85f, 1.2f, SpeedNorm));
+	// The engine and road step back so that a heavy crash stands out.
+	LoopDipAge = FMath::Min(LoopDipAge + DeltaSeconds, 100.0f);
+	const float Dip = VDS::CrashDipGain(LoopDipAge);
+	DriveVDSLoop(RoadAudioComp, bLive && SpeedKmh > 8.0f, 0.5f * SpeedNorm * Dip, FMath::Lerp(0.85f, 1.2f, SpeedNorm));
 
 	const bool bEngineRunning = bLive && EngineHealth > 0.12f;
 	const float Throttle = FMath::Min(FMath::Abs(ThrottleInput), 1.0f);
@@ -1892,14 +1896,14 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 		for (int32 i = 0; i < 3; ++i)
 		{
 			const VDS::EngineLayer Layer = EngineSound.Layer(i);
-			DriveVDSLoop(Loops[i], bEngineRunning, Layer.Gain * Master, Layer.Pitch);
+			DriveVDSLoop(Loops[i], bEngineRunning, Layer.Gain * Master * Dip, Layer.Pitch);
 		}
 	}
 	else
 	{
 		const float Pitch = FMath::Lerp(0.72f, bBoost ? 2.25f : 1.90f, SpeedNorm) + (Throttle * 0.18f);
 		const float Volume = FMath::Lerp(0.18f, 0.42f, FMath::Max(SpeedNorm, Throttle * 0.7f));
-		DriveVDSLoop(EngineAudioComp, bEngineRunning, Volume, Pitch);
+		DriveVDSLoop(EngineAudioComp, bEngineRunning, Volume * Dip, Pitch);
 	}
 }
 
@@ -2446,7 +2450,7 @@ void AVDSDestructibleVehicle::AddCameraShake(float DeltaVMps)
 void AVDSDestructibleVehicle::HandleChassisHit(
 	UPrimitiveComponent* /*HitComponent*/,
 	AActor* OtherActor,
-	UPrimitiveComponent* /*OtherComp*/,
+	UPrimitiveComponent* OtherComp,
 	FVector NormalImpulse,
 	const FHitResult& Hit)
 {
@@ -2552,7 +2556,10 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 		}
 		SteeringBias = FMath::Clamp((WheelToeDeg[0] + WheelToeDeg[1]) * 0.016f, -0.35f, 0.35f);
 
-		PlayImpactEffects(Hit.ImpactPoint, Hit.ImpactNormal, DeltaVMps);
+		// The road, barriers and walls, as against another car or a loose part.
+		const bool bScenery = OtherComp && OtherComp->GetCollisionObjectType() == ECC_WorldStatic
+			&& !Cast<AVDSDestructibleVehicle>(OtherActor) && !Cast<AVDSDebrisPiece>(OtherActor);
+		PlayImpactEffects(Hit.ImpactPoint, Hit.ImpactNormal, DeltaVMps, bScenery);
 		if (!bAIControlled && DeltaVMps > 15.0f)
 		{
 			OnHeavyImpact.Broadcast(DeltaVMps);
@@ -2562,7 +2569,7 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 	TryNitroRam(OtherActor, Hit.ImpactPoint, NormalImpulse);
 }
 
-void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps)
+void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps, bool bScenery)
 {
 	UWorld* World = GetWorld();
 	// A crushing contact reports a hit every physics step: only new blows make a show.
@@ -2591,18 +2598,31 @@ void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVec
 
 			const int32 PaintBits = FMath::Clamp(static_cast<int32>(DeltaVMps * 2.5f), 5, 30);
 			const int32 PlasticBits = FMath::Clamp(static_cast<int32>(DeltaVMps * 2.0f), 4, 24);
-			FX->SpawnBits(Point + Normal * 10.0f, Velocity, Normal, PaintBits, BodyPaintColour, 1.5f, 5.0f, 420.0f);
-			FX->SpawnBits(Point + Normal * 10.0f, Velocity, Normal, PlasticBits, FLinearColor(0.02f, 0.02f, 0.022f), 2.0f, 6.0f, 360.0f);
+			// Against concrete, half of the paint and plastic gives way to grit and dust.
+			const int32 Share = bScenery ? 2 : 1;
+			FX->SpawnBits(Point + Normal * 10.0f, Velocity, Normal, PaintBits / Share, BodyPaintColour, 1.5f, 5.0f, 420.0f);
+			FX->SpawnBits(Point + Normal * 10.0f, Velocity, Normal, PlasticBits / Share, FLinearColor(0.02f, 0.02f, 0.022f), 2.0f, 6.0f, 360.0f);
+			if (bScenery)
+			{
+				const int32 GritBits = FMath::Clamp(static_cast<int32>(DeltaVMps * 2.0f), 5, 20);
+				FX->SpawnBits(Point + Normal * 10.0f, Velocity, Normal, GritBits, FLinearColor(0.45f, 0.44f, 0.42f), 1.0f, 3.5f, 380.0f);
+				FX->SpawnSmokePuff(Point + Normal * 25.0f, Normal * 60.0f + FVector(0.0f, 0.0f, 40.0f),
+					FLinearColor(0.70f, 0.68f, 0.64f, 0.4f), 40.0f, 170.0f, 1.3f);
+			}
 			if (DeltaVMps >= 12.0f)
 			{
 				FX->FlashAt(Point);
 			}
 		}
-		FX->PlayCrashSound(Point, DeltaVMps);
+		FX->PlayCrashSound(Point, DeltaVMps, bScenery);
 	}
 
 	if (!bAIControlled)
 	{
+		if (VDS::TierOf(DeltaVMps) == VDS::CrashTier::Heavy)
+		{
+			LoopDipAge = 0.0f;
+		}
 		if (DeltaVMps > 2.2f)
 		{
 			AddCameraShake(DeltaVMps);

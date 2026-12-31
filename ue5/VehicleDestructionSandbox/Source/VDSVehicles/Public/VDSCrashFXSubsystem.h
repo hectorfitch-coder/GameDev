@@ -38,6 +38,8 @@ enum class EVDSSound : uint8
 	TruckIdle,
 	TruckHigh,
 	RoadNoise,
+	ScenicHit,
+	Groan,
 	Count
 };
 
@@ -373,7 +375,7 @@ public:
 	bool IsPointOnFluidPuddle(const FVector& WorldPos) const;
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
-	void PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps);
+	void PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps, bool bScenery = false);
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
 	void PlayGlassShatterSound(const FVector& WorldPos);
@@ -479,6 +481,7 @@ private:
 	bool bAudioLoaded = false;
 	bool bAssetsPreloaded = false;
 	VDS::VoiceBudget CrashBudget;
+	VDS::GroanRule Groans;
 	/** Times and places of recent glass breaks. */
 	TArray<TPair<double, FVector>> RecentGlass;
 	/** Raised when the FX are cleared, so that sounds still waiting to play are dropped. */
