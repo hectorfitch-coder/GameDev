@@ -3,6 +3,9 @@
 > **Instructions for the Antigravity agent on Hector's brother's Windows x64 RTX PC:**  
 > Read this entire file before making changes. Follow each step cleanly and verify every build.
 
+> **Superseded on 31 December 2026. Do not follow this page.** To update the game, follow `AGENT-UPDATE.md` in the
+> root of the repository. DLSS is being built separately and will come as its own release.
+
 ## Project Context
 
 - **Game:** **Pileup Lab** (fictional highway-style physics-based vehicle destruction sandbox)

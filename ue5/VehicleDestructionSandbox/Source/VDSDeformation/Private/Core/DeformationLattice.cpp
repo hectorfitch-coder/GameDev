@@ -10,7 +10,8 @@ namespace VDS
 		const char* const kPartNames[] = {
 			"FrontBumper", "RearBumper", "Bonnet",
 			"DoorFrontLeft", "DoorFrontRight", "DoorRearLeft", "DoorRearRight",
-			"WheelFrontLeft", "WheelFrontRight", "WheelRearLeft", "WheelRearRight"
+			"WheelFrontLeft", "WheelFrontRight", "WheelRearLeft", "WheelRearRight",
+			"BootLid", "WingFrontLeft", "WingFrontRight"
 		};
 		const char* const kGlassNames[] = {
 			"Windscreen", "RearWindow", "SideLeft", "SideRight"
@@ -224,6 +225,9 @@ namespace VDS
 		SetPart(DetachablePartId::WheelFrontRight, {  H.x * 0.92f, -H.y * 0.70f,  H.z * 0.62f }, 22000.0f);
 		SetPart(DetachablePartId::WheelRearLeft,   { -H.x * 0.92f, -H.y * 0.70f, -H.z * 0.60f }, 24000.0f);
 		SetPart(DetachablePartId::WheelRearRight,  {  H.x * 0.92f, -H.y * 0.70f, -H.z * 0.60f }, 24000.0f);
+		SetPart(DetachablePartId::BootLid,         { 0.0f,      H.y * 0.25f, -H.z * 0.80f }, 13500.0f);
+		SetPart(DetachablePartId::WingFrontLeft,   { -H.x * 0.95f, H.y * 0.05f, H.z * 0.62f }, 17000.0f);
+		SetPart(DetachablePartId::WingFrontRight,  {  H.x * 0.95f, H.y * 0.05f, H.z * 0.62f }, 17000.0f);
 
 		auto SetGlass = [&](GlassPaneId Id, Vec3 Centre, float Threshold)
 		{
@@ -433,7 +437,8 @@ namespace VDS
 				DetachedPartEvent Ev;
 				Ev.Part = static_cast<DetachablePartId>(i);
 				Ev.LocalReleasePos = Slot.LocalAnchor;
-				Ev.ImpulseVelocity = Dir * Clamp(DeltaV * 0.65f, 2.0f, 18.0f) + Vec3(0.0f, 2.8f, 0.0f);
+				// The hit slows the vehicle; the loose part carries on, so relative to the vehicle it leaves against the hit.
+				Ev.ImpulseVelocity = Dir * -Clamp(DeltaV * 0.35f, 0.5f, 5.0f) + Vec3(0.0f, 0.8f, 0.0f);
 				Ev.TimeSeconds = Event.TimeSeconds;
 				Result.DetachedParts.push_back(Ev);
 			}

@@ -54,6 +54,12 @@ AVDSCrashFXActor::AVDSCrashFXActor()
 	FireMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	FireMesh->SetCastShadow(false);
 	FireMesh->bUseAsyncCooking = false;
+
+	BloodMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("BloodMesh"));
+	BloodMesh->SetupAttachment(Root);
+	BloodMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	BloodMesh->SetCastShadow(false);
+	BloodMesh->bUseAsyncCooking = false;
 }
 
 void AVDSCrashFXActor::BeginPlay()
@@ -179,6 +185,41 @@ void AVDSCrashFXActor::AddFire(const FVector& Pos, const FVector& Vel, float Sta
 	Fire.Add(F);
 }
 
+void AVDSCrashFXActor::AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm)
+{
+	ApplyMaterials();
+	const FVector2D Delta(End.X - Start.X, End.Y - Start.Y);
+	const bool bPool = Delta.IsNearlyZero();
+	FBloodMark Mark;
+	Mark.Center = (Start + End) * 0.5f + FVector(0.0f, 0.0f, bPool ? 1.6f : 1.4f);
+	if (!bPool)
+	{
+		Mark.Along = Delta.GetSafeNormal();
+		Mark.HalfLengthExtraCm = static_cast<float>(Delta.Size()) * 0.5f;
+	}
+	Mark.MaxRadiusCm = RadiusCm;
+	Mark.CurrentRadiusCm = bPool ? FMath::Min(6.0f, RadiusCm) : RadiusCm;
+
+	if (BloodMarks.Num() < MaxBloodMarks)
+	{
+		BloodMarks.Add(Mark);
+	}
+	else
+	{
+		BloodMarks[BloodWriteIndex] = Mark;
+		BloodWriteIndex = (BloodWriteIndex + 1) % MaxBloodMarks;
+	}
+	bBloodDirty = true;
+}
+
+void AVDSCrashFXActor::ClearBlood()
+{
+	BloodMarks.Reset();
+	BloodWriteIndex = 0;
+	bBloodDirty = false;
+	if (BloodMesh) BloodMesh->ClearAllMeshSections();
+}
+
 bool AVDSCrashFXActor::IsPointOnPuddle(const FVector& WorldPos) const
 {
 	for (const FFluidPuddle& P : Puddles)
@@ -207,6 +248,7 @@ void AVDSCrashFXActor::ClearAll()
 	if (SkidMesh) SkidMesh->ClearAllMeshSections();
 	if (PuddleMesh) PuddleMesh->ClearAllMeshSections();
 	if (FireMesh) FireMesh->ClearAllMeshSections();
+	ClearBlood();
 }
 
 namespace
@@ -273,6 +315,15 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 		}
 	}
 
+	for (FBloodMark& Mark : BloodMarks)
+	{
+		if (Mark.CurrentRadiusCm < Mark.MaxRadiusCm)
+		{
+			Mark.CurrentRadiusCm = FMath::Min(Mark.MaxRadiusCm, Mark.CurrentRadiusCm + 6.0f * Dt);
+			bBloodDirty = true;
+		}
+	}
+
 	// Update rising additive engine-bay fire tongues.
 	for (int32 i = Fire.Num() - 1; i >= 0; --i)
 	{
@@ -304,6 +355,11 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 		{
 			RebuildPuddlesMesh();
 			bPuddlesDirty = false;
+		}
+		if (bBloodDirty)
+		{
+			RebuildBloodMesh();
+			bBloodDirty = false;
 		}
 	}
 }
@@ -553,6 +609,54 @@ void AVDSCrashFXActor::RebuildPuddlesMesh()
 	if (PuddleMat) PuddleMesh->SetMaterial(0, PuddleMat);
 }
 
+void AVDSCrashFXActor::RebuildBloodMesh()
+{
+	if (!BloodMesh || BloodMarks.Num() == 0)
+	{
+		return;
+	}
+
+	TArray<FVector> Verts;
+	TArray<int32> Tris;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UVs;
+	TArray<FLinearColor> Colors;
+	TArray<FProcMeshTangent> Tangents;
+
+	const int32 N = BloodMarks.Num();
+	Verts.Reserve(N * 4);
+	Tris.Reserve(N * 6);
+	Normals.Reserve(N * 4);
+	UVs.Reserve(N * 4);
+	Colors.Reserve(N * 4);
+	Tangents.Reserve(N * 4);
+
+	const FLinearColor Blood(0.09f, 0.002f, 0.002f, 0.92f);
+	for (const FBloodMark& Mark : BloodMarks)
+	{
+		const float R = Mark.CurrentRadiusCm;
+		const FVector X = FVector(Mark.Along.X, Mark.Along.Y, 0.0f) * (R + Mark.HalfLengthExtraCm);
+		const FVector Y = FVector(-Mark.Along.Y, Mark.Along.X, 0.0f) * R;
+		const int32 Base = Verts.Num();
+		Verts.Add(Mark.Center - X - Y);
+		Verts.Add(Mark.Center + X - Y);
+		Verts.Add(Mark.Center + X + Y);
+		Verts.Add(Mark.Center - X + Y);
+		for (int32 k = 0; k < 4; ++k)
+		{
+			Normals.Add(FVector::UpVector);
+			Colors.Add(Blood);
+			Tangents.Add(FProcMeshTangent(1, 0, 0));
+		}
+		UVs.Add(FVector2D(0, 0)); UVs.Add(FVector2D(1, 0)); UVs.Add(FVector2D(1, 1)); UVs.Add(FVector2D(0, 1));
+		Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
+		Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
+	}
+
+	BloodMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);
+	if (PuddleMat) BloodMesh->SetMaterial(0, PuddleMat);
+}
+
 void AVDSCrashFXActor::RebuildFireMesh()
 {
 	if (!FireMesh)
@@ -726,6 +830,22 @@ void UVDSCrashFXSubsystem::SpawnFluidPuddle(const FVector& WorldPos, const FLine
 	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
 	{
 		Actor->AddFluidPuddle(WorldPos, Tint, MaxRadiusCm);
+	}
+}
+
+void UVDSCrashFXSubsystem::AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm)
+{
+	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
+	{
+		Actor->AddBloodMark(Start, End, RadiusCm);
+	}
+}
+
+void UVDSCrashFXSubsystem::ClearBlood()
+{
+	if (FXActor.IsValid())
+	{
+		FXActor->ClearBlood();
 	}
 }
 

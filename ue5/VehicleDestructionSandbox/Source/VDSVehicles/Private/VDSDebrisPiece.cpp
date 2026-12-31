@@ -1,7 +1,15 @@
 #include "VDSDebrisPiece.h"
+#include "VDSInjurySubsystem.h"
+#include "Engine/World.h"
 #include "Components/BoxComponent.h"
+#include "Engine/OverlapResult.h"
+#include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #include "ProceduralMeshComponent.h"
+#include "TimerManager.h"
+#include "VDSDeformationComponent.h"
+#include "VDSDestructibleVehicle.h"
 
 AVDSDebrisPiece::AVDSDebrisPiece()
 {
@@ -13,8 +21,9 @@ AVDSDebrisPiece::AVDSDebrisPiece()
 	CollisionBox->SetGenerateOverlapEvents(false);
 	CollisionBox->SetSimulatePhysics(true);
 	CollisionBox->SetEnableGravity(true);
-	CollisionBox->SetLinearDamping(0.25f);
-	CollisionBox->SetAngularDamping(0.45f);
+	CollisionBox->SetLinearDamping(0.1f);
+	CollisionBox->SetAngularDamping(0.9f);
+	CollisionBox->SetMaxDepenetrationVelocity(NAME_None, MaxDepenetrationCmPerSec);
 	SetRootComponent(CollisionBox);
 
 	VisualMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("VisualMesh"));
@@ -22,6 +31,25 @@ AVDSDebrisPiece::AVDSDebrisPiece()
 	VisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	VisualMesh->bUseAsyncCooking = false;
 	ApplyDefaultMaterial();
+}
+
+void AVDSDebrisPiece::BeginPlay()
+{
+	Super::BeginPlay();
+	CollisionBox->SetPhysMaterialOverride(GetCrashMaterial(ESurface::Debris));
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->RegisterMover(CollisionBox, nullptr);
+	}
+}
+
+void AVDSDebrisPiece::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->UnregisterMover(CollisionBox);
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void AVDSDebrisPiece::ApplyDefaultMaterial()
@@ -75,18 +103,144 @@ void AVDSDebrisPiece::ApplyMaterialOverride(const TCHAR* AssetPath)
 	}
 }
 
-void AVDSDebrisPiece::InitialiseDebris(
-	const FVector& HalfExtentsCm,
-	const FLinearColor& PaintColour,
-	float MassKg,
-	const FVector& InitialVelocityCmPerSec,
-	const FVector& AngularImpulseDegPerSec)
+UPhysicalMaterial* AVDSDebrisPiece::GetCrashMaterial(ESurface Surface)
+{
+	static UPhysicalMaterial* Materials[2] = {};
+	UPhysicalMaterial*& Material = Materials[static_cast<int32>(Surface)];
+	if (!Material)
+	{
+		const bool bVehicle = Surface == ESurface::Vehicle;
+		Material = NewObject<UPhysicalMaterial>(GetTransientPackage(), NAME_None, RF_Transient);
+		Material->AddToRoot();
+		// The engine default bounces back 30% of the speed. Crumpling metal gives back next to nothing.
+		Material->Restitution = bVehicle ? 0.0f : 0.05f;
+		Material->bOverrideRestitutionCombineMode = true;
+		Material->RestitutionCombineMode = EFrictionCombineMode::Min;
+		// Sheet metal. Averaged with the road's 0.7; the launch ramp's own material still wins.
+		Material->Friction = bVehicle ? 0.45f : 0.55f;
+		Material->StaticFriction = Material->Friction + 0.05f;
+		if (!bVehicle)
+		{
+			// Let light pieces go to sleep as soon as they have all but stopped.
+			Material->SleepLinearVelocityThreshold = 6.0f;
+			Material->SleepAngularVelocityThreshold = 0.25f;
+		}
+	}
+	return Material;
+}
+
+void AVDSDebrisPiece::SetUpBody(const FVector& HalfExtentsCm, float MassKg, const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec)
 {
 	CollisionBox->SetBoxExtent(HalfExtentsCm, true);
 	CollisionBox->SetMassOverrideInKg(NAME_None, FMath::Max(0.5f, MassKg), true);
-	BuildBoxMesh(HalfExtentsCm, PaintColour);
-	CollisionBox->SetPhysicsLinearVelocity(InitialVelocityCmPerSec);
-	CollisionBox->SetPhysicsAngularVelocityInDegrees(AngularImpulseDegPerSec);
+	CollisionBox->SetPhysicsLinearVelocity(VelocityCmPerSec);
+	CollisionBox->SetPhysicsAngularVelocityInDegrees(SpinDegPerSec);
+}
+
+void AVDSDebrisPiece::PassThroughVehicles()
+{
+	CollisionBox->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
+	CollisionBox->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore); // the wheels' traces
+	CollisionBox->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+}
+
+void AVDSDebrisPiece::InitialiseShard(
+	float RadiusCm,
+	const FLinearColor& Colour,
+	float MassKg,
+	const FVector& InitialVelocityCmPerSec,
+	const FVector& SpinDegPerSec)
+{
+	BuildShardMesh(RadiusCm, 0.35f, Colour);
+	VisualMesh->SetCastShadow(false);
+	SetUpBody(FVector(RadiusCm * 0.6f, RadiusCm * 0.6f, 1.0f), MassKg, InitialVelocityCmPerSec, SpinDegPerSec);
+}
+
+void AVDSDebrisPiece::InitialiseVehiclePart(
+	const TArray<FVDSCutSection>& Sections,
+	const FBox& Bounds,
+	bool bSheetMetal,
+	float MassKg,
+	const FVector& InitialVelocityCmPerSec,
+	const FVector& SpinDegPerSec)
+{
+	constexpr double SheetThicknessCm = 1.0;
+	const FVector Centre = Bounds.GetCenter();
+	VisualMesh->ClearAllMeshSections();
+	for (int32 SecIdx = 0; SecIdx < Sections.Num(); ++SecIdx)
+	{
+		const FVDSCutSection& Src = Sections[SecIdx];
+		TArray<FVector> Verts = Src.Verts;
+		for (FVector& V : Verts)
+		{
+			V -= Centre;
+		}
+		TArray<int32> Tris = Src.Tris;
+		TArray<FVector> Normals = Src.Normals;
+		TArray<FVector2D> UVs = Src.UVs;
+		TArray<FColor> Colors = Src.Colors;
+		TArray<FProcMeshTangent> Tangents = Src.Tangents;
+		if (bSheetMetal && Src.Material && !Src.Material->IsTwoSided())
+		{
+			// Body panels are single sheets that vanish from behind, so add an inner skin.
+			const int32 NumVerts = Verts.Num();
+			for (int32 i = 0; i < NumVerts; ++i)
+			{
+				Verts.Add(FVector(Verts[i] - Normals[i] * SheetThicknessCm));
+				Normals.Add(-Src.Normals[i]);
+			}
+			UVs.Append(Src.UVs);
+			Colors.Append(Src.Colors);
+			Tangents.Append(Src.Tangents);
+			for (int32 t = 0; t + 2 < Src.Tris.Num(); t += 3)
+			{
+				Tris.Add(Src.Tris[t] + NumVerts);
+				Tris.Add(Src.Tris[t + 2] + NumVerts);
+				Tris.Add(Src.Tris[t + 1] + NumVerts);
+			}
+		}
+		VisualMesh->CreateMeshSection(SecIdx, Verts, Tris, Normals, UVs, Colors, Tangents, false);
+		VisualMesh->SetMaterial(SecIdx, Src.Material);
+	}
+	VisualMesh->SetCullDistance(15000.0f);
+
+	// A panel is curved, so a box around all of it would hold it off the road: trim the thinnest side.
+	// A wheel is round, so trim the other two, or the box's corners would start in the road.
+	FVector Half = Bounds.GetExtent();
+	const int32 Thin = (Half.X <= Half.Y && Half.X <= Half.Z) ? 0 : ((Half.Y <= Half.Z) ? 1 : 2);
+	for (int32 Axis = 0; Axis < 3; ++Axis)
+	{
+		if (bSheetMetal == (Axis == Thin))
+		{
+			Half[Axis] *= bSheetMetal ? 0.6 : 0.85;
+		}
+	}
+	SetUpBody(Half.ComponentMax(FVector(2.5)), MassKg, InitialVelocityCmPerSec, SpinDegPerSec);
+
+	// The part starts inside its own vehicle. Pass through vehicles until it is clear, or the overlap would throw both apart.
+	PassThroughVehicles();
+	ClearanceChecksLeft = 8;
+	GetWorldTimerManager().SetTimer(ClearanceTimer, this, &AVDSDebrisPiece::CollideOnceClear, 0.5f, true);
+}
+
+void AVDSDebrisPiece::CollideOnceClear()
+{
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(VDSDebrisClear), false, this);
+	TArray<FOverlapResult> Overlaps;
+	GetWorld()->OverlapMultiByObjectType(
+		Overlaps, CollisionBox->GetComponentLocation(), CollisionBox->GetComponentQuat(),
+		FCollisionObjectQueryParams(ECC_PhysicsBody), CollisionBox->GetCollisionShape(10.0f), Params);
+	// Only vehicles hold the part back: shards and other loose parts are physics bodies too and would never clear.
+	const bool bClear = !Overlaps.ContainsByPredicate(
+		[](const FOverlapResult& Overlap) { return Cast<AVDSDestructibleVehicle>(Overlap.GetActor()) != nullptr; });
+	if (bClear)
+	{
+		CollisionBox->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Block);
+	}
+	if (bClear || --ClearanceChecksLeft <= 0)
+	{
+		GetWorldTimerManager().ClearTimer(ClearanceTimer);
+	}
 }
 
 void AVDSDebrisPiece::InitialiseCylinderDebris(
@@ -97,14 +251,11 @@ void AVDSDebrisPiece::InitialiseCylinderDebris(
 	const FVector& InitialVelocityCmPerSec,
 	const FVector& AngularImpulseDegPerSec)
 {
-	CollisionBox->SetBoxExtent(FVector(RadiusCm, WidthCm * 0.5f, RadiusCm), true);
-	CollisionBox->SetMassOverrideInKg(NAME_None, FMath::Max(1.0f, MassKg), true);
 	BuildCylinderMesh(RadiusCm, WidthCm, PaintColour, 12);
-	CollisionBox->SetPhysicsLinearVelocity(InitialVelocityCmPerSec);
-	CollisionBox->SetPhysicsAngularVelocityInDegrees(AngularImpulseDegPerSec);
+	SetUpBody(FVector(RadiusCm, WidthCm * 0.5f, RadiusCm), MassKg, InitialVelocityCmPerSec, AngularImpulseDegPerSec);
 }
 
-void AVDSDebrisPiece::BuildBoxMesh(const FVector& H, const FLinearColor& Colour)
+void AVDSDebrisPiece::BuildShardMesh(float RadiusCm, float HalfThicknessCm, const FLinearColor& Colour)
 {
 	TArray<FVector> Verts;
 	TArray<int32> Tris;
@@ -113,27 +264,44 @@ void AVDSDebrisPiece::BuildBoxMesh(const FVector& H, const FLinearColor& Colour)
 	TArray<FLinearColor> Colors;
 	TArray<FProcMeshTangent> Tangents;
 
-	auto AddQuad = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FVector& N)
+	auto AddFace = [&](TConstArrayView<FVector> Loop)
 	{
+		const FVector Normal = FVector::CrossProduct(Loop[2] - Loop[0], Loop[1] - Loop[0]).GetSafeNormal();
 		const int32 Base = Verts.Num();
-		Verts.Add(A); Verts.Add(B); Verts.Add(C); Verts.Add(D);
-		for (int32 i = 0; i < 4; ++i)
+		for (const FVector& P : Loop)
 		{
-			Normals.Add(N);
+			Verts.Add(P);
+			Normals.Add(Normal);
+			UVs.Add(FVector2D(P.X, P.Y) * 0.05);
 			Colors.Add(Colour);
 			Tangents.Add(FProcMeshTangent(1, 0, 0));
 		}
-		UVs.Add(FVector2D(0, 0)); UVs.Add(FVector2D(1, 0)); UVs.Add(FVector2D(1, 1)); UVs.Add(FVector2D(0, 1));
-		Tris.Add(Base + 0); Tris.Add(Base + 1); Tris.Add(Base + 2);
-		Tris.Add(Base + 0); Tris.Add(Base + 2); Tris.Add(Base + 3);
+		for (int32 i = 1; i + 1 < Loop.Num(); ++i)
+		{
+			Tris.Add(Base); Tris.Add(Base + i); Tris.Add(Base + i + 1);
+		}
 	};
 
-	AddQuad({ H.X,-H.Y,-H.Z }, { H.X, H.Y,-H.Z }, { H.X, H.Y, H.Z }, { H.X,-H.Y, H.Z }, { 1, 0, 0 });
-	AddQuad({-H.X, H.Y,-H.Z }, {-H.X,-H.Y,-H.Z }, {-H.X,-H.Y, H.Z }, {-H.X, H.Y, H.Z }, {-1, 0, 0 });
-	AddQuad({-H.X, H.Y,-H.Z }, { H.X, H.Y,-H.Z }, { H.X, H.Y, H.Z }, {-H.X, H.Y, H.Z }, { 0, 1, 0 });
-	AddQuad({ H.X,-H.Y,-H.Z }, {-H.X,-H.Y,-H.Z }, {-H.X,-H.Y, H.Z }, { H.X,-H.Y, H.Z }, { 0,-1, 0 });
-	AddQuad({-H.X,-H.Y, H.Z }, { H.X,-H.Y, H.Z }, { H.X, H.Y, H.Z }, {-H.X, H.Y, H.Z }, { 0, 0, 1 });
-	AddQuad({-H.X, H.Y,-H.Z }, { H.X, H.Y,-H.Z }, { H.X,-H.Y,-H.Z }, {-H.X,-H.Y,-H.Z }, { 0, 0,-1 });
+	// A thin splinter with three to five uneven corners.
+	const int32 Corners = FMath::RandRange(3, 5);
+	TArray<FVector> Top, Bottom;
+	for (int32 i = 0; i < Corners; ++i)
+	{
+		const float Angle = -2.0f * PI * (i + FMath::FRandRange(-0.3f, 0.3f)) / Corners;
+		const float R = RadiusCm * FMath::FRandRange(0.55f, 1.0f);
+		Top.Add(FVector(FMath::Cos(Angle) * R, FMath::Sin(Angle) * R, HalfThicknessCm));
+		Bottom.Insert(Top.Last() - FVector(0.0f, 0.0f, 2.0f * HalfThicknessCm), 0);
+	}
+	AddFace(Top);
+	AddFace(Bottom);
+	for (int32 i = 0; i < Corners; ++i)
+	{
+		const FVector& A = Top[i];
+		const FVector& B = Top[(i + 1) % Corners];
+		const FVector Down(0.0f, 0.0f, 2.0f * HalfThicknessCm);
+		const FVector Edge[4] = { B, A, A - Down, B - Down };
+		AddFace(Edge);
+	}
 
 	VisualMesh->ClearAllMeshSections();
 	VisualMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, Tangents, false);

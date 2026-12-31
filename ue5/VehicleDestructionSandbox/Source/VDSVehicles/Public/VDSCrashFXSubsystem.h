@@ -38,6 +38,13 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
 	TObjectPtr<UProceduralMeshComponent> FireMesh;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
+	TObjectPtr<UProceduralMeshComponent> BloodMesh;
+
+	/** A pool when Start equals End, otherwise a smear between them. Kept apart from puddles so cars do not skid on it. */
+	void AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm);
+	void ClearBlood();
+
 	void AddSpark(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float Lifetime);
 	void AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime);
 	void AddSkid(const FVector& StartWorld, const FVector& EndWorld, float WidthCm, float Alpha);
@@ -87,6 +94,15 @@ private:
 		float MaxRadiusCm = 145.0f;
 	};
 
+	struct FBloodMark
+	{
+		FVector Center = FVector::ZeroVector;
+		FVector2D Along = FVector2D(1.0f, 0.0f);
+		float HalfLengthExtraCm = 0.0f;
+		float CurrentRadiusCm = 6.0f;
+		float MaxRadiusCm = 20.0f;
+	};
+
 	struct FFireParticle
 	{
 		FVector Pos = FVector::ZeroVector;
@@ -103,6 +119,9 @@ private:
 	void RebuildSkidsMesh();
 	void RebuildPuddlesMesh();
 	void RebuildFireMesh();
+	void RebuildBloodMesh();
+
+	static constexpr int32 MaxBloodMarks = 120;
 
 	static constexpr int32 MaxSparks = 220;
 	static constexpr int32 MaxSmoke = 150;
@@ -115,6 +134,9 @@ private:
 	TArray<FSkidSegment> Skids;
 	TArray<FFluidPuddle> Puddles;
 	TArray<FFireParticle> Fire;
+	TArray<FBloodMark> BloodMarks;
+	int32 BloodWriteIndex = 0;
+	bool bBloodDirty = false;
 	int32 SkidWriteIndex = 0;
 	int32 PuddleWriteIndex = 0;
 	bool bSkidsDirty = false;
@@ -200,6 +222,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
 	void PlayTyreBlowoutSound(const FVector& WorldPos);
+
+	void AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm);
+	void ClearBlood();
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
 	void ClearAllFX();

@@ -5,12 +5,13 @@
 #include "VDSDebrisPiece.generated.h"
 
 class UBoxComponent;
+class UPhysicalMaterial;
 class UProceduralMeshComponent;
+struct FVDSCutSection;
 
 /**
- * Lightweight physics-simulated debris chunk (detached bumper/bonnet/door/wheel,
- * shattered glass shard, or roadside water barrel) built from vertex-coloured
- * ProceduralMeshComponent geometry so zero external asset dependencies are needed.
+ * Lightweight physics-simulated debris: a part broken off a vehicle (made from that vehicle's
+ * own geometry), a glass or metal shard, a drum, or a roadside water barrel.
  */
 UCLASS()
 class VDSVEHICLES_API AVDSDebrisPiece : public AActor
@@ -26,13 +27,36 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Debris")
 	TObjectPtr<UProceduralMeshComponent> VisualMesh;
 
-	UFUNCTION(BlueprintCallable, Category = "VDS|Debris")
-	void InitialiseDebris(
-		const FVector& HalfExtentsCm,
-		const FLinearColor& PaintColour,
+	enum class ESurface : uint8 { Vehicle, Debris };
+
+	/** Shared physics surfaces for everything that crashes: almost no bounce, metal-like friction. */
+	static UPhysicalMaterial* GetCrashMaterial(ESurface Surface);
+
+	/** Overlapping bodies ease apart at this speed instead of being thrown apart. */
+	static constexpr float MaxDepenetrationCmPerSec = 100.0f;
+
+	/**
+	 * Geometry in the vehicle's space. The actor must stand where Bounds' centre is, turned like the vehicle.
+	 * bSheetMetal: single sheets, which need an inner side. Leave it off for closed shapes such as wheels.
+	 */
+	void InitialiseVehiclePart(
+		const TArray<FVDSCutSection>& Sections,
+		const FBox& Bounds,
+		bool bSheetMetal,
 		float MassKg,
 		const FVector& InitialVelocityCmPerSec,
-		const FVector& AngularImpulseDegPerSec);
+		const FVector& SpinDegPerSec);
+
+	/** A small, thin, irregular splinter. */
+	void InitialiseShard(
+		float RadiusCm,
+		const FLinearColor& Colour,
+		float MassKg,
+		const FVector& InitialVelocityCmPerSec,
+		const FVector& SpinDegPerSec);
+
+	/** Lands on the road, but ignores vehicles, their wheels and the camera. */
+	void PassThroughVehicles();
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Debris")
 	void InitialiseCylinderDebris(
@@ -45,8 +69,17 @@ public:
 
 	void ApplyMaterialOverride(const TCHAR* AssetPath);
 
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 private:
-	void BuildBoxMesh(const FVector& HalfExtentsCm, const FLinearColor& Colour);
+	void SetUpBody(const FVector& HalfExtentsCm, float MassKg, const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec);
+	void CollideOnceClear();
+	void BuildShardMesh(float RadiusCm, float HalfThicknessCm, const FLinearColor& Colour);
 	void BuildCylinderMesh(float RadiusCm, float WidthCm, const FLinearColor& Colour, int32 Segments = 12);
 	void ApplyDefaultMaterial();
+
+	FTimerHandle ClearanceTimer;
+	int32 ClearanceChecksLeft = 0;
 };

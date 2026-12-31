@@ -25,6 +25,7 @@ void AVDSSandboxPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 	bAutoShowcaseMode = FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase"));
+	bShowcaseFirstPerson = FParse::Param(FCommandLine::Get(), TEXT("VDSFirstPersonTest"));
 	if (bAutoShowcaseMode)
 	{
 		AutoShowcaseElapsedRealSec = 0.0f;
@@ -413,6 +414,10 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Launching Driving Time (full throttle + Nitro Ram)"));
 		bShowcaseImpactSeen = false;
 		LaunchDrivingMode();
+		if (AVDSDestructibleVehicle* Veh = bShowcaseFirstPerson ? Cast<AVDSDestructibleVehicle>(GetPawn()) : nullptr)
+		{
+			Veh->SetCameraMode(EVDSCameraMode::FirstPerson);
+		}
 		AdvanceStage(2);
 	}
 
@@ -484,6 +489,12 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 		const FVector CamLoc = FocusLoc + FVector(-560.0f, -490.0f, 235.0f);
 		const FRotator CamRot = (FocusLoc + FVector(280.0f, 110.0f, 110.0f) - CamLoc).Rotation();
 
+		// The first-person test stays in the driver's seat, to check the view through broken glass.
+		if (bShowcaseFirstPerson)
+		{
+			AdvanceStage(5);
+			return;
+		}
 		if (!bInSpectatorMode)
 		{
 			ToggleSpectator();

@@ -17,7 +17,9 @@ $Sources = @(
     "$CoreSrc\DeformationLattice.cpp",
     "$CoreSrc\ChainReactionScorer.cpp",
     "$CoreSrc\ScenarioModel.cpp",
-    "$CoreSrc\TrafficLODSimulator.cpp"
+    "$CoreSrc\TrafficLODSimulator.cpp",
+    "$CoreSrc\VehicleParts.cpp"
+    "$CoreSrc\InjuryModel.cpp"
 )
 
 $SrcArgs = ($Sources | ForEach-Object { "`"$_`"" }) -join " "
