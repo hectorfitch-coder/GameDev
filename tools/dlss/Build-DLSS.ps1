@@ -8,9 +8,15 @@ param([string]$EngineDir = "$HOME\Epic Games\UE_5.9")
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Project = Join-Path $Root 'ue5\VehicleDestructionSandbox\VehicleDestructionSandbox.uproject'
-$RunUat = Join-Path $EngineDir 'Engine\Build\BatchFiles\RunUAT.bat'
 $Nvidia = Join-Path $Root 'ue5\VehicleDestructionSandbox\Plugins\NVIDIA\DLSS\DLSS.uplugin'
-if (-not (Test-Path -LiteralPath $RunUat)) { throw "RunUAT.bat not found at $RunUat (pass -EngineDir)." }
+# Call the engine's own x64 .NET directly: on a Windows ARM PC the batch files pick the ARM one, which cannot package.
+$DotNet = (Get-ChildItem (Join-Path $EngineDir 'Engine\Binaries\ThirdParty\DotNet') -Recurse -Filter dotnet.exe -ErrorAction SilentlyContinue |
+    Where-Object FullName -match 'win-x64' | Select-Object -First 1).FullName
+if (-not $DotNet) { throw "The engine's x64 dotnet.exe was not found under $EngineDir (pass -EngineDir)." }
+$env:DOTNET_ROOT = Split-Path $DotNet
+$env:DOTNET_MULTILEVEL_LOOKUP = '0'
+$Ubt = Join-Path $EngineDir 'Engine\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.dll'
+$Uat = Join-Path $EngineDir 'Engine\Binaries\DotNET\AutomationTool\AutomationTool.dll'
 if (-not (Test-Path -LiteralPath $Nvidia)) { throw 'NVIDIA plugins not installed. Run tools\dlss\Setup-DLSS.ps1 first.' }
 
 # NVIDIA's logo for the credits page is kept out of Git and shipped as a loose file.
@@ -23,16 +29,17 @@ $Archive = Join-Path $Root 'dist\Win64-DLSS'
 # The .uproject leaves these plugins off. UnrealBuildTool reads -EnablePlugin, the cooker reads -EnablePlugins.
 # -ubtargs reaches only the game target, so build the editor (the cooker) with the plugins first,
 # then stop BuildCookRun rebuilding it without them (-nocompileeditor).
-$BuildBat = Join-Path $EngineDir 'Engine\Build\BatchFiles\Build.bat'
-& $BuildBat VehicleDestructionSandboxEditor Win64 Development "-Project=$Project" -NoUBA "-EnablePlugin=$($Plugins -join '+')"
+Push-Location $EngineDir
+& $DotNet $Ubt VehicleDestructionSandboxEditor Win64 Development "-Project=$Project" -WaitMutex -FromMsBuild -NoUBA "-EnablePlugin=$($Plugins -join '+')"
 if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)." }
 
-& $RunUat BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development `
-    -cook -build -nocompileeditor -stage -pak -archive `
+& $DotNet $Uat BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development `
+    -cook -build -nocompileeditor -stage -pak -archive -map=/Engine/Maps/Templates/Template_Default -unattended -utf8output `
     "-stagingdirectory=$(Join-Path $Root 'dist\Staged-DLSS')" "-archivedirectory=$Archive" `
     "-ubtargs=-NoUBA -EnablePlugin=$($Plugins -join '+')" `
     "-EnablePlugins=$($Plugins -join ',')"
 if ($LASTEXITCODE -ne 0) { throw "BuildCookRun failed ($LASTEXITCODE)." }
+Pop-Location
 
 # Licence texts and notices travel with the build (see tools\dlss\LICENSING.md).
 $Exe = Get-ChildItem -LiteralPath $Archive -Recurse -Filter 'VehicleDestructionSandbox.exe' | Select-Object -First 1
