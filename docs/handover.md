@@ -1,6 +1,6 @@
 # Handover Note — Pileup Lab
 
-**Last updated:** 31 December 2026 (AWS `c7i.8xlarge` Spot Wasm build Run 4 `20261231-035302` in `PHASE:SETUP` + GTK3/ATK verified; GPU quotas `CASE_OPENED`)  
+**Last updated:** 31 December 2026 (AWS `c7i.8xlarge` Spot Wasm build Run 5 `20261231-052432` running with `-package`; GPU quotas `CASE_OPENED`)  
 **Local repo:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)  
 **GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (private)  
 **Engine:** Unreal Engine `5.9.0` (`++UE5+Release-5.9`, CL `61469031`)
@@ -23,9 +23,9 @@
 
 ## First Action Next Session
 
-1. Check AWS Spot Wasm build **`20261231-035302`** (`i-0dc54404d6ba1c44e`, `eu-west-2b`, `280 GB gp3`):
-   `pwsh -File tools\wasm-build\aws_spot_ue59_wasm.ps1 -CheckStatus -RunId 20261231-035302`
-   When finished (`RESULT=SUCCESS`), run `-Download -RunId 20261231-035302` and deploy `Pileup-Lab-Wasm.zip` to Itch.io or AWS S3 + CloudFront.
+1. Check AWS Spot Wasm build **`20261231-052432`** (`i-041aeeadc137975f5`, `eu-west-2b`, `280 GB gp3`):
+   `pwsh -File tools\wasm-build\aws_spot_ue59_wasm.ps1 -CheckStatus -RunId 20261231-052432`
+   When finished (`RESULT=SUCCESS`), run `-Download -RunId 20261231-052432` and deploy `Pileup-Lab-Wasm.zip` to Itch.io or AWS S3 + CloudFront.
 2. Check AWS GPU quota requests in `eu-west-2` (`L-3819A6DF`: `347c72c234b0479b974257272e98fab979Hy1mKe`, `L-DB2E81BA`: `5661e905b96b44ca8550274e3e3c447dvXAIz0mp`).
 3. Smoke-test `Play-Pileup-Lab-Standalone.bat` locally on Hector's Snapdragon X (`-dx11`, `1280×720`) and collect Staging → Driving playtest notes.
 4. Send rebuilt **`dist\Pileup-Lab-Win64.zip`** (`538.8 MB`, `56` files) to Hector's brother's RTX 50-series rig if desired (`Play-Pileup-Lab-MAX-RTX.bat`, optional free Tailscale Pixel Streaming, optional `AGENT-DLSS5-HANDOFF.md`).
