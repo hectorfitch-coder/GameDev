@@ -12,6 +12,8 @@ AVDSSandboxGameMode::AVDSSandboxGameMode()
 {
 	PlayerControllerClass = AVDSSandboxPlayerController::StaticClass();
 	HUDClass = AVDSSandboxHUD::StaticClass();
+	// Replay playback has its own controller; without this the menu keys are unbound there.
+	ReplaySpectatorPlayerControllerClass = AVDSSandboxPlayerController::StaticClass();
 	DefaultPawnClass = nullptr; // HighwayArena spawns and assigns the player vehicle.
 }
 

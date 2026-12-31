@@ -88,6 +88,8 @@ private:
 	void OpenPauseMenu();
 	void ClosePauseMenu(EVDSMenuExit Action);
 	void RemovePauseMenuWidget();
+	/** SetGamePaused that also works during replay playback. */
+	void SetMenuPaused(bool bPause);
 	void RunMenuExit(EVDSMenuExit Action);
 	/** Common end of a rebuild: camera, possession, impact slow-mo and toast. */
 	void FinishRebuild(AVDSDestructibleVehicle* PlayerVeh, const FString& Toast);

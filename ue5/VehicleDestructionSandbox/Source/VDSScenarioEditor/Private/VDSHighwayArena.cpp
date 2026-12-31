@@ -1515,7 +1515,11 @@ void AVDSHighwayArena::CycleHeroVehicleCategory()
 			AVDSDestructibleVehicle::GetPlayerMeshVariant(HeroCategory));
 		if (bIsStagingFrozen) PlayerVehicle->PlaceOnRoad();
 		PlayerVehicle->SetStagingFrozen(bIsStagingFrozen);
-		UVDSDriverMeshComponent::AttachDriverToVehicle(PlayerVehicle.Get(), PlayerVehicle->ChassisBox, HeroCategory, 1);
+		UVDSDriverMeshComponent* Driver = UVDSDriverMeshComponent::AttachDriverToVehicle(PlayerVehicle.Get(), PlayerVehicle->ChassisBox, HeroCategory, 1);
+		if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+		{
+			Injury->ForgetDriver(Driver);
+		}
 		UpdateVehicleHeadlights();
 	}
 }

@@ -12,6 +12,8 @@
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerState.h"
+#include "GameFramework/WorldSettings.h"
 #include "GenericPlatform/GenericPlatformMisc.h"
 #include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
@@ -235,6 +237,8 @@ void AVDSSandboxPlayerController::LaunchDrivingMode()
 
 void AVDSSandboxPlayerController::ToggleStagingOrDrive()
 {
+	if (!GetArena()) return; // replay playback
+
 	if (bInStagingMode)
 	{
 		LaunchDrivingMode();
@@ -250,7 +254,7 @@ void AVDSSandboxPlayerController::PlayerTick(float DeltaTime)
 	Super::PlayerTick(DeltaTime);
 
 	// -ExecCmds runs at the end of the first frame, so wait for the second.
-	if (StartupTicks < 2 && ++StartupTicks == 2)
+	if (StartupTicks < 2 && ++StartupTicks == 2 && !(GetWorld() && GetWorld()->IsPlayingReplay()))
 	{
 		VDSGraphics::StartUp(bAutoShowcaseMode);
 	}
@@ -283,6 +287,9 @@ void AVDSSandboxPlayerController::PlayerTick(float DeltaTime)
 		ToastTimer -= RealDt;
 		if (ToastTimer <= 0.0f) StatusToast.Empty();
 	}
+
+	// The engine's spectator pawn flies the replay camera; ours would double the mouse look.
+	if (World && World->IsPlayingReplay()) return;
 
 	if (bAutoShowcaseMode)
 	{
@@ -356,6 +363,8 @@ void AVDSSandboxPlayerController::HandleSpectatorMove(float DeltaTime)
 
 void AVDSSandboxPlayerController::ToggleSpectator()
 {
+	if (!GetArena()) return; // replay playback: no stray staging camera
+
 	if (bInStagingMode)
 	{
 		LaunchDrivingMode();
@@ -815,6 +824,8 @@ void AVDSSandboxPlayerController::LoadScenario()
 
 void AVDSSandboxPlayerController::ToggleReplayRecord()
 {
+	if (GetWorld() && GetWorld()->IsPlayingReplay()) return;
+
 	if (UGameInstance* GI = GetGameInstance())
 	{
 		if (UVDSReplaySubsystem* Replay = GI->GetSubsystem<UVDSReplaySubsystem>())
@@ -932,12 +943,32 @@ void AVDSSandboxPlayerController::OpenPauseMenu()
 	PendingSetup = FVDSPendingSetup();
 
 	FlushPressedKeys(); // or a held W stays down
-	UGameplayStatics::SetGamePaused(World, true);
+	SetMenuPaused(true);
 	PauseMenu = SNew(SVDSPauseMenu).Owner(this);
 	Viewport->AddViewportWidgetContent(PauseMenu.ToSharedRef(), 100);
 	// UI only: the viewport ignores input, so no game key or click gets through.
 	SetInputMode(FInputModeUIOnly().SetWidgetToFocus(PauseMenu).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
 	SetShowMouseCursor(true);
+}
+
+void AVDSSandboxPlayerController::SetMenuPaused(bool bPause)
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+
+	// A replay world has no game mode, so SetGamePaused does nothing there.
+	// The demo driver stops the clock while a pauser is set.
+	if (World->IsPlayingReplay())
+	{
+		if (AWorldSettings* Settings = World->GetWorldSettings())
+		{
+			Settings->SetPauserPlayerState(bPause ? PlayerState.Get() : nullptr);
+		}
+	}
+	else
+	{
+		UGameplayStatics::SetGamePaused(World, bPause);
+	}
 }
 
 void AVDSSandboxPlayerController::RemovePauseMenuWidget()
@@ -969,7 +1000,7 @@ void AVDSSandboxPlayerController::ClosePauseMenu(EVDSMenuExit Action)
 	SetShowMouseCursor(bMenuSavedCursor);
 	FlushPressedKeys();
 
-	UGameplayStatics::SetGamePaused(World, bMenuWasPaused);
+	SetMenuPaused(bMenuWasPaused);
 	UGameplayStatics::SetGlobalTimeDilation(World, MenuSavedDilation);
 	LastRealWorldTimeSec = World->GetRealTimeSeconds(); // the pause must not eat into slow motion
 

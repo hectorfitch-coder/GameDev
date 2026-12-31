@@ -320,13 +320,17 @@ TSharedRef<SWidget> SVDSPauseMenu::MakeRowWidget(int32 Index)
 void SVDSPauseMenu::BuildMainRows()
 {
 	const bool bStaging = Owner.IsValid() && Owner->bInStagingMode;
+	// No arena during replay playback, so there is nothing to restart or set up.
+	const bool bHasArena = Owner.IsValid() && Owner->GetArena();
 
 	AddAction(TEXT("Resume"), TEXT(""), [this]() { Close(EVDSMenuExit::Resume); });
 	AddAction(bStaging ? TEXT("Restore layout") : TEXT("Restart crash"), TEXT("Puts your staged vehicles and props back"),
-		[this]() { Close(EVDSMenuExit::Restart); });
+		[this]() { Close(EVDSMenuExit::Restart); })
+		.Enabled = [bHasArena]() { return bHasArena; };
 	AddAction(TEXT("Back to staging"), TEXT("Rebuild the layout and place more"), [this]() { Close(EVDSMenuExit::Staging); })
-		.Enabled = [bStaging]() { return !bStaging; };
-	AddAction(TEXT("Game setup"), TEXT("Layout, vehicle, weather, traffic and more"), [this]() { OpenPage(EPage::GameSetup); });
+		.Enabled = [bStaging, bHasArena]() { return bHasArena && !bStaging; };
+	AddAction(TEXT("Game setup"), TEXT("Layout, vehicle, weather, traffic and more"), [this]() { OpenPage(EPage::GameSetup); })
+		.Enabled = [bHasArena]() { return bHasArena; };
 	AddAction(TEXT("Graphics"), TEXT("Display and quality settings"), [this]() { OpenPage(EPage::Graphics); });
 	AddAction(TEXT("Controls"), TEXT("Keyboard, mouse and gamepad"), [this]() { OpenPage(EPage::Controls); });
 	AddAction(TEXT("Credits"), TEXT("Who made what, and the licences"), [this]() { OpenPage(EPage::Credits); });
@@ -569,7 +573,7 @@ void SVDSPauseMenu::BuildGraphicsRows()
 			[this](int32) { Draft.bRayTracing = !Draft.bRayTracing; });
 	}
 
-	AddSelector(TEXT("FPS counter"), TEXT("Shown at once; no need to apply"),
+	AddSelector(TEXT("FPS counter"), TEXT("Shown when you resume; no need to apply"),
 		[]() { return FString(UVDSPlayerSettings::Get()->bShowFps ? TEXT("On") : TEXT("Off")); },
 		[](int32)
 		{
@@ -863,8 +867,22 @@ void SVDSPauseMenu::Close(EVDSMenuExit Action)
 	}
 }
 
+void SVDSPauseMenu::SyncWindow()
+{
+	const VDSGraphics::FState Live = VDSGraphics::Read();
+	const bool bEdited = Draft.WindowMode != Applied.WindowMode || Draft.Resolution != Applied.Resolution;
+	Applied.WindowMode = Live.WindowMode;
+	Applied.Resolution = Live.Resolution;
+	if (!bEdited)
+	{
+		Draft.WindowMode = Live.WindowMode;
+		Draft.Resolution = Live.Resolution;
+	}
+}
+
 void SVDSPauseMenu::ApplyGraphics(EAfter Next)
 {
+	SyncWindow();
 	RevertResolution = Applied.Resolution;
 	RevertWindowMode = Applied.WindowMode;
 	const bool bNeedsConfirm = VDSGraphics::Apply(Draft);
@@ -875,6 +893,7 @@ void SVDSPauseMenu::ApplyGraphics(EAfter Next)
 
 void SVDSPauseMenu::ResetGraphics()
 {
+	SyncWindow();
 	RevertResolution = Applied.Resolution;
 	RevertWindowMode = Applied.WindowMode;
 	const bool bNeedsConfirm = VDSGraphics::ResetToDefaults(Applied);
@@ -916,6 +935,11 @@ void SVDSPauseMenu::Tick(const FGeometry& AllottedGeometry, const double InCurre
 	if (Slate.IsActive() && !HasAnyUserFocus().IsSet())
 	{
 		Slate.SetAllUserFocus(SharedThis(this));
+	}
+	// The player can drag the window border while the page is open.
+	if (Page == EPage::Graphics && Modal == EModal::None)
+	{
+		SyncWindow();
 	}
 	if (Modal == EModal::Countdown && FPlatformTime::Seconds() >= CountdownEnd)
 	{

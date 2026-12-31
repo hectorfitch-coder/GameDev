@@ -91,6 +91,8 @@ private:
 	void Finish(EAfter Next);
 
 	bool IsGraphicsDirty() const { return !VDSGraphics::SameSettings(Draft, Applied); }
+	/** Follows a window resized outside the menu, keeping any window change not yet applied. */
+	void SyncWindow();
 	void ApplyGraphics(EAfter Next);
 	void ResetGraphics();
 	void StartCountdown(EAfter Next);
