@@ -11,6 +11,18 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnVDSPanelDetached, FName, PartN
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnVDSGlassShattered, FName, PaneName, FVector, LocalCentre);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnVDSDamageUpdated, float, TotalDamageRatio, float, PeakDisplacementMeters);
 
+/** One material's worth of a part cut from the body, in the body mesh's space and its current crumpled shape. */
+struct FVDSCutSection
+{
+	UMaterialInterface* Material = nullptr; // only held within one call, so not a UPROPERTY
+	TArray<FVector> Verts;
+	TArray<int32> Tris;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UVs;
+	TArray<FColor> Colors;
+	TArray<FProcMeshTangent> Tangents;
+};
+
 /**
  * Unreal Engine 5.9 wrapper around the pure C++17 VDS::DeformationLattice.
  * Binds to owner primitive hit events, accumulates permanent plastic crumpling,
@@ -58,6 +70,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
 	void ApplyLatticeToProceduralMesh();
 
+	/** Works out which triangle of the bound mesh belongs to which breakable part. Done once per body mesh, then remembered. */
+	void AssignParts(float BodyHalfWidthCm);
+
+	/** Moves the given parts' triangles out of the body mesh. Out has one entry per part; an entry is empty if the part has no triangles. */
+	void CutParts(TConstArrayView<uint8> PartIds, TArray<TArray<FVDSCutSection>>& Out);
+
 	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
 	void ResetDeformation();
 
@@ -102,6 +120,9 @@ private:
 		TArray<FVector> RestVerticesCm;
 		TArray<FVector> DeformedVerticesCm;
 		TArray<int32> CachedTriangles;
+		TArray<uint8> TriangleParts;     // DetachablePartId of each triangle in CachedTriangles
+		TArray<int32> UncutTriangles;    // both lists as they were before the first cut; empty until then
+		TArray<uint8> UncutTriangleParts;
 		TArray<FVector2D> CachedUVs;
 		TArray<FVector> RestNormals;
 		TArray<FProcMeshTangent> RestTangents;
@@ -110,6 +131,7 @@ private:
 		bool bPaint = false;
 	};
 
+	static void WriteTriangles(UProceduralMeshComponent* MeshComp, const FVDSBoundMeshSection& Section);
 	bool CaptureProcMeshSection(UProceduralMeshComponent* MeshComp, int32 SectionIndex, FVDSBoundMeshSection& OutSection) const;
 
 	TUniquePtr<VDS::DeformationLattice> Lattice;

@@ -4,11 +4,15 @@
 #include "Core/InjuryModel.h"
 #include "Core/ScenarioModel.h"
 #include "Core/TrafficLODSimulator.h"
+#include "Core/VehicleParts.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -117,8 +121,60 @@ namespace
 		const auto Res = Car.ApplyImpact(SevereHit);
 		Check(Car.IsPartDetached(VDS::DetachablePartId::FrontBumper), "Severe frontal impact detaches front bumper");
 		Check(!Res.DetachedParts.empty(), "DetachedPartEvent emitted on break threshold");
+		bool bGentleRelease = true;
+		for (const auto& Part : Res.DetachedParts)
+		{
+			bGentleRelease &= Part.ImpulseVelocity.z > 0.0f && Part.ImpulseVelocity.z <= 5.0f && Part.ImpulseVelocity.y <= 1.0f;
+		}
+		Check(bGentleRelease, "Loose parts carry on forwards after a frontal hit and are not thrown upwards");
 		Check(Car.GetShatteredGlassCount() > 0 && !Res.ShatteredGlass.empty(), "Severe impact triggers glass shatter event");
 		Check(!Res.DebrisSpawns.empty() && Res.DebrisSpawns[0].PieceCount > 0, "Debris spawn descriptor emitted");
+	}
+
+	void TestVehicleParts()
+	{
+		std::vector<VDS::Vec3> Verts;
+		std::vector<uint32_t> Tris;
+		// A sheet of quads from Origin, spanning A and B.
+		auto AddSheet = [&](const VDS::Vec3& Origin, const VDS::Vec3& A, const VDS::Vec3& B, int Na, int Nb)
+		{
+			const size_t First = Tris.size() / 3;
+			const uint32_t Base = static_cast<uint32_t>(Verts.size());
+			for (int b = 0; b <= Nb; ++b)
+			{
+				for (int a = 0; a <= Na; ++a)
+				{
+					Verts.push_back(Origin + A * (static_cast<float>(a) / Na) + B * (static_cast<float>(b) / Nb));
+				}
+			}
+			for (int b = 0; b < Nb; ++b)
+			{
+				for (int a = 0; a < Na; ++a)
+				{
+					const uint32_t I = Base + static_cast<uint32_t>(b * (Na + 1) + a);
+					const uint32_t J = I + static_cast<uint32_t>(Na + 1);
+					for (uint32_t K : { I, I + 1, J + 1, I, J + 1, J }) Tris.push_back(K);
+				}
+			}
+			return First;
+		};
+		// Welded car-sized shell: left side, nose and tail share corners. Then a separate bonnet and a seat.
+		const size_t Side = AddSheet({ -0.9f, 0.0f, -2.25f }, { 0.0f, 0.0f, 4.5f }, { 0.0f, 1.4f, 0.0f }, 45, 14);
+		const size_t Nose = AddSheet({ -0.9f, 0.0f, 2.25f }, { 1.8f, 0.0f, 0.0f }, { 0.0f, 1.4f, 0.0f }, 18, 14);
+		const size_t Bonnet = AddSheet({ -0.7f, 0.9f, 1.0f }, { 1.4f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.1f }, 6, 6);
+		const size_t Seat = AddSheet({ -0.7f, 0.3f, 0.1f }, { 0.5f, 0.0f, 0.0f }, { 0.0f, 0.6f, 0.0f }, 4, 4);
+
+		const std::vector<uint8_t> Parts = VDS::ClassifyVehicleParts(VDS::VehicleCategory::Car, Verts, Tris, 0.9f);
+		auto CountIn = [&](size_t From, size_t To, VDS::DetachablePartId Part)
+		{
+			return std::count(Parts.begin() + static_cast<std::ptrdiff_t>(From), Parts.begin() + static_cast<std::ptrdiff_t>(To), static_cast<uint8_t>(Part));
+		};
+		Check(Parts.size() == Tris.size() / 3 && CountIn(Bonnet, Seat, VDS::DetachablePartId::Bonnet) == 72,
+			"A separately modelled bonnet comes off whole");
+		Check(CountIn(Side, Nose, VDS::DetachablePartId::DoorFrontLeft) > 20 && CountIn(0, Parts.size(), VDS::DetachablePartId::DoorFrontRight) == 0,
+			"A door is cut from a welded shell, and only where there is metal");
+		Check(CountIn(Nose, Bonnet, VDS::DetachablePartId::FrontBumper) > 20, "A bumper is cut from a welded shell");
+		Check(std::count(Parts.begin() + static_cast<std::ptrdiff_t>(Seat), Parts.end(), VDS::NoPart) == 32, "Seats are never cut");
 	}
 
 	void TestScenarioJsonRoundTrip()
@@ -376,6 +432,7 @@ int main()
 	TestCrumpleZoneAndHardening();
 	TestVertexDisplacementAndReset();
 	TestDetachablePartsGlassAndDebris();
+	TestVehicleParts();
 	TestScenarioJsonRoundTrip();
 	TestChainReactionScoringAndSimulator();
 	TestStrainStressAndDeformedBounds();
