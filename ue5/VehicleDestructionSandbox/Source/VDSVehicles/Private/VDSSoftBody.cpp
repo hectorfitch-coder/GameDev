@@ -30,6 +30,7 @@
 #include "PBDRigidsSolver.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
 #include "PhysicsEngine/PhysicsSettings.h"
+#include "ProceduralMeshComponent.h"
 
 namespace VDSSoftBody
 {
