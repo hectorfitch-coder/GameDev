@@ -77,7 +77,8 @@ UVDSDriverMeshComponent* UVDSDriverMeshComponent::AttachDriverToVehicle(
 void UVDSDriverMeshComponent::ConfigureForVehicleCategory(EVDSVehicleCategory Category, int32 VariantSeed)
 {
 	FVector Seat = GetCabinSeatOffsetForCategory(Category);
-	if (const AVDSDestructibleVehicle* Vehicle = Cast<AVDSDestructibleVehicle>(GetOwner()))
+	const AVDSDestructibleVehicle* Vehicle = Cast<AVDSDestructibleVehicle>(GetOwner());
+	if (Vehicle)
 	{
 		Vehicle->AdjustDriverSeat(Seat);
 	}
@@ -93,6 +94,10 @@ void UVDSDriverMeshComponent::ConfigureForVehicleCategory(EVDSVehicleCategory Ca
 	case EVDSVehicleCategory::Van:   Scale = 0.86f; break;
 	case EVDSVehicleCategory::Bus:   Scale = 0.88f; break;
 	case EVDSVehicleCategory::Lorry: Scale = 0.88f; break;
+	}
+	if (Vehicle && Vehicle->HasSoftBody())
+	{
+		Scale = 0.82f;
 	}
 	SetRelativeScale3D(FVector(Scale));
 	SeatedLocation = GetRelativeLocation();

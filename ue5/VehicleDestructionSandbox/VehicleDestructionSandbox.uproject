@@ -103,6 +103,14 @@
 			"Name": "VDSNeuralRendering",
 			"Enabled": false,
 			"Optional": true
+		},
+		{
+			"Name": "SUVDamage",
+			"Enabled": true,
+			"Optional": true,
+			"PlatformAllowList": [
+				"Win64"
+			]
 		}
 	],
 	"TargetPlatforms": [

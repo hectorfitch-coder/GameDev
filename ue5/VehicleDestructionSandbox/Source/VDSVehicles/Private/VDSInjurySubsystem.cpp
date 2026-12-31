@@ -325,9 +325,13 @@ void UVDSInjurySubsystem::DetectStrikes(float DeltaTime)
 		{
 			continue;
 		}
-		const FTransform BoxXform = Box->GetComponentTransform();
+		FTransform BoxXform = Box->GetComponentTransform();
+		FVector Extent = Box->GetScaledBoxExtent();
+		if (const AVDSDestructibleVehicle* Striker = Mover.Vehicle.Get())
+		{
+			Striker->GetStrikeBox(BoxXform, Extent);
+		}
 		const FVector Centre = BoxXform.GetLocation();
-		const FVector Extent = Box->GetScaledBoxExtent();
 		const float Reach = static_cast<float>(Extent.Size()) + FMath::Sqrt(SpeedSq) * (Dt + LookAheadSeconds) + 150.0f;
 
 		for (int32 i = 0; i < People.Num(); ++i)
@@ -397,11 +401,7 @@ void UVDSInjurySubsystem::DetectStrikes(float DeltaTime)
 				Person->Strike(Vehicle, Point, Normal, PointVel, ClosingMps);
 				// The car loses that momentum once. The person hull cannot push back.
 				const FVector OnCar = -Normal * (ImpulseNs * 100.0f);
-				Box->AddImpulse(OnCar);
-				if (UVDSDeformationComponent* Deform = Vehicle->DeformationComponent)
-				{
-					Deform->ApplyWorldImpact(Point, OnCar, 0.45f);
-				}
+				Vehicle->ApplyPersonImpact(Point, OnCar);
 			}
 			else
 			{
@@ -421,7 +421,10 @@ void UVDSInjurySubsystem::DetectRunOvers(float DeltaTime)
 			continue;
 		}
 		const FVector VehiclePos = Vehicle->GetActorLocation();
-		const float Reach = static_cast<float>(Vehicle->ChassisBox->GetScaledBoxExtent().Size()) + 200.0f;
+		FTransform StrikeXform;
+		FVector StrikeHalf;
+		Vehicle->GetStrikeBox(StrikeXform, StrikeHalf);
+		const float Reach = static_cast<float>(StrikeHalf.Size()) + 200.0f;
 		for (int32 i = 0; i < People.Num(); ++i)
 		{
 			UVDSRagdollComponent* Person = People[i].Get();

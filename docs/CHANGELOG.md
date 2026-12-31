@@ -235,3 +235,16 @@
   local stand-in release, not yet with a full 4 GB download. `AGENT-DLSS5-HANDOFF.md` is superseded.
 - **Ragdoll build tested in a packaged game.** The person placed in the car's path was struck, injured and counted, and both
   automated crash runs ended cleanly. The injury panel and bottom key bar run off the screen at 1280x720.
+
+## 2026-12-31 (Test Build 3: Real Parts, Pause Menu, Traffic Variety, Clear Glass)
+
+- **Broken parts** are cut from the vehicle's own crumpled body in its own paint, and leave a hole. Wheels use the real wheel.
+- **Bounce:** no restitution, implicit suspension damping, gentler separation of overlapping bodies and smaller blast lift.
+- **Traffic:** eight more models (car B to E, SUV B and C, van B, lorry B), picked at random with real colours.
+- **Glass:** `M_VDS_CrackedGlass` is translucent, so the first-person view stays clear after a crash.
+- **Pause menu:** Esc, P or controller Start. Restart, game setup, graphics, controls, quit. View/Back switches staging and driving.
+- **On-screen text** wraps and sizes to fit; checked at 1280x720.
+- **Tests on the packaged build (laptop, DX11, low settings):** third-person and first-person crash runs both exited cleanly with
+  3 vehicles hit and 34 to 35 parts. The menu opened, moved to Controls and closed by keyboard. Native tests 53 of 53. DX12, an
+  RTX card, a controller and changing graphics settings were not tested.
+- **DLSS packaging script** calls the engine's x64 .NET directly, because the batch files pick the ARM one on this laptop.

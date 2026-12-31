@@ -1,9 +1,13 @@
 # Vehicle Destruction Sandbox — Documentation Index
 
 **Target engine:** Unreal Engine 5.9 (locked; no engine substitution).  
-**Last updated:** 31 December 2026 (**City Sample world, pedestrians and drivers, `ADR-017`**; zip now `3808.58 MB`, `74` files).
+**Last updated:** 31 December 2026 (test build 3, `ADR-020` to `ADR-025`). Newest first; older entries below are history.
 
 ## Status Snapshot
+
+- **Playable build:** GitHub release `test-3` (real broken parts, less bounce, ragdolls and injuries, traffic variety, pause menu). Not measured on an RTX card.
+- **In progress:** DLSS build (`feature/dlss`, separate release) and the fully destructible SUV (`feature/destructible-suv`).
+- **Next:** feedback from the RTX PC, the DLSS test there, then the short cloud streaming test.
 
 - **Own SUV and Speed Fixes (31 Dec 2026 — `ADR-018`, `ADR-019`):** on `main`; packaged build, speed test and visual check still to do.
 - **City Sample World (31 Dec 2026 — `ADR-017`):** 5 wired vehicle types, 40 buildings, 29 pedestrians, seated drivers and a `-VDSAutoShowcase` screenshot run. Fab assets are local only. The size and package figures further down are from before this change.
@@ -35,7 +39,7 @@
 |---|---|
 | [`README.md`](../README.md) | Overview, repo layout, play options, quick-start commands |
 | [`CHANGELOG.md`](CHANGELOG.md) | Chronological summary of changes |
-| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (`ADR-001`–`ADR-023`) |
+| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (`ADR-001`–`ADR-025`) |
 | [`open-questions.md`](open-questions.md) | Unresolved questions & sign-offs awaiting Hector |
 | [`handover.md`](handover.md) | Next-session continuity handover |
 | [`environment-blockers.md`](environment-blockers.md) | Exact local UE 5.9 hardware/software blockers & unblocking options |

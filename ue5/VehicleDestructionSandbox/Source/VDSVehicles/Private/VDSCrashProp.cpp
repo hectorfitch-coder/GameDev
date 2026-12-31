@@ -130,6 +130,7 @@ void AVDSCrashProp::InitialiseProp(EVDSCrashPropType InType)
 		Slippery->bOverrideFrictionCombineMode = true;
 		Slippery->FrictionCombineMode = EFrictionCombineMode::Min;
 		VisualMesh->SetPhysMaterialOverride(Slippery);
+		VisualMesh->ComponentTags.AddUnique(TEXT("SUVNoCage")); // the soft SUV rides up it instead of crushing its nose on the slope
 	}
 	else if (InType == EVDSCrashPropType::ConcreteBlockade)
 	{
@@ -549,10 +550,7 @@ void AVDSCrashProp::TriggerHazardShockwave()
 					NAME_None,
 					true);
 			}
-			if (Veh->DeformationComponent)
-			{
-				Veh->DeformationComponent->ApplyWorldImpact(MyLoc, RadialDir * (420000.0f * Falloff), 1.8f);
-			}
+			Veh->ApplyBlastDamage(MyLoc, ShockRadiusCm, RadialDir * (420000.0f * Falloff));
 		}
 	}
 

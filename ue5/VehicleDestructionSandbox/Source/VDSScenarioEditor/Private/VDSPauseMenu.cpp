@@ -35,7 +35,7 @@ namespace
 	constexpr int32 HintSize = 16;
 	constexpr double ConfirmSeconds = 15.0;
 
-	const TCHAR* const VehicleNames[] = { TEXT("Car"), TEXT("SUV"), TEXT("Van"), TEXT("Bus"), TEXT("Lorry") };
+	const TCHAR* const VehicleNames[] = { TEXT("Car"), TEXT("SUV"), TEXT("Van"), TEXT("Bus"), TEXT("Lorry"), TEXT("Destructible SUV") };
 	const TCHAR* const WeatherNames[] = { TEXT("Clear"), TEXT("Overcast"), TEXT("Rain"), TEXT("Fog") };
 	const TCHAR* const TimeNames[] = { TEXT("Noon"), TEXT("Golden hour"), TEXT("Dusk"), TEXT("Midnight") };
 	const TCHAR* const CameraNames[] = { TEXT("First person"), TEXT("Third person"), TEXT("Exterior orbit") };
@@ -372,15 +372,15 @@ void SVDSPauseMenu::BuildSetupRows()
 
 	const auto ShownHero = [this, WeakArena]()
 	{
-		return Owner->PendingSetup.HeroCategory.Get(WeakArena->HeroCategory);
+		return Owner->PendingSetup.HeroChoice.Get(WeakArena->GetHeroChoice());
 	};
 	AddSelector(TEXT("Your vehicle"), TEXT("The vehicle you drive"),
-		[ShownHero]() { return FString(VehicleNames[FMath::Clamp(static_cast<int32>(ShownHero()), 0, 4)]); },
+		[ShownHero]() { return FString(VehicleNames[FMath::Clamp(ShownHero(), 0, 5)]); },
 		[this, WeakArena, ShownHero](int32 Direction)
 		{
-			const EVDSVehicleCategory Next = static_cast<EVDSVehicleCategory>(Wrap(static_cast<int32>(ShownHero()) + Direction, 5));
-			Owner->PendingSetup.HeroCategory.Reset();
-			if (Next != WeakArena->HeroCategory) Owner->PendingSetup.HeroCategory = Next;
+			const int32 Next = Wrap(ShownHero() + Direction, AVDSHighwayArena::GetHeroChoiceCount());
+			Owner->PendingSetup.HeroChoice.Reset();
+			if (Next != WeakArena->GetHeroChoice()) Owner->PendingSetup.HeroChoice = Next;
 		});
 
 	AddSelector(TEXT("Weather"), TEXT("Changes the light and the road grip"),

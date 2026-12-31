@@ -140,6 +140,7 @@ void AVDSDebrisPiece::SetUpBody(const FVector& HalfExtentsCm, float MassKg, cons
 void AVDSDebrisPiece::PassThroughVehicles()
 {
 	CollisionBox->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
+	CollisionBox->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Ignore); // the soft SUV
 	CollisionBox->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore); // the wheels' traces
 	CollisionBox->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 }
@@ -227,15 +228,18 @@ void AVDSDebrisPiece::CollideOnceClear()
 {
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(VDSDebrisClear), false, this);
 	TArray<FOverlapResult> Overlaps;
+	FCollisionObjectQueryParams VehicleTypes(ECC_PhysicsBody);
+	VehicleTypes.AddObjectTypesToQuery(ECC_Vehicle); // the soft SUV
 	GetWorld()->OverlapMultiByObjectType(
 		Overlaps, CollisionBox->GetComponentLocation(), CollisionBox->GetComponentQuat(),
-		FCollisionObjectQueryParams(ECC_PhysicsBody), CollisionBox->GetCollisionShape(10.0f), Params);
+		VehicleTypes, CollisionBox->GetCollisionShape(10.0f), Params);
 	// Only vehicles hold the part back: shards and other loose parts are physics bodies too and would never clear.
 	const bool bClear = !Overlaps.ContainsByPredicate(
 		[](const FOverlapResult& Overlap) { return Cast<AVDSDestructibleVehicle>(Overlap.GetActor()) != nullptr; });
 	if (bClear)
 	{
 		CollisionBox->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Block);
+		CollisionBox->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Block);
 	}
 	if (bClear || --ClearanceChecksLeft <= 0)
 	{
