@@ -117,11 +117,16 @@ public:
 	void Flash(const FVector& Pos, float Scale);
 	/** The height of the road or other scenery below a point struck, whose surface faces Normal. */
 	float TraceGroundZ(const FVector& Pos, const FVector& Normal) const;
+	/** The same, saying whether anything was found. */
+	bool FindGroundZ(const FVector& Pos, const FVector& Normal, float& OutZ) const;
+	/** The ground below a burst and at four points round it. Returns how many were filled in, 1 or 5. */
+	int32 TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5]);
 	void AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch);
 	void AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime);
 	void AddSkid(const FVector& StartWorld, const FVector& EndWorld, float WidthCm, float Alpha);
 	void AddFluidPuddle(const FVector& WorldPos, const FLinearColor& Tint, float MaxRadiusCm);
-	void AddFire(const FVector& Pos, const FVector& Vel, float StartSizeCm, float EndSizeCm, float Lifetime);
+	/** False if this puff was left out to save effects cost. */
+	bool AddFire(const FVector& Pos, const FVector& Vel, float StartSizeCm, float EndSizeCm, float Lifetime);
 	bool IsPointOnPuddle(const FVector& WorldPos) const;
 	void ClearAll();
 
@@ -227,6 +232,8 @@ private:
 		EVDSSound Kind = EVDSSound::TyreScreech;
 		float Volume = 0.0f;
 		bool bInUse = false;
+		/** Still chosen at the last update, not fading out. */
+		bool bKept = false;
 	};
 
 	void ApplyMaterials();
@@ -271,8 +278,16 @@ private:
 	int32 SmokeQuads = 0;
 	int32 FireQuads = 0;
 	int32 BitQuads = 0;
+	int32 SkidQuads = 0;
+	int32 PuddleQuads = 0;
+	int32 BloodQuads = 0;
 	int32 LastSkidIndex = INDEX_NONE;
 	bool bBitsDirty = false;
+	// Shares of a puff owed, so that VDS.FXScale thins them evenly.
+	float SmokeCredit = 0.0f;
+	float FireCredit = 0.0f;
+	uint64 BurstTraceFrame = 0;
+	int32 BurstTraces = 0;
 	bool bSmokeFlipbook = false;
 	bool bFireFlipbook = false;
 	int32 BloodWriteIndex = 0;
@@ -387,6 +402,9 @@ public:
 	/** Fireball, dust, sparks, fragments, light and camera shake. The sound is PlayShockwaveSound. */
 	void SpawnExplosion(const FVector& Pos, float RadiusCm);
 
+	/** Plays delayed crash layers that are due. The effects actor calls this every tick, which stops while paused. */
+	void UpdatePendingSounds();
+
 	/** The first variant of a bank, for loops. Null if none is installed. */
 	USoundBase* GetSound(EVDSSound Kind) const;
 	USoundAttenuation* GetLoopAttenuation() const { return LoopAttenuation; }
@@ -465,4 +483,18 @@ private:
 	TArray<TPair<double, FVector>> RecentGlass;
 	/** Raised when the FX are cleared, so that sounds still waiting to play are dropped. */
 	uint32 SoundGeneration = 0;
+
+	/** A delayed crash layer, counting down in unpaused real time at the speed the sound runs. */
+	struct FPendingSound
+	{
+		TWeakObjectPtr<USoundBase> Sound;
+		FVector Pos = FVector::ZeroVector;
+		float Volume = 0.0f;
+		float Pitch = 1.0f;
+		float DelayLeft = 0.0f;
+		uint32 Generation = 0;
+		bool bSmall = false;
+	};
+	TArray<FPendingSound> PendingSounds;
+	double PendingSeconds = 0.0;
 };

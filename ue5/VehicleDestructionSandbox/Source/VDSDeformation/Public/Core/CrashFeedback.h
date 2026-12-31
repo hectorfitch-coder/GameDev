@@ -45,8 +45,31 @@ namespace VDS
 		/** The report before this one, unless that one was a blow still waiting its turn. */
 		double PreviousTime = 0.0;
 		float PreviousDeltaV = 0.0f;
+		/** Reports of this contact since the last blow that passed: how well its level is known. */
+		int Reports = 0;
 		bool bHasAccepted = false;
 	};
+
+	/**
+	 * Which of the looping noises get the voices: the loudest, but one that already has a voice keeps it
+	 * until a newcomer is at least 1.4 times as loud. Noises that stopped reporting are simply not passed in.
+	 */
+	VDS_CORE_API void SelectLoopVoices(const float* Loudness, const bool* bHasVoice, int Count, int Voices, bool* bOutChosen);
+
+	/** A loose piece that is being simulated. Sequence is unique and rises with each piece made. */
+	struct DebrisCandidate
+	{
+		uint32_t Sequence = 0;
+		bool bSmall = false;
+		/** A vehicle is touching it, or it has lately been moving. */
+		bool bProtected = false;
+	};
+
+	/**
+	 * Which pieces to stop simulating to get down to Limit: unprotected before protected, then small
+	 * before large, then oldest first. OutIndices must hold Count entries. Returns how many were chosen.
+	 */
+	VDS_CORE_API int ChooseDebrisToStop(const DebrisCandidate* Pieces, int Count, int Limit, int* OutIndices);
 
 	/** Keeps a pileup from playing dozens of crash bodies at once, while a louder hit still gets through. */
 	class VDS_CORE_API VoiceBudget
