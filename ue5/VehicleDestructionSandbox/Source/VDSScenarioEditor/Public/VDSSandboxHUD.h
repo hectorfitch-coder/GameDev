@@ -15,4 +15,9 @@ class VDSSCENARIOEDITOR_API AVDSSandboxHUD : public AHUD
 
 public:
 	virtual void DrawHUD() override;
+
+private:
+	float FpsSampleSec = 0.0f;
+	int32 FpsSampleFrames = 0;
+	float ShownFps = 0.0f;
 };

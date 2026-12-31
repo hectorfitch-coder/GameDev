@@ -1,9 +1,12 @@
 #include "VDSSandboxGameMode.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
+#include "VDSPlayerSettings.h"
 #include "VDSSandboxHUD.h"
 #include "VDSSandboxPlayerController.h"
 #include "Engine/World.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 AVDSSandboxGameMode::AVDSSandboxGameMode()
 {
@@ -20,6 +23,12 @@ void AVDSSandboxGameMode::BeginPlay()
 
 	UWorld* World = GetWorld();
 	if (!World) return;
+
+	// Before the arena spawns, so the saved choice shapes the first build.
+	if (!FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase")))
+	{
+		UVDSPlayerSettings::Get()->ApplyGameplayCvars();
+	}
 
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
