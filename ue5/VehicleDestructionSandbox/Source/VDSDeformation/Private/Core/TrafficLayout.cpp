@@ -137,6 +137,7 @@ namespace VDS
 		// One below this share of its speed is still pulling off or slowing, so those behind watch their gap to it.
 		constexpr float SlowShare = 0.8f;
 		constexpr float ClosingGapCm = 100.0f;
+		constexpr float PullAwayMps2 = 3.0f; // about what the traffic manages
 
 		/** How far a vehicle goes once held. */
 		float StoppingCm(float SpeedMps)
@@ -149,6 +150,12 @@ namespace VDS
 		{
 			return StoppingCm(SpeedMps) + SpeedMps * 100.0f * 0.25f;
 		}
+
+		/** As far from the end as one can be and still be slow on the end's account. */
+		float SlowZoneCm(float CruiseMps)
+		{
+			return EndZoneCm + CruiseMps * CruiseMps / (2.0f * PullAwayMps2) * 100.0f;
+		}
 	}
 
 	std::vector<bool> PlanEndQueue(const std::vector<EndQueueVehicle>& Lane)
@@ -160,14 +167,19 @@ namespace VDS
 		std::vector<bool> Hold(Lane.size(), false);
 		float Clear = EndStopCm; // nothing may come to rest nearer the end than this
 		const EndQueueVehicle* Ahead = nullptr;
+		// A queue can stand further back than one vehicle takes to get up to speed: allow the length of the whole lane's.
+		float QueueRoom = 0.0f;
+		for (const EndQueueVehicle& V : Lane) QueueRoom += 2.0f * V.HalfLengthCm + QueueGapCm;
 		for (const size_t i : Order)
 		{
 			const EndQueueVehicle& V = Lane[i];
 			const float Room = V.ToEndCm - (Clear + V.HalfLengthCm);
 			// One already held goes on again only once it has room to get up to speed and stop.
 			Hold[i] = V.bHeld ? Room <= BrakingRoomCm(V.CruiseMps) + ResumeRoomCm : Room <= BrakingRoomCm(V.SpeedMps);
-			// Also brake for one ahead that is slow, however much room the end leaves.
-			if (Ahead && Ahead->SpeedMps < Ahead->CruiseMps * SlowShare && V.SpeedMps > Ahead->SpeedMps)
+			// Near the end, also brake for one ahead that is slow, however much room the end leaves. Further off, traffic is
+			// left to run into what has stopped.
+			if (Ahead && Ahead->ToEndCm <= SlowZoneCm(Ahead->CruiseMps) + QueueRoom
+				&& Ahead->SpeedMps < Ahead->CruiseMps * SlowShare && V.SpeedMps > Ahead->SpeedMps)
 			{
 				const float Gap = V.ToEndCm - V.HalfLengthCm - (Ahead->ToEndCm + Ahead->HalfLengthCm);
 				Hold[i] = Hold[i] || Gap <= BrakingRoomCm(V.SpeedMps - Ahead->SpeedMps) + ClosingGapCm;

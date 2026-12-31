@@ -80,8 +80,6 @@ namespace
 	constexpr float LightFadeCm = 5000.0f;
 	constexpr int32 LampCullStartCm = 35000;
 	constexpr int32 LampCullEndCm = 40000;
-	constexpr int32 ColumnCullStartCm = 45000;
-	constexpr int32 ColumnCullEndCm = 50000;
 	constexpr int32 TreeCullStartCm = 85000;
 	constexpr int32 TreeCullEndCm = 90000;
 	constexpr float WaveSpeedMps = 36.0f; // ~130 km/h runaway convoy
@@ -607,9 +605,13 @@ void AVDSHighwayArena::UpdateRoadLights()
 	{
 		const int32 Slot = ((Column % LightColumns) + LightColumns) % LightColumns;
 		const double X = VDS::Road::LampX + Column * VDS::Road::LampSpacing - CentreStretchX;
+		// No light where there is no lamp to give it.
+		const float LampAt = VDS::Road::LampX + Column * VDS::Road::LampSpacing;
+		const bool bLamp = VDS::HasCityLamp(LampAt) || VDS::HasMotorwayColumn(LampAt);
 		for (int32 Side = 0; Side < 2; ++Side)
 		{
 			USpotLightComponent* Spot = GantryLights[Slot * 2 + Side];
+			Spot->SetHiddenInGame(!bLamp);
 			FVector Location = Spot->GetRelativeLocation();
 			if (FMath::Abs(Location.X - X) > 1.0)
 			{
@@ -626,6 +628,7 @@ void AVDSHighwayArena::UpdateRoadLights()
 	double SecondSq = TNumericLimits<double>::Max();
 	for (int32 i = 0; i < GantryLights.Num(); ++i)
 	{
+		if (GantryLights[i]->bHiddenInGame) continue;
 		const double DistanceSq = FVector::DistSquared(GantryLights[i]->GetComponentLocation(), ViewLocation);
 		if (DistanceSq < ClosestSq)
 		{
@@ -1105,6 +1108,20 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 				if (Y < 0.0f && InNearGap(X, HalfW + 130.0f, HalfW + 140.0f)) continue;
 				Small.AddBox(2, FVector(X, Y, 66.0f), FVector(6.0f, 6.0f, 50.0f), DashCol);
 				Small.AddBox(2, FVector(X, Y, 104.0f), FVector(7.0f, 7.0f, 8.0f), ShoulderCol);
+			}
+		}
+
+		// Out of the city, plain columns behind both outer barriers, each a post, an arm and a lamp.
+		for (const float X : RoadPositions(VDS::Road::LampX, VDS::Road::LampSpacing, FMath::Max(ChunkX0, VDS::Road::MinX + 500.0f),
+			FMath::Min(ChunkX1 - 1.0f, VDS::Road::MaxX - 500.0f)))
+		{
+			if (!VDS::HasMotorwayColumn(X)) continue;
+			for (int32 Side = -1; Side <= 1; Side += 2)
+			{
+				const float Y = Side * ((Side < 0 ? HalfW : FarHalfW) + 175.0f);
+				Small.AddBox(4, FVector(X, Y, VDS::ColumnLampZ * 0.5f), FVector(11.0f, 11.0f, VDS::ColumnLampZ * 0.5f), SteelCol, 0.006f);
+				Small.AddBox(4, FVector(X, Y - Side * 120.0f, VDS::ColumnLampZ), FVector(7.0f, 120.0f, 6.0f), SteelCol, 0.006f);
+				Small.AddBox(4, FVector(X, Y - Side * 265.0f, VDS::ColumnLampZ - 5.0f), FVector(22.5f, 40.0f, 8.0f), SteelCol, 0.006f);
 			}
 		}
 
@@ -1614,33 +1631,6 @@ void AVDSHighwayArena::BuildStreetFurniture()
 				const FVector Loc(X, Side * (Edge + 175.0f), 16.0f - MinZ);
 				const FRotator Rot(0.0f, (Side < 0) ? 90.0f : -90.0f, 0.0f);
 				LampISM->AddInstance(FTransform(Rot, Loc, FVector(1.0f)), true);
-			}
-		}
-	}
-
-	// Out of the city, plain columns behind both outer barriers, each a post, an arm and a lamp made of one cube.
-	if (UInstancedStaticMeshComponent* Columns = MakeISM(TEXT("MotorwayColumnISM"), TEXT("/Engine/BasicShapes/Cube.Cube")))
-	{
-		Columns->SetCullDistances(ColumnCullStartCm, ColumnCullEndCm);
-		MakeCheapToDraw(*Columns);
-		if (UMaterialInterface* Steel = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel")))
-		{
-			Columns->SetMaterial(0, Steel);
-		}
-		for (const float X : RoadPositions(VDS::Road::LampX, VDS::Road::LampSpacing, VDS::Road::MinX + 500.0f, VDS::Road::MaxX - 500.0f))
-		{
-			if (!VDS::HasMotorwayColumn(X)) continue;
-			for (int32 Side = -1; Side <= 1; Side += 2)
-			{
-				const float Y = Side * ((Side < 0 ? HalfW : FarHalfW) + 175.0f);
-				// The engine cube is 100 cm each way.
-				auto Add = [&](float Out, float Z, const FVector& Size)
-				{
-					Columns->AddInstance(FTransform(FRotator::ZeroRotator, FVector(X, Y - Side * Out, Z), Size / 100.0), true);
-				};
-				Add(0.0f, VDS::ColumnLampZ * 0.5f, FVector(22.0f, 22.0f, VDS::ColumnLampZ));
-				Add(120.0f, VDS::ColumnLampZ, FVector(14.0f, 240.0f, 12.0f));
-				Add(265.0f, VDS::ColumnLampZ - 5.0f, FVector(45.0f, 80.0f, 16.0f));
 			}
 		}
 	}

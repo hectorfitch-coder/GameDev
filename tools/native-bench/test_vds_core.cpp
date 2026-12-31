@@ -590,6 +590,24 @@ namespace
 		}
 		Check(bReleaseClear, "Traffic never touches one that pulls off again when the first is moved away");
 
+		// Away from the end, one stopped or slow with followers close behind is left to be run into.
+		bool bLeftAlone = true;
+		for (int Case = 0; Case < 500; ++Case)
+		{
+			const float Speed = Between(5.0f, 44.0f);
+			const float Zone = VDS::EndZoneCm + Speed * Speed / 6.0f * 100.0f;
+			float ToEnd = Zone + 4.0f * 650.0f + Between(1.0f, 100000.0f); // and the queue the four could make
+			std::vector<VDS::EndQueueVehicle> Lane = { { ToEnd, 225.0f, Speed * Between(0.0f, 0.7f), Speed, false } };
+			for (int i = 0; i < 3; ++i)
+			{
+				ToEnd += 450.0f + Between(100.0f, 1000.0f);
+				Lane.push_back({ ToEnd, 225.0f, Speed, Speed, false });
+			}
+			// Far enough out that the end itself asks nothing of them.
+			for (const bool bHold : VDS::PlanEndQueue(Lane)) bLeftAlone &= !bHold;
+		}
+		Check(bLeftAlone, "No traffic is held for one that has stopped away from the end");
+
 		// The first has stopped; one far behind comes on faster.
 		float Nose = 0.0f;
 		Check(RunEndQueue({ { 1000.0f, 450.0f, 0.0f, 20.0f, true }, { 30000.0f, 225.0f, 40.0f, 40.0f, false } }, Nose),
