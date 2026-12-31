@@ -1,14 +1,19 @@
 #include "VDSSandboxGameMode.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
+#include "VDSPlayerSettings.h"
 #include "VDSSandboxHUD.h"
 #include "VDSSandboxPlayerController.h"
 #include "Engine/World.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 AVDSSandboxGameMode::AVDSSandboxGameMode()
 {
 	PlayerControllerClass = AVDSSandboxPlayerController::StaticClass();
 	HUDClass = AVDSSandboxHUD::StaticClass();
+	// Replay playback has its own controller; without this the menu keys are unbound there.
+	ReplaySpectatorPlayerControllerClass = AVDSSandboxPlayerController::StaticClass();
 	DefaultPawnClass = nullptr; // HighwayArena spawns and assigns the player vehicle.
 }
 
@@ -20,6 +25,12 @@ void AVDSSandboxGameMode::BeginPlay()
 
 	UWorld* World = GetWorld();
 	if (!World) return;
+
+	// Before the arena spawns, so the saved choice shapes the first build.
+	if (!FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase")))
+	{
+		UVDSPlayerSettings::Get()->ApplyGameplayCvars();
+	}
 
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;

@@ -2,6 +2,7 @@
 #include "VDSInjurySubsystem.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
+#include "VDSPlayerSettings.h"
 #include "VDSSandboxGameMode.h"
 #include "VDSSandboxPlayerController.h"
 #include "VDSScoringSubsystem.h"
@@ -10,6 +11,7 @@
 #include "Engine/Font.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
 
 namespace
 {
@@ -128,6 +130,7 @@ void AVDSSandboxHUD::DrawHUD()
 
 	UWorld* World = GetWorld();
 	AVDSSandboxPlayerController* PC = Cast<AVDSSandboxPlayerController>(GetOwningPlayerController());
+	if (PC && PC->IsPauseMenuOpen()) return;
 	AVDSSandboxGameMode* GM = World ? Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()) : nullptr;
 	AVDSHighwayArena* Arena = GM ? GM->GetArena() : nullptr;
 
@@ -316,4 +319,21 @@ void AVDSSandboxHUD::DrawHUD()
 		BarColor, Font, BarW - 2.0f * Pad);
 	const float BarH = RowsSize(Bar, RowGap).Y + 2.0f * Pad;
 	DrawRows(Bar, Margin, Canvas->ClipY - Margin - BarH, BarW, FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), true);
+
+	// --- FPS counter, bottom right above the key bar (the left card is left free to grow) ---
+	if (UVDSPlayerSettings::Get()->bShowFps)
+	{
+		FpsSampleSec += static_cast<float>(FApp::GetDeltaTime());
+		++FpsSampleFrames;
+		if (FpsSampleSec >= 0.5f)
+		{
+			ShownFps = FpsSampleFrames / FpsSampleSec;
+			FpsSampleSec = 0.0f;
+			FpsSampleFrames = 0;
+		}
+		FVDSHudRows Fps;
+		AddRow(*this, Fps, FString::Printf(TEXT("%.0f FPS"), ShownFps), FLinearColor::White, Font, BarW);
+		const FVector2f FpsSize = RowsSize(Fps, RowGap) + FVector2f(2.0f * Pad, 2.0f * Pad);
+		DrawRows(Fps, Canvas->ClipX - Margin - FpsSize.X, Canvas->ClipY - 2.0f * Margin - BarH - FpsSize.Y, FpsSize.X, FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), true);
+	}
 }
