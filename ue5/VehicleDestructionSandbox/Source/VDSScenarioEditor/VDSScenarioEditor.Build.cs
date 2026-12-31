@@ -13,5 +13,7 @@ public class VDSScenarioEditor : ModuleRules
 			"ProceduralMeshComponent",
 			"VDSCore", "VDSDeformation", "VDSVehicles", "VDSReplay"
 		});
+		// The pause menu and its graphics settings.
+		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore", "ApplicationCore", "RenderCore", "RHI" });
 	}
 }
