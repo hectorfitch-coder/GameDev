@@ -37,3 +37,5 @@
 - **Test build 3 on an RTX card:** frame rate, which graphics card, and any faults. Waiting for feedback from the owner's brother.
 - **A cloud Windows PC with a GPU:** EC2 GPU limits are 0. Amazon WorkSpaces allows one `Graphics.g6.2xlarge` (L4, 8 vCPUs, 32 GB) in
   London now: $25 a month plus $2.93 an hour with AutoStop (31 December 2026, before tax). It needs a directory first. Not created.
+- **DLSS test (decided 31 December 2026):** the owner's brother tests a private copy on his RTX PC. Nothing is to be created on AWS, so
+  the WorkSpaces PC is not set up and the GameLift Streams test above is on hold until the owner asks for it again.
