@@ -54,6 +54,10 @@ Purchasing any paid plugin requires **explicit approval from Hector** before che
 3. Keep `docs/dependencies-and-licenses.md` updated whenever any plugin, pack, or audio asset is added.
 4. No paid purchases without Hector's explicit sign-off.
 
+## Agent Skills (development only, 31 Dec 2026)
+
+Claude Code skills in `.claude/skills` guide development and are not part of the game build. Sources, pinned commits and limits are in [`.claude/skills/README.md`](../.claude/skills/README.md). All are MIT except the `gamedev-skills` set, which is Apache-2.0; licence texts are in `.claude/third-party-licenses`.
+
 ## Fab Packs in Use Locally (31 Dec 2026, `ADR-017`)
 
 City Sample Vehicles, City Sample Buildings, City Sample Crowd, Anim Starter Pack and Substrate Materials are in the local project. They are Git-ignored and must never be pushed as raw assets. They may ship only inside a packaged Unreal build.
