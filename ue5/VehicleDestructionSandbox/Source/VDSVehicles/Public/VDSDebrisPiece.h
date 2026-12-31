@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/CrashFeedback.h"
 #include "GameFramework/Actor.h"
 #include "VDSDebrisPiece.generated.h"
 
@@ -79,6 +80,25 @@ private:
 	void BuildShardMesh(float RadiusCm, float HalfThicknessCm, const FLinearColor& Colour);
 	void BuildCylinderMesh(float RadiusCm, float WidthCm, const FLinearColor& Colour, int32 Segments = 12);
 	void ApplyDefaultMaterial();
+	/** Reports hits for a while, so that a loose part can be heard landing. */
+	void ListenForLanding(bool bInWheel, bool bInSheetMetal, bool bAtRest = false);
+	void StartListenTimer();
+	void StopListeningForLanding();
+
+	UFUNCTION()
+	void HandleLandingHit(
+		UPrimitiveComponent* HitComponent,
+		AActor* OtherActor,
+		UPrimitiveComponent* OtherComp,
+		FVector NormalImpulse,
+		const FHitResult& Hit);
+
+	VDS::ImpactGate LandingGate{ 0.8f };
+	FTimerHandle ListenTimer;
+	bool bLandsAsWheel = false;
+	bool bSparksOnLanding = false;
+	/** Set for a drum standing still, which may wait a long time to be hit. */
+	bool bTimeFromFirstHit = false;
 
 	FTimerHandle ClearanceTimer;
 	int32 ClearanceChecksLeft = 0;

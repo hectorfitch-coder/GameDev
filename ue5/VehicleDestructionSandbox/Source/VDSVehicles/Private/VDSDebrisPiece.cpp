@@ -1,4 +1,5 @@
 #include "VDSDebrisPiece.h"
+#include "VDSCrashFXSubsystem.h"
 #include "VDSInjurySubsystem.h"
 #include "Engine/World.h"
 #include "Components/BoxComponent.h"
@@ -218,6 +219,8 @@ void AVDSDebrisPiece::InitialiseVehiclePart(
 	}
 	SetUpBody(Half.ComponentMax(FVector(2.5)), MassKg, InitialVelocityCmPerSec, SpinDegPerSec);
 
+	ListenForLanding(!bSheetMetal, bSheetMetal); // the parts that are not sheet metal are wheels
+
 	// The part starts inside its own vehicle. Pass through vehicles until it is clear, or the overlap would throw both apart.
 	PassThroughVehicles();
 	ClearanceChecksLeft = 8;
@@ -257,6 +260,65 @@ void AVDSDebrisPiece::InitialiseCylinderDebris(
 {
 	BuildCylinderMesh(RadiusCm, WidthCm, PaintColour, 12);
 	SetUpBody(FVector(RadiusCm, WidthCm * 0.5f, RadiusCm), MassKg, InitialVelocityCmPerSec, AngularImpulseDegPerSec);
+	ListenForLanding(false, false, InitialVelocityCmPerSec.IsNearlyZero(1.0));
+}
+
+void AVDSDebrisPiece::ListenForLanding(bool bInWheel, bool bInSheetMetal, bool bAtRest)
+{
+	bLandsAsWheel = bInWheel;
+	bSparksOnLanding = bInSheetMetal;
+	LandingGate.Reset();
+	CollisionBox->OnComponentHit.AddUniqueDynamic(this, &AVDSDebrisPiece::HandleLandingHit);
+	CollisionBox->SetNotifyRigidBodyCollision(true);
+	bTimeFromFirstHit = bAtRest;
+	if (!bTimeFromFirstHit)
+	{
+		StartListenTimer();
+	}
+}
+
+void AVDSDebrisPiece::StartListenTimer()
+{
+	// A pile of wreckage goes on touching for ever, and nobody hears that.
+	GetWorldTimerManager().SetTimer(ListenTimer, this, &AVDSDebrisPiece::StopListeningForLanding, 12.0f, false);
+}
+
+void AVDSDebrisPiece::StopListeningForLanding()
+{
+	CollisionBox->SetNotifyRigidBodyCollision(false);
+}
+
+void AVDSDebrisPiece::HandleLandingHit(
+	UPrimitiveComponent* /*HitComponent*/,
+	AActor* /*OtherActor*/,
+	UPrimitiveComponent* /*OtherComp*/,
+	FVector NormalImpulse,
+	const FHitResult& Hit)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	// kg cm/s over kg is cm/s.
+	const float DeltaVMps = static_cast<float>(NormalImpulse.Size()) / FMath::Max(CollisionBox->GetMass(), 0.5f) * 0.01f;
+	if (DeltaVMps <= 0.8f || !LandingGate.Accept(World->GetTimeSeconds(), DeltaVMps))
+	{
+		return;
+	}
+	if (bTimeFromFirstHit)
+	{
+		bTimeFromFirstHit = false;
+		StartListenTimer();
+	}
+	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+	{
+		FX->PlayPartLanding(Hit.ImpactPoint, DeltaVMps, bLandsAsWheel);
+		if (bSparksOnLanding && DeltaVMps > 3.0f)
+		{
+			FX->SpawnSparkBurst(Hit.ImpactPoint, Hit.ImpactNormal, CollisionBox->GetPhysicsLinearVelocity(), 5, 0.6f);
+		}
+	}
 }
 
 void AVDSDebrisPiece::BuildShardMesh(float RadiusCm, float HalfThicknessCm, const FLinearColor& Colour)

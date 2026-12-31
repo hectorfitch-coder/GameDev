@@ -1,0 +1,125 @@
+// What a crash sounds and feels like: which hits are worth an effect, the layers of a crash sound,
+// the engine note and camera shake. Zero Unreal Engine header dependencies so tests compile standalone. No heap use.
+#pragma once
+
+#include "DeformationMath.h"
+#include <cstdint>
+
+namespace VDS
+{
+	enum class CrashTier : uint8_t { Light, Medium, Heavy };
+	enum class CrashLayerKind : uint8_t { Body, Crunch, DebrisTail, LowBoom };
+
+	struct CrashLayer
+	{
+		CrashLayerKind Kind = CrashLayerKind::Body;
+		float Volume = 0.0f;
+		float DelaySeconds = 0.0f;
+	};
+
+	struct CrashMix
+	{
+		CrashLayer Layers[4];
+		int Count = 0;
+		CrashTier Tier = CrashTier::Light;
+	};
+
+	VDS_CORE_API CrashTier TierOf(float DeltaVMps);
+	VDS_CORE_API CrashMix PlanCrash(float DeltaVMps);
+
+	/** One per emitter. A crushing contact reports a hit every physics step; this lets through only new blows. */
+	class VDS_CORE_API ImpactGate
+	{
+	public:
+		explicit ImpactGate(float InMinDeltaVMps = 1.0f) : MinDeltaV(InMinDeltaVMps) {}
+
+		bool Accept(double Now, float DeltaVMps);
+		void Reset();
+
+	private:
+		float MinDeltaV = 1.0f;
+		float Envelope = 0.0f;
+		double EnvelopeTime = 0.0;
+		double LastAccept = 0.0;
+		double LastSeen = 0.0;
+		/** The report before this one, unless that one was a blow still waiting its turn. */
+		double PreviousTime = 0.0;
+		float PreviousDeltaV = 0.0f;
+		bool bHasAccepted = false;
+	};
+
+	/** Keeps a pileup from playing dozens of crash bodies at once, while a louder hit still gets through. */
+	class VDS_CORE_API VoiceBudget
+	{
+	public:
+		bool Accept(double Now, float Loudness);
+		void Reset();
+
+		/** How loud a sound of this volume is to a listener this far away. */
+		static float LoudnessAt(float Volume, float DistanceCm);
+
+	private:
+		static constexpr int MaxVoices = 6;
+		static constexpr int MaxEntries = 16;
+
+		double Times[MaxEntries] = {};
+		float Levels[MaxEntries] = {};
+		int Count = 0;
+		double LastSeen = 0.0;
+	};
+
+	struct EngineLayer
+	{
+		float Gain = 0.0f;
+		float Pitch = 1.0f;
+	};
+
+	/** Revs and gears from road speed, and the mix of idle, low and high loops that plays them. */
+	class VDS_CORE_API EngineModel
+	{
+	public:
+		/** The revs at which each loop was recorded. With InHighRefRpm equal to InLowRefRpm there are only two loops. */
+		EngineModel(float InIdleRefRpm, float InLowRefRpm, float InHighRefRpm);
+
+		void Update(float Dt, float SpeedKmh, float Throttle01, bool bBoost, bool bHeavy);
+
+		float Rpm() const { return CurrentRpm; }
+		/** 1 to 6. */
+		int Gear() const { return GearIndex + 1; }
+		/** 0 idle, 1 low, 2 high. */
+		EngineLayer Layer(int Index) const;
+
+	private:
+		float IdleRefRpm = 900.0f;
+		float LowRefRpm = 2600.0f;
+		float HighRefRpm = 5000.0f;
+		float CurrentRpm = 800.0f;
+		float DipLeft = 0.0f;
+		int GearIndex = 0;
+	};
+
+	struct ShakeSample
+	{
+		float X = 0.0f;
+		float Y = 0.0f;
+		float Z = 0.0f;
+		float Roll = 0.0f;
+		float Pitch = 0.0f;
+		float Yaw = 0.0f;
+	};
+
+	/** Camera shake that depends on time, not on how many frames were drawn. */
+	class VDS_CORE_API ShakeState
+	{
+	public:
+		void Add(float DeltaVMps);
+		void Update(float Dt);
+		void Reset() { Trauma = 0.0f; }
+		float GetTrauma() const { return Trauma; }
+		/** Each value is within -1..1 times trauma squared. */
+		ShakeSample Sample(double Time) const;
+
+	private:
+		float Trauma = 0.0f;
+	};
+}

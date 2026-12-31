@@ -1,0 +1,321 @@
+// Unit tests for the crash sound and feel core (zero Unreal Engine dependencies).
+#include "Core/CrashFeedback.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+
+namespace
+{
+	int gPassed = 0;
+	int gFailed = 0;
+
+	void Check(bool Condition, const char* Name)
+	{
+		if (Condition)
+		{
+			++gPassed;
+			std::cout << "[PASS] " << Name << "\n";
+		}
+		else
+		{
+			++gFailed;
+			std::cerr << "[FAIL] " << Name << "\n";
+		}
+	}
+
+	void TestImpactGate()
+	{
+		VDS::ImpactGate Gate;
+		int Accepted = 0;
+		for (int i = 0; i < 120; ++i)
+		{
+			Accepted += Gate.Accept(i / 60.0, 4.0f) ? 1 : 0;
+		}
+		Check(Accepted == 1, "Gate passes a steady 60 Hz contact once");
+		Check(Gate.Accept(2.0, 7.0f), "Gate passes a bigger second hit");
+
+		VDS::ImpactGate Fast;
+		Check(Fast.Accept(1.0, 3.0f), "Gate passes the first hit");
+		Check(!Fast.Accept(1.03, 4.0f), "Gate holds a slightly bigger hit that comes too soon");
+		Check(Fast.Accept(1.08, 4.0f), "Gate passes it once enough time has gone by");
+		Check(Fast.Accept(1.11, 12.0f), "Gate passes a much harder hit straight away");
+		Check(!Fast.Accept(1.12, 40.0f), "Gate never passes two hits within 0.02 s");
+		Check(!Fast.Accept(5.0, 0.9f), "Gate ignores touches below 1 m/s");
+		Check(Fast.Accept(0.5, 2.0f), "Gate starts again when time goes backwards");
+
+		VDS::ImpactGate Light(0.8f);
+		Check(Light.Accept(0.0, 0.9f), "Gate takes its own lower limit");
+
+		int Noisy = 0;
+		VDS::ImpactGate Crush;
+		for (int i = 0; i < 120; ++i)
+		{
+			Noisy += Crush.Accept(i / 60.0, (i % 2 == 0) ? 3.0f : 3.3f) ? 1 : 0;
+		}
+		Check(Noisy <= 2, "Gate passes a slightly uneven crushing contact at most twice");
+	}
+
+	/** Repeatable noise within -1..1. */
+	float Noise(unsigned& State)
+	{
+		State = State * 1664525u + 1013904223u;
+		return static_cast<float>(State >> 16) / 32767.5f - 1.0f;
+	}
+
+	void TestImpactGateAtFrameRates()
+	{
+		const float Speeds[] = { 1.5f, 3.0f, 8.0f, 20.0f };
+		const int Rates[] = { 10, 15, 20, 27, 30, 60, 120 };
+		bool bSteady = true;
+		bool bSecondBlow = true;
+		for (const float Speed : Speeds)
+		{
+			for (const int Rate : Rates)
+			{
+				for (unsigned Seed = 1; Seed <= 50; ++Seed)
+				{
+					VDS::ImpactGate Gate;
+					VDS::ImpactGate Struck;
+					unsigned State = Seed;
+					int Accepted = 0;
+					bool bPassed = false;
+					bool bDone = false;
+					for (int i = 0; i < 3 * Rate; ++i)
+					{
+						const double Now = static_cast<double>(i) / Rate;
+						const float DeltaV = Speed * (1.0f + 0.1f * Noise(State));
+						Accepted += Gate.Accept(Now, DeltaV) ? 1 : 0;
+						const bool bBlow = !bDone && Now >= 0.3;
+						const bool bResult = Struck.Accept(Now, bBlow ? 2.5f * Speed : DeltaV);
+						if (bBlow)
+						{
+							bDone = true;
+							bPassed = bResult;
+						}
+					}
+					bSteady = bSteady && Accepted >= 1 && Accepted <= 2;
+					bSecondBlow = bSecondBlow && bPassed;
+				}
+			}
+		}
+		Check(bSteady, "A noisy constant contact passes at most twice in 3 s at 10 to 120 fps");
+		Check(bSecondBlow, "A blow 2.5 times as hard passes during a contact at every frame rate");
+
+		VDS::ImpactGate Scrape;
+		Scrape.Accept(0.0, 20.0f);
+		for (int i = 1; i < 60; ++i)
+		{
+			Scrape.Accept(i / 60.0, 2.0f);
+		}
+		Check(Scrape.Accept(1.0, 8.0f), "A weak scrape after a hard hit does not hide the next blow");
+	}
+
+	float LayerVolume(const VDS::CrashMix& Mix, VDS::CrashLayerKind Kind)
+	{
+		for (int i = 0; i < Mix.Count; ++i)
+		{
+			if (Mix.Layers[i].Kind == Kind)
+			{
+				return Mix.Layers[i].Volume;
+			}
+		}
+		return 0.0f;
+	}
+
+	void TestPlan()
+	{
+		Check(VDS::TierOf(4.9f) == VDS::CrashTier::Light && VDS::TierOf(5.0f) == VDS::CrashTier::Medium
+			&& VDS::TierOf(11.9f) == VDS::CrashTier::Medium && VDS::TierOf(12.0f) == VDS::CrashTier::Heavy, "Tier limits are 5 and 12 m/s");
+
+		bool bMonotonic = true;
+		bool bBounded = true;
+		bool bDelays = true;
+		float Last[4] = {};
+		for (int i = 0; i <= 600; ++i)
+		{
+			const VDS::CrashMix Mix = VDS::PlanCrash(static_cast<float>(i) * 0.1f);
+			for (int k = 0; k < 4; ++k)
+			{
+				const float Volume = LayerVolume(Mix, static_cast<VDS::CrashLayerKind>(k));
+				bMonotonic = bMonotonic && Volume >= Last[k] - 1.0e-5f;
+				bBounded = bBounded && Volume >= 0.0f && Volume <= 1.2f;
+				Last[k] = Volume;
+			}
+			for (int k = 0; k < Mix.Count; ++k)
+			{
+				const VDS::CrashLayer& Layer = Mix.Layers[k];
+				bDelays = bDelays && (Layer.Kind == VDS::CrashLayerKind::DebrisTail
+					? Layer.DelaySeconds >= 0.12f && Layer.DelaySeconds <= 0.30f
+					: Layer.DelaySeconds == 0.0f);
+			}
+		}
+		Check(bMonotonic, "Crash layer volumes never fall as the hit gets harder");
+		Check(bBounded, "Crash layer volumes stay within 1.2");
+		Check(bDelays, "Only the debris tail is delayed, by 0.12 to 0.30 s");
+		Check(VDS::PlanCrash(3.9f).Count == 1 && VDS::PlanCrash(4.0f).Count == 2 && VDS::PlanCrash(8.0f).Count == 3
+			&& VDS::PlanCrash(14.0f).Count == 4, "Layers join at 4, 8 and 14 m/s");
+		Check(VDS::PlanCrash(std::nanf("")).Count == 1, "A bad speed still plans one layer");
+	}
+
+	void TestVoiceBudget()
+	{
+		VDS::VoiceBudget Budget;
+		int Accepted = 0;
+		for (int i = 0; i < 20; ++i)
+		{
+			Accepted += Budget.Accept(1.0 + i * 0.001, 0.5f) ? 1 : 0;
+		}
+		Check(Accepted == 6, "No more than six equal crash bodies in 0.1 s");
+		Check(Budget.Accept(1.03, 0.9f), "A louder hit still gets in when full");
+		Check(!Budget.Accept(1.031, 0.9f), "An equal hit does not");
+		Check(Budget.Accept(1.2, 0.1f), "The window clears");
+		Check(Budget.Accept(0.1, 0.1f), "The budget starts again when time goes backwards");
+		Check(std::fabs(VDS::VoiceBudget::LoudnessAt(1.0f, 100.0f) - 1.0f) < 1.0e-6f
+			&& std::fabs(VDS::VoiceBudget::LoudnessAt(1.0f, 8000.0f) - 0.1f) < 1.0e-6f, "Loudness falls with distance beyond 8 m");
+	}
+
+	bool EngineSane(const VDS::EngineModel& Engine)
+	{
+		float Sum = 0.0f;
+		for (int i = 0; i < 3; ++i)
+		{
+			const VDS::EngineLayer Layer = Engine.Layer(i);
+			if (!std::isfinite(Layer.Gain) || !std::isfinite(Layer.Pitch) || Layer.Pitch < 0.5f || Layer.Pitch > 2.0f)
+			{
+				return false;
+			}
+			Sum += Layer.Gain * Layer.Gain;
+		}
+		return std::isfinite(Engine.Rpm()) && std::fabs(Sum - 1.0f) < 1.0e-4f;
+	}
+
+	void TestEngine()
+	{
+		for (int Heavy = 0; Heavy < 2; ++Heavy)
+		{
+			const bool bHeavy = Heavy != 0;
+			const float IdleRpm = bHeavy ? 550.0f : 800.0f;
+			const float MaxRpm = bHeavy ? 2400.0f : 6500.0f;
+			VDS::EngineModel Engine = bHeavy ? VDS::EngineModel(600.0f, 1900.0f, 1900.0f) : VDS::EngineModel(900.0f, 2600.0f, 5000.0f);
+			bool bSane = true;
+			bool bInRange = true;
+			bool bUpOnly = true;
+			bool bDownOnly = true;
+			int Gear = Engine.Gear();
+			for (int i = 0; i <= 4000; ++i)
+			{
+				Engine.Update(1.0f / 60.0f, static_cast<float>(i) * 0.05f, 1.0f, false, bHeavy);
+				bUpOnly = bUpOnly && Engine.Gear() >= Gear;
+				Gear = Engine.Gear();
+				bSane = bSane && EngineSane(Engine);
+				bInRange = bInRange && Engine.Rpm() >= IdleRpm - 0.01f && Engine.Rpm() <= MaxRpm + 0.01f;
+			}
+			const int TopGear = Gear;
+			for (int i = 4000; i >= 0; --i)
+			{
+				Engine.Update(1.0f / 60.0f, static_cast<float>(i) * 0.05f, 0.0f, false, bHeavy);
+				bDownOnly = bDownOnly && Engine.Gear() <= Gear;
+				Gear = Engine.Gear();
+				bSane = bSane && EngineSane(Engine);
+			}
+			Check(bUpOnly && TopGear == 6, bHeavy ? "Heavy engine climbs to sixth without hunting" : "Car engine climbs to sixth without hunting");
+			Check(bDownOnly && Gear == 1, bHeavy ? "Heavy engine drops to first without hunting" : "Car engine drops to first without hunting");
+			Check(bSane, bHeavy ? "Heavy gains stay equal-power and pitches in range" : "Car gains stay equal-power and pitches in range");
+			Check(bInRange, bHeavy ? "Heavy revs stay between 550 and 2400" : "Car revs stay between 800 and 6500");
+		}
+
+		bool bSteady = true;
+		for (int Speed = 0; Speed <= 200; ++Speed)
+		{
+			// Arrive at each speed from below and from above.
+			for (int From = 0; From <= 200; From += 200)
+			{
+				VDS::EngineModel Engine(900.0f, 2600.0f, 5000.0f);
+				Engine.Update(1.0f / 60.0f, static_cast<float>(From), 0.5f, false, false);
+				Engine.Update(1.0f / 60.0f, static_cast<float>(Speed), 0.5f, false, false);
+				const int Gear = Engine.Gear();
+				for (int i = 0; i < 120; ++i)
+				{
+					Engine.Update(1.0f / 60.0f, static_cast<float>(Speed), (i % 2 == 0) ? 1.0f : 0.0f, i % 3 == 0, false);
+					bSteady = bSteady && Engine.Gear() == Gear;
+				}
+			}
+		}
+		Check(bSteady, "No constant speed from 0 to 200 km/h changes gear");
+
+		VDS::EngineModel Revving(900.0f, 2600.0f, 5000.0f);
+		for (int i = 0; i < 300; ++i)
+		{
+			Revving.Update(1.0f / 60.0f, 0.0f, 1.0f, false, false);
+		}
+		Check(std::fabs(Revving.Rpm() - (800.0f + 0.6f * 5700.0f)) < 5.0f, "Standing still, full throttle revs to 60%");
+
+		VDS::EngineModel Edge(900.0f, 2600.0f, 5000.0f);
+		Edge.Update(0.0f, 100.0f, 1.0f, true, false);
+		const bool bZero = EngineSane(Edge) && Edge.Rpm() == 800.0f;
+		Edge.Update(0.2f, 100.0f, 1.0f, true, false);
+		const bool bLong = EngineSane(Edge);
+		Edge.Update(std::nanf(""), std::nanf(""), std::nanf(""), false, false);
+		Check(bZero && bLong && EngineSane(Edge), "No NaN at Dt 0, Dt 0.2 or bad input");
+	}
+
+	bool SameShake(const VDS::ShakeSample& A, const VDS::ShakeSample& B, float Tolerance)
+	{
+		return std::fabs(A.X - B.X) <= Tolerance && std::fabs(A.Y - B.Y) <= Tolerance && std::fabs(A.Z - B.Z) <= Tolerance
+			&& std::fabs(A.Roll - B.Roll) <= Tolerance && std::fabs(A.Pitch - B.Pitch) <= Tolerance && std::fabs(A.Yaw - B.Yaw) <= Tolerance;
+	}
+
+	void TestShake()
+	{
+		VDS::ShakeState Slow;
+		VDS::ShakeState Quick;
+		Slow.Add(28.0f);
+		Quick.Add(28.0f);
+		bool bSame = true;
+		for (int i = 1; i <= 24; ++i)
+		{
+			Slow.Update(1.0f / 30.0f);
+			for (int k = 0; k < 4; ++k)
+			{
+				Quick.Update(1.0f / 120.0f);
+			}
+			bSame = bSame && SameShake(Slow.Sample(i / 30.0), Quick.Sample(i / 30.0), 1.0e-4f);
+		}
+		Check(bSame, "Shake is the same at 30 and 120 frames a second");
+
+		VDS::ShakeState Held;
+		Held.Add(100.0f);
+		Check(Held.GetTrauma() == 1.0f, "Trauma is capped at 1");
+		bool bContinuous = true;
+		bool bBounded = true;
+		bool bMoves = false;
+		VDS::ShakeSample Last = Held.Sample(10.0);
+		for (int i = 1; i <= 5000; ++i)
+		{
+			const VDS::ShakeSample Now = Held.Sample(10.0 + i * 0.001);
+			bContinuous = bContinuous && SameShake(Now, Last, 0.05f);
+			bBounded = bBounded && std::fabs(Now.X) <= 1.0f && std::fabs(Now.Yaw) <= 1.0f;
+			bMoves = bMoves || std::fabs(Now.X) > 0.3f;
+			Last = Now;
+		}
+		Check(bContinuous, "Shake is continuous");
+		Check(bBounded && bMoves, "Shake moves and stays within -1..1");
+
+		Held.Update(1.0f);
+		Check(Held.GetTrauma() == 0.0f && SameShake(Held.Sample(3.3), VDS::ShakeSample{}, 0.0f), "Shake is zero once it has decayed");
+	}
+}
+
+int main()
+{
+	std::cout << "=== Crash feedback core tests ===\n";
+	TestImpactGate();
+	TestImpactGateAtFrameRates();
+	TestPlan();
+	TestVoiceBudget();
+	TestEngine();
+	TestShake();
+	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
+	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
+}

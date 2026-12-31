@@ -18,6 +18,7 @@
 #include "Components/SpotLightComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "KismetProceduralMeshLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -90,6 +91,18 @@ AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 	FireAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("FireAudioComp"));
 	FireAudioComp->SetupAttachment(ChassisBox);
 	FireAudioComp->bAutoActivate = false;
+
+	EngineIdleAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineIdleAudioComp"));
+	EngineIdleAudioComp->SetupAttachment(ChassisBox);
+	EngineIdleAudioComp->bAutoActivate = false;
+
+	EngineHighAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineHighAudioComp"));
+	EngineHighAudioComp->SetupAttachment(ChassisBox);
+	EngineHighAudioComp->bAutoActivate = false;
+
+	RoadAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("RoadAudioComp"));
+	RoadAudioComp->SetupAttachment(ChassisBox);
+	RoadAudioComp->bAutoActivate = false;
 
 	WheelMeshes.SetNum(4);
 	for (int32 i = 0; i < 4; ++i)
@@ -405,6 +418,19 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	bYieldedToPhysics = false;
 	CrashWindowLeft = 0.0f;
 	LastTickVelocity = FVector::ZeroVector;
+	// Put the cameras back before they are placed again for this vehicle.
+	if (bFirstPersonShaken && FirstPersonCamera)
+	{
+		FirstPersonCamera->SetRelativeLocationAndRotation(FirstPersonRestLocation, FirstPersonRestRotation);
+	}
+	bFirstPersonShaken = false;
+	for (UCameraComponent* Camera : { ChaseCamera.Get(), ExteriorCamera.Get() })
+	{
+		if (Camera) Camera->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+	}
+	Shake.Reset();
+	ImpactFXGate.Reset();
+	bAudioInitialised = false; // the engine sounds depend on the kind of vehicle
 	// The hull is shaped for the old body.
 	SetPersonHullActive(false);
 	for (UBoxComponent* Box : PersonHullBoxes)
@@ -511,7 +537,6 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	bGlassCrackedMaterialApplied = false;
 	LooseParts.Reset();
 	LastColliderShrinkRatio = 0.0f;
-	CameraShakeIntensity = 0.0f;
 	CameraFovKick = 0.0f;
 	CurrentMaxSlip = 0.0f;
 	bCurrentlyScraping = false;
@@ -1733,107 +1758,148 @@ void AVDSDestructibleVehicle::BuildWheelCylinder(UProceduralMeshComponent* Wheel
 	ApplyWheelMaterial(WheelComp);
 }
 
+namespace
+{
+	/** Keeps one of the player's loops going at this volume and pitch, or lets it fade out. */
+	void DriveVDSLoop(UAudioComponent* Comp, bool bOn, float Volume, float Pitch)
+	{
+		if (!Comp || !Comp->Sound) return;
+		const bool bFadingOut = Comp->GetPlayState() == EAudioComponentPlayState::FadingOut;
+		if (bOn)
+		{
+			// A silent loop keeps running, so that it is in step when it comes back.
+			Comp->SetVolumeMultiplier(FMath::Max(Volume, 0.001f));
+			Comp->SetPitchMultiplier(Pitch);
+			if (!Comp->IsPlaying() || bFadingOut) Comp->FadeIn(0.1f);
+		}
+		else if (Comp->IsPlaying() && !bFadingOut)
+		{
+			Comp->FadeOut(0.15f, 0.0f);
+		}
+	}
+}
+
 void AVDSDestructibleVehicle::InitPlayerAudioComponents()
 {
 	if (bAIControlled || bAudioInitialised)
 	{
 		return;
 	}
-	bAudioInitialised = true;
-
 	UVDSCrashFXSubsystem* FX = GetWorld() ? GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
-	if (FX)
+	if (!FX)
 	{
-		FX->PreloadAssets();
+		return;
 	}
+	bAudioInitialised = true;
+	FX->PreloadAssets();
 
-	auto BindLoop = [](UAudioComponent* Comp, USoundBase* Cached, const TCHAR* FallbackPath)
+	const bool bHeavy = VehicleCategory == EVDSVehicleCategory::Bus || VehicleCategory == EVDSVehicleCategory::Lorry;
+	const bool bTruck = bHeavy && FX->GetSound(EVDSSound::TruckIdle) && FX->GetSound(EVDSSound::TruckHigh);
+	// Without the whole set of engine loops, the one old loop is pitched by road speed as before.
+	bEngineLayered = bTruck
+		|| (FX->GetSound(EVDSSound::EngineIdle) && FX->GetSound(EVDSSound::EngineLow) && FX->GetSound(EVDSSound::EngineHigh));
+	bHeavyEngine = bTruck;
+	// The revs at which the loops were recorded. A lorry has two loops, not three.
+	EngineSound = bTruck ? VDS::EngineModel(600.0f, 1900.0f, 1900.0f) : VDS::EngineModel(900.0f, 2600.0f, 5000.0f);
+
+	auto BindLoop = [FX](UAudioComponent* Comp, USoundBase* Sound)
 	{
 		if (!Comp) return;
-		USoundBase* Snd = Cached ? Cached : LoadObject<USoundBase>(nullptr, FallbackPath);
-		if (Snd)
-		{
-			Comp->SetSound(Snd);
-			Comp->SetVolumeMultiplier(0.0f);
-		}
+		Comp->Stop();
+		Comp->SetSound(Sound);
+		Comp->AttenuationSettings = FX->GetLoopAttenuation();
 	};
-	BindLoop(EngineAudioComp,  FX ? FX->GetEngineLoopSound()  : nullptr, TEXT("/Game/Audio/SFX_Engine_Loop.SFX_Engine_Loop"));
-	BindLoop(ScreechAudioComp, FX ? FX->GetTyreScreechSound() : nullptr, TEXT("/Game/Audio/SFX_Tyre_Screech.SFX_Tyre_Screech"));
-	BindLoop(ScrapeAudioComp,  FX ? FX->GetMetalScrapeSound() : nullptr, TEXT("/Game/Audio/SFX_Metal_Scrape.SFX_Metal_Scrape"));
-	BindLoop(FireAudioComp,    FX ? FX->GetFireLoopSound()    : nullptr, TEXT("/Game/Audio/SFX_Fire_Loop.SFX_Fire_Loop"));
+	USoundBase* Idle = nullptr;
+	USoundBase* Low = FX->GetEngineLoopSound();
+	USoundBase* High = nullptr;
+	if (bTruck)
+	{
+		Idle = FX->GetSound(EVDSSound::TruckIdle);
+		Low = FX->GetSound(EVDSSound::TruckHigh);
+	}
+	else if (bEngineLayered)
+	{
+		Idle = FX->GetSound(EVDSSound::EngineIdle);
+		High = FX->GetSound(EVDSSound::EngineHigh);
+	}
+	BindLoop(EngineIdleAudioComp, Idle);
+	BindLoop(EngineAudioComp,     Low);
+	BindLoop(EngineHighAudioComp, High);
+	BindLoop(ScreechAudioComp,    FX->GetTyreScreechSound());
+	BindLoop(ScrapeAudioComp,     FX->GetMetalScrapeSound());
+	BindLoop(FireAudioComp,       FX->GetFireLoopSound());
+	BindLoop(RoadAudioComp,       FX->GetSound(EVDSSound::RoadNoise));
 }
 
-void AVDSDestructibleVehicle::UpdateAudioLoops(float /*DeltaSeconds*/, float SpeedKmh, float MaxSlipRatio, bool bScraping)
+void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKmh, float MaxSlipRatio, bool bScraping)
 {
+	if (bStagingFrozen)
+	{
+		UpdateCameraEffects(DeltaSeconds); // Tick skips it while frozen, and a shake must still die away
+	}
+
+	const bool bLive = !bStagingFrozen;
+	const bool bScreeching = bLive && MaxSlipRatio > 0.35f && SpeedKmh > 14.0f;
+	const float ScreechVolume = FMath::Clamp((MaxSlipRatio - 0.35f) * 0.9f, 0.0f, 0.65f);
+	const float ScreechPitch = FMath::Lerp(0.92f, 1.15f, FMath::Clamp(SpeedKmh / 140.0f, 0.0f, 1.0f));
+	const bool bGrinding = bLive && bScraping && SpeedKmh > 10.0f;
+	const float ScrapeVolume = FMath::Clamp(SpeedKmh / 90.0f, 0.2f, 0.72f);
+	const float ScrapePitch = FMath::Lerp(0.88f, 1.18f, FMath::Clamp(SpeedKmh / 120.0f, 0.0f, 1.0f));
+	const bool bBurning = bLive && bEngineOnFire;
+
 	if (bAIControlled)
 	{
-		if (EngineAudioComp && EngineAudioComp->IsPlaying()) EngineAudioComp->Stop();
-		if (ScreechAudioComp && ScreechAudioComp->IsPlaying()) ScreechAudioComp->Stop();
-		if (ScrapeAudioComp && ScrapeAudioComp->IsPlaying()) ScrapeAudioComp->Stop();
-		if (FireAudioComp && FireAudioComp->IsPlaying()) FireAudioComp->Stop();
+		for (UAudioComponent* Comp : { EngineIdleAudioComp.Get(), EngineAudioComp.Get(), EngineHighAudioComp.Get(), RoadAudioComp.Get(),
+			ScreechAudioComp.Get(), ScrapeAudioComp.Get(), FireAudioComp.Get() })
+		{
+			if (Comp && Comp->IsPlaying()) Comp->Stop();
+		}
+
+		// Traffic has no components of its own: the FX actor lends its voices to the loudest.
+		UVDSCrashFXSubsystem* FX = GetWorld() ? GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
+		if (!FX || !bLive)
+		{
+			return;
+		}
+		const FVector Where = GetActorLocation();
+		if (bScreeching) FX->ReportLoop(this, EVDSSound::TyreScreech, Where, ScreechVolume, ScreechPitch);
+		if (bGrinding) FX->ReportLoop(this, EVDSSound::MetalScrape, Where, ScrapeVolume, ScrapePitch);
+		if (bBurning) FX->ReportLoop(this, EVDSSound::FireLoop, Where, 0.62f, 1.0f);
+		if (EngineHealth > 0.12f && !bYieldedToPhysics && SpeedKmh > 3.0f)
+		{
+			const bool bHeavy = VehicleCategory == EVDSVehicleCategory::Bus || VehicleCategory == EVDSVehicleCategory::Lorry;
+			const EVDSSound Engine = (bHeavy && FX->GetSound(EVDSSound::TruckHigh)) ? EVDSSound::TruckHigh : EVDSSound::EngineLow;
+			FX->ReportLoop(this, Engine, Where, 0.22f, FMath::Lerp(0.7f, 1.5f, FMath::Clamp(SpeedKmh / 120.0f, 0.0f, 1.0f)));
+		}
 		return;
 	}
 
 	InitPlayerAudioComponents();
 
-	if (FireAudioComp && FireAudioComp->Sound)
+	DriveVDSLoop(FireAudioComp, bBurning, 0.62f, 1.0f);
+	DriveVDSLoop(ScreechAudioComp, bScreeching, ScreechVolume, ScreechPitch);
+	DriveVDSLoop(ScrapeAudioComp, bGrinding, ScrapeVolume, ScrapePitch);
+	const float SpeedNorm = FMath::Clamp(SpeedKmh / 150.0f, 0.0f, 1.0f);
+	DriveVDSLoop(RoadAudioComp, bLive && SpeedKmh > 8.0f, 0.5f * SpeedNorm, FMath::Lerp(0.85f, 1.2f, SpeedNorm));
+
+	const bool bEngineRunning = bLive && EngineHealth > 0.12f;
+	const float Throttle = FMath::Min(FMath::Abs(ThrottleInput), 1.0f);
+	if (bEngineLayered)
 	{
-		if (!bStagingFrozen && bEngineOnFire)
+		EngineSound.Update(DeltaSeconds, SpeedKmh, Throttle, bBoost, bHeavyEngine);
+		const float Master = FMath::Lerp(0.28f, 0.5f, Throttle);
+		UAudioComponent* const Loops[3] = { EngineIdleAudioComp.Get(), EngineAudioComp.Get(), EngineHighAudioComp.Get() };
+		for (int32 i = 0; i < 3; ++i)
 		{
-			if (!FireAudioComp->IsPlaying()) FireAudioComp->Play();
-			FireAudioComp->SetVolumeMultiplier(0.62f);
-		}
-		else if (FireAudioComp->IsPlaying())
-		{
-			FireAudioComp->Stop();
+			const VDS::EngineLayer Layer = EngineSound.Layer(i);
+			DriveVDSLoop(Loops[i], bEngineRunning, Layer.Gain * Master, Layer.Pitch);
 		}
 	}
-
-	if (EngineAudioComp && EngineAudioComp->Sound)
+	else
 	{
-		if (bStagingFrozen || EngineHealth <= 0.12f)
-		{
-			if (EngineAudioComp->IsPlaying()) EngineAudioComp->Stop();
-		}
-		else
-		{
-			if (!EngineAudioComp->IsPlaying()) EngineAudioComp->Play();
-			const float SpeedNorm = FMath::Clamp(SpeedKmh / 150.0f, 0.0f, 1.0f);
-			const float Pitch = FMath::Lerp(0.72f, bBoost ? 2.25f : 1.90f, SpeedNorm) + (FMath::Abs(ThrottleInput) * 0.18f);
-			const float Vol = FMath::Lerp(0.18f, 0.42f, FMath::Max(SpeedNorm, FMath::Abs(ThrottleInput) * 0.7f));
-			EngineAudioComp->SetPitchMultiplier(Pitch);
-			EngineAudioComp->SetVolumeMultiplier(Vol);
-		}
-	}
-
-	if (ScreechAudioComp && ScreechAudioComp->Sound)
-	{
-		if (!bStagingFrozen && MaxSlipRatio > 0.35f && SpeedKmh > 14.0f)
-		{
-			if (!ScreechAudioComp->IsPlaying()) ScreechAudioComp->Play();
-			ScreechAudioComp->SetVolumeMultiplier(FMath::Clamp((MaxSlipRatio - 0.35f) * 0.9f, 0.0f, 0.65f));
-			ScreechAudioComp->SetPitchMultiplier(FMath::Lerp(0.92f, 1.15f, FMath::Clamp(SpeedKmh / 140.0f, 0.0f, 1.0f)));
-		}
-		else if (ScreechAudioComp->IsPlaying())
-		{
-			ScreechAudioComp->SetVolumeMultiplier(0.0f);
-			ScreechAudioComp->Stop();
-		}
-	}
-
-	if (ScrapeAudioComp && ScrapeAudioComp->Sound)
-	{
-		if (!bStagingFrozen && bScraping && SpeedKmh > 10.0f)
-		{
-			if (!ScrapeAudioComp->IsPlaying()) ScrapeAudioComp->Play();
-			ScrapeAudioComp->SetVolumeMultiplier(FMath::Clamp(SpeedKmh / 90.0f, 0.2f, 0.72f));
-			ScrapeAudioComp->SetPitchMultiplier(FMath::Lerp(0.88f, 1.18f, FMath::Clamp(SpeedKmh / 120.0f, 0.0f, 1.0f)));
-		}
-		else if (ScrapeAudioComp->IsPlaying())
-		{
-			ScrapeAudioComp->SetVolumeMultiplier(0.0f);
-			ScrapeAudioComp->Stop();
-		}
+		const float Pitch = FMath::Lerp(0.72f, bBoost ? 2.25f : 1.90f, SpeedNorm) + (Throttle * 0.18f);
+		const float Volume = FMath::Lerp(0.18f, 0.42f, FMath::Max(SpeedNorm, Throttle * 0.7f));
+		DriveVDSLoop(EngineAudioComp, bEngineRunning, Volume, Pitch);
 	}
 }
 
@@ -2089,12 +2155,14 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 			// Emit dark asphalt skid marks + tyre smoke on high slip or locked wheels.
 			if (FX && SlipRatio > 0.50f && SpeedKmh > 16.0f)
 			{
-				if (bHadLastSkid[i])
+				// Nothing is painted on a car or loose part, which would move away from under the mark.
+				const bool bOnBody = Hit.GetComponent() && Hit.GetComponent()->IsSimulatingPhysics();
+				if (bHadLastSkid[i] && !bOnBody)
 				{
 					FX->AddSkidSegment(LastSkidPos[i], Hit.ImpactPoint, WheelWidthCm * 1.05f, FMath::Clamp(SlipRatio * 0.72f, 0.25f, 0.88f));
 				}
 				LastSkidPos[i] = Hit.ImpactPoint;
-				bHadLastSkid[i] = true;
+				bHadLastSkid[i] = !bOnBody;
 				if (!bAIControlled && TyreSmokeAccum >= 0.06f)
 				{
 					FX->SpawnSmokePuff(Hit.ImpactPoint + FVector(0.0f, 0.0f, 14.0f), FVector(0.0f, 0.0f, 65.0f), FLinearColor(0.84f, 0.84f, 0.86f, 0.42f), 26.0f, 115.0f, 0.95f);
@@ -2319,19 +2387,56 @@ void AVDSDestructibleVehicle::UpdateCameraEffects(float DeltaSeconds)
 	{
 		return;
 	}
-	CameraShakeIntensity = FMath::FInterpTo(CameraShakeIntensity, 0.0f, DeltaSeconds, 5.5f);
 	CameraFovKick = FMath::FInterpTo(CameraFovKick, 0.0f, DeltaSeconds, 4.8f);
 
-	const float ShakeX = FMath::FRandRange(-1.0f, 1.0f) * CameraShakeIntensity;
-	const float ShakeY = FMath::FRandRange(-1.0f, 1.0f) * CameraShakeIntensity;
-	if (ChaseSpringArm)
+	Shake.Update(DeltaSeconds);
+	const UWorld* World = GetWorld();
+	const VDS::ShakeSample Sample = Shake.Sample(World ? World->GetTimeSeconds() : 0.0);
+	const FVector Move(Sample.X, Sample.Y, Sample.Z);
+	const FRotator Turn(Sample.Pitch, Sample.Yaw, Sample.Roll);
+	for (UCameraComponent* Camera : { ChaseCamera.Get(), ExteriorCamera.Get() })
 	{
-		ChaseSpringArm->SocketOffset = BaseChaseOffset + FVector(0.0f, ShakeX, ShakeY);
+		if (Camera) Camera->SetRelativeLocationAndRotation(Move * 26.0f, Turn * 2.2f);
 	}
+	// The first-person camera has a place of its own, to which it must return exactly.
+	if (FirstPersonCamera)
+	{
+		if (Shake.GetTrauma() > 0.0f)
+		{
+			if (!bFirstPersonShaken)
+			{
+				bFirstPersonShaken = true;
+				FirstPersonRestLocation = FirstPersonCamera->GetRelativeLocation();
+				FirstPersonRestRotation = FirstPersonCamera->GetRelativeRotation();
+			}
+			FirstPersonCamera->SetRelativeLocationAndRotation(FirstPersonRestLocation + Move * 5.0f, FirstPersonRestRotation + Turn * 1.6f);
+		}
+		else if (bFirstPersonShaken)
+		{
+			bFirstPersonShaken = false;
+			FirstPersonCamera->SetRelativeLocationAndRotation(FirstPersonRestLocation, FirstPersonRestRotation);
+		}
+	}
+
 	const float TargetFov = 90.0f + CameraFovKick;
 	if (ChaseCamera) ChaseCamera->SetFieldOfView(TargetFov);
 	if (FirstPersonCamera) FirstPersonCamera->SetFieldOfView(TargetFov);
 	if (ExteriorCamera) ExteriorCamera->SetFieldOfView(TargetFov);
+}
+
+void AVDSDestructibleVehicle::AddCameraShake(float DeltaVMps)
+{
+	if (bAIControlled || DeltaVMps <= 0.0f)
+	{
+		return;
+	}
+	Shake.Add(DeltaVMps);
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		const float Strength = FMath::Clamp(DeltaVMps / 18.0f, 0.15f, 1.0f);
+		const float Seconds = FMath::Clamp(0.12f + DeltaVMps * 0.018f, 0.12f, 0.45f);
+		PC->PlayDynamicForceFeedback(Strength, Seconds, true, true, true, true);
+	}
 }
 
 void AVDSDestructibleVehicle::HandleChassisHit(
@@ -2455,22 +2560,49 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 
 void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps)
 {
-	if (UWorld* World = GetWorld())
+	UWorld* World = GetWorld();
+	// A crushing contact reports a hit every physics step: only new blows make a show.
+	if (!World || !ImpactFXGate.Accept(World->GetTimeSeconds(), DeltaVMps))
 	{
-		if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+		return;
+	}
+
+	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+	{
+		if (DeltaVMps > 2.2f)
 		{
-			if (DeltaVMps > 2.2f)
+			const FVector Velocity = ChassisBox->GetPhysicsLinearVelocity();
+			// Scraping along a surface throws far more sparks than meeting it head on.
+			const float AlongMps = static_cast<float>(FVector::VectorPlaneProject(Velocity, Normal.GetSafeNormal()).Size()) * 0.01f;
+			const int32 SparkCount = FMath::Clamp(static_cast<int32>(DeltaVMps * 2.0f + AlongMps * 0.8f), 8, 48);
+			FX->SpawnSparkBurst(Point, Normal, Velocity, SparkCount, 1.0f + FMath::Min(AlongMps / 50.0f, 0.5f));
+
+			const int32 Puffs = FMath::Clamp(2 + static_cast<int32>((DeltaVMps - 2.2f) / 3.0f), 2, 6);
+			for (int32 i = 0; i < Puffs; ++i)
 			{
-				FX->SpawnSparkBurst(Point, Normal, ChassisBox->GetPhysicsLinearVelocity(), FMath::Clamp(static_cast<int32>(DeltaVMps * 2.4f), 8, 34), 1.0f);
-				FX->SpawnSmokePuff(Point + Normal * 20.0f, FVector(0, 0, 80), FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, 1.2f);
+				const FVector Spread = FMath::VRand() * 35.0f;
+				FX->SpawnSmokePuff(Point + Normal * 20.0f + Spread, Spread * 2.0f + FVector(0.0f, 0.0f, 80.0f),
+					FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, FMath::FRandRange(0.9f, 1.4f));
 			}
-			FX->PlayCrashSound(Point, DeltaVMps);
+
+			const int32 PaintBits = FMath::Clamp(static_cast<int32>(DeltaVMps * 2.5f), 5, 30);
+			const int32 PlasticBits = FMath::Clamp(static_cast<int32>(DeltaVMps * 2.0f), 4, 24);
+			FX->SpawnBits(Point + Normal * 10.0f, Velocity, Normal, PaintBits, BodyPaintColour, 1.5f, 5.0f, 420.0f);
+			FX->SpawnBits(Point + Normal * 10.0f, Velocity, Normal, PlasticBits, FLinearColor(0.02f, 0.02f, 0.022f), 2.0f, 6.0f, 360.0f);
+			if (DeltaVMps >= 12.0f)
+			{
+				FX->FlashAt(Point);
+			}
 		}
+		FX->PlayCrashSound(Point, DeltaVMps);
 	}
 
 	if (!bAIControlled)
 	{
-		CameraShakeIntensity = FMath::Max(CameraShakeIntensity, FMath::Clamp(DeltaVMps * 2.6f, 0.0f, 44.0f));
+		if (DeltaVMps > 2.2f)
+		{
+			AddCameraShake(DeltaVMps);
+		}
 		CameraFovKick = FMath::Max(CameraFovKick, FMath::Clamp(DeltaVMps * 0.9f, 0.0f, 14.0f));
 	}
 }
@@ -2723,6 +2855,12 @@ void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector L
 		}
 	}
 
+	// Most of a broken pane is small fragments, which cost next to nothing.
+	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+	{
+		FX->SpawnBits(BaseLoc, BaseVel, FVector::UpVector, 45, FLinearColor(0.62f, 0.74f, 0.78f), 1.0f, 3.0f, 260.0f);
+	}
+
 	// Each shard is a physics actor, so limit how many a multi-car hit can spawn in one frame.
 	static uint64 ShardFrame = 0;
 	static int32 ShardsThisFrame = 0;
@@ -2731,7 +2869,7 @@ void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector L
 		ShardFrame = GFrameCounter;
 		ShardsThisFrame = 0;
 	}
-	for (int32 s = 0; s < 8 && ShardsThisFrame < 16; ++s, ++ShardsThisFrame)
+	for (int32 s = 0; s < 4 && ShardsThisFrame < 16; ++s, ++ShardsThisFrame)
 	{
 		const FVector Jitter(FMath::FRandRange(-28.0f, 28.0f), FMath::FRandRange(-38.0f, 38.0f), FMath::FRandRange(10.0f, 38.0f));
 		const FVector Vel = BaseVel + FVector(FMath::FRandRange(-240.0f, 240.0f), FMath::FRandRange(-240.0f, 240.0f), FMath::FRandRange(20.0f, 160.0f));
