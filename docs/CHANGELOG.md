@@ -93,3 +93,20 @@
   - `VehicleDestructionSandboxEditor Win64 Development -NoUBA`: **25/25 actions, `Result: Succeeded` (`ExitCode=0`, 183.11 s)**.
   - `BuildCookRun Win64 Development -iterativecooking -ubtargs="-NoUBA"`: **`BUILD SUCCESSFUL`, `ExitCode=0` (`4m2s`)**.
   - Rebuilt & verified **`dist\Pileup-Lab-Win64.zip`**: **`538.8 MB`**, **`56` files** (re-stripped auto-appended `[AndroidFileServerRuntimeSettings]` `SecurityToken` from `DefaultEngine.ini`).
+
+## 2026-12-31 (AWS Cloud Zero-Brother Path: GPU Quota Requests + Live `c7i.8xlarge` Spot UE 5.9 Wasm Build)
+
+- **Decision (`ADR-012`):** Moved UE 5.9 Wasm/WebGPU compilation off brother's PC onto a one-off, self-terminating **AWS EC2 `c7i.8xlarge` Linux Spot** instance in `eu-west-2`, and submitted free GPU quota increases (`0` → `8` vCPUs) to unlock AWS virtual GPUs (`g5` / `g6` / **`g7e` RTX PRO 6000 Blackwell**).
+- **Verified Epic Games ↔ GitHub access:** `EpicGames/UnrealEngine` branch `5.9` (`7db6902dcb96f9b7ae805b2f3a5df2eb951d36af`) accessible via `hectorfitch-coder`.
+- **Submitted free AWS GPU Service Quota increases (`eu-west-2`, `account 821421640982`):**
+  - `L-3819A6DF` (`All G and VT Spot Instance Requests`, `0` → `8` vCPUs): ID `347c72c234b0479b974257272e98fab979Hy1mKe` (`PENDING`).
+  - `L-DB2E81BA` (`Running On-Demand G and VT instances`, `0` → `8` vCPUs): ID `5661e905b96b44ca8550274e3e3c447dvXAIz0mp` (`PENDING`).
+- **Confirmed live AWS London GPU offerings:** `g5.xlarge` (NVIDIA A10G 24 GB, `$0.31/hr` Windows Spot), `g6.xlarge` (NVIDIA L4 24 GB, `$0.53/hr` Linux / `$1.10/hr` Windows Spot), and **`g7e.2xlarge` (NVIDIA RTX PRO 6000 Blackwell Server Edition 96 GB GDDR7, `$1.44/hr` Windows Spot in `eu-west-2a`!)**.
+- **Added Wasm build kit (`dd91967`):** `Config/Wasm/WasmEngine.ini` (disables Lumen/Nanite/MegaLights/VSM/VT/Volumetric clouds for WebGPU/Mobile Forward), `tools/wasm-build/presign_s3_put.py` (zero-dependency SigV4 GET/PUT presigner), and `tools/wasm-build/aws_spot_ue59_wasm.ps1` (`-DryRun`, `-CheckStatus`, `-Download`).
+- **Provisioned hardened AWS build infrastructure (`eu-west-2`):**
+  - Private S3 bucket `pileup-lab-wasm-build-821421640982` (all public access blocked, 7-day auto-expiry lifecycle, SigV4 presigned PUT smoke test passed).
+  - Egress-only Security Group `sg-074327fac0ac69633` (`Inbound: []`).
+- **Launched self-terminating `c7i.8xlarge` Spot builder (`RunId: 20261231-014551`):**
+  - Instance **`i-0ff79d92a810caae9`** in **`eu-west-2b`** (`32 vCPUs`, `64 GB RAM`, `250 GB gp3` encrypted `DeleteOnTermination=true`, IMDSv2 required, `MaxPrice=0.80`, `shutdown -h +240`, `InstanceInitiatedShutdownBehavior=terminate`).
+  - Confirmed boot (`PHASE:SYSTEM_DEPS`, `2.0G/242G` disk, `1.1Gi/61Gi` RAM) and **immediately deleted `s3://pileup-lab-wasm-build-821421640982/tmp/20261231-014551/bootstrap.sh`** so zero GitHub tokens remain in S3.
+  - Scheduled automatic 20-minute status check-in.

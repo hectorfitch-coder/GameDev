@@ -1,5 +1,10 @@
 # Open Questions & Next Moves
 
+## Active Cloud Operations (31 Dec 2026)
+
+1. **AWS Spot UE 5.9 Wasm Build (`RunId: 20261231-014551`, `i-0ff79d92a810caae9`, `eu-west-2b`):** Monitor via `tools/wasm-build/aws_spot_ue59_wasm.ps1 -CheckStatus -RunId 20261231-014551` (20-min automatic check-in scheduled). Once `RESULT=SUCCESS`, download `Pileup-Lab-Wasm.zip` via `-Download` and deploy to **Itch.io** (free COOP/COEP toggle, up to 1 GB) or **AWS S3 + CloudFront** (always-free 1 TB/mo).
+2. **AWS GPU Quota Approvals (`PENDING` in `eu-west-2`):** Wait for `L-3819A6DF` (`347c72c234b0479b974257272e98fab979Hy1mKe`) and `L-DB2E81BA` (`5661e905b96b44ca8550274e3e3c447dvXAIz0mp`) to approve `0` → `8` vCPUs. Once approved, decide whether to spin up `g5.xlarge` (A10G, `$0.31/hr` Win Spot) or **`g7e.2xlarge` (RTX PRO 6000 Blackwell 96 GB, `$1.44/hr` Win Spot)** for cloud Pixel Streaming / DLSS 5.
+
 ## Resolved / Ready to Playtest & Share
 
 1. **Staging → Driving, Bigger Crashes & Peak UE 5.9 + 8K VT rebuild (Resolved 31 Dec 2026):** `VehicleDestructionSandboxEditor` compiled (25/25, `ExitCode=0`), `BuildCookRun` succeeded (`ExitCode=0`, `4m2s`), native + Wasm SIMD128 suites both passed `18/18`, and `dist\Pileup-Lab-Win64.zip` is rebuilt and verified (**`538.8 MB`**, **`56` files**).

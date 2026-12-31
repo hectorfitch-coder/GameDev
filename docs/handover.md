@@ -1,6 +1,6 @@
 # Handover Note — Pileup Lab
 
-**Last updated:** 31 December 2026 (Staging → Driving upgrade, Bigger Crashes, Peak UE 5.9 + 8K VT pipeline; `dist\Pileup-Lab-Win64.zip` rebuilt at `538.8 MB`, `56` files)  
+**Last updated:** 31 December 2026 (AWS `c7i.8xlarge` Spot Wasm build LIVE `20261231-014551` + GPU quotas `PENDING`)  
 **Local repo:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)  
 **GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (private)  
 **Engine:** Unreal Engine `5.9.0` (`++UE5+Release-5.9`, CL `61469031`)
@@ -23,7 +23,11 @@
 
 ## First Action Next Session
 
-1. Smoke-test `Play-Pileup-Lab-Standalone.bat` locally on Hector's Snapdragon X (`-dx11`, `1280×720`) and collect Staging → Driving playtest notes.
-2. Send rebuilt **`dist\Pileup-Lab-Win64.zip`** (`538.8 MB`, `56` files) to Hector's brother's RTX 50-series rig (`Play-Pileup-Lab-MAX-RTX.bat`, optional free Tailscale Pixel Streaming, optional `AGENT-DLSS5-HANDOFF.md`).
-3. Run `tools/assets/fetch_polyhaven_8k.ps1 -Resolution 8k` (or `4k`) and import CC0 PBR maps as 8K Virtual Textures per `docs/peak-graphics-8k-guide.md`, plus free Fab **`City Sample Vehicles`**.
+1. Check AWS Spot Wasm build **`20261231-014551`** (`i-0ff79d92a810caae9`, `eu-west-2b`):
+   `pwsh -File tools\wasm-build\aws_spot_ue59_wasm.ps1 -CheckStatus -RunId 20261231-014551`
+   When finished (`RESULT=SUCCESS`), run `-Download -RunId 20261231-014551` and deploy `Pileup-Lab-Wasm.zip` to Itch.io or AWS S3 + CloudFront.
+2. Check AWS GPU quota requests in `eu-west-2` (`L-3819A6DF`: `347c72c234b0479b974257272e98fab979Hy1mKe`, `L-DB2E81BA`: `5661e905b96b44ca8550274e3e3c447dvXAIz0mp`).
+3. Smoke-test `Play-Pileup-Lab-Standalone.bat` locally on Hector's Snapdragon X (`-dx11`, `1280×720`) and collect Staging → Driving playtest notes.
+4. Send rebuilt **`dist\Pileup-Lab-Win64.zip`** (`538.8 MB`, `56` files) to Hector's brother's RTX 50-series rig if desired (`Play-Pileup-Lab-MAX-RTX.bat`, optional free Tailscale Pixel Streaming, optional `AGENT-DLSS5-HANDOFF.md`).
+5. Run `tools/assets/fetch_polyhaven_8k.ps1 -Resolution 8k` (or `4k`) and import CC0 PBR maps as 8K Virtual Textures per `docs/peak-graphics-8k-guide.md`, plus free Fab **`City Sample Vehicles`**.
 4. Once Milestone 1/2 is tuned, run `tools/wasm-build/build_ue59_wasm.ps1` **once** on Hector's brother's x64 PC for £0 Cloudflare Pages browser hosting (`ADR-008`).

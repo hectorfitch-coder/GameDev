@@ -1,7 +1,7 @@
 # Vehicle Destruction Sandbox — Documentation Index
 
 **Target engine:** Unreal Engine 5.9 (locked; no engine substitution).  
-**Last updated:** 31 December 2026 (Staging → Driving upgrade, peak UE 5.9 + 8K VT pipeline, rebuilt `Pileup-Lab-Win64.zip`).
+**Last updated:** 31 December 2026 (AWS Spot `c7i.8xlarge` UE 5.9 Wasm build LIVE + free GPU quota increases submitted).
 
 ## Status Snapshot
 
@@ -15,6 +15,8 @@
   - Root [`Play-Pileup-Lab-Standalone.bat`](../Play-Pileup-Lab-Standalone.bat) ready for Editor-free Snapdragon X play (`-dx11`, `1280×720`, low scalability).
   - **`tools/pixel-streaming/` kit ready** for Hector's brother's confirmed **Windows x64 + NVIDIA RTX 50-series (Blackwell) + 32 GB RAM** PC (`Play-Pileup-Lab-MAX-RTX.bat`, `Start-Pixel-Streaming-Host.bat`, `PIXEL-STREAMING-GUIDE.md`, `README-FOR-BROTHER.txt`, `AGENT-DLSS5-HANDOFF.md`).
   - **Win64 Packaging Status:** **COMPLETE (`BUILD SUCCESSFUL`, `ExitCode=0`, 31 Dec 2026, upgraded build).** `VehicleDestructionSandboxEditor` compiled cleanly (25/25 actions) and `BuildCookRun` succeeded in `4m2s`; brother distribution zip rebuilt and verified at **`dist\Pileup-Lab-Win64.zip`** (**`538.8 MB`**, **`56` files**, includes all 4 helper scripts/guides at root).
+- **AWS Cloud Wasm Build (`ADR-012`, LIVE 31 Dec 2026):** `c7i.8xlarge` Spot (`i-0ff79d92a810caae9`, `eu-west-2b`, `RunId: 20261231-014551`) is **running** (auto-terminates on completion, max 4 h safety kill switch). Temp S3 bootstrap deleted after first heartbeat (`PHASE:SYSTEM_DEPS`). Check status via `tools/wasm-build/aws_spot_ue59_wasm.ps1 -CheckStatus -RunId 20261231-014551`.
+- **AWS Virtual GPU Quotas (`eu-west-2`, `PENDING`):** `L-3819A6DF` (Spot G/VT `0`→`8` vCPUs, ID `347c72c234b0479b974257272e98fab979Hy1mKe`) & `L-DB2E81BA` (On-Demand G/VT `0`→`8` vCPUs, ID `5661e905b96b44ca8550274e3e3c447dvXAIz0mp`) — unlocks `g5.xlarge` (`$0.31/hr`), `g6.xlarge`, and **`g7e.2xlarge` (RTX PRO 6000 Blackwell 96 GB GDDR7, `$1.44/hr` Windows Spot)**.
 - **Peak UE 5.9 + 8K Texture Pipeline (`ADR-011`):** MegaLights, Lumen HWRT Hit Lighting (`LightingMode=2`), deformed normal/tangent recomputation, `16×8×6` vehicles with metre-scaled world UVs, `ASkyAtmosphere` + `AVolumetricCloud` + Volumetric Fog + ACES PostProcess + gantry spotlights + headlights, and `MaxLODSize=8192` Virtual Texturing live now. See [`docs/peak-graphics-8k-guide.md`](peak-graphics-8k-guide.md) and `tools/assets/fetch_polyhaven_8k.ps1`.
 - **GitHub Remote:** `https://github.com/hectorfitch-coder/GameDev` (private, `main`).
 - **Primary Browser Target (£0 Static Hosting):** **UE 5.9 Native WebAssembly + WebGPU** (`ADR-006`, `ADR-008`). £0 static hosting with COOP/COEP `_headers`, pinned `emsdk 6.0.10`. Complemented by optional zero-cost private **Pixel Streaming** (`ADR-010`) from the RTX 50-series rig.
@@ -27,7 +29,7 @@
 |---|---|
 | [`README.md`](../README.md) | Overview, repo layout, play options, quick-start commands |
 | [`CHANGELOG.md`](CHANGELOG.md) | Chronological summary of changes |
-| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (`ADR-001`–`ADR-011`) |
+| [`decisions.md`](decisions.md) | Append-only Architecture Decision Records (`ADR-001`–`ADR-012`) |
 | [`open-questions.md`](open-questions.md) | Unresolved questions & sign-offs awaiting Hector |
 | [`handover.md`](handover.md) | Next-session continuity handover |
 | [`environment-blockers.md`](environment-blockers.md) | Exact local UE 5.9 hardware/software blockers & unblocking options |
