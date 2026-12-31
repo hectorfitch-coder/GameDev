@@ -1,0 +1,316 @@
+#include "Core/CrashFeedback.h"
+
+#include <cmath>
+
+namespace VDS
+{
+	namespace
+	{
+		// Names carry a prefix because unity builds put this file in one translation unit with the other core files.
+		constexpr float FeedbackHalfPi = 1.57079633f;
+		constexpr int FeedbackGears = 6;
+		constexpr float FeedbackCarTopKmh[FeedbackGears] = { 35.0f, 60.0f, 90.0f, 120.0f, 160.0f, 200.0f };
+		constexpr float FeedbackHeavyTopKmh[FeedbackGears] = { 15.0f, 26.0f, 40.0f, 56.0f, 76.0f, 100.0f };
+
+		float FeedbackClamp(float Value, float Low, float High)
+		{
+			return Value < Low ? Low : (Value > High ? High : Value);
+		}
+
+		/** NaN and negative values count as nothing. */
+		float FeedbackPositive(float Value)
+		{
+			return Value > 0.0f ? Value : 0.0f;
+		}
+
+		float FeedbackNoise(int64_t Cell, int Channel)
+		{
+			uint32_t H = static_cast<uint32_t>(Cell) * 374761393u + static_cast<uint32_t>(Channel) * 668265263u;
+			H = (H ^ (H >> 13)) * 1274126177u;
+			H ^= H >> 16;
+			return static_cast<float>(H & 0xFFFFu) / 32767.5f - 1.0f;
+		}
+	}
+
+	CrashTier TierOf(float DeltaVMps)
+	{
+		if (DeltaVMps >= 12.0f)
+		{
+			return CrashTier::Heavy;
+		}
+		return DeltaVMps >= 5.0f ? CrashTier::Medium : CrashTier::Light;
+	}
+
+	CrashMix PlanCrash(float DeltaVMps)
+	{
+		const float V = FeedbackClamp(FeedbackPositive(DeltaVMps), 0.0f, 1000.0f);
+		CrashMix Mix;
+		Mix.Tier = TierOf(V);
+
+		auto Add = [&Mix](CrashLayerKind Kind, float Volume, float DelaySeconds)
+		{
+			CrashLayer& Added = Mix.Layers[Mix.Count++];
+			Added.Kind = Kind;
+			Added.Volume = Volume;
+			Added.DelaySeconds = DelaySeconds;
+		};
+
+		// Continuous across the tiers, so a harder hit is never quieter.
+		float Body = 0.25f + 0.07f * V;
+		if (V >= 12.0f)
+		{
+			Body = 0.84f + 0.02f * (V - 12.0f);
+		}
+		else if (V >= 5.0f)
+		{
+			Body = 0.60f + 0.24f * (V - 5.0f) / 7.0f;
+		}
+		Add(CrashLayerKind::Body, FeedbackClamp(Body, 0.0f, 1.15f), 0.0f);
+
+		if (V >= 4.0f)
+		{
+			Add(CrashLayerKind::Crunch, FeedbackClamp(0.35f + 0.05f * (V - 4.0f), 0.0f, 1.0f), 0.0f);
+		}
+		if (V >= 8.0f)
+		{
+			Add(CrashLayerKind::DebrisTail, FeedbackClamp(0.35f + 0.04f * (V - 8.0f), 0.0f, 0.9f),
+				FeedbackClamp(0.12f + 0.015f * (V - 8.0f), 0.12f, 0.30f));
+		}
+		if (V >= 14.0f)
+		{
+			Add(CrashLayerKind::LowBoom, FeedbackClamp(0.5f + 0.05f * (V - 14.0f), 0.0f, 1.2f), 0.0f);
+		}
+		return Mix;
+	}
+
+	bool ImpactGate::Accept(double Now, float DeltaVMps)
+	{
+		if (Now < LastSeen)
+		{
+			Reset(); // the level was restarted
+		}
+		LastSeen = Now;
+		if (!(DeltaVMps >= MinDeltaV))
+		{
+			return false;
+		}
+
+		// Reports that follow closely on each other belong to one contact, however few frames there are in a second.
+		const bool bContinuing = bHasAccepted && Now - PreviousTime < 0.15;
+		float Level = 0.0f;
+		if (bHasAccepted)
+		{
+			// A contact that carries on holds its level. One that has ended or grown much weaker lets go of it.
+			const bool bHeld = bContinuing && DeltaVMps >= 0.6f * Envelope;
+			Level = bHeld ? Envelope : Envelope * static_cast<float>(std::exp(-(Now - EnvelopeTime) / 0.25));
+		}
+
+		if (!bContinuing || DeltaVMps > 1.15f * PreviousDeltaV)
+		{
+			const double Since = Now - LastAccept;
+			const bool bNewBlow = !bHasAccepted || (Since >= 0.07 && DeltaVMps > 1.15f * Level);
+			const bool bMuchHarder = bHasAccepted && Since >= 0.02 && DeltaVMps > 2.0f * Level;
+			if (bNewBlow || bMuchHarder)
+			{
+				Envelope = DeltaVMps;
+				EnvelopeTime = Now;
+				LastAccept = Now;
+				PreviousTime = Now;
+				PreviousDeltaV = DeltaVMps;
+				bHasAccepted = true;
+				return true;
+			}
+			if (DeltaVMps > 1.15f * Level)
+			{
+				return false; // too soon after the last one: it may pass with its next report
+			}
+		}
+		Envelope = DeltaVMps > Level ? DeltaVMps : Level;
+		EnvelopeTime = Now;
+		PreviousTime = Now;
+		PreviousDeltaV = DeltaVMps;
+		return false;
+	}
+
+	void ImpactGate::Reset()
+	{
+		Envelope = 0.0f;
+		EnvelopeTime = 0.0;
+		LastAccept = 0.0;
+		LastSeen = 0.0;
+		PreviousTime = 0.0;
+		PreviousDeltaV = 0.0f;
+		bHasAccepted = false;
+	}
+
+	bool VoiceBudget::Accept(double Now, float Loudness)
+	{
+		if (Now < LastSeen)
+		{
+			Reset();
+		}
+		LastSeen = Now;
+
+		int Kept = 0;
+		float Loudest = 0.0f;
+		for (int i = 0; i < Count; ++i)
+		{
+			if (Now - Times[i] < 0.1)
+			{
+				Times[Kept] = Times[i];
+				Levels[Kept] = Levels[i];
+				Loudest = Levels[i] > Loudest ? Levels[i] : Loudest;
+				++Kept;
+			}
+		}
+		Count = Kept;
+
+		if (Count >= MaxVoices && !(Loudness > Loudest))
+		{
+			return false;
+		}
+		if (Count == MaxEntries)
+		{
+			// Entries are in order of time, so the first is the oldest.
+			for (int i = 1; i < Count; ++i)
+			{
+				Times[i - 1] = Times[i];
+				Levels[i - 1] = Levels[i];
+			}
+			--Count;
+		}
+		Times[Count] = Now;
+		Levels[Count] = Loudness;
+		++Count;
+		return true;
+	}
+
+	void VoiceBudget::Reset()
+	{
+		Count = 0;
+		LastSeen = 0.0;
+	}
+
+	float VoiceBudget::LoudnessAt(float Volume, float DistanceCm)
+	{
+		constexpr float InnerCm = 800.0f;
+		return Volume * InnerCm / (DistanceCm > InnerCm ? DistanceCm : InnerCm);
+	}
+
+	EngineModel::EngineModel(float InIdleRefRpm, float InLowRefRpm, float InHighRefRpm)
+		: IdleRefRpm(InIdleRefRpm), LowRefRpm(InLowRefRpm), HighRefRpm(InHighRefRpm)
+	{
+	}
+
+	void EngineModel::Update(float Dt, float SpeedKmh, float Throttle01, bool bBoost, bool bHeavy)
+	{
+		const float Step = FeedbackClamp(FeedbackPositive(Dt), 0.0f, 1.0f);
+		const float Speed = FeedbackClamp(FeedbackPositive(SpeedKmh), 0.0f, 1000.0f);
+		const float Throttle = FeedbackClamp(FeedbackPositive(Throttle01), 0.0f, 1.0f);
+		const float* Top = bHeavy ? FeedbackHeavyTopKmh : FeedbackCarTopKmh;
+		const float IdleRpm = bHeavy ? 550.0f : 800.0f;
+		const float MaxRpm = bHeavy ? 2400.0f : 6500.0f;
+
+		// Up at 92% of a gear's top speed, down only below 75% of the lower gear's, so a steady speed never hunts.
+		while (GearIndex < FeedbackGears - 1 && Speed > 0.92f * Top[GearIndex])
+		{
+			++GearIndex;
+			DipLeft = 0.12f;
+		}
+		while (GearIndex > 0 && Speed < 0.75f * Top[GearIndex - 1])
+		{
+			--GearIndex;
+		}
+
+		const float Road = IdleRpm + (MaxRpm - IdleRpm) * FeedbackClamp(Speed / Top[GearIndex], 0.0f, 1.0f);
+		// Standing still the engine revs freely; this fades out as the car gets going.
+		const float Free = IdleRpm + 0.6f * (MaxRpm - IdleRpm) * Throttle * FeedbackClamp(1.0f - Speed / 20.0f, 0.0f, 1.0f);
+		float Target = Road > Free ? Road : Free;
+		if (bBoost)
+		{
+			Target *= 1.06f;
+		}
+		if (DipLeft > 0.0f)
+		{
+			Target *= 0.82f;
+			DipLeft -= Step;
+		}
+		Target = FeedbackClamp(Target, IdleRpm, MaxRpm);
+		CurrentRpm += (Target - CurrentRpm) * (1.0f - std::exp(-Step / 0.12f));
+		CurrentRpm = FeedbackClamp(CurrentRpm, IdleRpm, MaxRpm);
+	}
+
+	EngineLayer EngineModel::Layer(int Index) const
+	{
+		float Gains[3] = { 0.0f, 0.0f, 0.0f };
+		if (CurrentRpm <= IdleRefRpm)
+		{
+			Gains[0] = 1.0f;
+		}
+		else if (CurrentRpm < LowRefRpm)
+		{
+			const float T = (CurrentRpm - IdleRefRpm) / (LowRefRpm - IdleRefRpm);
+			Gains[0] = std::cos(T * FeedbackHalfPi);
+			Gains[1] = std::sin(T * FeedbackHalfPi);
+		}
+		else if (HighRefRpm <= LowRefRpm)
+		{
+			Gains[1] = 1.0f;
+		}
+		else if (CurrentRpm < HighRefRpm)
+		{
+			const float T = (CurrentRpm - LowRefRpm) / (HighRefRpm - LowRefRpm);
+			Gains[1] = std::cos(T * FeedbackHalfPi);
+			Gains[2] = std::sin(T * FeedbackHalfPi);
+		}
+		else
+		{
+			Gains[2] = 1.0f;
+		}
+
+		EngineLayer Result;
+		if (Index >= 0 && Index < 3)
+		{
+			const float Refs[3] = { IdleRefRpm, LowRefRpm, HighRefRpm };
+			Result.Gain = Gains[Index];
+			Result.Pitch = FeedbackClamp(CurrentRpm / (Refs[Index] > 1.0f ? Refs[Index] : 1.0f), 0.5f, 2.0f);
+		}
+		return Result;
+	}
+
+	void ShakeState::Add(float DeltaVMps)
+	{
+		Trauma = FeedbackClamp(Trauma + FeedbackPositive(DeltaVMps) / 28.0f, 0.0f, 1.0f);
+	}
+
+	void ShakeState::Update(float Dt)
+	{
+		Trauma = FeedbackClamp(Trauma - 1.3f * FeedbackPositive(Dt), 0.0f, 1.0f);
+	}
+
+	ShakeSample ShakeState::Sample(double Time) const
+	{
+		const double Scaled = Time * 14.0;
+		const double Floor = std::floor(Scaled);
+		const int64_t Cell = static_cast<int64_t>(Floor);
+		const float F = static_cast<float>(Scaled - Floor);
+		const float Smooth = F * F * (3.0f - 2.0f * F);
+		const float Strength = Trauma * Trauma;
+
+		auto Value = [&](int Channel)
+		{
+			const float A = FeedbackNoise(Cell, Channel);
+			const float B = FeedbackNoise(Cell + 1, Channel);
+			return (A + (B - A) * Smooth) * Strength;
+		};
+
+		ShakeSample Result;
+		Result.X = Value(0);
+		Result.Y = Value(1);
+		Result.Z = Value(2);
+		Result.Roll = Value(3);
+		Result.Pitch = Value(4);
+		Result.Yaw = Value(5);
+		return Result;
+	}
+}
