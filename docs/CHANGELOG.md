@@ -124,3 +124,17 @@
   - `VehicleDestructionSandbox-Wasm.ucas` (`25.53 MB`), `VehicleDestructionSandbox-Wasm.pak` (`8.88 MB`), `SF_WEBGPU_ES3_1_DEFERRED` WebGPU shaders (+ `.br` pre-compressed).
 - **Hosting note:** Largest file (`26.47 MB` `.wasm.br` / `143.71 MB` `.wasm`) exceeds Cloudflare Pages' `25 MiB` per-file limit → host permanently for £0 on **Itch.io** (built-in `SharedArrayBuffer` toggle, up to 1 GB) or **AWS S3 + CloudFront** (always-free 1 TB/mo egress).
 - **GPU quotas (`eu-west-2`):** `L-3819A6DF` & `L-DB2E81BA` remain `CASE_OPENED`.
+
+## 2026-12-31 (LIVE ONLINE — Pileup Lab UE 5.9.0 WebAssembly + WebGPU on AWS CloudFront!)
+
+- **Added reusable deploy script:** `tools/wasm-build/deploy_cloudfront.ps1` (`-SkipUpload`, `-SkipWait`, `-DryRun`).
+- **Deployed `dist\Wasm\Pileup-Lab-Wasm.zip` live to AWS London (`eu-west-2`) S3 + CloudFront (`PriceClass_100`, HTTP/2 & HTTP/3):**
+  - **Live HTTPS URL:** **`https://d1vqyslcwi8mm5.cloudfront.net/`**
+  - **Private S3 bucket:** `pileup-lab-web-821421640982` (`eu-west-2`, public access blocked, least-privilege OAC bucket policy with `AWS:SourceArn`).
+  - **Uploaded:** `32` objects (`22` Brotli pre-compressed with `Content-Encoding: br`, **`64.73 MB` total wire size**).
+  - **CloudFront OAC:** `E3TZY1EBRK23PU`, **Response Headers Policy:** `PileupLab-COOP-COEP` (`ebcc0fe2-3ea2-4e5d-ad4b-1984e81df174`), **Distribution:** `E38R4EQ6C3T51C`.
+- **Live smoke test verified (`curl.exe -sI -H "Accept-Encoding: br"`):**
+  - `/` → `HTTP/1.1 200 OK`, `text/html; charset=utf-8`, `Content-Encoding: br` (`11,727` B), `COOP: same-origin`, `COEP: require-corp`, `CORP: same-origin`, `HSTS`.
+  - `/VehicleDestructionSandbox/Binaries/Wasm/VehicleDestructionSandbox-Wasm-Shipping.wasm` → `200 OK`, `application/wasm`, `Content-Encoding: br` (`27,760,347` B / `26.47 MB`), `COOP/COEP/CORP`.
+  - `/wasm-manifest.json` & `/wasm-cache.json` → `200 OK`, `application/json; charset=utf-8`, `no-cache`, `COOP/COEP/CORP`.
+- **Pre-flight checked:** `0` running EC2 instances; London (`eu-west-2`) GPU quotas `L-3819A6DF` (Case `179868143800636`) & `L-DB2E81BA` (Case `179868143900226`) still `CASE_OPENED` (`Value: 0.0`).

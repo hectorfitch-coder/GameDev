@@ -1,6 +1,6 @@
 # Handover Note — Pileup Lab
 
-**Last updated:** 31 December 2026 (**UE 5.9.0 Shipping WebAssembly + WebGPU build COMPLETE!** `dist\Wasm\Pileup-Lab-Wasm.zip` = `109.95 MB`, `55` files; GPU quotas `CASE_OPENED`)  
+**Last updated:** 31 December 2026 (**LIVE ONLINE!** `https://d1vqyslcwi8mm5.cloudfront.net/` via AWS S3 `eu-west-2` + CloudFront `E38R4EQ6C3T51C`; GPU quotas `CASE_OPENED`)  
 **Local repo:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)  
 **GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (private)  
 **Engine:** Unreal Engine `5.9.0` (`++UE5+Release-5.9`, CL `61469031`)
@@ -23,8 +23,8 @@
 
 ## First Action Next Session
 
-1. **Deploy `dist\Wasm\Pileup-Lab-Wasm.zip` (`109.95 MB`, `55` files)** — **COMPLETE!** Built by AWS Spot Run 5 (`20261231-052432`, `i-041aeeadc137975f5`, `terminated`, `~$0.78`). Upload to **Itch.io** (HTML5 + `SharedArrayBuffer` enabled) or **AWS S3 + CloudFront** (`ADR-013`).
-2. Check AWS GPU quota requests in `eu-west-2` (`L-3819A6DF`: `347c72c234b0479b974257272e98fab979Hy1mKe`, `L-DB2E81BA`: `5661e905b96b44ca8550274e3e3c447dvXAIz0mp`).
+1. **Play live in Chrome/Edge:** **`https://d1vqyslcwi8mm5.cloudfront.net/`** (UE 5.9.0 Shipping Wasm/WebGPU, Brotli `64.73 MB` wire size, `COOP`/`COEP`/`CORP` verified `200 OK`). Redeploy updates with `tools/wasm-build/deploy_cloudfront.ps1`.
+2. Monitor AWS London GPU quota cases (`179868143800636` for `L-3819A6DF` Spot & `179868143900226` for `L-DB2E81BA` On-Demand; both `CASE_OPENED`).
 3. Smoke-test `Play-Pileup-Lab-Standalone.bat` locally on Hector's Snapdragon X (`-dx11`, `1280×720`) and collect Staging → Driving playtest notes.
 4. Send rebuilt **`dist\Pileup-Lab-Win64.zip`** (`538.8 MB`, `56` files) to Hector's brother's RTX 50-series rig if desired (`Play-Pileup-Lab-MAX-RTX.bat`, optional free Tailscale Pixel Streaming, optional `AGENT-DLSS5-HANDOFF.md`).
 5. Run `tools/assets/fetch_polyhaven_8k.ps1 -Resolution 8k` (or `4k`) and import CC0 PBR maps as 8K Virtual Textures per `docs/peak-graphics-8k-guide.md`, plus free Fab **`City Sample Vehicles`**.

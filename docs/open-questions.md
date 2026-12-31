@@ -2,8 +2,8 @@
 
 ## Active Decisions & Cloud Operations (31 Dec 2026)
 
-1. **Choose permanent £0 host for `dist\Wasm\Pileup-Lab-Wasm.zip` (`109.95 MB`, COMPLETE!):** Deploy to **Itch.io** (fastest: tick `SharedArrayBuffer support`, zero billing) OR **AWS S3 + CloudFront** (always-free 1 TB/mo, serves `.wasm.br` directly with `Content-Encoding: br` + COOP/COEP headers policy). Note: exceeds Cloudflare Pages' `25 MiB` per-file cap (`ADR-013`).
-2. **AWS GPU Quota Approvals (`CASE_OPENED` in `eu-west-2`):** Wait for `L-3819A6DF` (`347c72c234b0479b974257272e98fab979Hy1mKe`) and `L-DB2E81BA` (`5661e905b96b44ca8550274e3e3c447dvXAIz0mp`) to approve `0` → `8` vCPUs. Once approved, decide whether to spin up `g5.xlarge` (A10G, `$0.31/hr` Win Spot) or **`g7e.2xlarge` (RTX PRO 6000 Blackwell 96 GB, `$1.44/hr` Win Spot)** for cloud Pixel Streaming / DLSS 5.
+1. **Playtest live browser build (LIVE!):** `https://d1vqyslcwi8mm5.cloudfront.net/` (`E38R4EQ6C3T51C`, S3 `pileup-lab-web-821421640982` `eu-west-2`, Brotli `64.73 MB` wire size, `COOP`/`COEP`/`CORP` verified `200 OK`). Open in Chrome or Edge and report load time, FPS, WebGPU compatibility, and crash feel on Snapdragon X!
+2. **AWS London GPU Quota Approvals (`CASE_OPENED` in `eu-west-2`):** Reply to AWS Support emails for Case **`179868143800636`** (`L-3819A6DF`, Spot G/VT `0`→`8` vCPUs) and Case **`179868143900226`** (`L-DB2E81BA`, On-Demand G/VT `0`→`8` vCPUs) if they asked anything. Once approved, we can spin up London `g5.xlarge` (`$0.31/hr`) or **`g7e.2xlarge` Blackwell 96 GB (`$1.44/hr` Win Spot)** for Pixel Streaming / DLSS 5.
 
 ## Resolved / Ready to Playtest & Share
 
