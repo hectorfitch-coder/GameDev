@@ -1238,11 +1238,10 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 	RoadPeopleSpawned = CVarVDSRoadPeople.GetValueOnGameThread();
 	if (RoadPeopleSpawned > 0)
 	{
-		const float ShoulderXs[4] = { 1200.0f, 4200.0f, 7400.0f, 11800.0f };
 		for (int32 i = 0; i < 4; ++i)
 		{
 			const float Side = (i % 2 == 0) ? -1.0f : 1.0f;
-			SpawnPed(FVector(ShoulderXs[i], Side * 740.0f, 0.0f), -Side * 90.0f, false, FVector::ZeroVector);
+			SpawnPed(FVector(VDS::Road::ShoulderPeopleX[i], Side * VDS::Road::ShoulderPeopleY, 0.0f), -Side * 90.0f, false, FVector::ZeroVector);
 		}
 		if (RoadPeopleSpawned >= 2)
 		{
@@ -1368,6 +1367,15 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 	// The slip road's merge taper runs on past the gap in the barriers, so keep that clear too.
 	const float TaperCm = (ActivePreset == EVDSCrashPreset::SlipRoadMerge) ? MergeTaperCm : 0.0f;
 
+	// Nothing goes where the layout, or the player, has already put something.
+	auto IsUsed = [this](float X, float Y, float Half)
+	{
+		const VDS::LayoutBox Box{ X, Y, 0.0f, { Half, Half } };
+		return StagedVehicles.ContainsByPredicate([this, &Box](const FVDSStagedVehicleDef& Def)
+				{ return VDS::BoxesTouch(Box, StagedBox(Def, HeroCategory), 10.0f); })
+			|| StagedProps.ContainsByPredicate([&Box](const FVDSStagedPropDef& Def) { return VDS::BoxesTouch(Box, StagedBox(Def), 10.0f); });
+	};
+
 	RoadsideBarrels.Reset();
 	const float BarrelXs[6] = { 2800.0f, 4400.0f, 6200.0f, 8000.0f, 9800.0f, 11800.0f };
 	for (float X : BarrelXs)
@@ -1377,6 +1385,7 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 			float GapMin = 0.0f, GapMax = 0.0f;
 			if (Side < 0 && GetNearSideGap(ActivePreset, HighwayHalfW, HighwayHalfW + 90.0f, GapMin, GapMax)
 				&& X > GapMin - 300.0f && X < GapMax + TaperCm + 300.0f) continue;
+			if (IsUsed(X, Side * VDS::Road::RoadsideBarrelY, 34.0f)) continue;
 			const FVector Loc(X, Side * VDS::Road::RoadsideBarrelY, 58.0f);
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -1399,6 +1408,7 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 			if (Side < 0 && GetNearSideGap(ActivePreset, HighwayHalfW, HighwayHalfW + 90.0f, GapMin, GapMax)
 				&& X > GapMin - 300.0f && X < GapMax + TaperCm + 300.0f) continue;
 			const float PoleY = Side * VDS::Road::RoadsidePoleY;
+			if (IsUsed(X, PoleY, 16.0f)) continue;
 			const float PoleYaw = (Side < 0) ? 0.0f : 180.0f;
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;

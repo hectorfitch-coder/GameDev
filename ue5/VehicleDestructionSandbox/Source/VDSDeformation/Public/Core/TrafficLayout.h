@@ -51,6 +51,12 @@ namespace VDS
 		// Breakable posts and barrels stand on the hard shoulders, against the barriers and clear of the edge lines.
 		constexpr float RoadsidePoleY = 950.0f;
 		constexpr float RoadsideBarrelY = 920.0f;
+		// In a contraflow the drums stand on the hard shoulders too, out of every lane.
+		constexpr float ShoulderDrumY = 870.0f;
+		// People on the hard shoulders, on alternate sides starting on the near one.
+		constexpr float ShoulderPeopleY = 740.0f;
+		constexpr float ShoulderPeopleX[4] = { 1200.0f, 4200.0f, 7400.0f, 11800.0f };
+		constexpr float ShoulderPersonHalf = 40.0f;
 
 		// Along the road: one of each is at the X given, and the rest repeat at the spacing.
 		constexpr float GantryX = 4500.0f;
@@ -83,7 +89,7 @@ namespace VDS
 	constexpr float MinTrafficSpeedKmh = 20.0f;
 	constexpr float MaxTrafficSpeedKmh = 160.0f;
 	constexpr float TrafficSpeedStepKmh = 5.0f;
-	/** In the stress layout drums stand at least this far from a ramp. */
+	/** In the contraflow layouts drums stand at least this far from a ramp. */
 	constexpr float DrumRampGapCm = 600.0f;
 
 	/** Speed is that of the fastest traffic; vehicles do not count the player's. */

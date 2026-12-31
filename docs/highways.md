@@ -52,8 +52,11 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
 5. No moving traffic starts behind a blockade, drums, a ramp or a parked vehicle in its path, so no crash starts without the player. The convoy's two
    jackknifed lorries therefore block lanes 0 to 2 and leave the oncoming lane 3 clear. A lorry too long to stand square between
    the barrier and lane 3 is angled.
+   In the three contraflow layouts the drums stand on the hard shoulders, on alternate sides at Y = -870 and 870: out of every lane, clear of the
+   barriers, and near enough for sliding wrecks to set off. Roadside barrels, posts and people keep clear of them. The convoy's first drum
+   stands a few metres short of its design place, where the first jackknifed lorry reaches across the shoulder.
    Ramps in an oncoming lane are the exception: that traffic is meant to jump.
-6. The player's own lane is clear from the start to the first ramp. In Stress, drums stand at least 6 m from any ramp.
+6. The player's own lane is clear from the start to the first ramp. In the contraflow layouts, drums stand at least 6 m from any ramp.
 7. At the standard settings every layout looks as it did before, apart from the corrections above. Old and new output are compared.
 
 ## 4. Speed and number of vehicles for each layout

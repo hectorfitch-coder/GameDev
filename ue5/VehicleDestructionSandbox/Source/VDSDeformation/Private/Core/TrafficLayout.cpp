@@ -398,8 +398,8 @@ namespace VDS
 				AddVeh(X, Lane, StandardCycle[i % 8], bOncoming ? 1.0f : 0.55f);
 			}
 			AddRamp(1900.0f, Road::LaneY[2]);
-			AddDrums(4200.0f, 0.0f);
-			AddDrums(7600.0f, 180.0f);
+			AddDrums(4200.0f, -Road::ShoulderDrumY);
+			AddDrums(7600.0f, Road::ShoulderDrumY);
 		}
 		else if (Layout == Layouts::Convoy)
 		{
@@ -415,10 +415,10 @@ namespace VDS
 			}
 			AddRamp(1950.0f, Road::LaneY[1]);
 			AddRamp(3100.0f, Road::LaneY[2]);
-			AddDrums(4000.0f, -540.0f);
-			AddDrums(4700.0f, 0.0f);
-			AddDrums(6900.0f, -180.0f);
-			AddDrums(8600.0f, 360.0f);
+			AddDrums(4000.0f, -Road::ShoulderDrumY);
+			AddDrums(4700.0f, Road::ShoulderDrumY);
+			AddDrums(6900.0f, -Road::ShoulderDrumY);
+			AddDrums(8600.0f, Road::ShoulderDrumY);
 		}
 		else // Stress
 		{
@@ -431,10 +431,10 @@ namespace VDS
 			}
 			AddRamp(1900.0f, Road::LaneY[1]);
 			AddRamp(5200.0f, Road::LaneY[2]);
-			AddDrums(4200.0f, -180.0f);
-			AddDrums(6800.0f, 180.0f);
-			AddDrums(9600.0f, -180.0f);
-			AddDrums(12200.0f, 180.0f);
+			AddDrums(4200.0f, -Road::ShoulderDrumY);
+			AddDrums(6800.0f, Road::ShoulderDrumY);
+			AddDrums(9600.0f, -Road::ShoulderDrumY);
+			AddDrums(12200.0f, Road::ShoulderDrumY);
 		}
 		return Plan;
 	}
@@ -509,10 +509,8 @@ namespace VDS
 		}
 
 		// Put each prop in the free spot nearest its design position. Drums explode at the first touch.
-		const bool bOncomingTraffic = std::any_of(Vehicles.begin(), Vehicles.end(), [](const LayoutVehicle& V)
-		{
-			return V.SpeedShare > 0.0f && IsOncomingYaw(V.YawDeg);
-		});
+		float DividerY = 0.0f;
+		const bool bContraflow = GetContraflowDivider(Plan.Layout, DividerY);
 		for (size_t p = 0; p < Plan.Props.size(); ++p)
 		{
 			LayoutProp& Prop = Plan.Props[p];
@@ -530,13 +528,19 @@ namespace VDS
 					if (V.bPlayer || V.SpeedShare <= 0.0f || bJump) continue;
 					if (IsAhead(V, WorldHalf(V.YawDeg, HalfSizes[i]), X, Prop.Y, PropHalf.Y, bDrums ? 25.0f : 0.0f)) return false;
 				}
-				if (bDrums && Plan.Layout == Layouts::Stress)
+				if (bDrums && bContraflow)
 				{
 					for (size_t q = 0; q < p; ++q)
 					{
 						const LayoutProp& Ramp = Plan.Props[q];
 						if (Ramp.Type == LayoutPropType::Ramp && BoxesTouch({ X, Prop.Y, Prop.YawDeg, PropHalf },
 							{ Ramp.X, Ramp.Y, Ramp.YawDeg, GetPropHalfSize(Ramp.Type) }, DrumRampGapCm)) return false;
+					}
+					for (int i = 0; i < 4; ++i)
+					{
+						const LayoutBox Person{ Road::ShoulderPeopleX[i], (i % 2 == 0 ? -1.0f : 1.0f) * Road::ShoulderPeopleY, 0.0f,
+							{ Road::ShoulderPersonHalf, Road::ShoulderPersonHalf } };
+						if (BoxesTouch({ X, Prop.Y, Prop.YawDeg, PropHalf }, Person, 0.0f)) return false;
 					}
 				}
 				auto Overlaps = [&](float OtherX, float OtherY, const Size2& Half)
@@ -560,16 +564,14 @@ namespace VDS
 
 			const float StartX = Prop.X;
 			const float TryYs[4] = { Prop.Y, Road::LaneY[3], Road::LaneY[2], Road::LaneY[0] };
-			// With oncoming traffic, one lane at a time would send drums past the far end of it.
-			const bool bNearestFirst = bDrums && bOncomingTraffic;
-			const int Lanes = bDrums ? 4 : 1;
-			// Far enough to get past the longest line of oncoming traffic, 25 cm at a time.
-			constexpr int SearchSteps = 4000;
+			// Drums on a hard shoulder stay on it; the others may try another lane.
+			const int Lanes = bDrums && !bContraflow ? 4 : 1;
+			constexpr int SearchSteps = 1200;
 			bool bPlaced = false;
 			for (int Try = 0; Try < Lanes * SearchSteps && !bPlaced; ++Try)
 			{
-				Prop.Y = TryYs[bNearestFirst ? Try % Lanes : Try / SearchSteps];
-				const int Step = bNearestFirst ? Try / Lanes : Try % SearchSteps;
+				Prop.Y = TryYs[Try / SearchSteps];
+				const int Step = Try % SearchSteps;
 				for (const float X : { StartX - 25.0f * Step, StartX + 25.0f * Step })
 				{
 					if (X > 500.0f && IsFree(X)) { Prop.X = X; bPlaced = true; break; }
@@ -698,10 +700,11 @@ namespace VDS
 			}
 		}
 
-		// Stress only: drums stand well away from the ramps.
+		// Contraflows: drums stand well away from the ramps.
 		for (const LayoutProp& Drums : Plan.Props)
 		{
-			if (Plan.Layout != Layouts::Stress || Drums.Type != LayoutPropType::Drums) continue;
+			float DividerY = 0.0f;
+			if (!GetContraflowDivider(Plan.Layout, DividerY) || Drums.Type != LayoutPropType::Drums) continue;
 			for (const LayoutProp& Ramp : Plan.Props)
 			{
 				if (Ramp.Type == LayoutPropType::Ramp && BoxesTouch({ Drums.X, Drums.Y, Drums.YawDeg, GetPropHalfSize(Drums.Type) },

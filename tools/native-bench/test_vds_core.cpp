@@ -879,6 +879,45 @@ namespace
 		}
 	}
 
+	void TestShoulderDrums()
+	{
+		using namespace VDS;
+		int Wrong = 0, InLane = 0, OnPeople = 0;
+		for (const int Layout : { Layouts::HeadOn, Layouts::Convoy, Layouts::Stress })
+		{
+			for (const int Vehicles : { 5, 6, GetStandardSettings(Layout).Vehicles, 100, 150 })
+			{
+				for (const float Speed : { 20.0f, GetStandardSettings(Layout).SpeedKmh, 160.0f })
+				{
+					std::vector<Size2> Sizes;
+					const TrafficPlan Design = DesignLayout(Layout, Vehicles, Speed, VehicleCategory::SUV);
+					const TrafficPlan Plan = BuildLayout(Layout, Vehicles, Speed, Sizes, {});
+					int Drum = 0;
+					for (size_t p = 0; p < Plan.Props.size(); ++p)
+					{
+						const LayoutProp& P = Plan.Props[p];
+						if (P.Type != LayoutPropType::Drums) continue;
+						const float Side = (Drum++ % 2 == 0) ? -1.0f : 1.0f;
+						// The first jackknifed convoy lorry reaches across the shoulder, so the drum there stands just short of it.
+						const float Moved = Layout == Layouts::Convoy && Drum == 1 ? 700.0f : 0.0f;
+						Wrong += std::fabs(P.X - Design.Props[p].X) > Moved || P.Y != Side * Road::ShoulderDrumY ? 1 : 0;
+						const float Edge = std::fabs(P.Y) - GetPropHalfSize(P.Type).Y;
+						InLane += Edge < Road::LaneY[3] + 180.0f || std::fabs(P.Y) + GetPropHalfSize(P.Type).Y > Road::HalfW ? 1 : 0;
+						for (int i = 0; i < 4; ++i)
+						{
+							const LayoutBox Person{ Road::ShoulderPeopleX[i], (i % 2 == 0 ? -1.0f : 1.0f) * Road::ShoulderPeopleY, 0.0f,
+								{ Road::ShoulderPersonHalf, Road::ShoulderPersonHalf } };
+							OnPeople += BoxesTouch({ P.X, P.Y, P.YawDeg, GetPropHalfSize(P.Type) }, Person, 0.0f) ? 1 : 0;
+						}
+					}
+				}
+			}
+		}
+		Check(Wrong == 0, "Contraflow drums stand on the hard shoulders at or near their design places", std::to_string(Wrong).c_str());
+		Check(InLane == 0, "Contraflow drums are out of every lane and clear of the barrier", std::to_string(InLane).c_str());
+		Check(OnPeople == 0, "Contraflow drums are clear of the people on the shoulders", std::to_string(OnPeople).c_str());
+	}
+
 	void TestRandomRebuildsAndPlacements()
 	{
 		using namespace VDS;
@@ -968,6 +1007,7 @@ int main()
 	TestTrafficLayoutRules();
 	TestTrafficSettingsAndHeadings();
 	TestTrafficValidatorAndPlacing();
+	TestShoulderDrums();
 	TestRandomRebuildsAndPlacements();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;

@@ -288,4 +288,5 @@
 - Traffic stopped at an end of the road goes on once it may go back to the start of its lane.
 - Rebuilds keep clear of turned objects, and placing refuses places taken by roadside posts and barrels.
 - An object placed past the end of the side road faces the road it lands on.
-- Lamp posts and barrels stand next to the barriers, and Stress drums at least 6 m from ramps.
+- Lamp posts and barrels stand next to the barriers.
+- The drums of the contraflow layouts stand on the hard shoulders, at least 6 m from ramps.
