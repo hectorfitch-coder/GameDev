@@ -192,3 +192,8 @@ Append-only. Never edit existing accepted decisions; supersede them with a new A
 - **Date:** 2026-12-31
 - **Status:** Accepted, in progress on branch `feature/ragdoll-injuries`.
 - **Decision:** People get ragdoll physics and force-based injuries, including dismemberment in extreme impacts, with a setting to turn gore off. Open-source code and assets may be reused where the licence allows it (MIT, BSD, Apache-2.0, Zlib, CC0, CC-BY), with notices kept. No GPL, non-commercial, unlicensed, leaked or ripped material.
+
+## ADR-022 — Open Motorway Setting and Side-Road Starts
+- **Date:** 2026-12-31
+- **Status:** Accepted
+- **Decision:** The road is 20 m wide with hard shoulders and grass banks, and the city stands about 90 m back. The default start is a side-road T-bone; a slip-road merge is the second. In these two layouts, undamaged traffic far from the player loops round so the stream never runs out.

@@ -221,3 +221,5 @@
 - The download joiner handles any number of parts.
 - **Review fixes (compiled, native tests pass, not play-tested):** the crush model now uses each vehicle's real body size, so lorries and buses dent properly; hits are no longer counted twice; vehicles start exactly at rest height; sideways lorries, ramps and drums start clear of traffic and near their planned spots; the streaming launcher uses the lighter graphics settings.
 - **Ramp and drum fixes (compiled, not play-tested):** cars now drive up launch ramps instead of crashing into the front edge (solid wedge collision, slippery surface, suspension that follows slopes). Traffic no longer drives into the explosive drums in the first seconds.
+- **Ramp and drum test (packaged build):** the SUV drove up and off the launch ramp at 135 km/h undamaged, and no traffic was damaged before the player arrived. That run flew over the traffic, so crash damage was not exercised.
+- **Highway and junction (compiled, not play-tested):** open motorway setting with hard shoulders and grass banks, plus two start layouts: Junction T-Bone (new default) and Slip-Road Merge.

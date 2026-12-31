@@ -65,7 +65,7 @@ void AVDSSandboxHUD::DrawHUD()
 
 	FString WeatherStr = TEXT("Clear");
 	FString ToDStr = TEXT("Golden Hour");
-	FString PresetStr = TEXT("Highway Pileup (15)");
+	FString PresetStr = TEXT("Junction T-Bone");
 	float Friction = 0.92f;
 	int32 VehCount = 0;
 	int32 PropCount = 0;

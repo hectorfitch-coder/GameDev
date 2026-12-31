@@ -112,8 +112,15 @@ void AVDSSandboxPlayerController::EnsureOverviewCamera()
 	UWorld* World = GetWorld();
 	if (!World) return;
 
-	const FVector OverviewLoc(-1250.0f, -580.0f, 760.0f);
-	const FRotator OverviewRot(-15.0f, 10.0f, 0.0f);
+	FVector OverviewLoc(-1250.0f, -580.0f, 760.0f);
+	FRotator OverviewRot(-15.0f, 10.0f, 0.0f);
+	if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
+	{
+		if (AVDSHighwayArena* Arena = GM->GetArena())
+		{
+			Arena->GetStagingView(OverviewLoc, OverviewRot);
+		}
+	}
 
 	if (!FreeSpectatorPawn.IsValid())
 	{
@@ -500,14 +507,16 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 
 void AVDSSandboxPlayerController::CycleTrafficCount()
 {
-	static const EVDSCrashPreset Presets[5] = {
+	static const EVDSCrashPreset Presets[7] = {
+		EVDSCrashPreset::JunctionTBone,
+		EVDSCrashPreset::SlipRoadMerge,
 		EVDSCrashPreset::HighwayPileup15,
 		EVDSCrashPreset::RushHourGridlock30,
 		EVDSCrashPreset::OncomingHeadOn40,
 		EVDSCrashPreset::MegaConvoyRamps55,
 		EVDSCrashPreset::StressPileup100
 	};
-	PresetIndex = (PresetIndex + 1) % 5;
+	PresetIndex = (PresetIndex + 1) % static_cast<int32>(UE_ARRAY_COUNT(Presets));
 	if (UWorld* World = GetWorld())
 	{
 		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
