@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
+#include "Math/RandomStream.h"
 #include "VDSTypes.h"
 #include "VDSDestructibleVehicle.generated.h"
 
@@ -36,8 +37,23 @@ public:
 	/** Safe height to spawn a vehicle's centre at, before its body is built. Call PlaceOnRoad() once it is configured. */
 	static float GetRideHeightCm(EVDSVehicleCategory Category);
 
-	/** Half length and half width of the body that this category really uses. */
-	static FVector2D GetBodyHalfSizeCm(EVDSVehicleCategory Category);
+	/** Half length and half width of the body that this category and mesh variant really use. */
+	static FVector2D GetBodyHalfSizeCm(EVDSVehicleCategory Category, int32 Variant = 0);
+
+	/** The mesh variant that will really be built: Variant if its assets are installed, else the category's base mesh. */
+	static int32 ResolveMeshVariant(EVDSVehicleCategory Category, int32 Variant);
+
+	/** A weighted draw from the installed mesh variants for one traffic vehicle. */
+	static int32 PickTrafficMeshVariant(EVDSVehicleCategory Category, const FRandomStream& Random);
+
+	/** The mesh variant the player drives: the owner's own SUV for the SUV, else the base mesh. */
+	static int32 GetPlayerMeshVariant(EVDSVehicleCategory Category);
+
+	/** True for taxis and police cars, whose own paint work is kept instead of the body colour. */
+	static bool HasFixedLivery(EVDSVehicleCategory Category, int32 Variant);
+
+	/** Moves the category's default driver seat to suit this vehicle's mesh variant. */
+	void AdjustDriverSeat(FVector& InOutSeat) const;
 
 	/** Sets the vehicle at rest on its suspension, with the road surface at Z = 0. */
 	void PlaceOnRoad();
@@ -106,6 +122,9 @@ public:
 	EVDSVehicleCategory VehicleCategory = EVDSVehicleCategory::Car;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Config")
+	int32 MeshVariant = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Config")
 	FLinearColor BodyPaintColour = FLinearColor(0.75f, 0.14f, 0.12f, 1.0f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Config")
@@ -168,7 +187,8 @@ public:
 		const FLinearColor& InPaintColour,
 		bool bInAIControlled,
 		float InCruiseSpeedMps,
-		float InLaneYCm);
+		float InLaneYCm,
+		int32 InMeshVariant = 0);
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Vehicle")
 	void ResetVehicle(

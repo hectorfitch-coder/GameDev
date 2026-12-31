@@ -983,20 +983,20 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 	}
 }
 
-FLinearColor AVDSHighwayArena::PaintColourForIndex(int32 Index, EVDSVehicleCategory Category)
+FLinearColor AVDSHighwayArena::PaintColourForIndex(int32 Index)
 {
 	if (Index == 0) return FLinearColor(0.84f, 0.14f, 0.12f); // Hero red
-	if (Category == EVDSVehicleCategory::Bus) return FLinearColor(0.90f, 0.68f, 0.10f);
-	if (Category == EVDSVehicleCategory::Lorry) return FLinearColor(0.18f, 0.34f, 0.68f);
-	static const FLinearColor Palette[] = {
-		FLinearColor(0.16f, 0.42f, 0.78f),
-		FLinearColor(0.85f, 0.87f, 0.90f),
-		FLinearColor(0.15f, 0.58f, 0.36f),
-		FLinearColor(0.28f, 0.30f, 0.34f),
-		FLinearColor(0.88f, 0.48f, 0.12f),
-		FLinearColor(0.56f, 0.18f, 0.52f)
-	};
-	return Palette[Index % UE_ARRAY_COUNT(Palette)];
+	// Common car colours as linear values, the commonest repeated.
+	const FLinearColor White(0.75f, 0.76f, 0.77f);
+	const FLinearColor Silver(0.44f, 0.46f, 0.48f);
+	const FLinearColor Grey(0.12f, 0.13f, 0.14f);
+	const FLinearColor Black(0.012f, 0.012f, 0.014f);
+	const FLinearColor Blue(0.015f, 0.07f, 0.28f);
+	const FLinearColor Navy(0.006f, 0.015f, 0.07f);
+	const FLinearColor Red(0.36f, 0.012f, 0.012f);
+	const FLinearColor Green(0.012f, 0.07f, 0.035f);
+	const FLinearColor Palette[] = { White, Grey, Black, Silver, Blue, Grey, White, Black, Red, Navy, Silver, Green };
+	return Palette[(Index - 1) % UE_ARRAY_COUNT(Palette)];
 }
 
 void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset)
@@ -1022,7 +1022,7 @@ void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset)
 		Def.Category = Cat;
 		Def.SpeedFactor = SpeedFactor;
 		Def.bIsPlayer = bPlayer;
-		Def.PaintColour = PaintColourForIndex(bPlayer ? 0 : ColourIdx, Cat);
+		Def.PaintColour = PaintColourForIndex(bPlayer ? 0 : ColourIdx);
 		StagedVehicles.Add(Def);
 	};
 
@@ -1039,14 +1039,17 @@ void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset)
 	const FTransform HeroStart = GetHeroStart(Preset);
 	AddVeh(HeroStart.GetLocation(), static_cast<float>(HeroStart.Rotator().Yaw), HeroCategory, 0.0f, true, 0);
 
-	// One lane of junction traffic, from the front vehicle backwards. Cars, SUVs and vans accelerate alike, so spacing holds.
+	// One lane of junction traffic, from the front vehicle backwards. All types hold the same speed, so spacing holds.
 	int32 StreamIdx = 1;
 	auto AddStream = [&](int32 Lane, float FrontX, float SpacingCm, int32 Count)
 	{
-		const EVDSVehicleCategory Cats[3] = { EVDSVehicleCategory::Car, EVDSVehicleCategory::SUV, EVDSVehicleCategory::Van };
+		// Mostly cars, some SUVs and vans, the odd bus or lorry.
+		using C = EVDSVehicleCategory;
+		const C Cats[16] = { C::Car, C::SUV, C::Car, C::Car, C::Van, C::Car, C::SUV, C::Car,
+			C::Lorry, C::Car, C::Van, C::Car, C::SUV, C::Car, C::Bus, C::Car };
 		for (int32 n = 0; n < Count; ++n, ++StreamIdx)
 		{
-			AddVeh(FVector(FrontX - n * SpacingCm, LaneYs[Lane], 105.0f), 0.0f, Cats[StreamIdx % 3], 0.75f, false, StreamIdx);
+			AddVeh(FVector(FrontX - n * SpacingCm, LaneYs[Lane], 105.0f), 0.0f, Cats[StreamIdx % 16], 0.75f, false, StreamIdx);
 		}
 	};
 
@@ -1143,10 +1146,42 @@ void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset)
 		AddProp(FVector(12200.0f, 180.0f, 56.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
 	}
 
+	// Choose each traffic vehicle's model and colour, the same way every time for a layout. No two near each other look alike.
+	const FRandomStream Looks(7919 * (static_cast<int32>(Preset) + 1));
+	for (int32 i = 0; i < StagedVehicles.Num(); ++i)
+	{
+		FVDSStagedVehicleDef& Def = StagedVehicles[i];
+		if (Def.bIsPlayer) continue;
+		Def.MeshVariant = AVDSDestructibleVehicle::PickTrafficMeshVariant(Def.Category, Looks);
+		auto IsNearSameModel = [&](const FLinearColor* Colour)
+		{
+			for (int32 j = 0; j < i; ++j)
+			{
+				const FVDSStagedVehicleDef& Other = StagedVehicles[j];
+				if (!Other.bIsPlayer && Other.Category == Def.Category && Other.MeshVariant == Def.MeshVariant
+					&& FMath::Abs(Other.Location.X - Def.Location.X) < 3200.0 && FMath::Abs(Other.Location.Y - Def.Location.Y) < 500.0
+					&& (!Colour || Other.PaintColour.Equals(*Colour))) return true;
+			}
+			return false;
+		};
+		// Two taxis or police cars look alike whatever their colour.
+		if (AVDSDestructibleVehicle::HasFixedLivery(Def.Category, Def.MeshVariant) && IsNearSameModel(nullptr))
+		{
+			Def.MeshVariant = AVDSDestructibleVehicle::ResolveMeshVariant(Def.Category, 0);
+		}
+		const int32 FirstColour = Looks.RandRange(1, 12);
+		for (int32 Try = 0; Try < 12; ++Try)
+		{
+			Def.PaintColour = PaintColourForIndex(1 + (FirstColour + Try) % 12);
+			if (!IsNearSameModel(&Def.PaintColour)) break;
+		}
+	}
+
 	// The rows above suit cars. Move longer vehicles apart so nothing starts inside anything else.
 	auto HalfSize = [](const FVDSStagedVehicleDef& Def)
 	{
-		const FVector2D Half = AVDSDestructibleVehicle::GetBodyHalfSizeCm(Def.Category);
+		const FVector2D Half = AVDSDestructibleVehicle::GetBodyHalfSizeCm(Def.Category,
+			Def.bIsPlayer ? AVDSDestructibleVehicle::GetPlayerMeshVariant(Def.Category) : Def.MeshVariant);
 		const bool bSideways = FMath::Abs(FMath::Sin(FMath::DegreesToRadians(Def.YawDeg))) > 0.7f;
 		return bSideways ? FVector2D(Half.Y, Half.X) : Half;
 	};
@@ -1289,6 +1324,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 		{
 			// Pre-populate vehicle config before BeginPlay so it builds its exact category once (no redundant Car build).
 			Veh->VehicleCategory = EffectiveCat;
+			Veh->MeshVariant = Def.bIsPlayer ? AVDSDestructibleVehicle::GetPlayerMeshVariant(EffectiveCat) : Def.MeshVariant;
 			Veh->BodyPaintColour = Def.PaintColour;
 			Veh->bAIControlled = !Def.bIsPlayer;
 			Veh->TargetCruiseSpeedMps = CruiseMps;
@@ -1371,7 +1407,8 @@ void AVDSHighwayArena::CycleHeroVehicleCategory()
 	}
 	if (PlayerVehicle.IsValid())
 	{
-		PlayerVehicle->ConfigureVehicle(HeroCategory, FLinearColor(0.84f, 0.14f, 0.12f), false, 0.0f, static_cast<float>(PlayerVehicle->GetActorLocation().Y));
+		PlayerVehicle->ConfigureVehicle(HeroCategory, FLinearColor(0.84f, 0.14f, 0.12f), false, 0.0f, static_cast<float>(PlayerVehicle->GetActorLocation().Y),
+			AVDSDestructibleVehicle::GetPlayerMeshVariant(HeroCategory));
 		if (bIsStagingFrozen) PlayerVehicle->PlaceOnRoad();
 		PlayerVehicle->SetStagingFrozen(bIsStagingFrozen);
 		UVDSDriverMeshComponent::AttachDriverToVehicle(PlayerVehicle.Get(), PlayerVehicle->ChassisBox, HeroCategory, 1);
@@ -1424,7 +1461,7 @@ void AVDSHighwayArena::SpawnRunawayConvoyWave()
 				{
 					if (Other && FMath::Abs(Other->GetActorLocation().Y - LaneYs[i]) < 300.0
 						&& FMath::Abs(Other->GetActorLocation().X - X)
-							< HalfLength + AVDSDestructibleVehicle::GetBodyHalfSizeCm(Other->VehicleCategory).X + 50.0) return false;
+							< HalfLength + AVDSDestructibleVehicle::GetBodyHalfSizeCm(Other->VehicleCategory, Other->MeshVariant).X + 50.0) return false;
 				}
 				return true;
 			};
@@ -1437,7 +1474,7 @@ void AVDSHighwayArena::SpawnRunawayConvoyWave()
 		if (AVDSDestructibleVehicle* V = World->SpawnActor<AVDSDestructibleVehicle>(Loc, FRotator::ZeroRotator, Params))
 		{
 			V->RoadFrictionMultiplier = ActiveRoadFriction;
-			V->ConfigureVehicle(WaveCats[i], PaintColourForIndex(SpawnedVehicles.Num() + i, WaveCats[i]), true, WaveSpeedMps, LaneYs[i]);
+			V->ConfigureVehicle(WaveCats[i], PaintColourForIndex(SpawnedVehicles.Num() + i + 1), true, WaveSpeedMps, LaneYs[i]);
 			V->PlaceOnRoad();
 			V->SetDesiredHeading(0.0f, Loc);
 			V->SetStagingFrozen(false);
@@ -1467,14 +1504,15 @@ AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& W
 		FMath::Abs(FMath::FindDeltaAngleDegrees(YawDeg, 180.0f)) <= 35.0f;
 	const float SpeedFactor = bForwardOrOncoming ? 1.0f : 0.0f;
 	const FVector SpawnLoc = FVector(WorldLoc.X, WorldLoc.Y, AVDSDestructibleVehicle::GetRideHeightCm(Category));
-	const FLinearColor Paint = PaintColourForIndex(SpawnedVehicles.Num(), Category);
+	const FLinearColor Paint = PaintColourForIndex(SpawnedVehicles.Num() + 1);
+	const int32 Variant = AVDSDestructibleVehicle::PickTrafficMeshVariant(Category, FRandomStream(31 * SpawnedVehicles.Num() + 3));
 
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
 	if (AVDSDestructibleVehicle* Veh = World->SpawnActor<AVDSDestructibleVehicle>(SpawnLoc, FRotator(0.0f, YawDeg, 0.0f), Params))
 	{
 		Veh->RoadFrictionMultiplier = ActiveRoadFriction;
-		Veh->ConfigureVehicle(Category, Paint, true, StagedTrafficSpeedMps * SpeedFactor, static_cast<float>(SpawnLoc.Y));
+		Veh->ConfigureVehicle(Category, Paint, true, StagedTrafficSpeedMps * SpeedFactor, static_cast<float>(SpawnLoc.Y), Variant);
 		Veh->PlaceOnRoad();
 		Veh->SetDesiredHeading(YawDeg, SpawnLoc);
 		Veh->SetStagingFrozen(bIsStagingFrozen);
@@ -1486,6 +1524,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& W
 		Def.Location = SpawnLoc;
 		Def.YawDeg = YawDeg;
 		Def.Category = Category;
+		Def.MeshVariant = Variant;
 		Def.SpeedFactor = SpeedFactor;
 		Def.bIsPlayer = false;
 		Def.PaintColour = Paint;

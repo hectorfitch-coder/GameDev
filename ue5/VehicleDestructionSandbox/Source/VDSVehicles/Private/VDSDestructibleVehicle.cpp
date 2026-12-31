@@ -9,6 +9,7 @@
 #include "VDSDriverHelper.h"
 #include "Core/DeformationLattice.h"
 #include "Camera/CameraComponent.h"
+#include "Containers/ArrayView.h"
 #include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -17,6 +18,7 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "KismetProceduralMeshLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
 #include "Sound/SoundBase.h"
@@ -161,7 +163,7 @@ void AVDSDestructibleVehicle::BeginPlay()
 		DeformationComponent->OnGlassShattered.AddDynamic(this, &AVDSDestructibleVehicle::HandleGlassShattered);
 	}
 
-	ConfigureVehicle(VehicleCategory, BodyPaintColour, bAIControlled, TargetCruiseSpeedMps, LaneCenterYCm);
+	ConfigureVehicle(VehicleCategory, BodyPaintColour, bAIControlled, TargetCruiseSpeedMps, LaneCenterYCm, MeshVariant);
 }
 
 namespace
@@ -262,9 +264,11 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	const FLinearColor& InPaintColour,
 	bool bInAIControlled,
 	float InCruiseSpeedMps,
-	float InLaneYCm)
+	float InLaneYCm,
+	int32 InMeshVariant)
 {
 	VehicleCategory = InCategory;
+	MeshVariant = ResolveMeshVariant(InCategory, InMeshVariant);
 	BodyPaintColour = InPaintColour;
 	bAIControlled = bInAIControlled;
 	TargetCruiseSpeedMps = InCruiseSpeedMps;
@@ -624,37 +628,201 @@ namespace
 
 namespace
 {
-	// Hector's own SUV (/Game/HeroSUV) replaces the City Sample one whenever it is present.
-	bool HasHeroSUV()
+	struct FVDSMeshVariant
 	{
-		static const bool bHas = (!FParse::Param(FCommandLine::Get(), TEXT("VDSNoHeroSUV")) && FPackageName::DoesPackageExist(TEXT("/Game/HeroSUV/SM_VDS_SUV")));
-		return bHas;
+		const TCHAR* Suffix;   // added to SM_VDS_<Category>; null is the owner's own SUV (/Game/HeroSUV)
+		int32 TrafficWeight;
+		float HeightCm;        // height to fit the mesh into instead of the category's (roof signs and light bars)
+		bool bFixedLivery;     // keeps its own paint work
+		FVector DriverSeat;    // zero keeps the category's seat
+	};
+
+	// Variant 0 is the base mesh. The names match tools/assets/wire_city_sample_vehicles.py.
+	TConstArrayView<FVDSMeshVariant> GetMeshVariants(EVDSVehicleCategory Category)
+	{
+		static const FVDSMeshVariant Cars[] = {
+			{ TEXT(""),   30, 0.0f,   false, FVector::ZeroVector },  // large saloon
+			{ TEXT("_B"), 14, 0.0f,   false, FVector::ZeroVector },  // coupe
+			{ TEXT("_C"), 46, 0.0f,   false, FVector::ZeroVector },  // saloon
+			{ TEXT("_D"),  7, 185.0f, true,  FVector::ZeroVector },  // taxi
+			{ TEXT("_E"),  3, 185.0f, true,  FVector::ZeroVector } };// police
+		static const FVDSMeshVariant SUVs[] = {
+			{ TEXT(""),   35, 0.0f, false, FVector::ZeroVector },    // people carrier
+			{ TEXT("_B"), 40, 0.0f, false, FVector::ZeroVector },    // SUV
+			{ TEXT("_C"), 17, 0.0f, false, FVector::ZeroVector },    // pick-up
+			{ nullptr,     8, 0.0f, false, FVector::ZeroVector } };  // the owner's SUV
+		static const FVDSMeshVariant Vans[] = {
+			{ TEXT(""),   55, 0.0f, false, FVector::ZeroVector },    // box van
+			{ TEXT("_B"), 45, 0.0f, false, FVector(20.0f, -40.0f, -127.0f) } }; // minivan
+		static const FVDSMeshVariant Buses[] = {
+			{ TEXT(""),    1, 0.0f, false, FVector::ZeroVector } };
+		static const FVDSMeshVariant Lorries[] = {
+			{ TEXT(""),   65, 0.0f, false, FVector::ZeroVector },    // tractor unit
+			{ TEXT("_B"), 35, 0.0f, false, FVector(280.0f, -56.0f, -107.0f) } }; // refuse lorry
+		switch (Category)
+		{
+		case EVDSVehicleCategory::SUV:   return SUVs;
+		case EVDSVehicleCategory::Van:   return Vans;
+		case EVDSVehicleCategory::Bus:   return Buses;
+		case EVDSVehicleCategory::Lorry: return Lorries;
+		default:                         return Cars;
+		}
 	}
 
-	const TCHAR* GetVehicleMeshFolder(EVDSVehicleCategory Category)
+	const TCHAR* GetCategoryAssetName(EVDSVehicleCategory Category)
 	{
-		return (Category == EVDSVehicleCategory::SUV && HasHeroSUV()) ? TEXT("/Game/HeroSUV") : TEXT("/Game/VDSVehicles");
+		static const TCHAR* Names[] = { TEXT("Car"), TEXT("SUV"), TEXT("Van"), TEXT("Bus"), TEXT("Lorry") };
+		return Names[static_cast<uint8>(Category)];
+	}
+
+	bool IsHeroSUVVariant(EVDSVehicleCategory Category, int32 Variant)
+	{
+		return GetMeshVariants(Category)[Variant].Suffix == nullptr;
+	}
+
+	/** Path of one part ("", "_Glass", "_WheelFL" or "_WheelRL") of a resolved variant. */
+	FString GetVehicleMeshPath(EVDSVehicleCategory Category, int32 Variant, const TCHAR* Part)
+	{
+		const TCHAR* Suffix = GetMeshVariants(Category)[Variant].Suffix;
+		const FString Name = FString::Printf(TEXT("SM_VDS_%s%s%s"), GetCategoryAssetName(Category), Suffix ? Suffix : TEXT(""), Part);
+		return FString::Printf(TEXT("%s/%s.%s"), Suffix ? TEXT("/Game/VDSVehicles") : TEXT("/Game/HeroSUV"), *Name, *Name);
+	}
+
+	bool IsMeshVariantInstalled(EVDSVehicleCategory Category, int32 Variant)
+	{
+		// Asked for every vehicle, often, so each answer is looked up once.
+		static TMap<int32, bool> Installed;
+		const int32 Key = static_cast<int32>(Category) * 16 + Variant;
+		if (const bool* Known = Installed.Find(Key))
+		{
+			return *Known;
+		}
+		auto Exists = [&](const TCHAR* Part)
+		{
+			return FPackageName::DoesPackageExist(FPackageName::ObjectPathToPackageName(GetVehicleMeshPath(Category, Variant, Part)));
+		};
+		bool bInstalled;
+		if (IsHeroSUVVariant(Category, Variant))
+		{
+			bInstalled = !FParse::Param(FCommandLine::Get(), TEXT("VDSNoHeroSUV")) && Exists(TEXT(""));
+		}
+		else
+		{
+			// An extra variant is only used complete, so that none drives about without windows or wheels.
+			bInstalled = Exists(TEXT("")) && (Variant == 0 || (Exists(TEXT("_Glass")) && Exists(TEXT("_WheelFL")) && Exists(TEXT("_WheelRL"))));
+		}
+		return Installed.Add(Key, bInstalled);
+	}
+
+	/** True for the body paint slot: City Sample's M_veh_carPaint instances, or the game's own M_VDS_CarPaint. */
+	bool IsPaintMaterial(const UMaterialInterface* Material)
+	{
+		while (Material)
+		{
+			// The lorries' black trim (veh_paint) descends from CarPaintNoClear_Black and keeps its own material.
+			if (Material->GetName().Contains(TEXT("CarPaintNoClear")))
+			{
+				return false;
+			}
+			if (Material->GetName().Contains(TEXT("CarPaint")))
+			{
+				return true;
+			}
+			const UMaterialInstance* Instance = Cast<UMaterialInstance>(Material);
+			Material = Instance ? Instance->Parent.Get() : nullptr;
+		}
+		return false;
 	}
 }
 
-FVector2D AVDSDestructibleVehicle::GetBodyHalfSizeCm(EVDSVehicleCategory Category)
+int32 AVDSDestructibleVehicle::ResolveMeshVariant(EVDSVehicleCategory Category, int32 Variant)
+{
+	const TConstArrayView<FVDSMeshVariant> Variants = GetMeshVariants(Category);
+	if (Variants.IsValidIndex(Variant) && Variant != 0 && IsMeshVariantInstalled(Category, Variant))
+	{
+		return Variant;
+	}
+	// Without the City Sample SUV, the owner's SUV stands in for the base mesh.
+	const int32 Hero = GetPlayerMeshVariant(Category);
+	return (Hero != 0 && !IsMeshVariantInstalled(Category, 0) && IsMeshVariantInstalled(Category, Hero)) ? Hero : 0;
+}
+
+int32 AVDSDestructibleVehicle::PickTrafficMeshVariant(EVDSVehicleCategory Category, const FRandomStream& Random)
+{
+	const TConstArrayView<FVDSMeshVariant> Variants = GetMeshVariants(Category);
+	int32 Total = 0;
+	for (int32 i = 0; i < Variants.Num(); ++i)
+	{
+		Total += IsMeshVariantInstalled(Category, i) ? Variants[i].TrafficWeight : 0;
+	}
+	int32 Roll = Random.RandRange(0, FMath::Max(0, Total - 1));
+	for (int32 i = 0; i < Variants.Num(); ++i)
+	{
+		if (IsMeshVariantInstalled(Category, i))
+		{
+			Roll -= Variants[i].TrafficWeight;
+			if (Roll < 0)
+			{
+				return i;
+			}
+		}
+	}
+	return ResolveMeshVariant(Category, 0);
+}
+
+int32 AVDSDestructibleVehicle::GetPlayerMeshVariant(EVDSVehicleCategory Category)
+{
+	const TConstArrayView<FVDSMeshVariant> Variants = GetMeshVariants(Category);
+	for (int32 i = 0; i < Variants.Num(); ++i)
+	{
+		if (!Variants[i].Suffix) return i;
+	}
+	return 0;
+}
+
+bool AVDSDestructibleVehicle::HasFixedLivery(EVDSVehicleCategory Category, int32 Variant)
+{
+	return GetMeshVariants(Category)[ResolveMeshVariant(Category, Variant)].bFixedLivery;
+}
+
+void AVDSDestructibleVehicle::AdjustDriverSeat(FVector& InOutSeat) const
+{
+	const FVector Seat = GetMeshVariants(VehicleCategory)[MeshVariant].DriverSeat;
+	if (!Seat.IsZero())
+	{
+		InOutSeat = Seat;
+	}
+	if (IsHeroSUVVariant(VehicleCategory, MeshVariant))
+	{
+		InOutSeat.Y = -InOutSeat.Y; // the owner's SUV is right-hand drive
+	}
+}
+
+FVector2D AVDSDestructibleVehicle::GetBodyHalfSizeCm(EVDSVehicleCategory Category, int32 Variant)
 {
 	const VDS::VehicleSpec Spec = VDS::GetVehicleSpec(static_cast<VDS::VehicleCategory>(static_cast<uint8>(Category)));
 	const FVector2D SpecSize(Spec.DimensionsMeters.z * 100.0f, Spec.DimensionsMeters.x * 100.0f);
-	static const TCHAR* Names[] = { TEXT("Car"), TEXT("SUV"), TEXT("Van"), TEXT("Bus"), TEXT("Lorry") };
-	const TCHAR* Name = Names[static_cast<uint8>(Category)];
-	const UStaticMesh* Body = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("%s/SM_VDS_%s.SM_VDS_%s"), GetVehicleMeshFolder(Category), Name, Name));
+	Variant = ResolveMeshVariant(Category, Variant);
+	// Measuring loads the whole body mesh, which garbage collection drops again, so each size is worked out once.
+	static TMap<int32, FVector2D> Sizes;
+	const int32 Key = static_cast<int32>(Category) * 16 + Variant;
+	if (const FVector2D* Known = Sizes.Find(Key))
+	{
+		return *Known;
+	}
+	const UStaticMesh* Body = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(Category, Variant, TEXT("")));
 	if (!Body || !Body->bAllowCPUAccess)
 	{
-		return SpecSize * 0.5;
+		return Sizes.Add(Key, SpecSize * 0.5);
 	}
 	// Same scaling as TryBuildBodyFromStaticMesh.
 	const FVector Size = Body->GetBoundingBox().GetSize();
 	const bool bRotate = Size.Y > Size.X * 1.15;
 	const double Length = bRotate ? Size.Y : Size.X;
-	const double Width = (Category == EVDSVehicleCategory::SUV && HasHeroSUV()) ? 194.0 : (bRotate ? Size.X : Size.Y);
-	const double Scale = FMath::Min3(SpecSize.X / Length, SpecSize.Y / Width, Spec.DimensionsMeters.y * 100.0 / Size.Z);
-	return FVector2D(Length, Width) * (0.5 * Scale);
+	const double Width = IsHeroSUVVariant(Category, Variant) ? 194.0 : (bRotate ? Size.X : Size.Y);
+	const float HeightCm = GetMeshVariants(Category)[Variant].HeightCm;
+	const double Scale = FMath::Min3(SpecSize.X / Length, SpecSize.Y / Width, (HeightCm > 0.0f ? HeightCm : Spec.DimensionsMeters.y * 100.0) / Size.Z);
+	return Sizes.Add(Key, FVector2D(Length, Width) * (0.5 * Scale));
 }
 
 void AVDSDestructibleVehicle::PlaceOnRoad()
@@ -667,19 +835,9 @@ void AVDSDestructibleVehicle::PlaceOnRoad()
 
 bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 {
-	FString CatName = TEXT("Car");
-	switch (VehicleCategory)
-	{
-	case EVDSVehicleCategory::SUV:   CatName = TEXT("SUV"); break;
-	case EVDSVehicleCategory::Van:   CatName = TEXT("Van"); break;
-	case EVDSVehicleCategory::Bus:   CatName = TEXT("Bus"); break;
-	case EVDSVehicleCategory::Lorry: CatName = TEXT("Lorry"); break;
-	default: break;
-	}
-	const TCHAR* Folder = GetVehicleMeshFolder(VehicleCategory);
+	const FVDSMeshVariant& VariantInfo = GetMeshVariants(VehicleCategory)[MeshVariant];
 
-	const FString BodyPath = FString::Printf(TEXT("%s/SM_VDS_%s.SM_VDS_%s"), Folder, *CatName, *CatName);
-	UStaticMesh* BodyAsset = LoadObject<UStaticMesh>(nullptr, *BodyPath);
+	UStaticMesh* BodyAsset = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(VehicleCategory, MeshVariant, TEXT("")));
 	const FVDSCachedStaticMeshData* BodyData = GetOrExtractStaticMeshData(BodyAsset);
 	if (!BodyAsset || !BodyData)
 	{
@@ -687,14 +845,11 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 	}
 
 	// Optional City Sample companion glass (windscreen/windows/lenses) and wheel arch reference meshes.
-	const FString GlassPath = FString::Printf(TEXT("%s/SM_VDS_%s_Glass.SM_VDS_%s_Glass"), Folder, *CatName, *CatName);
-	UStaticMesh* GlassAsset = LoadObject<UStaticMesh>(nullptr, *GlassPath);
+	UStaticMesh* GlassAsset = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(VehicleCategory, MeshVariant, TEXT("_Glass")));
 	const FVDSCachedStaticMeshData* GlassData = GetOrExtractStaticMeshData(GlassAsset);
 
-	const FString WheelFLPath = FString::Printf(TEXT("%s/SM_VDS_%s_WheelFL.SM_VDS_%s_WheelFL"), Folder, *CatName, *CatName);
-	const FString WheelRLPath = FString::Printf(TEXT("%s/SM_VDS_%s_WheelRL.SM_VDS_%s_WheelRL"), Folder, *CatName, *CatName);
-	UStaticMesh* WheelFLAsset = LoadObject<UStaticMesh>(nullptr, *WheelFLPath);
-	UStaticMesh* WheelRLAsset = LoadObject<UStaticMesh>(nullptr, *WheelRLPath);
+	UStaticMesh* WheelFLAsset = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(VehicleCategory, MeshVariant, TEXT("_WheelFL")));
+	UStaticMesh* WheelRLAsset = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(VehicleCategory, MeshVariant, TEXT("_WheelRL")));
 
 	const FBox RawBounds = BodyAsset->GetBoundingBox();
 	const FVector RawSize = RawBounds.GetSize();
@@ -704,7 +859,7 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 	const bool bRotateYToX = (RawSize.Y > RawSize.X * 1.15f);
 	const float RawLength = bRotateYToX ? RawSize.Y : RawSize.X;
 	float RawWidth = bRotateYToX ? RawSize.X : RawSize.Y;
-	const bool bHeroSUV = VehicleCategory == EVDSVehicleCategory::SUV && HasHeroSUV();
+	const bool bHeroSUV = IsHeroSUVVariant(VehicleCategory, MeshVariant);
 	if (bHeroSUV)
 	{
 		RawWidth = 194.0f; // body width without the door mirrors, so they neither shrink the car nor widen its collision box
@@ -716,7 +871,8 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 
 	const float ScaleX = (RawLength > 1.0f) ? (ChassisDimensionsCm.X / RawLength) : 1.0f;
 	const float ScaleY = (RawWidth > 1.0f) ? (ChassisDimensionsCm.Y / RawWidth) : 1.0f;
-	const float ScaleZ = (RawFullHeight > 1.0f) ? (ChassisDimensionsCm.Z / RawFullHeight) : 1.0f;
+	const float FitHeightCm = VariantInfo.HeightCm > 0.0f ? VariantInfo.HeightCm : static_cast<float>(ChassisDimensionsCm.Z);
+	const float ScaleZ = (RawFullHeight > 1.0f) ? (FitHeightCm / RawFullHeight) : 1.0f;
 	const float UniformScale = FMath::Min3(ScaleX, ScaleY, ScaleZ);
 	ImportedUniformScale = UniformScale;
 
@@ -826,6 +982,11 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 
 			if (UMaterialInterface* Mat = SrcMesh->GetMaterial(SrcSec.MaterialSlotIndex))
 			{
+				// City Sample paint ignores vertex colours, so every car came out grey. The game's own paint shows the body colour.
+				if (!bIsGlassMesh && !VariantInfo.bFixedLivery && IsPaintMaterial(Mat))
+				{
+					Mat = LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CarPaint.M_VDS_CarPaint"));
+				}
 				BodyMesh->SetMaterial(ProcSecIdx, Mat);
 				if (bIsGlassMesh)
 				{
@@ -880,28 +1041,13 @@ bool AVDSDestructibleVehicle::TryBuildWheelFromStaticMesh(int32 WheelIndex, UPro
 		return false;
 	}
 
-	FString CatName = TEXT("Car");
-	switch (VehicleCategory)
-	{
-	case EVDSVehicleCategory::SUV:   CatName = TEXT("SUV"); break;
-	case EVDSVehicleCategory::Van:   CatName = TEXT("Van"); break;
-	case EVDSVehicleCategory::Bus:   CatName = TEXT("Bus"); break;
-	case EVDSVehicleCategory::Lorry: CatName = TEXT("Lorry"); break;
-	default: break;
-	}
-	const TCHAR* Folder = GetVehicleMeshFolder(VehicleCategory);
-
 	const bool bRear = (WheelIndex >= 2);
 	const bool bRightSide = (WheelIndex % 2 == 1);
-	const FString PrimaryPath = FString::Printf(
-		TEXT("%s/SM_VDS_%s_Wheel%s.SM_VDS_%s_Wheel%s"),
-		Folder, *CatName, bRear ? TEXT("RL") : TEXT("FL"), *CatName, bRear ? TEXT("RL") : TEXT("FL"));
-	UStaticMesh* WheelAsset = LoadObject<UStaticMesh>(nullptr, *PrimaryPath);
+	UStaticMesh* WheelAsset = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(VehicleCategory, MeshVariant, bRear ? TEXT("_WheelRL") : TEXT("_WheelFL")));
 	const FVDSCachedStaticMeshData* WheelData = GetOrExtractStaticMeshData(WheelAsset);
 	if (!WheelData && bRear)
 	{
-		const FString FallbackPath = FString::Printf(TEXT("%s/SM_VDS_%s_WheelFL.SM_VDS_%s_WheelFL"), Folder, *CatName, *CatName);
-		WheelAsset = LoadObject<UStaticMesh>(nullptr, *FallbackPath);
+		WheelAsset = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(VehicleCategory, MeshVariant, TEXT("_WheelFL")));
 		WheelData = GetOrExtractStaticMeshData(WheelAsset);
 	}
 	if (!WheelAsset || !WheelData)
@@ -1541,7 +1687,10 @@ void AVDSDestructibleVehicle::UpdateAICruise()
 
 	const float ForwardSpeedMps = FVector::DotProduct(ChassisBox->GetPhysicsLinearVelocity(), GetActorForwardVector()) * 0.01f;
 	const float SpeedError = TargetCruiseSpeedMps - ForwardSpeedMps;
-	ThrottleInput = (SpeedError > 0.4f) ? FMath::Clamp(SpeedError * 0.16f, 0.0f, 1.0f) : ((SpeedError < -1.5f) ? -0.4f : 0.22f);
+	// Buses and lorries have weaker engines (820 against 1480), so every throttle band is scaled to match cars, up to full throttle.
+	const bool bHeavy = VehicleCategory == EVDSVehicleCategory::Bus || VehicleCategory == EVDSVehicleCategory::Lorry;
+	const float Power = bHeavy ? 1480.0f / 820.0f : 1.0f;
+	ThrottleInput = (SpeedError > 0.4f) ? FMath::Clamp(SpeedError * 0.16f * Power, 0.0f, 1.0f) : ((SpeedError < -1.5f) ? -0.4f * Power : 0.22f * Power);
 
 	const FRotator TargetRot(0.0f, DesiredHeadingYawDeg, 0.0f);
 	const FVector TargetRight = TargetRot.RotateVector(FVector::RightVector);
@@ -2228,7 +2377,8 @@ void AVDSDestructibleVehicle::ResetVehicle(
 	bool bInAIControlled)
 {
 	SetActorTransform(ResetTransform, false, nullptr, ETeleportType::TeleportPhysics);
-	ConfigureVehicle(InCategory, BodyPaintColour, bInAIControlled, InitialSpeedMps, static_cast<float>(ResetTransform.GetLocation().Y));
+	ConfigureVehicle(InCategory, BodyPaintColour, bInAIControlled, InitialSpeedMps, static_cast<float>(ResetTransform.GetLocation().Y),
+		InCategory == VehicleCategory ? MeshVariant : 0);
 	SetDesiredHeading(static_cast<float>(ResetTransform.Rotator().Yaw), ResetTransform.GetLocation());
 	if (!bStagingFrozen)
 	{
