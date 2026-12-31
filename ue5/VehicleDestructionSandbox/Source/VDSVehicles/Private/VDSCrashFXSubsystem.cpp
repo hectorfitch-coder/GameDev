@@ -1,6 +1,7 @@
 #include "VDSCrashFXSubsystem.h"
 #include "VDSDestructibleVehicle.h"
 #include "AudioMixerBlueprintLibrary.h"
+#include "Camera/CameraActor.h"
 #include "Components/AudioComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Containers/Ticker.h"
@@ -257,13 +258,15 @@ namespace
 	}
 
 	/**
-	 * VDS.FXTest [quit]: every effect and most sounds in turn in front of the camera, one every two seconds, with a
+	 * VDS.FXTest [quit]: every effect and most sounds in turn on empty road by the camera, one every two seconds, with a
 	 * picture of each and its frame times in the log. The first step does nothing, to compare the others with.
 	 */
 	struct FVDSFXTest
 	{
 		static constexpr float StepSeconds = 2.0f;
 		TWeakObjectPtr<UWorld> World;
+		TWeakObjectPtr<AActor> Camera;
+		TWeakObjectPtr<AActor> OldView;
 		FVector Spot = FVector::ZeroVector;
 		FVector Side = FVector::RightVector;
 		double StepStart = 0.0;
@@ -277,7 +280,7 @@ namespace
 		static const TCHAR* Name(int32 Index)
 		{
 			static const TCHAR* const Names[] = { TEXT("Nothing"), TEXT("Light"), TEXT("Medium"), TEXT("Heavy"), TEXT("Glass"), TEXT("Skids"),
-				TEXT("Scrape"), TEXT("Fire"), TEXT("Blowout"), TEXT("Explosion"), TEXT("Parts"), TEXT("Pileup"), TEXT("After") };
+				TEXT("Scrape"), TEXT("Fire"), TEXT("Blowout"), TEXT("Explosion"), TEXT("Parts"), TEXT("Pileup"), TEXT("After"), TEXT("End") };
 			return Index >= 0 && Index < static_cast<int32>(UE_ARRAY_COUNT(Names)) ? Names[Index] : nullptr;
 		}
 
@@ -372,6 +375,9 @@ namespace
 				if (!Name(Step))
 				{
 					UE_LOG(LogTemp, Display, TEXT("[VDSFXTest] Finished"));
+					APlayerController* PC = Current->GetFirstPlayerController();
+					if (PC && OldView.IsValid()) PC->SetViewTarget(OldView.Get());
+					if (Camera.IsValid()) Camera->Destroy();
 					if (bQuit) FPlatformMisc::RequestExit(false);
 					return false;
 				}
@@ -407,14 +413,38 @@ namespace
 		FVector Eye;
 		FRotator Look;
 		PC->GetPlayerViewPoint(Eye, Look);
-		const FVector Ahead = Eye + Look.Vector().GetSafeNormal2D() * 700.0f;
-		Test->Side = FRotationMatrix(FRotator(0.0f, Look.Yaw, 0.0f)).GetUnitAxis(EAxis::Y);
-		Test->Spot = FVector(Ahead.X, Ahead.Y, 0.0);
-		FHitResult Ground;
-		if (World->LineTraceSingleByObjectType(Ground, Ahead + FVector(0.0f, 0.0f, 100.0f), Ahead - FVector(0.0f, 0.0f, 3000.0f), FCollisionObjectQueryParams(ECC_WorldStatic)))
+		const FCollisionObjectQueryParams Scenery(ECC_WorldStatic);
+		FHitResult Hit;
+		const FVector Below = World->LineTraceSingleByObjectType(Hit, Eye, Eye - FVector(0.0, 0.0, 5000.0), Scenery) ? Hit.ImpactPoint : FVector(Eye.X, Eye.Y, 0.0);
+		// A low camera of its own, looking whichever way has the most empty road.
+		const FVector Stand = Below + FVector(0.0, 0.0, 190.0);
+		double BestClear = -1.0;
+		float BestYaw = 0.0f;
+		for (int32 i = 0; i < 16; ++i)
 		{
-			Test->Spot = Ground.ImpactPoint;
+			const float Yaw = Look.Yaw + i * 22.5f;
+			const FVector End = Stand + FRotator(0.0f, Yaw, 0.0f).Vector() * 3000.0;
+			const bool bBlocked = World->SweepSingleByChannel(Hit, Stand, End, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(120.0f));
+			const double Clear = bBlocked ? Hit.Distance : 3000.0;
+			if (Clear > BestClear)
+			{
+				BestClear = Clear;
+				BestYaw = Yaw;
+			}
 		}
+		const FVector Ahead = Stand + FRotator(0.0f, BestYaw, 0.0f).Vector() * 650.0;
+		Test->Side = FRotationMatrix(FRotator(0.0f, BestYaw, 0.0f)).GetUnitAxis(EAxis::Y);
+		Test->Spot = World->LineTraceSingleByObjectType(Hit, Ahead, Ahead - FVector(0.0, 0.0, 3000.0), Scenery) ? Hit.ImpactPoint : FVector(Ahead.X, Ahead.Y, Below.Z);
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		const FRotator Aim = (Test->Spot + FVector(0.0, 0.0, 70.0) - Stand).Rotation();
+		if (ACameraActor* Camera = World->SpawnActor<ACameraActor>(Stand, Aim, Params))
+		{
+			Test->Camera = Camera;
+			Test->OldView = PC->GetViewTarget();
+			PC->SetViewTarget(Camera);
+		}
+		UE_LOG(LogTemp, Display, TEXT("[VDSFXTest] Started at %s, clear for %.0f cm"), *Test->Spot.ToString(), BestClear);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Test](float) { return Test->Tick(); }));
 	}
 
