@@ -1443,6 +1443,7 @@ bool AVDSHighwayArena::IsTestRun()
 	FString BotArgs;
 	return FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase"))
 		|| FParse::Param(FCommandLine::Get(), TEXT("VDSLayoutCheck"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTest"))
 		|| FParse::Value(FCommandLine::Get(), TEXT("VDSModeBot="), BotArgs, false)
 		|| FParse::Value(FCommandLine::Get(), TEXT("VDSLayoutSpeed="), Speed)
 		|| FParse::Value(FCommandLine::Get(), TEXT("VDSLayoutVehicles="), Number);
