@@ -656,6 +656,48 @@ namespace
 				"The fifth escape ends Roadblock; a damaged vehicle is not an escape");
 		}
 		{
+			const float Line = VDS::RoadblockLinePastJunctionCm + 100.0f;
+			VDS::ChallengeRun Run = StartRun(Mode::Roadblock, 1);
+			// At the first wreck 100 is past the junction, 101 short of it and 102 past the line.
+			Run.TrackRoadVehicle(100, -3000.0f);
+			Run.TrackRoadVehicle(101, -3000.0f);
+			Run.TrackRoadVehicle(100, 500.0f);
+			Run.TrackRoadVehicle(101, -500.0f);
+			Run.TrackRoadVehicle(102, Line);
+			Damage(Run, 1);
+			Run.TrackRoadVehicle(100, Line);
+			Run.TrackRoadVehicle(102, Line + 100.0f);
+			Check(Run.GetEscapes() == 0, "A vehicle already past the junction at the first wreck is no escape");
+			Run.TrackRoadVehicle(101, 500.0f);
+			Run.TrackRoadVehicle(101, Line);
+			Run.TrackRoadVehicle(101, Line + 100.0f);
+			Check(Run.GetEscapes() == 1, "A vehicle short of the junction at the first wreck escapes once");
+			Run.TrackRoadVehicle(100, -12000.0f);
+			Run.TrackRoadVehicle(101, -12000.0f);
+			Run.TrackRoadVehicle(100, Line);
+			Run.TrackRoadVehicle(101, Line);
+			Check(Run.GetEscapes() == 3, "A vehicle gone round the loop counts again as a new one");
+			Run.TrackRoadVehicle(103, 1000.0f);
+			Run.TrackRoadVehicle(103, Line);
+			Run.TrackRoadVehicle(104, -1000.0f);
+			Run.TrackRoadVehicle(104, -1100.0f);
+			Run.TrackRoadVehicle(104, Line);
+			Check(Run.GetEscapes() == 4, "A vehicle first seen after the wreck escapes only from short of the junction");
+			Damage(Run, 105);
+			Run.TrackRoadVehicle(105, -1000.0f);
+			Run.TrackRoadVehicle(105, Line);
+			Check(Run.GetEscapes() == 4, "A wreck that reaches the line is no escape");
+
+			VDS::ChallengeRun Again = StartRun(Mode::Roadblock, 1);
+			Again.TrackRoadVehicle(100, 500.0f);
+			Again.Start(VDS::GetChallengeSpec(Mode::Roadblock, 1));
+			Again.SetInvolved();
+			Damage(Again, 1);
+			Again.TrackRoadVehicle(100, -100.0f);
+			Again.TrackRoadVehicle(100, Line);
+			Check(Again.GetEscapes() == 1, "A new run forgets where vehicles were");
+		}
+		{
 			VDS::ChallengeRun Run = StartRun(Mode::Roadblock, 0);
 			Damage(Run, 1);
 			Run.VehiclePassed(100);

@@ -14,6 +14,9 @@ namespace VDS
 	/** Layouts are numbered in the order G steps through them: T-Bone, Slip-Road, then 15, 30, 40, 55 and 100 vehicles. */
 	constexpr int ChallengeLayoutCount = 7;
 
+	/** The Roadblock line is this far past the junction. */
+	constexpr float RoadblockLinePastJunctionCm = 6000.0f;
+
 	struct ChallengeSpec
 	{
 		ChallengeMode Mode = ChallengeMode::FreePlay;
@@ -96,7 +99,12 @@ namespace VDS
 		/** The player has touched traffic or set off drums. Traffic damage before this counts for nothing. */
 		void SetInvolved();
 		bool IsInvolved() const { return bInvolved; }
-		/** An AI vehicle has crossed the Roadblock line. */
+		/**
+		 * Where an AI vehicle on the highway is now, along the road from the junction. Give every one often, and all of
+		 * them just before the first damage, so that it is known which were still short of the junction at the first wreck.
+		 */
+		void TrackRoadVehicle(uint32_t VehicleId, float PastJunctionCm, bool bYielded = false);
+		/** An AI vehicle that could still be stopped at the first wreck has crossed the Roadblock line. */
 		void VehiclePassed(uint32_t VehicleId, bool bYielded = false);
 		bool TryBlast();
 		void Tick(float DeltaSeconds, const ChallengeFacts& Facts);
@@ -136,12 +144,20 @@ namespace VDS
 			bool bTouched = false;
 		};
 
+		struct RoadVehicle
+		{
+			bool bCanEscape = false; // short of the junction at the first wreck, or gone round since
+			bool bPastJunction = false;
+			bool bPassed = false;    // over the line
+		};
+
 		void Finish(ChallengeEnd Reason);
 
 		ChallengeSpec Spec;
 		ChallengeState State = ChallengeState::Idle;
 		ChallengeEnd EndReason = ChallengeEnd::None;
 		std::unordered_map<uint32_t, Vehicle> Vehicles; // every vehicle damaged this run
+		std::unordered_map<uint32_t, RoadVehicle> RoadVehicles; // Roadblock only
 		bool bInvolved = false;
 		double DamageValue = 0.0;
 		double EndBonus = 0.0;

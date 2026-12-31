@@ -31,6 +31,7 @@ namespace VDS
 		constexpr double PartValue = 850.0;  // as ChainReactionScorer
 		constexpr double GlassValue = 320.0;
 		constexpr float QuietRatio = 0.001f; // less than this is resting contact, not a crash
+		constexpr float LoopJumpCm = 2000.0f;
 
 		constexpr float MovingCmPerSec = 200.0f;
 		constexpr float InboundRangeCm = 15000.0f;
@@ -232,6 +233,24 @@ namespace VDS
 	void ChallengeRun::SetInvolved()
 	{
 		if (IsRunning()) bInvolved = true;
+	}
+
+	void ChallengeRun::TrackRoadVehicle(uint32_t VehicleId, float PastJunctionCm, bool bYielded)
+	{
+		if (Spec.Mode != ChallengeMode::Roadblock || !IsRunning()) return;
+		const bool bShort = PastJunctionCm < 0.0f;
+		const auto Added = RoadVehicles.try_emplace(VehicleId);
+		RoadVehicle& Tracked = Added.first->second;
+		// Back far short of the junction after passing it: gone round the loop, so a new vehicle.
+		const bool bGoneRound = Tracked.bPastJunction && PastJunctionCm < -LoopJumpCm;
+		if (bGoneRound) Tracked = RoadVehicle();
+		if (Added.second || bGoneRound || State == ChallengeState::Ready) Tracked.bCanEscape = bShort;
+		Tracked.bPastJunction |= !bShort;
+		if (!Tracked.bPassed && PastJunctionCm > RoadblockLinePastJunctionCm)
+		{
+			Tracked.bPassed = true;
+			if (Tracked.bCanEscape) VehiclePassed(VehicleId, bYielded);
+		}
 	}
 
 	void ChallengeRun::VehiclePassed(uint32_t VehicleId, bool bYielded)

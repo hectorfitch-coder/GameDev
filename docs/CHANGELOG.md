@@ -290,3 +290,4 @@
 - An object placed past the end of the side road faces the road it lands on.
 - Lamp posts and barrels stand next to the barriers.
 - The drums of the contraflow layouts stand on the hard shoulders, at least 6 m from ramps.
+- Roadblock counts an escape only for a vehicle that was still short of the junction at the first wreck, or has gone round the loop since.

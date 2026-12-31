@@ -65,8 +65,6 @@ private:
 	VDS::ChallengeRun Run;
 	VDS::ChallengeFacts Facts;
 	TWeakObjectPtr<AVDSHighwayArena> Arena;
-	/** Vehicles beyond the Roadblock line, so that each counts once a pass. */
-	TSet<uint32> PastLine;
 	float FactsWait = 0.0f;
 	bool bStandardSettings = true;
 	bool bLayoutAsShipped = true;

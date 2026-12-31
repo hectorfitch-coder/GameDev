@@ -54,7 +54,6 @@ namespace
 	constexpr float SideRoadGapHalfW = 600.0f;
 	constexpr float MergeTaperCm = 2600.0f;
 
-	constexpr float RoadblockPastJunctionCm = 6000.0f;
 	constexpr float MaxAimCm = 22000.0f;
 	constexpr float RelayoutQuietSec = 0.3f;
 	constexpr int32 DestroyedPerCollect = 100;
@@ -458,7 +457,7 @@ void AVDSHighwayArena::ApplyRoadLayout()
 
 float AVDSHighwayArena::GetRoadblockLineX() const
 {
-	return (ActivePreset == EVDSCrashPreset::SlipRoadMerge ? MergeX : SideRoadCentreX) + RoadblockPastJunctionCm;
+	return (ActivePreset == EVDSCrashPreset::SlipRoadMerge ? MergeX : SideRoadCentreX) + VDS::RoadblockLinePastJunctionCm;
 }
 
 int32 AVDSHighwayArena::GetPlacedCost() const

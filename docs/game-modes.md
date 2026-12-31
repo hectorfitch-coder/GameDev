@@ -38,11 +38,13 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 |---|---|---|---|---|
 | **Pile-Up** | all seven | Most damage from one crash | Where and when to hit; when to blast | Settled, or the cap |
 | **Rush Hour** | Junction T-Bone, Slip-Road Merge | Most damage in 90 s | Keep moving or keep blasting | Time is up: the car blasts once more by itself, then the wreck settles (8 s at most) |
-| **Roadblock** | Junction T-Bone, Slip-Road Merge | Stop the traffic before five vehicles get through | How to cover four lanes; blasts push wrecks into open lanes | Five undamaged vehicles pass the line after the first wreck, or no moving undamaged traffic is left |
+| **Roadblock** | Junction T-Bone, Slip-Road Merge | Stop the traffic before five vehicles get through | How to cover four lanes; blasts push wrecks into open lanes | Five escapes, or no moving undamaged traffic is left |
 | **Set Piece** | Highway Pileup (15), Rush-Hour Gridlock (30) | Build a chain on a budget, then start it with one hit | What to place and where | As Pile-Up |
 
 - **Rush Hour** and **Roadblock** need traffic that keeps coming, which only the two junction layouts have.
 - **Roadblock** score adds `EscapeBonus` for each of the five allowed escapes not used. The line is 60 m past the junction.
+  An escape is an undamaged vehicle that was still short of the junction at the first wreck and later passes the line. One that goes round the
+  loop counts again as a new vehicle.
 - **Set Piece** starts in staging with 10 credits: car 1, SUV 1, van 2, bus 4, lorry 5, ramp 2, blockade 1, drums 3. Deleting something you placed
 - In Set Piece the layout's traffic and any you placed stand still until your car is involved, then drive off at their usual speed, so that nothing but you starts the chain.
   refunds it; the layout's own vehicles cannot be deleted. Vehicles the player's car touches do not score, only the ones the chain reaches. No blast.

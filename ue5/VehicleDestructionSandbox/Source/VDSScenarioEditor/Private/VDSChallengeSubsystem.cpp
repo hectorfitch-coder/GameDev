@@ -115,7 +115,6 @@ void UVDSChallengeSubsystem::ClearRun()
 	Run.Reset();
 	if (Arena.IsValid()) Arena->ReleaseHeldTraffic();
 	Facts = VDS::ChallengeFacts();
-	PastLine.Reset();
 	FactsWait = 0.0f;
 	bStandardSettings = true;
 	bLayoutAsShipped = true;
@@ -151,6 +150,9 @@ void UVDSChallengeSubsystem::HandleScoreEvent(const VDS::CollisionScoreEvent& Ev
 {
 	const AVDSHighwayArena* Current = Arena.Get();
 	if (!Current || !Run.IsRunning()) return;
+
+	// This may be the first wreck, so note where everyone is at this moment.
+	if (Run.GetState() == VDS::ChallengeState::Ready) UpdateRoadblockLine(*Current);
 
 	for (const AVDSDestructibleVehicle* Vehicle : Current->GetVehicles())
 	{
@@ -214,22 +216,13 @@ void UVDSChallengeSubsystem::UpdateFacts(const AVDSHighwayArena& InArena)
 void UVDSChallengeSubsystem::UpdateRoadblockLine(const AVDSHighwayArena& InArena)
 {
 	if (Mode != VDS::ChallengeMode::Roadblock) return;
-	const double LineX = InArena.GetRoadblockLineX();
+	const double JunctionX = InArena.GetRoadblockLineX() - VDS::RoadblockLinePastJunctionCm;
 	for (const AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
 	{
 		if (!IsValid(Vehicle) || Vehicle == InArena.GetPlayerVehicle()) continue;
 		const FVector Location = Vehicle->GetActorLocation();
-		const uint32 Id = Vehicle->GetUniqueID();
-		if (Location.X > LineX && FMath::Abs(Location.Y) <= 1000.0)
-		{
-			bool bAlready = false;
-			PastLine.Add(Id, &bAlready);
-			if (!bAlready) Run.VehiclePassed(Id, Vehicle->bYieldedToPhysics);
-		}
-		else if (Location.X < LineX - 2000.0)
-		{
-			PastLine.Remove(Id); // sent back to the start of the traffic loop
-		}
+		if (FMath::Abs(Location.Y) > 1000.0) continue;
+		Run.TrackRoadVehicle(Vehicle->GetUniqueID(), static_cast<float>(Location.X - JunctionX), Vehicle->bYieldedToPhysics);
 	}
 }
 
