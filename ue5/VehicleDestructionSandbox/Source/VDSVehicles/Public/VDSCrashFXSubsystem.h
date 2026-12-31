@@ -1,18 +1,78 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/CrashFeedback.h"
 #include "GameFramework/Actor.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "VDSCrashFXSubsystem.generated.h"
 
+class UAudioComponent;
 class UMaterialInterface;
+class UPointLightComponent;
 class UProceduralMeshComponent;
+class USoundAttenuation;
 class USoundBase;
+class USoundConcurrency;
+
+/** The sounds of the game. Each is a bank of numbered variants, /Game/Audio/SFX_<Name>_01 and up. */
+enum class EVDSSound : uint8
+{
+	CrashLight,
+	CrashMedium,
+	CrashHeavy,
+	Crunch,
+	DebrisTail,
+	LowBoom,
+	GlassBreak,
+	GlassTinkle,
+	PanelDrop,
+	WheelDrop,
+	TyreBlowout,
+	Explosion,
+	TyreScreech,
+	MetalScrape,
+	FireLoop,
+	EngineIdle,
+	EngineLow,
+	EngineHigh,
+	TruckIdle,
+	TruckHigh,
+	RoadNoise,
+	ScenicHit,
+	Groan,
+	Count
+};
+
+/** Interface sounds, /Game/Audio/UI_<Name>. */
+enum class EVDSUICue : uint8
+{
+	CountdownTick,
+	BlastReady,
+	TargetHit,
+	ResultNone,
+	ResultBronze,
+	ResultSilver,
+	ResultGold,
+	ResultPlatinum,
+	Count
+};
+
+USTRUCT()
+struct FVDSSoundBank
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	TArray<TObjectPtr<USoundBase>> Sounds;
+
+	int32 LastPick = INDEX_NONE;
+};
 
 /**
  * Lightweight world actor owned by UVDSCrashFXSubsystem that renders pooled
- * velocity-stretched sparks, camera-facing smoke/steam/tyre-smoke puffs, and
- * persistent asphalt skid marks in 3 ProceduralMeshComponent sections.
+ * velocity-stretched sparks, camera-facing smoke/steam/tyre-smoke puffs, small
+ * fragments, fire and persistent ground marks, one ProceduralMeshComponent section each.
+ * It also plays the loops of traffic and lights flashes and fires.
  * Zero Niagara/external plugin dependency; fast on SM5 (-dx11), SM6, and WebGPU.
  */
 UCLASS()
@@ -41,20 +101,40 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
 	TObjectPtr<UProceduralMeshComponent> BloodMesh;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
+	TObjectPtr<UProceduralMeshComponent> BitsMesh;
+
+	/** Two for flashes, then one for the nearest fire. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
+	TArray<TObjectPtr<UPointLightComponent>> Lights;
+
 	/** A pool when Start equals End, otherwise a smear between them. Kept apart from puddles so cars do not skid on it. */
 	void AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm);
 	void ClearBlood();
 
-	void AddSpark(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float Lifetime);
+	void AddSpark(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float Lifetime, float GroundZ = 0.0f);
+	void AddBit(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float SizeCm, float GroundZ);
+	/** A ball of flame that slows as it spreads. */
+	void AddFireball(const FVector& Pos, const FVector& Vel, float StartSizeCm, float EndSizeCm, float Lifetime);
+	void Flash(const FVector& Pos, float Scale);
+	/** The height of the road or other scenery below a point struck, whose surface faces Normal. */
+	float TraceGroundZ(const FVector& Pos, const FVector& Normal) const;
+	/** The same, saying whether anything was found. */
+	bool FindGroundZ(const FVector& Pos, const FVector& Normal, float& OutZ) const;
+	/** The ground below a burst and at four points round it. Returns how many were filled in, 1 or 5. */
+	int32 TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5]);
+	void AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch);
 	void AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime);
 	void AddSkid(const FVector& StartWorld, const FVector& EndWorld, float WidthCm, float Alpha);
 	void AddFluidPuddle(const FVector& WorldPos, const FLinearColor& Tint, float MaxRadiusCm);
-	void AddFire(const FVector& Pos, const FVector& Vel, float StartSizeCm, float EndSizeCm, float Lifetime);
+	/** False if this puff was left out to save effects cost. */
+	bool AddFire(const FVector& Pos, const FVector& Vel, float StartSizeCm, float EndSizeCm, float Lifetime);
 	bool IsPointOnPuddle(const FVector& WorldPos) const;
 	void ClearAll();
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
@@ -65,6 +145,7 @@ private:
 		FLinearColor Color = FLinearColor(1.0f, 0.72f, 0.18f, 1.0f);
 		float Age = 0.0f;
 		float Lifetime = 0.4f;
+		float GroundZ = 0.0f;
 	};
 
 	struct FSmokeParticle
@@ -76,13 +157,19 @@ private:
 		float EndSizeCm = 180.0f;
 		float Age = 0.0f;
 		float Lifetime = 1.6f;
+		float Rotation = 0.0f;
+		int32 StartFrame = 0;
+		bool bMirror = false;
 	};
 
 	struct FSkidSegment
 	{
 		FVector Start = FVector::ZeroVector;
 		FVector End = FVector::ZeroVector;
-		float WidthCm = 26.0f;
+		FVector StartSide = FVector::ZeroVector;
+		FVector EndSide = FVector::ZeroVector;
+		float StartV = 0.0f; // metres along the strip
+		float EndV = 0.0f;
 		float Alpha = 0.75f;
 	};
 
@@ -111,6 +198,44 @@ private:
 		float EndSizeCm = 95.0f;
 		float Age = 0.0f;
 		float Lifetime = 0.55f;
+		float Drag = 0.0f;
+		float Rotation = 0.0f;
+		int32 StartFrame = 0;
+		bool bMirror = false;
+	};
+
+	struct FBitParticle
+	{
+		FVector Pos = FVector::ZeroVector;
+		FVector Vel = FVector::ZeroVector;
+		FRotator Rotation = FRotator::ZeroRotator;
+		FRotator Spin = FRotator::ZeroRotator; // degrees a second
+		FLinearColor Color = FLinearColor::White;
+		float SizeCm = 2.0f;
+		float GroundZ = 0.0f;
+		float Age = 0.0f;
+		int32 Bounces = 0;
+		bool bResting = false;
+	};
+
+	struct FLoopReport
+	{
+		TWeakObjectPtr<const UObject> Owner;
+		EVDSSound Kind = EVDSSound::TyreScreech;
+		FVector Pos = FVector::ZeroVector;
+		float Volume = 0.0f;
+		float Pitch = 1.0f;
+		float Loudness = 0.0f;
+	};
+
+	struct FLoopVoice
+	{
+		TWeakObjectPtr<const UObject> Owner;
+		EVDSSound Kind = EVDSSound::TyreScreech;
+		float Volume = 0.0f;
+		bool bInUse = false;
+		/** Still chosen at the last update, not fading out. */
+		bool bKept = false;
 	};
 
 	void ApplyMaterials();
@@ -120,14 +245,22 @@ private:
 	void RebuildPuddlesMesh();
 	void RebuildFireMesh();
 	void RebuildBloodMesh();
+	void RebuildBitsMesh();
+	void UpdateLights(float DeltaSeconds);
+	void UpdateLoopVoices(float RealDeltaSeconds);
+	void UpdateSoundSpeed();
+	void StopLoopVoices();
 
 	static constexpr int32 MaxBloodMarks = 120;
 
-	static constexpr int32 MaxSparks = 220;
-	static constexpr int32 MaxSmoke = 150;
+	static constexpr int32 MaxSparks = 600;
+	static constexpr int32 MaxSmoke = 200;
 	static constexpr int32 MaxSkids = 500;
 	static constexpr int32 MaxPuddles = 180;
-	static constexpr int32 MaxFire = 110;
+	static constexpr int32 MaxFire = 160;
+	static constexpr int32 MaxBits = 700;
+	static constexpr int32 MaxLoopVoices = 8;
+	static constexpr int32 FlashLights = 2;
 
 	TArray<FSparkParticle> Sparks;
 	TArray<FSmokeParticle> Smoke;
@@ -135,6 +268,30 @@ private:
 	TArray<FFluidPuddle> Puddles;
 	TArray<FFireParticle> Fire;
 	TArray<FBloodMark> BloodMarks;
+	TArray<FBitParticle> Bits;
+	TArray<FLoopReport> LoopReports;
+	FLoopVoice Voices[MaxLoopVoices];
+	float FlashLeft[FlashLights] = { 0.0f, 0.0f };
+	float FlashScale[FlashLights] = { 0.0f, 0.0f };
+	double LastRealSeconds = 0.0;
+	float LastDilation = 1.0f;
+	// Quads that each pooled mesh section was created with.
+	int32 SparkQuads = 0;
+	int32 SmokeQuads = 0;
+	int32 FireQuads = 0;
+	int32 BitQuads = 0;
+	int32 SkidQuads = 0;
+	int32 PuddleQuads = 0;
+	int32 BloodQuads = 0;
+	int32 LastSkidIndex = INDEX_NONE;
+	bool bBitsDirty = false;
+	// Shares of a puff owed, so that VDS.FXScale thins them evenly.
+	float SmokeCredit = 0.0f;
+	float FireCredit = 0.0f;
+	uint64 BurstTraceFrame = 0;
+	int32 BurstTraces = 0;
+	bool bSmokeFlipbook = false;
+	bool bFireFlipbook = false;
 	int32 BloodWriteIndex = 0;
 	bool bBloodDirty = false;
 	int32 SkidWriteIndex = 0;
@@ -158,6 +315,12 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> FireMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> BitsMat;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UAudioComponent>> LoopComps;
 };
 
 /**
@@ -212,7 +375,7 @@ public:
 	bool IsPointOnFluidPuddle(const FVector& WorldPos) const;
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
-	void PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps);
+	void PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps, bool bScenery = false);
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
 	void PlayGlassShatterSound(const FVector& WorldPos);
@@ -222,6 +385,31 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
 	void PlayTyreBlowoutSound(const FVector& WorldPos);
+
+	/** A loose panel or wheel hitting something. */
+	void PlayPartLanding(const FVector& WorldPos, float DeltaVMps, bool bWheel);
+
+	/** A noise that a vehicle without audio components of its own is making. Call it every tick while it lasts. */
+	void ReportLoop(const UObject* Owner, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch);
+
+	void PlayUICue(EVDSUICue Cue);
+
+	/** Small flat fragments that fly, bounce and lie on the ground for a while. */
+	void SpawnBits(const FVector& Pos, const FVector& BaseVel, const FVector& Normal, int32 Count, const FLinearColor& Colour,
+		float SizeMin, float SizeMax, float SpreadCmS);
+
+	/** A short light where something struck or blew up. */
+	void FlashAt(const FVector& WorldPos, float Scale = 1.0f);
+
+	/** Fireball, dust, sparks, fragments, light and camera shake. The sound is PlayShockwaveSound. */
+	void SpawnExplosion(const FVector& Pos, float RadiusCm);
+
+	/** Plays delayed crash layers that are due. The effects actor calls this every tick, which stops while paused. */
+	void UpdatePendingSounds();
+
+	/** The first variant of a bank, for loops. Null if none is installed. */
+	USoundBase* GetSound(EVDSSound Kind) const;
+	USoundAttenuation* GetLoopAttenuation() const { return LoopAttenuation; }
 
 	void AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm);
 	void ClearBlood();
@@ -235,10 +423,10 @@ public:
 	UMaterialInterface* GetCrackedGlassMaterial() const { return CrackedGlassMat; }
 	UMaterialInterface* GetAlloyMaterial() const { return AlloyMat; }
 	UMaterialInterface* GetRubberMaterial() const { return RubberMat; }
-	USoundBase* GetEngineLoopSound() const { return EngineLoopSound; }
-	USoundBase* GetTyreScreechSound() const { return TyreScreechSound; }
-	USoundBase* GetMetalScrapeSound() const { return MetalScrapeSound; }
-	USoundBase* GetFireLoopSound() const { return FireLoopSound; }
+	USoundBase* GetEngineLoopSound() const { return GetSound(EVDSSound::EngineLow); }
+	USoundBase* GetTyreScreechSound() const { return GetSound(EVDSSound::TyreScreech); }
+	USoundBase* GetMetalScrapeSound() const { return GetSound(EVDSSound::MetalScrape); }
+	USoundBase* GetFireLoopSound() const { return GetSound(EVDSSound::FireLoop); }
 
 protected:
 	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
@@ -250,35 +438,36 @@ private:
 	UPROPERTY()
 	TWeakObjectPtr<AVDSCrashFXActor> FXActor;
 
-	UPROPERTY()
-	TObjectPtr<USoundBase> CrashLightSound;
+	void LoadSoundBanks();
+	void CreateSoundSettings();
+	USoundBase* PickSound(EVDSSound Kind);
+	void PlayPicked(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, bool bGroan = false);
+	void PlayLater(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, float DelaySeconds, bool bGroan = false);
+	float DistanceToListener(const FVector& WorldPos) const;
 
 	UPROPERTY()
-	TObjectPtr<USoundBase> CrashMediumSound;
+	TArray<FVDSSoundBank> Banks;
 
 	UPROPERTY()
-	TObjectPtr<USoundBase> CrashHeavySound;
+	TArray<TObjectPtr<USoundBase>> UICues;
 
 	UPROPERTY()
-	TObjectPtr<USoundBase> GlassShatterSound;
+	TObjectPtr<USoundAttenuation> ImpactAttenuation;
 
 	UPROPERTY()
-	TObjectPtr<USoundBase> ShockwaveBoomSound;
+	TObjectPtr<USoundAttenuation> SmallAttenuation;
 
 	UPROPERTY()
-	TObjectPtr<USoundBase> TyreBlowoutSound;
+	TObjectPtr<USoundAttenuation> LoopAttenuation;
 
 	UPROPERTY()
-	TObjectPtr<USoundBase> EngineLoopSound;
+	TObjectPtr<USoundConcurrency> ImpactConcurrency;
 
 	UPROPERTY()
-	TObjectPtr<USoundBase> TyreScreechSound;
+	TObjectPtr<USoundConcurrency> SmallConcurrency;
 
 	UPROPERTY()
-	TObjectPtr<USoundBase> MetalScrapeSound;
-
-	UPROPERTY()
-	TObjectPtr<USoundBase> FireLoopSound;
+	TObjectPtr<USoundConcurrency> GroanConcurrency;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> CrackedGlassMat;
@@ -294,6 +483,25 @@ private:
 
 	bool bAudioLoaded = false;
 	bool bAssetsPreloaded = false;
-	double LastCrashSoundTime = -10.0;
-	double LastGlassSoundTime = -10.0;
+	VDS::VoiceBudget CrashBudget;
+	VDS::GroanRule Groans;
+	/** Times and places of recent glass breaks. */
+	TArray<TPair<double, FVector>> RecentGlass;
+	/** Raised when the FX are cleared, so that sounds still waiting to play are dropped. */
+	uint32 SoundGeneration = 0;
+
+	/** A delayed crash layer, counting down in unpaused real time at the speed the sound runs. */
+	struct FPendingSound
+	{
+		TWeakObjectPtr<USoundBase> Sound;
+		FVector Pos = FVector::ZeroVector;
+		float Volume = 0.0f;
+		float Pitch = 1.0f;
+		float DelayLeft = 0.0f;
+		uint32 Generation = 0;
+		bool bSmall = false;
+		bool bGroan = false;
+	};
+	TArray<FPendingSound> PendingSounds;
+	double PendingSeconds = 0.0;
 };

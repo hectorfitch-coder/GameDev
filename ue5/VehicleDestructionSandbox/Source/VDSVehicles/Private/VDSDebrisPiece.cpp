@@ -1,4 +1,5 @@
 #include "VDSDebrisPiece.h"
+#include "VDSCrashFXSubsystem.h"
 #include "VDSInjurySubsystem.h"
 #include "Engine/World.h"
 #include "Components/BoxComponent.h"
@@ -30,6 +31,7 @@ AVDSDebrisPiece::AVDSDebrisPiece()
 	VisualMesh->SetupAttachment(CollisionBox);
 	VisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	VisualMesh->bUseAsyncCooking = false;
+	VisualMesh->bVisibleInRayTracing = false;
 	ApplyDefaultMaterial();
 }
 
@@ -41,6 +43,10 @@ void AVDSDebrisPiece::BeginPlay()
 	{
 		Injury->RegisterMover(CollisionBox, nullptr);
 	}
+	if (UVDSDebrisSubsystem* Debris = GetWorld()->GetSubsystem<UVDSDebrisSubsystem>())
+	{
+		Debris->Register(this);
+	}
 }
 
 void AVDSDebrisPiece::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -48,6 +54,10 @@ void AVDSDebrisPiece::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
 	{
 		Injury->UnregisterMover(CollisionBox);
+	}
+	if (UVDSDebrisSubsystem* Debris = GetWorld()->GetSubsystem<UVDSDebrisSubsystem>())
+	{
+		Debris->Unregister(this);
 	}
 	Super::EndPlay(EndPlayReason);
 }
@@ -152,6 +162,7 @@ void AVDSDebrisPiece::InitialiseShard(
 	const FVector& InitialVelocityCmPerSec,
 	const FVector& SpinDegPerSec)
 {
+	bIsShard = true;
 	BuildShardMesh(RadiusCm, 0.35f, Colour);
 	VisualMesh->SetCastShadow(false);
 	SetUpBody(FVector(RadiusCm * 0.6f, RadiusCm * 0.6f, 1.0f), MassKg, InitialVelocityCmPerSec, SpinDegPerSec);
@@ -167,6 +178,8 @@ void AVDSDebrisPiece::InitialiseVehiclePart(
 {
 	constexpr double SheetThicknessCm = 1.0;
 	const FVector Centre = Bounds.GetCenter();
+	// Doors, bonnets and bumpers are big enough to be missed from reflections; wheels and scraps are not worth it.
+	VisualMesh->bVisibleInRayTracing = bSheetMetal && Bounds.GetExtent().GetMax() >= 40.0;
 	VisualMesh->ClearAllMeshSections();
 	for (int32 SecIdx = 0; SecIdx < Sections.Num(); ++SecIdx)
 	{
@@ -218,6 +231,8 @@ void AVDSDebrisPiece::InitialiseVehiclePart(
 	}
 	SetUpBody(Half.ComponentMax(FVector(2.5)), MassKg, InitialVelocityCmPerSec, SpinDegPerSec);
 
+	ListenForLanding(!bSheetMetal, bSheetMetal); // the parts that are not sheet metal are wheels
+
 	// The part starts inside its own vehicle. Pass through vehicles until it is clear, or the overlap would throw both apart.
 	PassThroughVehicles();
 	ClearanceChecksLeft = 8;
@@ -247,6 +262,153 @@ void AVDSDebrisPiece::CollideOnceClear()
 	}
 }
 
+bool AVDSDebrisPiece::IsTouchingVehicle() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(VDSDebrisTouch), false, this);
+	TArray<FOverlapResult> Overlaps;
+	FCollisionObjectQueryParams VehicleTypes(ECC_PhysicsBody);
+	VehicleTypes.AddObjectTypesToQuery(ECC_Vehicle); // the soft SUV
+	World->OverlapMultiByObjectType(
+		Overlaps, CollisionBox->GetComponentLocation(), CollisionBox->GetComponentQuat(),
+		VehicleTypes, CollisionBox->GetCollisionShape(5.0f), Params);
+	return Overlaps.ContainsByPredicate(
+		[](const FOverlapResult& Overlap) { return Cast<AVDSDestructibleVehicle>(Overlap.GetActor()) != nullptr; });
+}
+
+void AVDSDebrisPiece::RetireFromPhysics()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const FVector From = CollisionBox->GetComponentLocation();
+	const double Reach = CollisionBox->Bounds.BoxExtent.Z + 30.0;
+	FHitResult Hit;
+	if (!World->LineTraceSingleByObjectType(Hit, From + FVector(0.0, 0.0, 10.0), From - FVector(0.0, 0.0, Reach),
+		FCollisionObjectQueryParams(ECC_WorldStatic)))
+	{
+		Destroy(); // in the air, where it cannot be left hanging
+		return;
+	}
+	GetWorldTimerManager().ClearTimer(ClearanceTimer);
+	GetWorldTimerManager().ClearTimer(ListenTimer);
+	CollisionBox->SetNotifyRigidBodyCollision(false);
+	CollisionBox->SetSimulatePhysics(false);
+	// Nothing may run into it: it can no longer be pushed out of the way.
+	CollisionBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (UVDSInjurySubsystem* Injury = World->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->UnregisterMover(CollisionBox);
+	}
+}
+
+void UVDSDebrisSubsystem::Register(AVDSDebrisPiece* Piece)
+{
+	UWorld* World = GetWorld();
+	if (!World || !Piece)
+	{
+		return;
+	}
+	Piece->Sequence = ++NextSequence;
+	Pieces.Add(Piece);
+	if (!World->GetTimerManager().IsTimerActive(SweepTimer))
+	{
+		World->GetTimerManager().SetTimer(SweepTimer, this, &UVDSDebrisSubsystem::Sweep, 0.25f, true);
+	}
+}
+
+void UVDSDebrisSubsystem::Unregister(AVDSDebrisPiece* Piece)
+{
+	Pieces.RemoveSingleSwap(TWeakObjectPtr<AVDSDebrisPiece>(Piece));
+}
+
+void UVDSDebrisSubsystem::Sweep()
+{
+	UWorld* World = GetWorld();
+	if (!World || World->bIsTearingDown)
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	TArray<AVDSDebrisPiece*> Live;
+	TArray<VDS::DebrisCandidate> Candidates;
+	int32 StandingDrums = 0;
+	for (int32 i = Pieces.Num() - 1; i >= 0; --i)
+	{
+		AVDSDebrisPiece* Piece = Pieces[i].Get();
+		if (!Piece || !Piece->CollisionBox)
+		{
+			Pieces.RemoveAtSwap(i);
+			continue;
+		}
+		if (!Piece->CollisionBox->IsSimulatingPhysics())
+		{
+			continue;
+		}
+		if (Piece->CollisionBox->GetPhysicsLinearVelocity().SizeSquared() > FMath::Square(100.0))
+		{
+			Piece->LastFastSeconds = Now;
+		}
+		// A drum standing by the road that nothing has hit is scenery, and must stay solid.
+		if (Piece->bTimeFromFirstHit)
+		{
+			++StandingDrums;
+			continue;
+		}
+		VDS::DebrisCandidate Candidate;
+		Candidate.Sequence = Piece->Sequence;
+		Candidate.bSmall = Piece->bIsShard;
+		Candidate.bProtected = Now - Piece->LastFastSeconds <= 1.0;
+		Live.Add(Piece);
+		Candidates.Add(Candidate);
+	}
+	if (Pieces.Num() == 0)
+	{
+		World->GetTimerManager().ClearTimer(SweepTimer);
+	}
+
+	const int32 Limit = FMath::Max(0, MaxSimulating - StandingDrums);
+	if (Candidates.Num() <= Limit)
+	{
+		return;
+	}
+	TArray<int32> Chosen;
+	Chosen.SetNumUninitialized(Candidates.Num());
+	TArray<bool> bChecked;
+	bChecked.SetNumZeroed(Candidates.Num());
+	// Only the pieces about to be stopped are asked whether a vehicle touches them, and the choice made again if one does.
+	int32 NumChosen = 0;
+	bool bAgain = true;
+	while (bAgain)
+	{
+		bAgain = false;
+		NumChosen = VDS::ChooseDebrisToStop(Candidates.GetData(), Candidates.Num(), Limit, Chosen.GetData());
+		for (int32 k = 0; k < NumChosen; ++k)
+		{
+			const int32 Index = Chosen[k];
+			if (!bChecked[Index])
+			{
+				bChecked[Index] = true;
+				if (!Candidates[Index].bProtected && Live[Index]->IsTouchingVehicle())
+				{
+					Candidates[Index].bProtected = true;
+					bAgain = true;
+				}
+			}
+		}
+	}
+	for (int32 k = 0; k < NumChosen; ++k)
+	{
+		Live[Chosen[k]]->RetireFromPhysics();
+	}
+}
+
 void AVDSDebrisPiece::InitialiseCylinderDebris(
 	float RadiusCm,
 	float WidthCm,
@@ -257,6 +419,65 @@ void AVDSDebrisPiece::InitialiseCylinderDebris(
 {
 	BuildCylinderMesh(RadiusCm, WidthCm, PaintColour, 12);
 	SetUpBody(FVector(RadiusCm, WidthCm * 0.5f, RadiusCm), MassKg, InitialVelocityCmPerSec, AngularImpulseDegPerSec);
+	ListenForLanding(false, false, InitialVelocityCmPerSec.IsNearlyZero(1.0));
+}
+
+void AVDSDebrisPiece::ListenForLanding(bool bInWheel, bool bInSheetMetal, bool bAtRest)
+{
+	bLandsAsWheel = bInWheel;
+	bSparksOnLanding = bInSheetMetal;
+	LandingGate.Reset();
+	CollisionBox->OnComponentHit.AddUniqueDynamic(this, &AVDSDebrisPiece::HandleLandingHit);
+	CollisionBox->SetNotifyRigidBodyCollision(true);
+	bTimeFromFirstHit = bAtRest;
+	if (!bTimeFromFirstHit)
+	{
+		StartListenTimer();
+	}
+}
+
+void AVDSDebrisPiece::StartListenTimer()
+{
+	// A pile of wreckage goes on touching for ever, and nobody hears that.
+	GetWorldTimerManager().SetTimer(ListenTimer, this, &AVDSDebrisPiece::StopListeningForLanding, 12.0f, false);
+}
+
+void AVDSDebrisPiece::StopListeningForLanding()
+{
+	CollisionBox->SetNotifyRigidBodyCollision(false);
+}
+
+void AVDSDebrisPiece::HandleLandingHit(
+	UPrimitiveComponent* /*HitComponent*/,
+	AActor* /*OtherActor*/,
+	UPrimitiveComponent* /*OtherComp*/,
+	FVector NormalImpulse,
+	const FHitResult& Hit)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	// kg cm/s over kg is cm/s.
+	const float DeltaVMps = static_cast<float>(NormalImpulse.Size()) / FMath::Max(CollisionBox->GetMass(), 0.5f) * 0.01f;
+	if (DeltaVMps <= 0.8f || !LandingGate.Accept(World->GetTimeSeconds(), DeltaVMps))
+	{
+		return;
+	}
+	if (bTimeFromFirstHit)
+	{
+		bTimeFromFirstHit = false;
+		StartListenTimer();
+	}
+	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+	{
+		FX->PlayPartLanding(Hit.ImpactPoint, DeltaVMps, bLandsAsWheel);
+		if (bSparksOnLanding && DeltaVMps > 3.0f)
+		{
+			FX->SpawnSparkBurst(Hit.ImpactPoint, Hit.ImpactNormal, CollisionBox->GetPhysicsLinearVelocity(), 5, 0.6f);
+		}
+	}
 }
 
 void AVDSDebrisPiece::BuildShardMesh(float RadiusCm, float HalfThicknessCm, const FLinearColor& Colour)
