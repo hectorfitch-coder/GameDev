@@ -1,0 +1,8 @@
+{
+  "source": "Built from Poly Haven's Fir Sapling Medium (CC0), https://polyhaven.com/a/fir_sapling_medium",
+  "trees": [
+    { "file": "fir_a.png", "height_m": 12.0, "width_m": 7.5 },
+    { "file": "fir_b.png", "height_m": 10.0, "width_m": 6.25 },
+    { "file": "fir_c.png", "height_m": 14.0, "width_m": 8.75 }
+  ]
+}
