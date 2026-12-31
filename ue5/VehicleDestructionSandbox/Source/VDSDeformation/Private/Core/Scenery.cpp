@@ -38,6 +38,21 @@ namespace VDS
 		}
 	}
 
+	bool HasCityLamp(float X)
+	{
+		return X >= Road::CentreMinX && X < Road::CentreMaxX;
+	}
+
+	bool HasMotorwayColumn(float X)
+	{
+		auto NearOne = [X](float Anchor, float Spacing, float Clear)
+		{
+			return std::fabs(std::remainder(X - Anchor, Spacing)) < Clear;
+		};
+		// A column would pass through a footbridge deck or a gantry beam.
+		return !HasCityLamp(X) && !NearOne(Road::BridgeX, Road::BridgeSpacing, 400.0f) && !NearOne(Road::GantryX, Road::GantrySpacing, 150.0f);
+	}
+
 	float HillHeightCm(float X, float Y)
 	{
 		const float Out = std::fabs(Y) - HillInnerY;

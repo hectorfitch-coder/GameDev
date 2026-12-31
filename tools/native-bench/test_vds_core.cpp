@@ -1195,6 +1195,30 @@ namespace
 		Check(HillInnerY >= 21000.0f, "The hills begin beyond the towers");
 	}
 
+	void TestLampColumns()
+	{
+		using namespace VDS;
+		Check(HasCityLamp(Road::CentreMinX) && HasCityLamp(20000.0f) && !HasCityLamp(Road::CentreMinX - 1.0f) && !HasCityLamp(Road::CentreMaxX),
+			"City lamps stand only along the original stretch");
+		bool bClear = true;
+		bool bSpaced = true;
+		int Columns = 0;
+		float Last = -1e9f;
+		for (float X = Road::LampX - 41.0f * Road::LampSpacing; X <= Road::MaxX; X += Road::LampSpacing)
+		{
+			if (!HasMotorwayColumn(X)) continue;
+			++Columns;
+			bClear &= !HasCityLamp(X) && std::fabs(std::remainder(X - Road::BridgeX, Road::BridgeSpacing)) >= 400.0f
+				&& std::fabs(std::remainder(X - Road::GantryX, Road::GantrySpacing)) >= 150.0f;
+			// A column left out for a bridge or gantry leaves at most one gap of two spaces, apart from the city.
+			bSpaced &= Last < -1e8f || X - Last <= 2.0f * Road::LampSpacing + 1.0f || (Last < Road::CentreMinX && X >= Road::CentreMaxX);
+			Last = X;
+		}
+		Check(bClear && Columns > 100, "Plain columns keep clear of the city, footbridges and gantries");
+		Check(bSpaced, "They run on without long gaps");
+		Check(Road::LampSpacing <= 5000.0f, "They are no more than 50 m apart");
+	}
+
 	void TestRandomRebuildsAndPlacements()
 	{
 		using namespace VDS;
@@ -1290,6 +1314,7 @@ int main()
 	TestCityDetail();
 	TestRandomRebuildsAndPlacements();
 	TestHills();
+	TestLampColumns();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -79,6 +79,8 @@ namespace
 	constexpr float LightFadeCm = 5000.0f;
 	constexpr int32 LampCullStartCm = 35000;
 	constexpr int32 LampCullEndCm = 40000;
+	constexpr int32 ColumnCullStartCm = 45000;
+	constexpr int32 ColumnCullEndCm = 50000;
 	constexpr float WaveSpeedMps = 36.0f; // ~130 km/h runaway convoy
 	constexpr int32 WaveFrameGap = 3;
 
@@ -1544,6 +1546,7 @@ void AVDSHighwayArena::BuildStreetFurniture()
 		const float MinZ = Bounds.Origin.Z - Bounds.BoxExtent.Z;
 		for (const float X : RoadPositions(VDS::Road::LampX, VDS::Road::LampSpacing, VDS::Road::MinX + 500.0f, VDS::Road::MaxX - 500.0f))
 		{
+			if (!VDS::HasCityLamp(X)) continue;
 			for (int32 Side = -1; Side <= 1; Side += 2)
 			{
 				float GapMin = 0.0f, GapMax = 0.0f;
@@ -1553,6 +1556,33 @@ void AVDSHighwayArena::BuildStreetFurniture()
 				const FVector Loc(X, Side * (Edge + 175.0f), 16.0f - MinZ);
 				const FRotator Rot(0.0f, (Side < 0) ? 90.0f : -90.0f, 0.0f);
 				LampISM->AddInstance(FTransform(Rot, Loc, FVector(1.0f)), true);
+			}
+		}
+	}
+
+	// Out of the city, plain columns behind both outer barriers, each a post, an arm and a lamp made of one cube.
+	if (UInstancedStaticMeshComponent* Columns = MakeISM(TEXT("MotorwayColumnISM"), TEXT("/Engine/BasicShapes/Cube.Cube")))
+	{
+		Columns->SetCullDistances(ColumnCullStartCm, ColumnCullEndCm);
+		MakeCheapToDraw(*Columns);
+		if (UMaterialInterface* Steel = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel")))
+		{
+			Columns->SetMaterial(0, Steel);
+		}
+		for (const float X : RoadPositions(VDS::Road::LampX, VDS::Road::LampSpacing, VDS::Road::MinX + 500.0f, VDS::Road::MaxX - 500.0f))
+		{
+			if (!VDS::HasMotorwayColumn(X)) continue;
+			for (int32 Side = -1; Side <= 1; Side += 2)
+			{
+				const float Y = Side * ((Side < 0 ? HalfW : FarHalfW) + 175.0f);
+				// The engine cube is 100 cm each way.
+				auto Add = [&](float Out, float Z, const FVector& Size)
+				{
+					Columns->AddInstance(FTransform(FRotator::ZeroRotator, FVector(X, Y - Side * Out, Z), Size / 100.0), true);
+				};
+				Add(0.0f, VDS::ColumnLampZ * 0.5f, FVector(22.0f, 22.0f, VDS::ColumnLampZ));
+				Add(120.0f, VDS::ColumnLampZ, FVector(14.0f, 240.0f, 12.0f));
+				Add(265.0f, VDS::ColumnLampZ - 5.0f, FVector(45.0f, 80.0f, 16.0f));
 			}
 		}
 	}

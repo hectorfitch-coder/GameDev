@@ -127,6 +127,8 @@ def build_textured_pbr_material(mat_name: str, diff_tex, norm_tex, rough_tex, me
     mat = create_or_reset_material(mat_name)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
     mat.set_editor_property("two_sided", True)
+    # The plain lamp columns are instances.
+    mat.set_editor_property("used_with_instanced_static_meshes", True)
 
     uv = add_uv_tiling(mat, uv_tile, uv_tile)
 

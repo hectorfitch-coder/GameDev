@@ -316,3 +316,4 @@
 ## 2026-12-31 (Scenery; not compiled or measured in Unreal yet)
 
 - Low rolling hills, 15 to 60 m, run along both sides of the whole road from 240 m out, hiding the sea horizon.
+- The ornate city lamps stand only along the original stretch. Elsewhere plain columns, instanced, with no shadows or collision, drawn to 500 m.
