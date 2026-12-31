@@ -13,6 +13,7 @@ class UProceduralMeshComponent;
 class USoundAttenuation;
 class USoundBase;
 class USoundConcurrency;
+class USoundEffectSubmixPreset;
 
 /** The sounds of the game. Each is a bank of numbered variants, /Game/Audio/SFX_<Name>_01 and up. */
 enum class EVDSSound : uint8
@@ -431,6 +432,7 @@ public:
 
 protected:
 	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
+	virtual void Deinitialize() override;
 
 private:
 	AVDSCrashFXActor* GetOrCreateFXActor();
@@ -441,6 +443,8 @@ private:
 
 	void LoadSoundBanks();
 	void CreateSoundSettings();
+	/** Holds the whole mix below full scale, above which the engine cuts it off flat. */
+	void AddLimiter(const UWorld& World);
 	USoundBase* PickSound(EVDSSound Kind);
 	void PlayPicked(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, bool bGroan = false);
 	void PlayLater(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, float DelaySeconds, bool bGroan = false);
@@ -480,6 +484,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<USoundConcurrency> GroanConcurrency;
+
+	UPROPERTY()
+	TObjectPtr<USoundEffectSubmixPreset> Limiter;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> CrackedGlassMat;

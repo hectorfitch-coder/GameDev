@@ -20,6 +20,7 @@
 #include "Sound/SoundBase.h"
 #include "Sound/SoundConcurrency.h"
 #include "Stats/Stats.h"
+#include "SubmixEffects/AudioMixerSubmixEffectDynamicsProcessor.h"
 #include "UnrealClient.h"
 
 DECLARE_STATS_GROUP(TEXT("VDS FX"), STATGROUP_VDSFX, STATCAT_Advanced);
@@ -1630,7 +1631,41 @@ void UVDSCrashFXSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	{
 		PreloadAssets();
 		GetOrCreateFXActor();
+		AddLimiter(InWorld);
 	}
+}
+
+void UVDSCrashFXSubsystem::Deinitialize()
+{
+	// The effect sits on the audio device, which outlives the level.
+	if (Limiter)
+	{
+		UAudioMixerBlueprintLibrary::RemoveMasterSubmixEffect(this, Limiter);
+		Limiter = nullptr;
+	}
+	Super::Deinitialize();
+}
+
+void UVDSCrashFXSubsystem::AddLimiter(const UWorld& World)
+{
+	if (Limiter)
+	{
+		return;
+	}
+	USubmixEffectDynamicsProcessorPreset* Preset = NewObject<USubmixEffectDynamicsProcessorPreset>(this);
+	// Set before it is added: in a game, SetSettings would be lost when the effect starts.
+	FSubmixEffectDynamicsProcessorSettings& Settings = Preset->Settings;
+	Settings.DynamicsProcessorType = ESubmixEffectDynamicsProcessorType::Limiter;
+	Settings.PeakMode = ESubmixEffectDynamicsPeakMode::Peak;
+	Settings.LinkMode = ESubmixEffectDynamicsChannelLinkMode::Peak;
+	Settings.ThresholdDb = -6.0f; // the first instant of a blow gets a few dB past it
+	Settings.KneeBandwidthDb = 0.0f;
+	Settings.LookAheadMsec = 3.0f;
+	Settings.AttackTimeMsec = 1.0f;
+	Settings.ReleaseTimeMsec = 150.0f;
+	Settings.bAnalogMode = false;
+	Limiter = Preset;
+	UAudioMixerBlueprintLibrary::AddMasterSubmixEffect(&World, Preset);
 }
 
 void UVDSCrashFXSubsystem::PreloadAssets()
