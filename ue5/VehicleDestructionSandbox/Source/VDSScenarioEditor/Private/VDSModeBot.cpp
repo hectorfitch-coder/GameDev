@@ -19,7 +19,7 @@ namespace
 	{
 		const float X = Arena.GetTrafficFrontX() + 800.0f;
 		return Arena.PlaceAt(EVDSStagingBrush::Van, X, -180.0f, 90.0f)
-			&& Arena.PlaceAt(EVDSStagingBrush::HazardDrums, X + 600.0f, 180.0f, 0.0f)
+			&& Arena.PlaceAt(EVDSStagingBrush::HazardDrumCluster, X + 600.0f, 180.0f, 0.0f)
 			&& Arena.PlaceAt(EVDSStagingBrush::Lorry, X + 1400.0f, 0.0f, 90.0f);
 	}
 }

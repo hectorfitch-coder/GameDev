@@ -111,6 +111,16 @@ namespace
 		return RoadPositions(VDS::Road::BridgeX, VDS::Road::BridgeSpacing, VDS::Road::MinX + 5000.0f, VDS::Road::MaxX - 5000.0f);
 	}
 
+	/**
+	 * r.ViewDistanceScale shortens the walls' maximum draw distances but not a box's minimum one, so the boxes are
+	 * brought in to match. Never pushed out.
+	 */
+	float ViewDistanceScale()
+	{
+		const IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ViewDistanceScale"));
+		return Variable ? FMath::Clamp(Variable->GetFloat(), 0.0f, 1.0f) : 1.0f;
+	}
+
 	TArray<float> GantryXs()
 	{
 		return RoadPositions(VDS::Road::GantryX, VDS::Road::GantrySpacing, VDS::Road::MinX + 3000.0f, VDS::Road::MaxX - 3000.0f);
@@ -535,6 +545,7 @@ void AVDSHighwayArena::GetStagingView(FVector& OutLoc, FRotator& OutRot) const
 void AVDSHighwayArena::UpdateRoad()
 {
 	UpdateRoadLights();
+	UpdateSkylineBoxStarts();
 	if (bIsStagingFrozen) return;
 
 	if (HasSideRoad(ActivePreset))
@@ -542,6 +553,19 @@ void AVDSHighwayArena::UpdateRoad()
 		RecycleTraffic();
 	}
 	WrapTrafficAtRoadEnds();
+}
+
+void AVDSHighwayArena::UpdateSkylineBoxStarts()
+{
+	const float Scale = ViewDistanceScale();
+	if (Scale == SkylineViewScale) return;
+	SkylineViewScale = Scale;
+	for (int32 i = 0; i < SkylineBoxes.Num(); ++i)
+	{
+		if (!SkylineBoxes[i] || SkylineBoxStartCm[i] <= 0.0f) continue;
+		SkylineBoxes[i]->MinDrawDistance = SkylineBoxStartCm[i] * Scale;
+		SkylineBoxes[i]->MarkRenderStateDirty();
+	}
 }
 
 void AVDSHighwayArena::UpdateRoadLights()
@@ -1081,6 +1105,8 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		if (Box) Box->DestroyComponent();
 	}
 	SkylineBoxes.Reset();
+	SkylineBoxStartCm.Reset();
+	SkylineViewScale = ViewDistanceScale();
 
 	CityDetailBuilt = CVarVDSCityDetail.GetValueOnGameThread();
 	const bool bCheap = CityDetailBuilt == 1;
@@ -1157,9 +1183,10 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		MakeCheapToDraw(*Box);
 		if (BoxMaterials.Num() > 0) Box->SetMaterial(0, BoxMaterials[SkylineBoxes.Num() % BoxMaterials.Num()]);
-		Box->MinDrawDistance = MinDrawCm;
+		Box->MinDrawDistance = MinDrawCm * SkylineViewScale;
 		Box->RegisterComponent();
 		SkylineBoxes.Add(Box);
+		SkylineBoxStartCm.Add(MinDrawCm);
 	};
 
 	// Counts a tower's parts, and in the cheap city sets how far off each is drawn and stands a box in for it beyond that.
@@ -1204,7 +1231,6 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 				Instanced->SetCullDistances(FMath::RoundToInt32(DrawCm), FMath::RoundToInt32(DrawCm));
 			}
 			const float ComponentCm = VDS::CityComponentDrawDistanceCm(DrawCm, static_cast<float>(Mesh->Bounds.SphereRadius));
-			Mesh->LDMaxDrawDistance = ComponentCm;
 			Mesh->SetCullDistance(ComponentCm);
 			if (!bKeepShadow) Mesh->SetCastShadow(false);
 		}

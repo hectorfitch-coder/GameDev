@@ -200,7 +200,7 @@ void UVDSChallengeSubsystem::CheckContact(const AVDSHighwayArena& InArena)
 	const AVDSDestructibleVehicle* Player = InArena.GetPlayerVehicle();
 	if (!Player || Run.IsInvolved()) return;
 	const VDS::OrientedBox PlayerBox = GetBodyBox(*Player);
-	if (InArena.TouchesSetPiece(PlayerBox, TouchGapCm))
+	if (InArena.TouchesSetPiece(PlayerBox, ContactGapCm))
 	{
 		Run.SetInvolved();
 		return;

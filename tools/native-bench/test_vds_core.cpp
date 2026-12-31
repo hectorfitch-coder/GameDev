@@ -511,11 +511,16 @@ namespace
 	 * Drives one lane at a road end, braking as the vehicles do, with the planner looking four times a second.
 	 * False if two ever touch, one runs off or one is still moving at the end of it.
 	 */
-	bool RunEndQueue(std::vector<VDS::EndQueueVehicle> Lane, float& OutNearestEndCm)
+	// With MoveEvery set, the first is moved to the other end that often, once it is in the end zone.
+	bool RunEndQueue(std::vector<VDS::EndQueueVehicle> Lane, float& OutNearestEndCm, int MoveEvery = 0)
 	{
 		constexpr float Step = 0.05f;
-		for (int Tick = 0; Tick < 4000; ++Tick)
+		for (int Tick = 0; Tick < 20000; ++Tick)
 		{
+			if (MoveEvery > 0 && Tick > 0 && Tick % MoveEvery == 0 && Lane.size() > 1 && Lane[0].ToEndCm <= VDS::EndZoneCm)
+			{
+				Lane.erase(Lane.begin());
+			}
 			if (Tick % 5 == 0)
 			{
 				const std::vector<bool> Hold = VDS::PlanEndQueue(Lane);
@@ -563,6 +568,26 @@ namespace
 		}
 		Check(bClear, "Traffic queueing at a road end never touches the one in front or runs off");
 		Check(bNearEnd, "The first of a queue stops within a quarter of a second's driving of its place");
+
+		// The first is moved away and the next pulls off from rest, with others still coming on.
+		bool bReleaseClear = true;
+		for (int Case = 0; Case < 5000; ++Case)
+		{
+			const float Speed = Between(5.0f, 44.0f);
+			std::vector<VDS::EndQueueVehicle> Lane;
+			float ToEnd = VDS::EndZoneCm + Between(0.0f, 5000.0f);
+			const int Count = 2 + static_cast<int>(Between(0.0f, 6.99f));
+			for (int i = 0; i < Count; ++i)
+			{
+				const float Half = Between(200.0f, 900.0f);
+				const float Gap = Between(0.0f, 1.0f) < 0.2f ? Between(4000.0f, 30000.0f) : Between(200.0f, 4000.0f);
+				if (i > 0) ToEnd += Lane.back().HalfLengthCm + Half + Gap;
+				Lane.push_back({ ToEnd, Half, Speed, Speed, false });
+			}
+			float Nose = 0.0f;
+			bReleaseClear &= RunEndQueue(Lane, Nose, 20 + static_cast<int>(Between(0.0f, 600.0f)));
+		}
+		Check(bReleaseClear, "Traffic never touches one that pulls off again when the first is moved away");
 
 		// The first has stopped; one far behind comes on faster.
 		float Nose = 0.0f;

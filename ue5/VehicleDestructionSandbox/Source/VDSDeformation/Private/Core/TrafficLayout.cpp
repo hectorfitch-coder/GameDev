@@ -134,6 +134,9 @@ namespace VDS
 		constexpr float ResumeRoomCm = 1000.0f;
 		// A held vehicle brakes on all four wheels, losing speed at this many times its speed each second, whatever its weight.
 		constexpr float BrakeRatePerSec = 3.5f;
+		// One below this share of its speed is still pulling off or slowing, so those behind watch their gap to it.
+		constexpr float SlowShare = 0.8f;
+		constexpr float ClosingGapCm = 100.0f;
 
 		/** How far a vehicle goes once held. */
 		float StoppingCm(float SpeedMps)
@@ -156,12 +159,20 @@ namespace VDS
 
 		std::vector<bool> Hold(Lane.size(), false);
 		float Clear = EndStopCm; // nothing may come to rest nearer the end than this
+		const EndQueueVehicle* Ahead = nullptr;
 		for (const size_t i : Order)
 		{
 			const EndQueueVehicle& V = Lane[i];
 			const float Room = V.ToEndCm - (Clear + V.HalfLengthCm);
 			// One already held goes on again only once it has room to get up to speed and stop.
 			Hold[i] = V.bHeld ? Room <= BrakingRoomCm(V.CruiseMps) + ResumeRoomCm : Room <= BrakingRoomCm(V.SpeedMps);
+			// Also brake for one ahead that is slow, however much room the end leaves.
+			if (Ahead && Ahead->SpeedMps < Ahead->CruiseMps * SlowShare && V.SpeedMps > Ahead->SpeedMps)
+			{
+				const float Gap = V.ToEndCm - V.HalfLengthCm - (Ahead->ToEndCm + Ahead->HalfLengthCm);
+				Hold[i] = Hold[i] || Gap <= BrakingRoomCm(V.SpeedMps - Ahead->SpeedMps) + ClosingGapCm;
+			}
+			Ahead = &V;
 			if (!Hold[i]) continue;
 			Clear = std::max(Clear, V.ToEndCm - StoppingCm(V.SpeedMps) + V.HalfLengthCm + QueueGapCm);
 		}
