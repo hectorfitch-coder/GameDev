@@ -207,6 +207,12 @@ AVDSHighwayArena::AVDSHighwayArena()
 void AVDSHighwayArena::BeginPlay()
 {
 	Super::BeginPlay();
+	// Automated test: drive the destructible SUV, if it is installed.
+	if (FParse::Param(FCommandLine::Get(), TEXT("VDSSoftSUVTest")))
+	{
+		SetHeroChoice(5);
+		UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Soft SUV test: %s"), bHeroDestructible ? TEXT("on") : TEXT("not installed"));
+	}
 	RoadLayoutPreset = ActivePreset;
 	BuildHighwayGeometry();
 	BuildUrbanSkyline();
