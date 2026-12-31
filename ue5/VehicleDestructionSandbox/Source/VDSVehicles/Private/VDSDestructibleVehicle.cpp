@@ -1085,8 +1085,7 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 
 	// Optional City Sample companion glass (windscreen/windows/lenses) and wheel arch reference meshes.
 	UStaticMesh* GlassAsset = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(VehicleCategory, MeshVariant, TEXT("_Glass")));
-	const FVDSCachedStaticMeshData* GlassData = GetOrExtractStaticMeshData(GlassAsset);
-	BodyData = GetOrExtractStaticMeshData(BodyAsset); // fetching the glass can move the cache this points into
+	GetOrExtractStaticMeshData(GlassAsset); // read now, so that the first crumple is quick; it can move the cache BodyData points into
 
 	UStaticMesh* WheelFLAsset = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(VehicleCategory, MeshVariant, TEXT("_WheelFL")));
 	UStaticMesh* WheelRLAsset = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(VehicleCategory, MeshVariant, TEXT("_WheelRL")));

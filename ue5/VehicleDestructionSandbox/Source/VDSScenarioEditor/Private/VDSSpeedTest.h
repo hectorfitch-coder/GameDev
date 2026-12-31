@@ -42,11 +42,11 @@ private:
 		int32 DrawCalls = 0;
 	};
 
-	enum class EStep : uint8 { Load, Settle, Measure, CrashSettle, Crash, Done };
+	enum class EStep : uint8 { Load, Settle, Measure, CrashSettle, Crash, Exit, Done };
 
 	void BeginRow(AVDSSandboxPlayerController& Player);
 	void EndRow();
-	void TakeShot(const FString& Name);
+	bool TakeShot(const FString& Name);
 	void BuildScene(AVDSSandboxPlayerController& Player);
 	void SetCVars(const TCHAR* Commands);
 	void RestoreCVars();
@@ -61,7 +61,7 @@ private:
 	double LastFrame = 0.0;
 	bool bSceneIsCurrent = false;
 	bool bFirstRow = true;
-	bool bCrashShotTaken = false;
+	bool bShotTaken = false;
 	TArray<FSample> Samples;
 	TArray<int32> WantedRows;
 	TArray<FString> Lines;

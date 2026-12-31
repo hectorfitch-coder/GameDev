@@ -62,7 +62,7 @@ namespace
 		{ TEXT("Far objects not ray traced"),         TEXT("r.RayTracing.Culling.Radius 10000; r.RayTracing.Culling.Angle 2") },
 		{ TEXT("Real-time sky capture off"),          TEXT("r.SkyLight.RealTimeReflectionCapture 0") },
 		{ TEXT("Half resolution before upscaling"),   TEXT("r.ScreenPercentage 50") },
-		{ TEXT("Every car its own mesh, as before"),  TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true },
+		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true },
 		{ TEXT("Maximum again"),                      TEXT(""), true },
 	};
 
@@ -155,6 +155,7 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 	do { ++Row; } while (Row < UE_ARRAY_COUNT(TestRows) && !IsRowWanted(Row));
 
 	Samples.Reset();
+	bShotTaken = false;
 	StepStarted = FPlatformTime::Seconds();
 	StepFrames = 0;
 	if (Row >= UE_ARRAY_COUNT(TestRows))
@@ -174,12 +175,11 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 	Step = EStep::Settle;
 }
 
-void UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
+bool UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
 {
-	if (FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestShot")))
-	{
-		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("SpeedTest") / (Name + TEXT(".png")), false, false);
-	}
+	if (!FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestShot"))) return false;
+	FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("SpeedTest") / (Name + TEXT(".png")), false, false);
+	return true;
 }
 
 void UVDSSpeedTestSubsystem::EndRow()
@@ -260,9 +260,14 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
 		{
 			bFirstRow = false;
-			TakeShot(FString::Printf(TEXT("Row%02d"), Row));
-			Step = EStep::Measure;
 			StepStarted = Now;
+			StepFrames = 0;
+			if (!bShotTaken && TakeShot(FString::Printf(TEXT("Row%02d"), Row)))
+			{
+				bShotTaken = true; // settle once more: saving a picture takes time
+				break;
+			}
+			Step = EStep::Measure;
 		}
 		break;
 
@@ -302,22 +307,27 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			Velocity.Z = Car->ChassisBox->GetPhysicsLinearVelocity().Z;
 			Car->ChassisBox->SetPhysicsLinearVelocity(Velocity);
 		}
-		if (Damaged > 0 && Elapsed > CrashSeconds * 0.5 && !bCrashShotTaken)
-		{
-			bCrashShotTaken = true;
-			TakeShot(TEXT("Crash"));
-		}
 		if (Elapsed > CrashSeconds && Samples.Num() >= MinSamples)
 		{
 			AddResult(TEXT("Crash into the 30 cars"));
 			Lines.Add(FString::Printf(TEXT("Vehicles damaged in the crash: %d"), Damaged));
 			RestoreCVars();
 			WriteReport();
+			TakeShot(TEXT("Crash"));
+			Step = EStep::Exit;
+			StepStarted = Now;
+			StepFrames = 0;
+		}
+		break;
+	}
+
+	case EStep::Exit: // the picture is saved a few frames after it is asked for
+		if (Elapsed > 1.5 && StepFrames > 5)
+		{
 			Step = EStep::Done;
 			FPlatformMisc::RequestExit(false);
 		}
 		break;
-	}
 
 	default:
 		break;
