@@ -9,12 +9,23 @@
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProperties.h"
+#include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreDelegates.h"
+#include "Misc/Parse.h"
 #include "RenderUtils.h"
 #include "RHIGlobals.h"
 #include "UnrealClient.h"
 #include "UnrealEngine.h"
+
+namespace
+{
+	// -VDSSpeedTest measures what the launcher set, not this player's saved choices (VDSSpeedTest.cpp).
+	bool IsSpeedTest()
+	{
+		return FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTest"));
+	}
+}
 
 UVDSPlayerSettings* UVDSPlayerSettings::Get()
 {
@@ -30,7 +41,7 @@ UVDSPlayerSettings* UVDSPlayerSettings::Get()
 
 void UVDSPlayerSettings::ApplyGameplayCvars() const
 {
-	if (!bGameplayChosen) return;
+	if (!bGameplayChosen || IsSpeedTest()) return;
 	if (IConsoleVariable* Gore = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.Gore")))
 	{
 		Gore->Set(bGore ? 1 : 0, ECVF_SetByGameSetting);
@@ -336,7 +347,7 @@ namespace VDSGraphics
 		}
 
 		UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
-		if (bShowcase)
+		if (bShowcase || IsSpeedTest())
 		{
 			Settings->bShowFps = false; // in memory only: a showcase run never saves
 			// Screenshots stay comparable: the engine has already loaded the player's saved levels.
