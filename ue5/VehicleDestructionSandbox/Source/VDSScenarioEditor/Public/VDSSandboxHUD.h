@@ -15,4 +15,11 @@ class VDSSCENARIOEDITOR_API AVDSSandboxHUD : public AHUD
 
 public:
 	virtual void DrawHUD() override;
+
+private:
+	UPROPERTY(Transient)
+	TObjectPtr<UFont> BodyFont;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UFont> TitleFont;
 };
