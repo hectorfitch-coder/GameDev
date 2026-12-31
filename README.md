@@ -2,7 +2,7 @@
 
 An original, visually realistic, physics-based vehicle destruction sandbox built in **Unreal Engine 5.9.0** (primary browser target: native WebAssembly + WebGPU). Players build fictional closed-course highway scenarios, drive cars/SUVs/vans/buses/lorries, trigger emergent chain-reaction pile-ups with permanent plastic deformation and detachable parts, and inspect fictional property-damage stats with slow-motion replays and instant reset.
 
-> **Content guardrail:** Strictly fictional closed-course highway environments. Zero human injury or fatality modelling.
+> **Setting:** fictional closed-course highway environments.
 
 > **Cloning this repository does not give you the full game.** The city, City Sample cars and people come from Fab, whose licence does not allow the raw files here, so a clone shows simple fallback cars and no city. The full game is the packaged Windows build.
 

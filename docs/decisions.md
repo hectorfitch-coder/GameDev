@@ -180,3 +180,10 @@ Append-only. Never edit existing accepted decisions; supersede them with a new A
   4. Default to Epic (3), not Cinematic (4), quality with 67% upscaling, no Lumen hit lighting, a 3 GB texture pool and at most 3 physics steps per frame.
   5. Give each vehicle type its own crush model. Before this, every type crumpled as a small car.
 - **Consequences:** Reflections and fine detail are slightly softer, there are fewer loose shards, and buses and lorries dent much less. Below 20 fps a crash plays in slight slow motion.
+
+## ADR-020 — Remove the "No Human Injury" Guardrail
+- **Date:** 2026-12-31
+- **Status:** Accepted; replaces the injury part of `ADR-003` and `ADR-011`.
+- **Context:** Hector asked for the "zero human injury or fatality modelling" guardrail to be removed.
+- **Decision:** The project no longer rules out injury or fatality modelling. Highways and locations stay fictional.
+- **Consequences:** Only the rule changed. Pedestrians and drivers still cannot be hit or hurt; adding that would be a separate piece of work.

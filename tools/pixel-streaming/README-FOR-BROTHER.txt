@@ -64,4 +64,4 @@ DRIVING TIME CONTROLS:
   behind an NVIDIA Developer Portal login & SDK EULA and requires an
   NVIDIA RTX 50-series (Blackwell) GPU.
 
-Enjoy crashing stuff! (Zero human injury modelling -- fictional property damage only.)
+Enjoy crashing stuff!

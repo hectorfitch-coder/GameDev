@@ -5,7 +5,7 @@
 
 ## Project Context
 
-- **Game:** **Pileup Lab** (fictional highway-style physics-based vehicle destruction sandbox; zero human injury modelling)
+- **Game:** **Pileup Lab** (fictional highway-style physics-based vehicle destruction sandbox)
 - **Repository:** `https://github.com/hectorfitch-coder/GameDev` (public, branch `main`)
 - **UE Project:** `ue5/VehicleDestructionSandbox/VehicleDestructionSandbox.uproject`
 - **Engine:** **Unreal Engine 5.9.0** (`++UE5+Release-5.9`, CL `61469031`)
@@ -73,6 +73,5 @@ Ask the user to:
 
 - Do **not** remove `SM5` / `-dx11` fallback compatibility.
 - Do **not** break pure C++17 standalone tests (`tools/native-bench/build_and_run.ps1` must still pass `18/18`).
-- Do **not** add any human injury or fatality modelling (fictional property damage only).
 - Record what you changed and the exact NVIDIA plugin version/licence in `docs/dependencies-and-licenses.md`, `docs/CHANGELOG.md`, `docs/decisions.md` (append a new ADR — never edit existing ADRs), `docs/open-questions.md`, `docs/INDEX.md`, and `docs/handover.md`.
 - Note: **Pileup Lab**'s current vehicles & highway are procedural C++ meshes — upgrading to Fab `City Sample Vehicles` + Poly Haven CC0 PBR textures will show off DLSS 5 dramatically better than flat vertex colours!

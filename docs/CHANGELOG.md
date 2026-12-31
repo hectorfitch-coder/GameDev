@@ -214,3 +214,5 @@
 - **Launchers:** `Play-Pileup-Lab.bat` uses DX11 only on ARM PCs.
 - **Fixes:** each vehicle type now uses its own size and weight for damage; the docs now say the GitHub repo is public.
 - **Checked so far:** the SUV and the first speed fixes compiled. The later speed fixes, speed figures and the SUV's look are not checked yet.
+
+- **Rule removed (`ADR-020`):** the "no human injury or fatality modelling" guardrail is gone from the docs. The game itself is unchanged.
