@@ -12,6 +12,7 @@ before giving the build to anyone.
   - `DLSS/Binaries/ThirdParty/Win64/`: `nvngx_dlss.dll`, `nvngx_dlssd.dll`
   - `StreamlineCore/Binaries/ThirdParty/Win64/`: `sl.interposer.dll`, `sl.common.dll`, `sl.reflex.dll`,
     `sl.pcl.dll`, `sl.dlss_g.dll`, `nvngx_dlssg.dll`, `sl.deepdvc.dll`, `nvngx_deepdvc.dll`
+- `VehicleDestructionSandbox/Content/NVIDIA/nvidia_logo.png` (added by `Build-DLSS.ps1`, DLSS build only).
 - `Licences/` (added by `Build-DLSS.ps1`): NVIDIA's licence text, `THIRD-PARTY-NOTICES.txt`,
   the DLSS5ForUE5 MIT licence and notice.
 
@@ -23,7 +24,7 @@ Plugin source, `.lib` files, development (watermarked) DLLs, `.pdb` files, NVIDI
 ## Credit and conditions
 
 - Attribute the DLSS/NGX SDK and show NVIDIA's marks in the credits, and on any splash screen or about box.
-  The game has neither of those two. **The credits page is not built yet**: it goes in the pause menu.
+  The game has neither of those two. The pause menu's Credits page does both in the DLSS build.
 - NVIDIA must approve each use of its marks. On 31 December 2026 the owner stated that NVIDIA has approved
   the logo in `Content/NVIDIA/nvidia_logo.png` for this game. The approval itself has not been seen or filed here.
 - The logo file is kept out of Git. Do not publish a DLSS build until the credits page shows it and the

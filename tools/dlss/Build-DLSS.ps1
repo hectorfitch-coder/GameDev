@@ -13,6 +13,10 @@ $Nvidia = Join-Path $Root 'ue5\VehicleDestructionSandbox\Plugins\NVIDIA\DLSS\DLS
 if (-not (Test-Path -LiteralPath $RunUat)) { throw "RunUAT.bat not found at $RunUat (pass -EngineDir)." }
 if (-not (Test-Path -LiteralPath $Nvidia)) { throw 'NVIDIA plugins not installed. Run tools\dlss\Setup-DLSS.ps1 first.' }
 
+# NVIDIA's logo for the credits page is kept out of Git and shipped as a loose file.
+$Logo = Join-Path $Root 'ue5\VehicleDestructionSandbox\Content\NVIDIA\nvidia_logo.png'
+if (-not (Test-Path -LiteralPath $Logo)) { throw "NVIDIA logo missing: $Logo (the credits page needs it)." }
+
 $Plugins = 'DLSS', 'StreamlineCore', 'StreamlineDLSSG', 'StreamlineReflex', 'StreamlineNGXCommon', 'VDSNeuralRendering'
 $Archive = Join-Path $Root 'dist\Win64-DLSS'
 
@@ -40,6 +44,14 @@ Copy-Item (Join-Path $Root 'ue5\VehicleDestructionSandbox\Plugins\NVIDIA\DLSS\So
 Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') $Licences -Force
 Copy-Item (Join-Path $NeuralPlugin 'LICENSE') (Join-Path $Licences 'DLSS5ForUE5-MIT-LICENSE.txt') -Force
 Copy-Item (Join-Path $NeuralPlugin 'NOTICE.md') (Join-Path $Licences 'DLSS5ForUE5-NOTICE.md') -Force
+
+$Paks = Get-ChildItem -LiteralPath $Archive -Recurse -Directory -Filter 'Paks' |
+    Where-Object { $_.Parent.Parent.Name -eq 'VehicleDestructionSandbox' } | Select-Object -First 1
+if (-not $Paks) { throw "Packaged Content\Paks not found under $Archive." }
+$LogoDir = Join-Path $Paks.Parent.FullName 'NVIDIA'
+New-Item -ItemType Directory -Force $LogoDir | Out-Null
+Copy-Item -LiteralPath $Logo $LogoDir -Force
+if (-not (Test-Path -LiteralPath (Join-Path $LogoDir 'nvidia_logo.png'))) { throw "NVIDIA logo was not staged into $LogoDir." }
 
 # The launcher goes next to the exe, so a copy of that folder starts on another PC.
 Copy-Item (Join-Path $Root 'Play-Pileup-Lab-DLSS.bat') $Exe.DirectoryName -Force

@@ -1,16 +1,20 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
 #include "VDSPauseMenu.h"
+#include "VDSDLSSStatus.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxPlayerController.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Misc/Paths.h"
+#include "Brushes/SlateDynamicImageBrush.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Images/SImage.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -143,6 +147,7 @@ void SVDSPauseMenu::Construct(const FArguments& InArgs)
 							case EPage::GameSetup: return FText::FromString(TEXT("GAME SETUP"));
 							case EPage::Graphics: return FText::FromString(TEXT("GRAPHICS"));
 							case EPage::Controls: return FText::FromString(TEXT("CONTROLS"));
+							case EPage::Credits: return FText::FromString(TEXT("CREDITS"));
 							default: return FText::FromString(TEXT("PAUSED"));
 							}
 						})
@@ -221,10 +226,12 @@ void SVDSPauseMenu::ShowPage(int32 SelectRow)
 	else if (Page == EPage::GameSetup) BuildSetupRows();
 	else if (Page == EPage::Graphics) BuildGraphicsRows();
 	else if (Page == EPage::Controls) BuildControlsRows();
+	else if (Page == EPage::Credits) BuildCreditsRows();
 	else BuildMainRows();
 
 	Scroll->ClearChildren();
 	Scroll->ScrollToStart();
+	if (Modal == EModal::None && Page == EPage::Credits) AddCreditsLogo();
 	for (int32 i = 0; i < Rows.Num(); ++i)
 	{
 		Scroll->AddSlot().Padding(0.0f, 1.0f)
@@ -322,6 +329,7 @@ void SVDSPauseMenu::BuildMainRows()
 	AddAction(TEXT("Game setup"), TEXT("Layout, vehicle, weather, traffic and more"), [this]() { OpenPage(EPage::GameSetup); });
 	AddAction(TEXT("Graphics"), TEXT("Display and quality settings"), [this]() { OpenPage(EPage::Graphics); });
 	AddAction(TEXT("Controls"), TEXT("Keyboard, mouse and gamepad"), [this]() { OpenPage(EPage::Controls); });
+	AddAction(TEXT("Credits"), TEXT("Who made what, and the licences"), [this]() { OpenPage(EPage::Credits); });
 	AddAction(TEXT("Quit to desktop"), TEXT(""), [this]() { Ask(EModal::Quit, EAfter::Stay); });
 }
 
@@ -577,6 +585,81 @@ void SVDSPauseMenu::BuildGraphicsRows()
 	AddAction(TEXT("Back"), TEXT(""), [this]() { Back(); });
 }
 
+void SVDSPauseMenu::AddUpscalerRows()
+{
+	const VDSDLSS::FStatus& Status = VDSDLSS::GetStatus();
+	if (Status.bDLSSPlugin)
+	{
+		AddSelector(TEXT("DLSS"), TEXT("Same as F8. Changes at once; no need to apply"),
+			[]() { return VDSDLSS::GetStatus().DLSSLine.Replace(TEXT("DLSS: "), TEXT("")).Replace(TEXT(" [F8]"), TEXT("")); },
+			[](int32) { VDSDLSS::ToggleDLSS(); });
+		AddText(EKind::Info, TEXT("Frame generation"));
+		Rows.Last().Value = []() { return VDSDLSS::GetStatus().FrameGenLine.Replace(TEXT("FG: "), TEXT("")); };
+	}
+	else
+	{
+		AddText(EKind::Info, TEXT("DLSS"), TEXT("Not in this version"));
+	}
+	if (Status.bNeuralPlugin)
+	{
+		// The plugin's own checks decide whether it runs: this only asks, as F10 does.
+		AddSelector(TEXT("Neural rendering"), TEXT("Same as F10. Off unless you ask for it"),
+			[]() { return VDSDLSS::GetStatus().NeuralLine.Replace(TEXT("NR: "), TEXT("")).Replace(TEXT(" [F10]"), TEXT("")); },
+			[](int32) { VDSDLSS::ToggleNeuralRendering(); });
+	}
+}
+
+void SVDSPauseMenu::AddCreditsLogo()
+{
+	if (!VDSDLSS::GetStatus().bDLSSPlugin) return;
+	if (!LogoBrush)
+	{
+		// A loose file that only Build-DLSS.ps1 stages; it is not in Git.
+		const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("NVIDIA/nvidia_logo.png"));
+		if (!FPaths::FileExists(File)) return;
+		LogoBrush = MakeShared<FSlateDynamicImageBrush>(FName(*File), FVector2D(298.0, 167.5));
+	}
+	// Half the file's 596 x 335, so the proportions are exact.
+	Scroll->AddSlot().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 10.0f)
+	[
+		SNew(SBox).WidthOverride(298.0f).HeightOverride(167.5f)
+		[
+			SNew(SImage).Image(LogoBrush.Get())
+		]
+	];
+}
+
+void SVDSPauseMenu::BuildCreditsRows()
+{
+	const VDSDLSS::FStatus& Status = VDSDLSS::GetStatus();
+	if (Status.bDLSSPlugin)
+	{
+		AddText(EKind::Header, TEXT("NVIDIA"));
+		AddText(EKind::Info, TEXT("DLSS / NGX SDK and Streamline"), TEXT("(c) NVIDIA Corporation. All rights reserved."));
+		AddText(EKind::Info, TEXT("Trademarks"),
+			TEXT("NVIDIA, GeForce, RTX, DLSS, NGX and Reflex are trademarks and/or registered trademarks of NVIDIA Corporation. This is not an NVIDIA product and NVIDIA does not endorse it."));
+	}
+	AddText(EKind::Header, TEXT("Game"));
+	AddText(EKind::Info, TEXT("Pileup Lab"), TEXT("(c) 2026 Hector Fitch"));
+	AddText(EKind::Info, TEXT("Sound effects"), TEXT("Original, made for this game"));
+	AddText(EKind::Header, TEXT("Epic Games and Fab"));
+	AddText(EKind::Info, TEXT("Unreal Engine"),
+		TEXT("Pileup Lab uses Unreal(R) Engine. Unreal(R) is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere. Unreal(R) Engine, Copyright 1998 - 2026, Epic Games, Inc. All rights reserved."));
+	AddText(EKind::Info, TEXT("City Sample Vehicles, Buildings and Crowd"), TEXT("Epic Games, Fab UE-Only licence"));
+	AddText(EKind::Info, TEXT("Anim Starter Pack, Substrate Materials"), TEXT("From Fab, used under Fab's licence"));
+	AddText(EKind::Header, TEXT("Other licences"));
+	AddText(EKind::Info, TEXT("Poly Haven textures"), TEXT("CC0 1.0 (public domain)"));
+	if (Status.bNeuralPlugin)
+	{
+		AddText(EKind::Info, TEXT("DLSS5ForUE5 (parts, modified)"), TEXT("Copyright (c) 2026 Praveen Kumar. MIT licence."));
+	}
+	if (Status.bDLSSPlugin)
+	{
+		AddText(EKind::Info, TEXT("Full licence texts"), TEXT("In the Licences folder next to the game"));
+	}
+	AddAction(TEXT("Back"), TEXT(""), [this]() { Back(); });
+}
+
 void SVDSPauseMenu::BuildControlsRows()
 {
 	// The real bindings. A null action is a section heading.
@@ -723,7 +806,7 @@ void SVDSPauseMenu::Finish(EAfter Next)
 	if (Next == EAfter::Back)
 	{
 		// Land on the Main page entry we came from.
-		const int32 Row = Page == EPage::GameSetup ? 3 : Page == EPage::Graphics ? 4 : 5;
+		const int32 Row = Page == EPage::GameSetup ? 3 : Page == EPage::Graphics ? 4 : Page == EPage::Controls ? 5 : 6;
 		Page = EPage::Main;
 		ShowPage(Row);
 		return;

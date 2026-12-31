@@ -8,10 +8,11 @@
 
 class AVDSSandboxPlayerController;
 class SScrollBox;
+struct FSlateDynamicImageBrush;
 enum class EVDSMenuExit : uint8;
 
 /**
- * Pause menu: Main, Game setup, Graphics and Controls pages, plus confirmations.
+ * Pause menu: Main, Game setup, Graphics, Controls and Credits pages, plus confirmations.
  * Plain Slate so it needs no editor-made assets. It takes keyboard focus and handles every key,
  * pad button and click itself, so nothing reaches the game while it is open. Slate keeps ticking
  * while the game is paused. It exists only while open.
@@ -38,7 +39,7 @@ public:
 	virtual FReply OnMouseWheel(const FGeometry& MyGeometry, const FPointerEvent& Event) override { return FReply::Handled(); }
 
 private:
-	enum class EPage : uint8 { Main, GameSetup, Graphics, Controls };
+	enum class EPage : uint8 { Main, GameSetup, Graphics, Controls, Credits };
 	enum class EModal : uint8 { None, Quit, Unapplied, Countdown };
 	enum class EAfter : uint8 { Stay, Back, Close };
 	enum class EKind : uint8 { Action, Selector, Info, Header };
@@ -69,8 +70,11 @@ private:
 	void BuildGraphicsRows();
 	void BuildControlsRows();
 	void BuildModalRows();
+	void BuildCreditsRows();
+	/** NVIDIA's logo above the credits: DLSS build only. */
+	void AddCreditsLogo();
 	/** Place for upscaler (DLSS) rows, between resolution scale and V-Sync. */
-	void AddUpscalerRows() {}
+	void AddUpscalerRows();
 	TSharedRef<SWidget> MakeRowWidget(int32 Index);
 
 	bool IsSelectable(int32 Index) const;
@@ -99,6 +103,7 @@ private:
 
 	TWeakObjectPtr<AVDSSandboxPlayerController> Owner;
 	TSharedPtr<SScrollBox> Scroll;
+	TSharedPtr<FSlateDynamicImageBrush> LogoBrush;
 	TArray<FRow> Rows;
 	int32 Selected = 0;
 	int32 PressedRow = INDEX_NONE;
