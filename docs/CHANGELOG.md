@@ -248,3 +248,12 @@
   3 vehicles hit and 34 to 35 parts. The menu opened, moved to Controls and closed by keyboard. Native tests 53 of 53. DX12, an
   RTX card, a controller and changing graphics settings were not tested.
 - **DLSS packaging script** calls the engine's x64 .NET directly, because the batch files pick the ARM one on this laptop.
+
+## 2026-12-31 — Combined DLSS and destructible SUV build
+
+- Packaged commit `bbfab7d` into `dist\Win64-DLSS` with `Build-DLSS.ps1`. An earlier run was cut off while writing the package; the rerun succeeded.
+- Crash tests in the packaged game on the laptop (DX11, low settings): destructible SUV from outside, from the driver's seat, and the ordinary-damage SUV. All three drove, crashed and closed cleanly.
+- Release parts are in `dist\release-dlss-suv` (checksums in `dist\release-dlss-suv-sha256.json`, notes in `dist\release-dlss-suv-notes.md`). All 67 files matched the package after joining and unpacking.
+- The package holds no `SecurityToken` from `DefaultEngine.ini`, no plugin source and no SUV source models.
+- Published as the pre-release [`dlss-suv-test-1`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-1). GitHub's size and SHA-256 for every part match the originals, and the files download without signing in.
+- DLSS and frame generation have been seen working on an RTX 5070 Ti in the previous DLSS build. This combined build has not been tried on an RTX card yet.
