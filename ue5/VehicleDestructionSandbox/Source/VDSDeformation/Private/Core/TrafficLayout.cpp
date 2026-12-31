@@ -485,7 +485,9 @@ namespace VDS
 				const int Lane = i % 4;
 				const int Row = (i - 1) / 4;
 				const bool bOncoming = Lane >= 2;
-				const float X = bOncoming ? 6400.0f + Row * 1300.0f * Stretch : 2600.0f + Row * 1250.0f * Stretch;
+				// The outer lane of the player's side comes up from behind, to run into a crash instead of driving away from it.
+				const float X = bOncoming ? 6400.0f + Row * 1300.0f * Stretch
+					: Lane == 0 ? -900.0f - Row * 1250.0f * Stretch : 2600.0f + Row * 1250.0f * Stretch;
 				AddVeh(X, Lane, StandardCycle[i % 8], bOncoming ? 1.0f : 0.55f);
 			}
 			AddRamp(1900.0f, Road::LaneY[2]);

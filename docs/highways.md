@@ -46,6 +46,7 @@ One rule in `Core/TrafficLayout`, used by traffic, ramps, props, placing and the
 
 The three layouts with oncoming lanes are a **contraflow**: the far carriageway is closed for works, so its traffic uses this one, as happens on real
 motorways. They get a solid yellow line between the two directions and a works barrier across the far carriageway in view of the start.
+In Head-On, lane 0 comes up from behind the player, so that it runs into a crash instead of driving away from it.
 
 ## 3. Rules every layout must meet
 

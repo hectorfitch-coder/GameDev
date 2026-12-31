@@ -1177,6 +1177,12 @@ namespace
 			TrafficPlan Plan = BuildLayout(Layouts::HeadOn, 39, 95.0f, Sizes);
 			Plan.Props[0].YawDeg = 0.0f;
 			Check(ValidateLayout(Plan, Sizes, 39).find("wrong way") != std::string::npos, "A wrong-way ramp is reported");
+			bool bBehind = true;
+			for (const LayoutVehicle& V : Plan.Vehicles)
+			{
+				if (!V.bPlayer && NearLaneIndex(V.Y) < 2) bBehind &= (NearLaneIndex(V.Y) == 0) == (V.X < 0.0f);
+			}
+			Check(bBehind, "In Head-On only the outer lane of the player's side comes up from behind");
 		}
 		{
 			TrafficPlan Plan = BuildLayout(Layouts::Pileup, 14, 70.0f, Sizes);
