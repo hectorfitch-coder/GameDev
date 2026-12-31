@@ -56,9 +56,9 @@ DRIVING TIME CONTROLS:
 
 4. ABOUT NVIDIA DLSS 5 & 8K TEXTURES
 ------------------------------------
-- HAVE ANTIGRAVITY? Just open AGENT-DLSS5-HANDOFF.md (in this folder)
-  and tell your Antigravity agent:
-    "Read AGENT-DLSS5-HANDOFF.md and add NVIDIA DLSS 5 to Pileup Lab."
+- UPDATING THE GAME WITH ANTIGRAVITY? Tell your agent:
+    "Read https://github.com/hectorfitch-coder/GameDev/blob/main/AGENT-UPDATE.md
+     and update Pileup Lab for me."
 - This build ships with UE 5.9's peak built-in RTX stack (MegaLights,
   Lumen HWRT, Volumetric Clouds/Fog, 8K VT LODs, TSR).
 - NVIDIA DLSS 5 cannot be bundled automatically because it is gated

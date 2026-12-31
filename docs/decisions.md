@@ -197,3 +197,10 @@ Append-only. Never edit existing accepted decisions; supersede them with a new A
 - **Date:** 2026-12-31
 - **Status:** Accepted
 - **Decision:** The road is 20 m wide with hard shoulders and grass banks, and the city stands about 90 m back. The default start is a side-road T-bone; a slip-road merge is the second. In these two layouts, undamaged traffic far from the player loops round so the stream never runs out.
+
+## ADR-023: The next release waits for all the current work (31 December 2026)
+
+The owner asked for the next download to hold everything: ragdolls, real broken parts, traffic variety, less bounce and the
+pause menu. `test-3` is not published until those are merged and pass the crash tests. Source is still pushed as it is ready.
+Neural rendering stays an off-by-default option that uses only a file the player supplies from NVIDIA; no such file is
+bundled, linked to or downloaded.

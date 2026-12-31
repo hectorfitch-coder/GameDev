@@ -230,3 +230,8 @@
   blasts ragdoll, with injuries worked out from published crash-test limits. `vds.Gore 0/1` switches blood and lost limbs.
   `vds.RoadPeople` sets where people stand: 0 pavements and bridges, 1 also hard shoulders (default), 2 also crossing
   the road. `-VDSPersonTest` puts one person in the path of the car for the automated test.
+- **Update instructions for a player's agent.** `AGENT-UPDATE.md` says which files are the game, and
+  `tools/update/Update-Pileup-Lab.ps1` installs the newest release, checks it and keeps saved files. Tested against a small
+  local stand-in release, not yet with a full 4 GB download. `AGENT-DLSS5-HANDOFF.md` is superseded.
+- **Ragdoll build tested in a packaged game.** The person placed in the car's path was struck, injured and counted, and both
+  automated crash runs ended cleanly. The injury panel and bottom key bar run off the screen at 1280x720.
