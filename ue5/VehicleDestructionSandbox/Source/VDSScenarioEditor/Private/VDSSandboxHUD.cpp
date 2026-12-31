@@ -331,6 +331,7 @@ void AVDSSandboxHUD::DrawHUD()
 			if (Run.IsFinalSettle()) RunLine = TEXT("Time is up");
 			else if (Spec.DriveSeconds > 0.0f) RunLine = FString::Printf(TEXT("Time left: %.0f s"), FMath::CeilToFloat(Run.GetTimeLeft()));
 			else if (Run.GetState() == VDS::ChallengeState::Ready) RunLine = FString::Printf(TEXT("Crash within %.0f s"), FMath::CeilToFloat(Run.GetTimeLeft()));
+			else if (Run.GetEscapeCountdown() > 0.0f) RunLine = FString::Printf(TEXT("Escapes count in %.0f s"), FMath::CeilToFloat(Run.GetEscapeCountdown()));
 			else if (Spec.EscapesAllowed > 0) RunLine = FString::Printf(TEXT("Escapes left: %d"), Spec.EscapesAllowed - Run.GetEscapes());
 			else RunLine = TEXT("Chain reaction");
 			if (Spec.MaxBlastsPerRun != 0 && !Run.IsFinalSettle())
@@ -384,6 +385,7 @@ void AVDSSandboxHUD::DrawHUD()
 		if (bCounts && Medal < 4) AddResult(FString::Printf(TEXT("%s needs £%.0f more"), MedalNames[Medal + 1], Run.GetToNextMedal()), FLinearColor(0.82f, 0.90f, 1.0f));
 		if (bCounts) AddResult(FString::Printf(TEXT("Best: £%.0f%s"), Challenge->GetBestScore(), Challenge->IsNewBest() ? TEXT("  NEW BEST") : TEXT("")), FLinearColor(0.45f, 0.96f, 0.62f));
 		AddResult(FString::Printf(TEXT("Vehicles wrecked: %d | Blasts used: %d"), Run.GetWrecks(), Run.GetBlastsUsed()), FLinearColor(0.84f, 0.88f, 0.92f));
+		if (Run.GetBlastBonus() > 0.0) AddResult(FString::Printf(TEXT("Blast bonus: £%.0f"), Run.GetBlastBonus()), FLinearColor(0.84f, 0.88f, 0.92f));
 		const TCHAR* Reason = TEXT("");
 		switch (Run.GetEndReason())
 		{

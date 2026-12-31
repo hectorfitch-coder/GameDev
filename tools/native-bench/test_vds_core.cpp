@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -465,6 +466,114 @@ namespace
 		return VDS::GetChallengeFacts(Vehicles.data(), Vehicles.size());
 	}
 
+	void TestBlastBonus()
+	{
+		using Mode = VDS::ChallengeMode;
+		// Twenty wrecks either way, each damaged alike: flat out, or with two blasts that each catch four.
+		VDS::ChallengeRun Flat = StartRun(Mode::PileUp, 0);
+		for (uint32_t Id = 1; Id <= 20; ++Id)
+		{
+			Damage(Flat, Id);
+			Advance(Flat, 0.5f);
+		}
+		VDS::ChallengeRun Blaster = StartRun(Mode::PileUp, 0);
+		uint32_t Id = 1;
+		for (int Round = 0; Round < 2; ++Round)
+		{
+			for (int i = 0; i < 6; ++i)
+			{
+				Damage(Blaster, Id++);
+				Advance(Blaster, 0.5f);
+			}
+			Advance(Blaster, 1.0f);
+			Blaster.TryBlast();
+			Advance(Blaster, 0.3f);
+			for (int i = 0; i < 4; ++i) Damage(Blaster, Id++);
+			Advance(Blaster, 3.0f);
+		}
+		Check(Flat.GetWrecks() == 20 && Blaster.GetWrecks() == 20 && Blaster.GetBlastsUsed() == 2, "Both runs wreck twenty");
+		Check(Flat.GetBlastBonus() == 0.0 && std::fabs(Blaster.GetBlastBonus() - 200000.0) < 0.01
+			&& Flat.GetScore() < 0.7 * Blaster.GetScore(), "A flat run scores clearly less than one with well-timed blasts");
+
+		VDS::ChallengeRun Late = StartRun(Mode::PileUp, 0);
+		for (uint32_t Wreck = 1; Wreck <= 5; ++Wreck) Damage(Late, Wreck);
+		Late.TryBlast();
+		Damage(Late, 1); // already wrecked
+		Advance(Late, 2.5f);
+		Damage(Late, 6);
+		Check(Late.GetBlastBonus() == 0.0, "No bonus for one already wrecked, or wrecked long after the blast");
+		Check(VDS::GetChallengeSpec(Mode::RushHour, 0).BlastWreckBonus == 0.0 && VDS::GetChallengeSpec(Mode::Roadblock, 0).BlastWreckBonus == 0.0,
+			"Only Pile-Up pays for blasts");
+	}
+
+	/**
+	 * Drives one lane at a road end, braking as the vehicles do, with the planner looking four times a second.
+	 * False if two ever touch, one runs off or one is still moving at the end of it.
+	 */
+	bool RunEndQueue(std::vector<VDS::EndQueueVehicle> Lane, float& OutNearestEndCm)
+	{
+		constexpr float Step = 0.05f;
+		for (int Tick = 0; Tick < 4000; ++Tick)
+		{
+			if (Tick % 5 == 0)
+			{
+				const std::vector<bool> Hold = VDS::PlanEndQueue(Lane);
+				for (size_t i = 0; i < Lane.size(); ++i) Lane[i].bHeld = Hold[i];
+			}
+			for (VDS::EndQueueVehicle& V : Lane)
+			{
+				const float Speed = V.bHeld ? V.SpeedMps * std::exp(-3.5f * Step) : std::min(V.CruiseMps, V.SpeedMps + 3.0f * Step);
+				V.ToEndCm -= (V.bHeld ? (V.SpeedMps - Speed) / 3.5f : Speed * Step) * 100.0f;
+				V.SpeedMps = Speed;
+			}
+			// Built in order, the first nearest the end.
+			for (size_t i = 0; i < Lane.size(); ++i)
+			{
+				if (Lane[i].ToEndCm - Lane[i].HalfLengthCm < 0.0f) return false;
+				if (i > 0 && Lane[i].ToEndCm - Lane[i - 1].ToEndCm < Lane[i].HalfLengthCm + Lane[i - 1].HalfLengthCm) return false;
+			}
+		}
+		OutNearestEndCm = Lane[0].ToEndCm - Lane[0].HalfLengthCm;
+		for (const VDS::EndQueueVehicle& V : Lane) if (V.SpeedMps > 0.01f) return false;
+		return true;
+	}
+
+	void TestEndQueue()
+	{
+		std::mt19937 Random(1234);
+		auto Between = [&Random](float Min, float Max) { return std::uniform_real_distribution<float>(Min, Max)(Random); };
+		bool bClear = true;
+		bool bNearEnd = true;
+		for (int Case = 0; Case < 500; ++Case)
+		{
+			const float Speed = Between(5.0f, 44.0f);
+			std::vector<VDS::EndQueueVehicle> Lane;
+			float ToEnd = VDS::EndZoneCm + Between(0.0f, 5000.0f);
+			const int Count = 1 + static_cast<int>(Between(0.0f, 7.99f));
+			for (int i = 0; i < Count; ++i)
+			{
+				const float Half = Between(200.0f, 900.0f);
+				if (i > 0) ToEnd += Lane.back().HalfLengthCm + Half + Between(200.0f, 4000.0f);
+				Lane.push_back({ ToEnd, Half, Speed, Speed, false });
+			}
+			float Nose = 0.0f;
+			bClear &= RunEndQueue(Lane, Nose);
+			bNearEnd &= Nose < 500.0f + Speed * 25.0f + 50.0f;
+		}
+		Check(bClear, "Traffic queueing at a road end never touches the one in front or runs off");
+		Check(bNearEnd, "The first of a queue stops within a quarter of a second's driving of its place");
+
+		// The first has stopped; one far behind comes on faster.
+		float Nose = 0.0f;
+		Check(RunEndQueue({ { 1000.0f, 450.0f, 0.0f, 20.0f, true }, { 30000.0f, 225.0f, 40.0f, 40.0f, false } }, Nose),
+			"A faster one stops behind a stopped one");
+		const std::vector<bool> Held = VDS::PlanEndQueue({ { 2000.0f, 225.0f, 0.0f, 20.0f, true } });
+		const std::vector<bool> Room = VDS::PlanEndQueue({ { 4000.0f, 225.0f, 0.0f, 20.0f, true } });
+		Check(Held[0] && !Room[0], "One held goes on again only with room to get up to speed and stop");
+		const std::vector<bool> Cruising = VDS::PlanEndQueue({ { 30000.0f, 225.0f, 20.0f, 20.0f, false }, { 31000.0f, 225.0f, 20.0f, 20.0f, false } });
+		Check(!Cruising[0] && !Cruising[1], "Traffic far from the end is left alone");
+	}
+
 	void TestChallengeFacts()
 	{
 		const VDS::ChallengeVehicle Wreck = Car(5000.0f, 65.0f, 0.0f, true);
@@ -505,7 +614,9 @@ namespace
 			Damage(Run, 2, 0.5f);
 			Check(Run.GetState() == State::Ready && Run.GetScore() == 0.0 && !Run.IsInvolved(), "Traffic crashing by itself scores nothing");
 			Damage(Run, 9, 0.1f, true);
-			Check(Run.IsInvolved() && Run.GetScore() == 0.0 && Run.GetWrecks() == 0, "Earlier damage does not count once the player is involved");
+			Check(!Run.IsInvolved() && Run.GetState() == State::Ready, "The player's own damage alone involves nobody");
+			Run.SetInvolved();
+			Check(Run.GetScore() == 0.0 && Run.GetWrecks() == 0, "Earlier damage does not count once the player is involved");
 			Damage(Run, 1, 0.1f);
 			Check(Run.GetWrecks() == 1 && std::fabs(Run.GetScore() - 6000.0) < 0.01, "Only damage after involvement scores");
 		}
@@ -514,6 +625,12 @@ namespace
 			Run.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
 			Damage(Run, 1, 0.1f, false, true);
 			Check(Run.IsInvolved() && Run.GetWrecks() == 1, "Touching a vehicle involves the player");
+			VDS::ChallengeRun Alone;
+			Alone.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			Damage(Alone, 9, 0.8f, true);
+			Advance(Alone, 31.0f);
+			Check(Alone.GetState() == State::Finished && Alone.GetEndReason() == VDS::ChallengeEnd::NoCrash && Alone.GetScore() == 0.0,
+				"Wrecking alone against a barrier ends by itself as no crash");
 			Advance(Run, 1.0f);
 			VDS::ChallengeRun Drums;
 			Drums.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
@@ -527,6 +644,7 @@ namespace
 			Damage(Run, 2, 0.02f);
 			Check(Run.IsWreck(1, false) && !Run.IsWreck(2, false) && Run.IsWreck(2, true) && !Run.IsWreck(3, true),
 				"A lightly damaged vehicle is a wreck only once it has yielded");
+			Advance(Run, 6.1f);
 			Run.VehiclePassed(2, false);
 			Run.VehiclePassed(2, true);
 			Check(Run.GetEscapes() == 1, "A lightly damaged vehicle that drives on is an escape");
@@ -648,12 +766,19 @@ namespace
 			for (uint32_t Id = 100; Id < 110; ++Id) Run.VehiclePassed(Id);
 			Check(Run.GetEscapes() == 0, "Passes before the first wreck do not count");
 			Damage(Run, 1);
+			for (uint32_t Id = 200; Id < 210; ++Id) Run.VehiclePassed(Id);
+			const bool bCounting = Run.GetEscapeCountdown() > 5.9f;
+			Advance(Run, 5.8f);
+			Run.VehiclePassed(210);
+			Check(bCounting && Run.GetEscapes() == 0, "Nothing escapes in the six seconds after the first wreck");
+			Advance(Run, 0.4f);
+			Check(Run.GetEscapeCountdown() == 0.0f, "The countdown ends at zero");
 			Run.VehiclePassed(1);
-			for (uint32_t Id = 100; Id < 104; ++Id) Run.VehiclePassed(Id);
-			const bool bOpen = Run.GetState() == State::Live && Run.GetEscapes() == 4;
-			Run.VehiclePassed(104);
+			for (uint32_t Id = 100; Id < 107; ++Id) Run.VehiclePassed(Id);
+			const bool bOpen = Run.GetState() == State::Live && Run.GetEscapes() == 7;
+			Run.VehiclePassed(107);
 			Check(bOpen && Run.GetState() == State::Finished && Run.GetEndReason() == End::Escapes && std::fabs(Run.GetScore() - 6000.0) < 0.01,
-				"The fifth escape ends Roadblock; a damaged vehicle is not an escape");
+				"The eighth escape ends Roadblock; a damaged vehicle is not an escape");
 		}
 		{
 			const float Line = VDS::RoadblockLinePastJunctionCm + 100.0f;
@@ -665,6 +790,7 @@ namespace
 			Run.TrackRoadVehicle(101, -500.0f);
 			Run.TrackRoadVehicle(102, Line);
 			Damage(Run, 1);
+			Advance(Run, 6.1f);
 			Run.TrackRoadVehicle(100, Line);
 			Run.TrackRoadVehicle(102, Line + 100.0f);
 			Check(Run.GetEscapes() == 0, "A vehicle already past the junction at the first wreck is no escape");
@@ -693,6 +819,7 @@ namespace
 			Again.Start(VDS::GetChallengeSpec(Mode::Roadblock, 1));
 			Again.SetInvolved();
 			Damage(Again, 1);
+			Advance(Again, 6.1f);
 			Again.TrackRoadVehicle(100, -100.0f);
 			Again.TrackRoadVehicle(100, Line);
 			Check(Again.GetEscapes() == 1, "A new run forgets where vehicles were");
@@ -700,13 +827,14 @@ namespace
 		{
 			VDS::ChallengeRun Run = StartRun(Mode::Roadblock, 0);
 			Damage(Run, 1);
+			Advance(Run, 6.1f);
 			Run.VehiclePassed(100);
-			Advance(Run, 10.0f);
+			Advance(Run, 4.0f);
 			const bool bOpen = Run.GetState() == State::Live;
 			VDS::ChallengeFacts NoneLeft;
 			NoneLeft.bMovingTrafficLeft = false;
 			Advance(Run, 0.1f, NoneLeft);
-			Check(bOpen && Run.GetEndReason() == End::NoTraffic && std::fabs(Run.GetScore() - 86000.0) < 0.01, "Stopping the traffic pays for unused escapes");
+			Check(bOpen && Run.GetEndReason() == End::NoTraffic && std::fabs(Run.GetScore() - 146000.0) < 0.01, "Stopping the traffic pays for unused escapes");
 		}
 		{
 			VDS::ChallengeRun Run = StartRun(Mode::PileUp, 0);
@@ -1046,6 +1174,8 @@ int main()
 	TestChallengeRules();
 	TestChallengeFacts();
 	TestChallengeInvolvement();
+	TestBlastBonus();
+	TestEndQueue();
 	TestTrafficLayoutRules();
 	TestTrafficSettingsAndHeadings();
 	TestTrafficValidatorAndPlacing();

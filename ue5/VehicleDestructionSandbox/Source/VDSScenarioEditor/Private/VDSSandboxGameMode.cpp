@@ -27,10 +27,7 @@ void AVDSSandboxGameMode::BeginPlay()
 	if (!World) return;
 
 	// Before the arena spawns, so the saved choice shapes the first build.
-	FString BotArgs;
-	if (!FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase"))
-		&& !FParse::Param(FCommandLine::Get(), TEXT("VDSLayoutCheck"))
-		&& !FParse::Value(FCommandLine::Get(), TEXT("VDSModeBot="), BotArgs, false))
+	if (!AVDSHighwayArena::IsTestRun())
 	{
 		UVDSPlayerSettings::Get()->ApplyGameplayCvars();
 	}

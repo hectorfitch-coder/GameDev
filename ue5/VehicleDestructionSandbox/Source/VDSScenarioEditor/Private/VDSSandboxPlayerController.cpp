@@ -54,7 +54,7 @@ void AVDSSandboxPlayerController::BeginPlay()
 	{
 		bAutoImpactSlowMo = false;
 	}
-	else if (const UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get(); Settings->bGameplayChosen)
+	else if (const UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get(); Settings->bGameplayChosen && !AVDSHighwayArena::IsTestRun())
 	{
 		bAutoImpactSlowMo = Settings->bAutoSlowMo;
 		PreferredCamera = static_cast<EVDSCameraMode>(FMath::Clamp(Settings->CameraMode, 0, 2));
@@ -1128,6 +1128,11 @@ void AVDSSandboxPlayerController::RunMenuExit(EVDSMenuExit Action)
 	else if (Action == EVDSMenuExit::Restart)
 	{
 		ResetScenario();
+	}
+	else if (!Setup.IsEmpty() && !bInStagingMode && GetChallengeMode() == VDS::ChallengeMode::SetPiece)
+	{
+		// A change while driving would set the held traffic off, so Set Piece goes back to staging.
+		EnterStagingMode(true);
 	}
 	else if (!Setup.IsEmpty())
 	{

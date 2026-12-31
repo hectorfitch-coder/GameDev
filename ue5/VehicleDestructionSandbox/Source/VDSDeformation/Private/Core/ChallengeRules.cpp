@@ -69,6 +69,7 @@ namespace VDS
 		{
 		case ChallengeMode::PileUp:
 			Out.MaxBlastsPerRun = 2;
+			Out.BlastWreckBonus = 25000.0; // a first guess, to be tuned
 			break;
 		case ChallengeMode::RushHour:
 			Out.WrecksPerBlast = 4;
@@ -77,7 +78,9 @@ namespace VDS
 			break;
 		case ChallengeMode::Roadblock:
 			Out.MaxBlastsPerRun = 2;
-			Out.EscapesAllowed = 5;
+			// First guesses, to be tuned.
+			Out.EscapesAllowed = 8;
+			Out.EscapeGraceSeconds = 6.0f;
 			break;
 		case ChallengeMode::SetPiece:
 			Out.Budget = 10;
@@ -189,7 +192,8 @@ namespace VDS
 		if (Damage.AddedRatio <= 0.0f && Damage.Parts == 0 && Damage.Glass == 0) return;
 		if (Damage.AddedRatio > QuietRatio || Damage.Parts > 0 || Damage.Glass > 0) QuietSeconds = 0.0f;
 
-		if (Damage.bIsPlayer || Damage.bTouchedByPlayer) bInvolved = true;
+		// The player's own damage, from a barrier or a hard landing, involves nobody.
+		if (Damage.bTouchedByPlayer && !Damage.bIsPlayer) bInvolved = true;
 		Vehicle& Hit = Vehicles[Damage.VehicleId];
 		if (Damage.bIsPlayer) return;
 
@@ -223,6 +227,7 @@ namespace VDS
 		if (Hit.bTouched) return;
 		Hit.bCounted = true;
 		++Wrecks;
+		if (LastBlastAt >= 0.0f && Elapsed - LastBlastAt <= Spec.BlastWindowSeconds) ++BlastCaught;
 		const bool bMoreAllowed = Spec.MaxBlastsPerRun < 0 || BlastsUsed + BlastsHeld < Spec.MaxBlastsPerRun;
 		if (bMoreAllowed && BlastsHeld < Spec.MaxBlastsHeld && Wrecks % Spec.WrecksPerBlast == 0)
 		{
@@ -255,7 +260,8 @@ namespace VDS
 
 	void ChallengeRun::VehiclePassed(uint32_t VehicleId, bool bYielded)
 	{
-		if (Spec.Mode != ChallengeMode::Roadblock || State != ChallengeState::Live || IsWreck(VehicleId, bYielded)) return;
+		if (Spec.Mode != ChallengeMode::Roadblock || State != ChallengeState::Live
+			|| GetEscapeCountdown() > 0.0f || IsWreck(VehicleId, bYielded)) return;
 		if (++Escapes >= Spec.EscapesAllowed) Finish(ChallengeEnd::Escapes);
 	}
 
@@ -264,6 +270,7 @@ namespace VDS
 		if (State != ChallengeState::Live || bFinalSettle || BlastsHeld <= 0) return false;
 		--BlastsHeld;
 		++BlastsUsed;
+		LastBlastAt = Elapsed;
 		QuietSeconds = 0.0f;
 		return true;
 	}
@@ -340,7 +347,12 @@ namespace VDS
 	double ChallengeRun::GetScore() const
 	{
 		if (EndReason == ChallengeEnd::NoCrash) return 0.0;
-		return DamageValue + static_cast<double>(Wrecks) * Spec.WreckBonus + EndBonus;
+		return DamageValue + static_cast<double>(Wrecks) * Spec.WreckBonus + GetBlastBonus() + EndBonus;
+	}
+
+	float ChallengeRun::GetEscapeCountdown() const
+	{
+		return State == ChallengeState::Live ? std::max(0.0f, Spec.EscapeGraceSeconds - LiveElapsed) : 0.0f;
 	}
 
 	float ChallengeRun::GetTimeLeft() const

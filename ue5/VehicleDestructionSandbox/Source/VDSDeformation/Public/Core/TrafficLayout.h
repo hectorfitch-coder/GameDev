@@ -161,6 +161,25 @@ namespace VDS
 		float LoopLength = 0.0f;
 	};
 
+	/** Traffic this near a road end is moved to the other end, when that can be done unseen. */
+	constexpr float EndZoneCm = 5000.0f;
+
+	/** One lane's traffic near a road end. */
+	struct EndQueueVehicle
+	{
+		float ToEndCm = 0.0f;      // from its centre
+		float HalfLengthCm = 0.0f;
+		float SpeedMps = 0.0f;     // now
+		float CruiseMps = 0.0f;    // what it drives at when not held
+		bool bHeld = false;        // already braking or stopped for the end
+	};
+
+	/**
+	 * For one lane's traffic, in any order: true for each that is to brake or stay stopped. The first stops short of
+	 * the end, and each of the others a gap short of where the one in front that is stopped or stopping comes to rest.
+	 */
+	VDS_CORE_API std::vector<bool> PlanEndQueue(const std::vector<EndQueueVehicle>& Lane);
+
 	VDS_CORE_API Size2 GetPropHalfSize(LayoutPropType Type);
 	VDS_CORE_API LayoutVehicle GetHeroStart(int Layout);
 	/** The box on the road for something of this size and heading. */

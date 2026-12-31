@@ -291,3 +291,13 @@
 - Lamp posts and barrels stand next to the barriers.
 - The drums of the contraflow layouts stand on the hard shoulders, at least 6 m from ramps.
 - Roadblock counts an escape only for a vehicle that was still short of the junction at the first wreck, or has gone round the loop since.
+
+## 2026-12-31 (Road ends, involvement and scoring; not compiled in Unreal yet)
+
+- Traffic that has to stop at an end of the road queues up instead of running into the one ahead, and the junction loop takes it before it gets there.
+- Damage to your own car alone no longer releases held traffic or lets crashes score: you must touch a vehicle, a drum or something you placed.
+- Roadblock allows eight escapes, counted from 6 s after the first wreck, with a countdown. Both numbers are first guesses.
+- Pile-Up pays £25,000 for each vehicle first wrecked within 2 s of your blast. A first guess.
+- Changing the vehicle number, your vehicle or road people while driving in Set Piece goes back to staging.
+- The Set Piece bot places its pieces beyond the traffic by the player's rules, and stops with an error if one is refused.
+- Saved choices no longer affect any test run.

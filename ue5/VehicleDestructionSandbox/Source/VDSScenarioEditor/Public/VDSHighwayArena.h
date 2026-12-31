@@ -175,6 +175,13 @@ public:
 	 */
 	bool PlaceStagedObject(EVDSStagingBrush Brush, const FVector& ViewLocation, const FVector& ViewDirection, float TurnDeg, FString& OutMessage);
 
+	/** Puts an object of a staging brush's kind at this place on the road, unless the place is taken. */
+	bool PlaceAt(EVDSStagingBrush Brush, float X, float Y, float YawDeg);
+	/** The furthest any traffic reaches along the road, as staged. */
+	float GetTrafficFrontX() const;
+	/** True when the box comes within Gap of a drum, or of a prop the player placed. */
+	bool TouchesSetPiece(const VDS::OrientedBox& Box, float GapCm) const;
+
 	/** The first layout rule the staged layout breaks, or nothing. For layouts as built, with nothing placed. */
 	FString ValidateStagedLayout() const;
 

@@ -127,6 +127,47 @@ namespace VDS
 		return LaneHeadingDeg(Layout, NearLaneIndex(Y));
 	}
 
+	namespace
+	{
+		constexpr float EndStopCm = 500.0f;    // the first stops with its front this far short of the end
+		constexpr float QueueGapCm = 200.0f;
+		constexpr float ResumeRoomCm = 1000.0f;
+		// A held vehicle brakes on all four wheels, losing speed at this many times its speed each second, whatever its weight.
+		constexpr float BrakeRatePerSec = 3.5f;
+
+		/** How far a vehicle goes once held. */
+		float StoppingCm(float SpeedMps)
+		{
+			return SpeedMps * 100.0f / BrakeRatePerSec;
+		}
+
+		/** Room to stop in, allowing for being looked at only four times a second. */
+		float BrakingRoomCm(float SpeedMps)
+		{
+			return StoppingCm(SpeedMps) + SpeedMps * 100.0f * 0.25f;
+		}
+	}
+
+	std::vector<bool> PlanEndQueue(const std::vector<EndQueueVehicle>& Lane)
+	{
+		std::vector<size_t> Order(Lane.size());
+		for (size_t i = 0; i < Order.size(); ++i) Order[i] = i;
+		std::sort(Order.begin(), Order.end(), [&Lane](size_t A, size_t B) { return Lane[A].ToEndCm < Lane[B].ToEndCm; });
+
+		std::vector<bool> Hold(Lane.size(), false);
+		float Clear = EndStopCm; // nothing may come to rest nearer the end than this
+		for (const size_t i : Order)
+		{
+			const EndQueueVehicle& V = Lane[i];
+			const float Room = V.ToEndCm - (Clear + V.HalfLengthCm);
+			// One already held goes on again only once it has room to get up to speed and stop.
+			Hold[i] = V.bHeld ? Room <= BrakingRoomCm(V.CruiseMps) + ResumeRoomCm : Room <= BrakingRoomCm(V.SpeedMps);
+			if (!Hold[i]) continue;
+			Clear = std::max(Clear, V.ToEndCm - StoppingCm(V.SpeedMps) + V.HalfLengthCm + QueueGapCm);
+		}
+		return Hold;
+	}
+
 	Size2 GetPropHalfSize(LayoutPropType Type)
 	{
 		return Type == LayoutPropType::Ramp ? Size2{ 370.0f, 220.0f }

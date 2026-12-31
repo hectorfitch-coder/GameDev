@@ -14,13 +14,13 @@ namespace
 	const TCHAR* const BotMedalNames[] = { TEXT("none"), TEXT("bronze"), TEXT("silver"), TEXT("gold"), TEXT("platinum") };
 	const TCHAR* const BotEndNames[] = { TEXT("none"), TEXT("no_crash"), TEXT("settled"), TEXT("cap"), TEXT("time_up"), TEXT("escapes"), TEXT("no_traffic") };
 
-	// A fixed set of 10 credits, parked beyond the layout's traffic.
-	void PlaceSetPiece(AVDSHighwayArena& Arena)
+	// A fixed set of 10 credits, parked beyond the layout's traffic. False if any of it is refused.
+	bool PlaceSetPiece(AVDSHighwayArena& Arena)
 	{
-		const float X = Arena.ActivePreset == EVDSCrashPreset::RushHourGridlock30 ? 9400.0f : 7600.0f;
-		Arena.SpawnEditorVehicleAt(FVector(X, -180.0f, 0.0f), 90.0f, EVDSVehicleCategory::Van);
-		Arena.SpawnEditorPropAt(FVector(X + 600.0f, 180.0f, 0.0f), 0.0f, EVDSCrashPropType::HazardDrumCluster);
-		Arena.SpawnEditorVehicleAt(FVector(X + 1400.0f, 0.0f, 0.0f), 90.0f, EVDSVehicleCategory::Lorry);
+		const float X = Arena.GetTrafficFrontX() + 800.0f;
+		return Arena.PlaceAt(EVDSStagingBrush::Van, X, -180.0f, 90.0f)
+			&& Arena.PlaceAt(EVDSStagingBrush::HazardDrums, X + 600.0f, 180.0f, 0.0f)
+			&& Arena.PlaceAt(EVDSStagingBrush::Lorry, X + 1400.0f, 0.0f, 90.0f);
 	}
 }
 
@@ -87,7 +87,13 @@ void AVDSSandboxPlayerController::StartModeBotRun()
 	{
 		ApplyMode(Bot.Mode, Bot.Preset);
 		AVDSHighwayArena* Arena = GetArena();
-		if (Arena && Bot.Mode == VDS::ChallengeMode::SetPiece) PlaceSetPiece(*Arena);
+		if (Arena && Bot.Mode == VDS::ChallengeMode::SetPiece && !PlaceSetPiece(*Arena))
+		{
+			UE_LOG(LogTemp, Error, TEXT("[VDSModeBot] The set piece could not be placed."));
+			Bot.bDone = true;
+			FPlatformMisc::RequestExitWithStatus(false, 1);
+			return;
+		}
 	}
 	else
 	{

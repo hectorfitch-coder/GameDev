@@ -31,6 +31,9 @@ namespace VDS
 		int MaxBlastsPerRun = 0;       // below zero: no limit
 		double EscapeBonus = 20000.0;
 		int EscapesAllowed = 0;
+		float EscapeGraceSeconds = 0.0f; // after the first wreck, before escapes count
+		double BlastWreckBonus = 0.0;  // for each vehicle first wrecked just after one of the player's blasts
+		float BlastWindowSeconds = 2.0f;
 		float DriveSeconds = 0.0f;     // above zero: the run is timed
 		float FinalSettleSeconds = 8.0f;
 		int Budget = 0;                // credits for placing objects
@@ -122,6 +125,9 @@ namespace VDS
 		int GetEscapes() const { return Escapes; }
 		int GetBlastsHeld() const { return BlastsHeld; }
 		int GetBlastsUsed() const { return BlastsUsed; }
+		double GetBlastBonus() const { return static_cast<double>(BlastCaught) * Spec.BlastWreckBonus; }
+		/** Seconds until escapes start to count; zero once they do, and before the first wreck. */
+		float GetEscapeCountdown() const;
 		/** Seconds from the start of the run. */
 		float GetElapsed() const { return Elapsed; }
 		/** Seconds since the first wreck. Not kept for a timed run. */
@@ -165,6 +171,8 @@ namespace VDS
 		int Escapes = 0;
 		int BlastsHeld = 0;
 		int BlastsUsed = 0;
+		int BlastCaught = 0; // vehicles first wrecked just after a blast
+		float LastBlastAt = -1.0f; // below zero: none yet
 		float Elapsed = 0.0f;
 		float LiveElapsed = 0.0f;
 		float QuietSeconds = 0.0f;

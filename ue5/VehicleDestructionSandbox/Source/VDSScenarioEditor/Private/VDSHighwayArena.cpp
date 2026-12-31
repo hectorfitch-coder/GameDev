@@ -524,6 +524,14 @@ void AVDSHighwayArena::UpdateRoadLights()
 
 void AVDSHighwayArena::WrapTrafficAtRoadEnds()
 {
+	struct FNearEnd
+	{
+		AVDSDestructibleVehicle* Vehicle;
+		float CruiseMps;
+		float Direction;
+		double ToEnd;
+	};
+	TArray<FNearEnd> Traffic;
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
 		if (!V || !V->bAIControlled || V->bYieldedToPhysics) continue;
@@ -536,13 +544,19 @@ void AVDSHighwayArena::WrapTrafficAtRoadEnds()
 		else if (FMath::Abs(Yaw) >= 160.0f) Direction = -1.0f;
 		else continue;
 
-		const FVector Loc = V->GetActorLocation();
-		const double ToEnd = Direction > 0.0f ? VDS::Road::MaxX - Loc.X : Loc.X - VDS::Road::MinX;
-		// Fast traffic needs more than 50 m to stop in.
-		const float StopCm = FMath::Max(5000.0f, FMath::Square(CruiseMps) * 100.0f / 14.0f);
-		if (ToEnd > StopCm) continue;
+		const double X = V->GetActorLocation().X;
+		Traffic.Add({ V, CruiseMps, Direction, Direction > 0.0f ? VDS::Road::MaxX - X : X - VDS::Road::MinX });
+	}
+	Traffic.Sort([](const FNearEnd& A, const FNearEnd& B) { return A.ToEnd < B.ToEnd; });
 
-		const FVector NewLoc((Direction > 0.0f ? VDS::Road::MinX : VDS::Road::MaxX) + Direction * 2000.0f, V->LaneCenterYCm, Loc.Z);
+	// Move to the other end whatever can go there unseen.
+	for (int32 i = 0; i < Traffic.Num(); ++i)
+	{
+		const FNearEnd Near = Traffic[i];
+		if (Near.ToEnd > VDS::EndZoneCm) continue;
+		AVDSDestructibleVehicle* V = Near.Vehicle;
+		const FVector Loc = V->GetActorLocation();
+		const FVector NewLoc((Near.Direction > 0.0f ? VDS::Road::MinX : VDS::Road::MaxX) + Near.Direction * 2000.0f, V->LaneCenterYCm, Loc.Z);
 		const double HalfLength = AVDSDestructibleVehicle::GetBodyHalfSizeCm(V->VehicleCategory, V->MeshVariant).X;
 		bool bCanMove = !PlayerVehicle.IsValid()
 			|| (FVector::Dist2D(Loc, PlayerVehicle->GetActorLocation()) > 30000.0
@@ -564,21 +578,55 @@ void AVDSHighwayArena::WrapTrafficAtRoadEnds()
 				bCanMove = false;
 			}
 		}
+		if (!bCanMove) continue;
 
-		if (!bCanMove)
+		const float Heading = Near.Direction > 0.0f ? 0.0f : 180.0f;
+		V->SetActorLocationAndRotation(NewLoc, FRotator(0.0f, Heading, 0.0f), false, nullptr, ETeleportType::TeleportPhysics);
+		V->SetDesiredHeading(Heading, NewLoc);
+		V->TargetCruiseSpeedMps = Near.CruiseMps;
+		V->ChassisBox->SetPhysicsLinearVelocity(V->GetActorForwardVector() * (Near.CruiseMps * 100.0f));
+		V->ChassisBox->WakeAllRigidBodies();
+		StoppedAtEnd.Remove(V);
+		Traffic.RemoveAt(i--);
+	}
+
+	// The rest queue up in their lanes.
+	while (Traffic.Num() > 0)
+	{
+		const float Direction = Traffic[0].Direction;
+		const float LaneY = Traffic[0].Vehicle->LaneCenterYCm;
+		std::vector<VDS::EndQueueVehicle> Lane;
+		TArray<FNearEnd> InLane;
+		for (int32 i = 0; i < Traffic.Num(); ++i)
 		{
-			StoppedAtEnd.Add(V, CruiseMps);
-			V->TargetCruiseSpeedMps = 0.0f;
+			const FNearEnd Near = Traffic[i];
+			const AVDSDestructibleVehicle* V = Near.Vehicle;
+			if (Near.Direction != Direction || !FMath::IsNearlyEqual(V->LaneCenterYCm, LaneY, 50.0f)) continue;
+			VDS::EndQueueVehicle Entry;
+			Entry.ToEndCm = static_cast<float>(Near.ToEnd);
+			Entry.HalfLengthCm = static_cast<float>(AVDSDestructibleVehicle::GetBodyHalfSizeCm(V->VehicleCategory, V->MeshVariant).X);
+			Entry.SpeedMps = static_cast<float>(V->ChassisBox->GetPhysicsLinearVelocity().Size2D()) * 0.01f;
+			Entry.CruiseMps = Near.CruiseMps;
+			Entry.bHeld = StoppedAtEnd.Contains(Near.Vehicle);
+			Lane.push_back(Entry);
+			InLane.Add(Near);
+			Traffic.RemoveAt(i--);
 		}
-		else
+
+		const std::vector<bool> Hold = VDS::PlanEndQueue(Lane);
+		for (int32 i = 0; i < InLane.Num(); ++i)
 		{
-			const float Heading = Direction > 0.0f ? 0.0f : 180.0f;
-			V->SetActorLocationAndRotation(NewLoc, FRotator(0.0f, Heading, 0.0f), false, nullptr, ETeleportType::TeleportPhysics);
-			V->SetDesiredHeading(Heading, NewLoc);
-			V->TargetCruiseSpeedMps = CruiseMps;
-			V->ChassisBox->SetPhysicsLinearVelocity(V->GetActorForwardVector() * (CruiseMps * 100.0f));
-			V->ChassisBox->WakeAllRigidBodies();
-			StoppedAtEnd.Remove(V);
+			AVDSDestructibleVehicle* V = InLane[i].Vehicle;
+			if (Hold[i])
+			{
+				StoppedAtEnd.Add(V, InLane[i].CruiseMps);
+				V->TargetCruiseSpeedMps = 0.0f;
+			}
+			else if (StoppedAtEnd.Remove(V) > 0)
+			{
+				V->TargetCruiseSpeedMps = InLane[i].CruiseMps;
+				V->ChassisBox->WakeAllRigidBodies();
+			}
 		}
 	}
 }
@@ -592,8 +640,9 @@ void AVDSHighwayArena::RecycleTraffic()
 		const FVector Loc = V->GetActorLocation();
 		if (Loc.X < LoopMinX + LoopLength || FMath::Abs(Loc.Y) > HighwayHalfW
 			|| FMath::Abs(V->GetActorRotation().Yaw) > 20.0f) continue;
-		// Never take a car away near the player, unless it is about to run off the end of the road.
-		if (PlayerVehicle.IsValid() && Loc.X < VDS::Road::MaxX - 3000.0f
+		// Never take a car away near the player, unless it is about to reach the end of the road: then the loop takes it
+		// before it would have to stop.
+		if (PlayerVehicle.IsValid() && Loc.X < VDS::Road::MaxX - VDS::EndZoneCm - 2000.0f
 			&& FMath::Abs(Loc.X - PlayerVehicle->GetActorLocation().X) < 10000.0) continue;
 
 		const FVector NewLoc(Loc.X - LoopLength, V->LaneCenterYCm, Loc.Z);
@@ -2083,6 +2132,31 @@ bool AVDSHighwayArena::PlaceStagedObject(EVDSStagingBrush Brush, const FVector& 
 	Box.Y = static_cast<float>(Aim.Y);
 	VDS::FitPlacement(Layout, TurnDeg, Box);
 
+	if (!PlaceAt(Brush, Box.X, Box.Y, Box.YawDeg))
+	{
+		OutMessage = TEXT("That place is taken");
+		return false;
+	}
+	OutMessage = bVehicle ? FString::Printf(TEXT("Placed vehicle (Yaw %.0f deg)"), Box.YawDeg)
+		: FString::Printf(TEXT("Placed %s"), *StaticEnum<EVDSCrashPropType>()->GetDisplayNameTextByValue(static_cast<int64>(PropType)).ToString());
+	return true;
+}
+
+bool AVDSHighwayArena::PlaceAt(EVDSStagingBrush Brush, float X, float Y, float YawDeg)
+{
+	ApplyWaitingRelayout();
+	const bool bVehicle = Brush < EVDSStagingBrush::LaunchRamp;
+	const EVDSVehicleCategory Category = static_cast<EVDSVehicleCategory>(Brush);
+	const EVDSCrashPropType PropType = static_cast<EVDSCrashPropType>(
+		bVehicle ? 0 : static_cast<uint8>(Brush) - static_cast<uint8>(EVDSStagingBrush::LaunchRamp));
+
+	VDS::LayoutBox Box;
+	Box.Half = bVehicle ? VehicleHalfSize(Category, PickPlacedVariant(Category, SpawnedVehicles.Num()))
+		: VDS::GetPropHalfSize(static_cast<VDS::LayoutPropType>(PropType));
+	Box.X = X;
+	Box.Y = Y;
+	Box.YawDeg = YawDeg;
+
 	constexpr float GapCm = 10.0f;
 	bool bTaken = StagedVehicles.ContainsByPredicate([this, &Box](const FVDSStagedVehicleDef& Def)
 		{
@@ -2098,7 +2172,7 @@ bool AVDSHighwayArena::PlaceStagedObject(EVDSStagingBrush Brush, const FVector& 
 		})
 		|| StagedProps.ContainsByPredicate([&Box](const FVDSStagedPropDef& Def) { return VDS::BoxesTouch(Box, StagedBox(Def), GapCm); });
 	float DividerY = 0.0f;
-	if (VDS::GetContraflowDivider(Layout, DividerY) && VDS::BoxesTouch(Box, WorksBarrierBox(), GapCm))
+	if (VDS::GetContraflowDivider(LayoutOf(ActivePreset), DividerY) && VDS::BoxesTouch(Box, WorksBarrierBox(), GapCm))
 	{
 		bTaken = true;
 	}
@@ -2116,24 +2190,43 @@ bool AVDSHighwayArena::PlaceStagedObject(EVDSStagingBrush Brush, const FVector& 
 	{
 		if (Barrel.IsValid() && Touches(*Barrel.Get(), 34.0f)) bTaken = true;
 	}
-	if (bTaken)
-	{
-		OutMessage = TEXT("That place is taken");
-		return false;
-	}
+	if (bTaken) return false;
 
 	const FVector Place(Box.X, Box.Y, 0.0f);
-	if (bVehicle)
+	if (bVehicle) return SpawnEditorVehicleAt(Place, Box.YawDeg, Category) != nullptr;
+	return SpawnEditorPropAt(Place, Box.YawDeg, PropType) != nullptr;
+}
+
+float AVDSHighwayArena::GetTrafficFrontX() const
+{
+	float Front = 0.0f;
+	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
 	{
-		if (!SpawnEditorVehicleAt(Place, Box.YawDeg, Category)) return false;
-		OutMessage = FString::Printf(TEXT("Placed vehicle (Yaw %.0f deg)"), Box.YawDeg);
+		if (Def.bIsPlayer) continue;
+		const VDS::OrientedBox Box = VDS::MakeRoadBox(StagedBox(Def, HeroCategory));
+		Front = FMath::Max(Front, Box.Centre.x + FMath::Abs(Box.Axis[0].x) * Box.Half.x + FMath::Abs(Box.Axis[1].x) * Box.Half.y);
 	}
-	else
+	return Front;
+}
+
+bool AVDSHighwayArena::TouchesSetPiece(const VDS::OrientedBox& Box, float GapCm) const
+{
+	for (const FVDSStagedPropDef& Def : StagedProps)
 	{
-		if (!SpawnEditorPropAt(Place, Box.YawDeg, PropType)) return false;
-		OutMessage = FString::Printf(TEXT("Placed %s"), *StaticEnum<EVDSCrashPropType>()->GetDisplayNameTextByValue(static_cast<int64>(PropType)).ToString());
+		const AActor* Actor = Def.Actor.Get();
+		if (!Actor || (!Def.bPlaced && Def.PropType != EVDSCrashPropType::HazardDrumCluster)) continue;
+		// Where it is now, since it may have been shoved.
+		const FVector At = Actor->GetActorLocation();
+		VDS::LayoutBox Prop = StagedBox(Def);
+		Prop.X = static_cast<float>(At.X);
+		Prop.Y = static_cast<float>(At.Y);
+		Prop.YawDeg = static_cast<float>(Actor->GetActorRotation().Yaw);
+		VDS::OrientedBox Other = VDS::MakeRoadBox(Prop);
+		// Only the plan matters: a car over a ramp is touching it.
+		Other.Centre.z = Box.Centre.z;
+		if (VDS::BoxesWithin(Box, Other, GapCm)) return true;
 	}
-	return true;
+	return false;
 }
 
 bool AVDSHighwayArena::RemoveNearestVehicle(const FVector& WorldLoc, float MaxDistanceCm)

@@ -22,6 +22,10 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 
 - **Wrecked:** a traffic vehicle whose damage in this run reaches `WreckRatio` or that loses a part. Each vehicle counts once.
 - **Score:** damage value in pounds for traffic vehicles, plus `WreckBonus` for each one wrecked. The player's own car never scores.
+  In Pile-Up each vehicle first wrecked within `BlastWindowSeconds` (2 s) of your own blast adds £25,000 more, shown on the results as the blast
+  bonus, so that timing a blast counts for more than what piles in by itself. The amount and the window are first guesses, to be tuned.
+- **Involved:** traffic damage counts only once you have touched a vehicle, a drum or something you placed. Damage to your own car from a barrier,
+  a pole or a hard landing does not count as touching, so a run in which you only wreck yourself ends as "No crash".
 - **Clock:** game time, so slow motion never costs the player time and pausing stops it.
 - **Run states:** Ready (driving, no crash yet), Live (after the first wreck), Finished. If nothing is wrecked within `CommitSeconds`, the run ends as "No crash".
 - **Settled:** no new damage for `SettleSeconds`, no damaged vehicle moving faster than 2 m/s, and no undamaged vehicle within 150 m
@@ -38,15 +42,17 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 |---|---|---|---|---|
 | **Pile-Up** | all seven | Most damage from one crash | Where and when to hit; when to blast | Settled, or the cap |
 | **Rush Hour** | Junction T-Bone, Slip-Road Merge | Most damage in 90 s | Keep moving or keep blasting | Time is up: the car blasts once more by itself, then the wreck settles (8 s at most) |
-| **Roadblock** | Junction T-Bone, Slip-Road Merge | Stop the traffic before five vehicles get through | How to cover four lanes; blasts push wrecks into open lanes | Five escapes, or no moving undamaged traffic is left |
+| **Roadblock** | Junction T-Bone, Slip-Road Merge | Stop the traffic before eight vehicles get through | How to cover four lanes; blasts push wrecks into open lanes | Eight escapes, or no moving undamaged traffic is left |
 | **Set Piece** | Highway Pileup (15), Rush-Hour Gridlock (30) | Build a chain on a budget, then start it with one hit | What to place and where | As Pile-Up |
 
 - **Rush Hour** and **Roadblock** need traffic that keeps coming, which only the two junction layouts have.
-- **Roadblock** score adds `EscapeBonus` for each of the five allowed escapes not used. The line is 60 m past the junction.
+- **Roadblock** score adds `EscapeBonus` for each of the eight allowed escapes not used. The line is 60 m past the junction.
   An escape is an undamaged vehicle that was still short of the junction at the first wreck and later passes the line. One that goes round the
   loop counts again as a new vehicle.
+  Nothing counts as an escape in the first 6 s after the first wreck; the HUD counts them down. A vehicle over the line in that time never counts.
+  The 6 s and the limit of eight are first guesses, to be tuned.
 - **Set Piece** starts in staging with 10 credits: car 1, SUV 1, van 2, bus 4, lorry 5, ramp 2, blockade 1, drums 3. Deleting something you placed
-- In Set Piece the layout's traffic and any you placed stand still until your car is involved, then drive off at their usual speed, so that nothing but you starts the chain.
+- In Set Piece the layout's traffic and any you placed stand still until you are involved, then drive off at their usual speed, so that nothing but you starts the chain.
   refunds it; the layout's own vehicles cannot be deleted. Vehicles the player's car touches do not score, only the ones the chain reaches. No blast.
 - In the other modes staging is skipped: choosing the mode, or `R`, puts the player straight in the car.
 
