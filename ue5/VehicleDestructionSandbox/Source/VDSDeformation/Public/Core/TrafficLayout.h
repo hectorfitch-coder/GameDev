@@ -1,0 +1,152 @@
+// Crash layouts, the road they stand on and the rules they must meet. See docs/highways.md.
+#pragma once
+
+#include "ChallengeRules.h"
+#include "DeformationLattice.h"
+#include <string>
+#include <vector>
+
+namespace VDS
+{
+	/** Road dimensions in cm. +X is the near carriageway's direction; -Y is the near side, where the side and slip roads join. */
+	namespace Road
+	{
+		// The original 600 m stretch, and both ends of the whole road.
+		constexpr float CentreMinX = -9000.0f;
+		constexpr float CentreMaxX = 51000.0f;
+		constexpr float MinX = -189000.0f;
+		constexpr float MaxX = 411000.0f;
+
+		constexpr float HalfW = 1000.0f; // the near carriageway, barrier face to barrier face
+		// The older layouts were laid out on a 16 m road. Their vehicles, barrels and posts keep those positions.
+		constexpr float LegacyHalfW = 800.0f;
+		constexpr float LaneWidth = 360.0f;
+		constexpr float LaneY[4] = { -540.0f, -180.0f, 180.0f, 540.0f };
+
+		// The central barrier, the far carriageway for traffic towards -X, and its outer barrier.
+		constexpr float CentralBarrierY = 1045.0f;
+		constexpr float BarrierHalfW = 45.0f;
+		constexpr float FarMinY = CentralBarrierY + BarrierHalfW;
+		constexpr float FarMaxY = FarMinY + 2.0f * HalfW;
+		constexpr float FarCentreY = FarMinY + HalfW;
+		constexpr float OuterBarrierY = FarMaxY + BarrierHalfW;
+		constexpr float SideRoadEndY = -4400.0f;
+
+		// Junction T-Bone: the hero drives +Y in the left-hand lane of a two-lane side road.
+		constexpr float TBoneHeroX = 8000.0f;
+		constexpr float TBoneHeroY = -3200.0f;
+		constexpr float SideRoadCentreX = TBoneHeroX - 250.0f;
+		constexpr float SideRoadHalfW = 500.0f;
+
+		// Slip-Road Merge: a single-lane on-ramp whose centreline crosses the highway edge at MergeX.
+		constexpr float MergeX = 7000.0f;
+		constexpr float SlipYawDeg = 15.0f;
+		constexpr float SlipHalfW = 350.0f;
+		constexpr float SlipRunUp = 2500.0f;
+	}
+
+	/** Layouts are numbered in the order G steps through them, as for the game modes. */
+	namespace Layouts
+	{
+		constexpr int TBone = 0;
+		constexpr int SlipRoad = 1;
+		constexpr int Pileup = 2;
+		constexpr int Gridlock = 3;
+		constexpr int HeadOn = 4;
+		constexpr int Convoy = 5;
+		constexpr int Stress = 6;
+		constexpr int Count = 7;
+	}
+
+	constexpr int MinTrafficVehicles = 5;
+	constexpr int MaxTrafficVehicles = 150;
+	constexpr float MinTrafficSpeedKmh = 20.0f;
+	constexpr float MaxTrafficSpeedKmh = 160.0f;
+	constexpr float TrafficSpeedStepKmh = 5.0f;
+
+	/** Speed is that of the fastest traffic; vehicles do not count the player's. */
+	struct LayoutSettings
+	{
+		float SpeedKmh = 70.0f;
+		int Vehicles = 24;
+	};
+
+	VDS_CORE_API LayoutSettings GetStandardSettings(int Layout);
+	VDS_CORE_API int ClampVehicleCount(int Count);
+	VDS_CORE_API float ClampTrafficSpeed(float SpeedKmh);
+	/** The next multiple of five or standard number above (Direction > 0) or below. */
+	VDS_CORE_API int StepVehicleCount(int Layout, int Count, int Direction);
+	VDS_CORE_API float StepTrafficSpeed(float SpeedKmh, int Direction);
+	/** How far spacing is stretched: above the standard speed only. */
+	VDS_CORE_API float SpacingStretch(int Layout, float SpeedKmh);
+
+	/** Lane 0 to 3 of the near carriageway nearest to Y. */
+	VDS_CORE_API int NearLaneIndex(float Y);
+	/** The one rule for which way traffic drives, in degrees of yaw: 0 is +X. */
+	VDS_CORE_API float LaneHeadingDeg(int Layout, int Lane);
+	VDS_CORE_API float TrafficHeadingDeg(int Layout, float X, float Y);
+
+	enum class LayoutPropType : uint8_t { Ramp, Blockade, Drums };
+
+	/** Half length and half width along the object's own heading. */
+	struct Size2
+	{
+		float X = 0.0f;
+		float Y = 0.0f;
+	};
+
+	struct LayoutBox
+	{
+		float X = 0.0f;
+		float Y = 0.0f;
+		float YawDeg = 0.0f;
+		Size2 Half;
+	};
+
+	struct LayoutVehicle
+	{
+		float X = 0.0f;
+		float Y = 0.0f;
+		float YawDeg = 0.0f;
+		VehicleCategory Category = VehicleCategory::Car;
+		float SpeedShare = 0.0f; // of the layout's speed; 0 is parked
+		bool bPlayer = false;
+	};
+
+	struct LayoutProp
+	{
+		float X = 0.0f;
+		float Y = 0.0f;
+		float YawDeg = 0.0f;
+		LayoutPropType Type = LayoutPropType::Ramp;
+	};
+
+	struct TrafficPlan
+	{
+		int Layout = 0;
+		std::vector<LayoutVehicle> Vehicles; // the player's first
+		std::vector<LayoutProp> Props;
+		// Junction layouts only: traffic goes round from LoopMinX + LoopLength back to LoopMinX.
+		float LoopMinX = 0.0f;
+		float LoopLength = 0.0f;
+	};
+
+	VDS_CORE_API Size2 GetPropHalfSize(LayoutPropType Type);
+	VDS_CORE_API LayoutVehicle GetHeroStart(int Layout);
+	/** The box on the road for something of this size and heading. */
+	VDS_CORE_API OrientedBox MakeRoadBox(const LayoutBox& Box);
+	/** True when the two come within Gap of each other. */
+	VDS_CORE_API bool BoxesTouch(const LayoutBox& A, const LayoutBox& B, float Gap);
+	/** Moves a place off the road to the nearest one where the object fits. */
+	VDS_CORE_API void MoveOntoRoad(int Layout, LayoutBox& Box);
+
+	/** Rows of traffic and props at their design positions, before real sizes are known. */
+	VDS_CORE_API TrafficPlan DesignLayout(int Layout, int Vehicles, float SpeedKmh, VehicleCategory Hero);
+	/**
+	 * Moves things apart so that nothing overlaps and no traffic starts behind an obstacle.
+	 * HalfSizes follows Plan.Vehicles. Nothing is put where something in Taken already stands.
+	 */
+	VDS_CORE_API void SpaceLayout(TrafficPlan& Plan, const std::vector<Size2>& HalfSizes, const std::vector<LayoutBox>& Taken);
+	/** The first rule a layout breaks, or nothing if it meets them all. */
+	VDS_CORE_API std::string ValidateLayout(const TrafficPlan& Plan, const std::vector<Size2>& HalfSizes, int Vehicles);
+}

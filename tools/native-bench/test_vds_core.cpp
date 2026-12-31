@@ -5,6 +5,7 @@
 #include "Core/InjuryModel.h"
 #include "Core/ScenarioModel.h"
 #include "Core/TrafficLODSimulator.h"
+#include "Core/TrafficLayout.h"
 #include "Core/VehicleParts.h"
 
 #include <algorithm>
@@ -731,6 +732,134 @@ namespace
 			Check(bNear && !bFar && VDS::BoxesWithin(A, B, 40.0f), "Box test allows the gap and follows each box's heading");
 		}
 	}
+
+	// Body half sizes by category at their largest: the sizes used when no vehicle meshes are installed.
+	std::vector<VDS::Size2> LargestSizes(const VDS::TrafficPlan& Plan)
+	{
+		const VDS::Size2 ByCategory[5] = { { 225.0f, 92.5f }, { 245.0f, 102.5f }, { 280.0f, 105.0f }, { 600.0f, 127.5f }, { 825.0f, 127.5f } };
+		std::vector<VDS::Size2> Sizes;
+		for (const VDS::LayoutVehicle& V : Plan.Vehicles) Sizes.push_back(ByCategory[static_cast<int>(V.Category)]);
+		return Sizes;
+	}
+
+	VDS::TrafficPlan BuildLayout(int Layout, int Vehicles, float SpeedKmh, std::vector<VDS::Size2>& Sizes,
+		const std::vector<VDS::LayoutBox>& Taken = {})
+	{
+		VDS::TrafficPlan Plan = VDS::DesignLayout(Layout, Vehicles, SpeedKmh, VDS::VehicleCategory::SUV);
+		Sizes = LargestSizes(Plan);
+		VDS::SpaceLayout(Plan, Sizes, Taken);
+		return Plan;
+	}
+
+	void TestTrafficLayoutRules()
+	{
+		const char* Names[VDS::Layouts::Count] = { "T-Bone", "Slip-Road", "Pile-up", "Gridlock", "Head-On", "Convoy", "Stress" };
+		for (int Layout = 0; Layout < VDS::Layouts::Count; ++Layout)
+		{
+			const VDS::LayoutSettings Standard = VDS::GetStandardSettings(Layout);
+			for (const int Vehicles : { 5, 6, Standard.Vehicles, 100, 150 })
+			{
+				for (const float Speed : { 20.0f, Standard.SpeedKmh, 160.0f })
+				{
+					std::vector<VDS::Size2> Sizes;
+					const VDS::TrafficPlan Plan = BuildLayout(Layout, Vehicles, Speed, Sizes);
+					const std::string Error = VDS::ValidateLayout(Plan, Sizes, Vehicles);
+					const std::string Name = std::string(Names[Layout]) + " meets the layout rules with " + std::to_string(Vehicles)
+						+ " vehicles at " + std::to_string(static_cast<int>(Speed)) + " km/h";
+					Check(Error.empty(), Name.c_str(), Error.c_str());
+				}
+			}
+		}
+	}
+
+	void TestTrafficSettingsAndHeadings()
+	{
+		using namespace VDS;
+		Check(StepVehicleCount(Layouts::TBone, 20, 1) == 24 && StepVehicleCount(Layouts::TBone, 24, 1) == 25
+			&& StepVehicleCount(Layouts::TBone, 25, -1) == 24 && StepVehicleCount(Layouts::TBone, 24, -1) == 20,
+			"Vehicle numbers step through fives and the standard number");
+		Check(StepVehicleCount(Layouts::Stress, 95, 1) == 99 && StepVehicleCount(Layouts::Stress, 99, 1) == 100
+			&& StepVehicleCount(Layouts::Stress, 5, -1) == 5 && StepVehicleCount(Layouts::Stress, 150, 1) == 150,
+			"Vehicle numbers stay between 5 and 150");
+		Check(StepTrafficSpeed(70.0f, 1) == 75.0f && StepTrafficSpeed(70.0f, -1) == 65.0f && StepTrafficSpeed(20.0f, -1) == 20.0f
+			&& StepTrafficSpeed(160.0f, 1) == 160.0f, "Speeds step in fives from 20 to 160 km/h");
+		Check(SpacingStretch(Layouts::TBone, 20.0f) == 1.0f && SpacingStretch(Layouts::TBone, 140.0f) == 2.0f,
+			"Spacing stretches above the standard speed only");
+
+		bool bNear = true;
+		for (int Layout = 0; Layout < Layouts::Count; ++Layout)
+		{
+			for (int Lane = 0; Lane < 4; ++Lane)
+			{
+				const bool bOncoming = ((Layout == Layouts::HeadOn || Layout == Layouts::Stress) && Lane >= 2)
+					|| (Layout == Layouts::Convoy && Lane == 3);
+				bNear &= TrafficHeadingDeg(Layout, 0.0f, Road::LaneY[Lane]) == (bOncoming ? 180.0f : 0.0f);
+			}
+			bNear &= TrafficHeadingDeg(Layout, 0.0f, Road::FarCentreY) == 180.0f;
+		}
+		Check(bNear, "Each near lane has its heading and the far carriageway drives towards -X");
+		Check(TrafficHeadingDeg(Layouts::TBone, Road::TBoneHeroX, -2000.0f) == 90.0f
+			&& TrafficHeadingDeg(Layouts::SlipRoad, 5000.0f, -1500.0f) == Road::SlipYawDeg, "Side and slip roads have their own headings");
+	}
+
+	void TestTrafficValidatorAndPlacing()
+	{
+		using namespace VDS;
+		std::vector<Size2> Sizes;
+		{
+			TrafficPlan Plan = BuildLayout(Layouts::HeadOn, 39, 95.0f, Sizes);
+			Plan.Props[0].YawDeg = 0.0f;
+			Check(ValidateLayout(Plan, Sizes, 39).find("wrong way") != std::string::npos, "A wrong-way ramp is reported");
+		}
+		{
+			TrafficPlan Plan = BuildLayout(Layouts::Pileup, 14, 70.0f, Sizes);
+			Plan.Vehicles[5].YawDeg = 180.0f;
+			Check(ValidateLayout(Plan, Sizes, 14).find("both directions") != std::string::npos, "A two-way lane is reported");
+		}
+		{
+			TrafficPlan Plan = BuildLayout(Layouts::Pileup, 14, 70.0f, Sizes);
+			Plan.Vehicles[5].X = Plan.Vehicles[1].X;
+			Plan.Vehicles[5].Y = Plan.Vehicles[1].Y;
+			Check(ValidateLayout(Plan, Sizes, 14).find("overlaps") != std::string::npos, "An overlap is reported");
+		}
+		{
+			TrafficPlan Plan = BuildLayout(Layouts::Pileup, 14, 70.0f, Sizes);
+			Plan.Props.push_back({ 20000.0f, Road::LaneY[2], 0.0f, LayoutPropType::Blockade });
+			Check(ValidateLayout(Plan, Sizes, 14).find("by itself") != std::string::npos, "Traffic that would crash by itself is reported");
+		}
+		{
+			const LayoutBox Placed{ 2800.0f, Road::LaneY[1], 90.0f, { 280.0f, 105.0f } };
+			const TrafficPlan Plan = BuildLayout(Layouts::Stress, 99, 90.0f, Sizes, { Placed });
+			bool bClear = true;
+			for (size_t i = 0; i < Plan.Vehicles.size(); ++i)
+			{
+				bClear &= !BoxesTouch(Placed, { Plan.Vehicles[i].X, Plan.Vehicles[i].Y, Plan.Vehicles[i].YawDeg, Sizes[i] }, 0.0f);
+			}
+			for (const LayoutProp& P : Plan.Props)
+			{
+				bClear &= !BoxesTouch(Placed, { P.X, P.Y, P.YawDeg, GetPropHalfSize(P.Type) }, 0.0f);
+			}
+			Check(bClear, "A rebuilt layout keeps clear of what the player placed");
+		}
+		{
+			LayoutBox OnRoad{ 1000.0f, -180.0f, 0.0f, { 370.0f, 220.0f } };
+			MoveOntoRoad(Layouts::Pileup, OnRoad);
+			LayoutBox Beside{ 1000.0f, -3000.0f, 0.0f, { 370.0f, 220.0f } };
+			MoveOntoRoad(Layouts::Pileup, Beside);
+			Check(OnRoad.X == 1000.0f && OnRoad.Y == -180.0f && Beside.Y == -Road::HalfW + 220.0f,
+				"A place off the road moves to the nearest edge where the object fits");
+			LayoutBox Side{ 8600.0f, -3000.0f, 90.0f, { 225.0f, 92.5f } };
+			MoveOntoRoad(Layouts::TBone, Side);
+			Check(std::fabs(Side.X - (Road::SideRoadCentreX + Road::SideRoadHalfW - 92.5f)) < 0.1f && std::fabs(Side.Y + 3000.0f) < 0.1f,
+				"A place beside the side road moves onto it");
+			bool bSlipKept = true;
+			const LayoutVehicle Hero = GetHeroStart(Layouts::SlipRoad);
+			LayoutBox Slip{ Hero.X, Hero.Y, Hero.YawDeg, { 245.0f, 102.5f } };
+			MoveOntoRoad(Layouts::SlipRoad, Slip);
+			bSlipKept = std::fabs(Slip.X - Hero.X) < 0.5f && std::fabs(Slip.Y - Hero.Y) < 0.5f;
+			Check(bSlipKept, "A place on the slip road stays put");
+		}
+	}
 }
 
 int main()
@@ -747,6 +876,9 @@ int main()
 	TestChallengeRules();
 	TestChallengeFacts();
 	TestChallengeInvolvement();
+	TestTrafficLayoutRules();
+	TestTrafficSettingsAndHeadings();
+	TestTrafficValidatorAndPlacing();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

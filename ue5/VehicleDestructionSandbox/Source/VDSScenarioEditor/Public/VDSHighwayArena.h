@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "VDSTypes.h"
+#include "Core/TrafficLayout.h"
 #include "VDSHighwayArena.generated.h"
 
 class ADirectionalLight;
@@ -135,10 +136,32 @@ public:
 	/** Takes effect at the next rebuild. */
 	void SetHeroChoice(int32 Choice);
 
-	static constexpr float DefaultTrafficSpeedMps = 26.0f;
-
+	/** Real speed of the layout's fastest traffic; slower rows keep their share of it. */
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
-	float StagedTrafficSpeedMps = DefaultTrafficSpeedMps;
+	float StagedTrafficSpeedMps = 70.0f / 3.6f;
+
+	/** Speed and number of vehicles chosen for a layout. */
+	VDS::LayoutSettings GetLayoutSettings(EVDSCrashPreset Preset);
+	/** A new speed takes effect at once; a new number at the next rebuild. Saved unless this is a test run. */
+	void SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings);
+
+	/** True when a rebuild would set the traffic out differently. */
+	bool NeedsRelayout();
+	bool IsVehicleCountPending();
+	/** True at the layout's standard speed and number, the only settings that count for medals. */
+	bool IsAtStandardSettings() const;
+
+	/** A bot run, showcase or layout check, or settings given on the command line: nothing is loaded or saved. */
+	static bool IsTestRun();
+
+	/**
+	 * Puts an object on the road under the aim, facing as its traffic does, then turned by TurnDeg.
+	 * Refused, with OutMessage saying why, if the place is taken.
+	 */
+	bool PlaceStagedObject(EVDSStagingBrush Brush, const FVector& ViewLocation, const FVector& ViewDirection, float TurnDeg, FString& OutMessage);
+
+	/** The first layout rule the staged layout breaks, or nothing. For layouts as built, with nothing placed. */
+	FString ValidateStagedLayout() const;
 
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|Staging")
 	bool bIsStagingFrozen = true;
@@ -169,9 +192,6 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Staging")
 	void CycleHeroVehicleCategory();
-
-	UFUNCTION(BlueprintCallable, Category = "PileupLab|Staging")
-	void AdjustTrafficSpeedMps(float DeltaMps);
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Staging")
 	void SpawnRunawayConvoyWave();
@@ -213,6 +233,7 @@ public:
 	AVDSDestructibleVehicle* GetPlayerVehicle() const { return PlayerVehicle.Get(); }
 
 	const TArray<TObjectPtr<AVDSDestructibleVehicle>>& GetVehicles() const { return SpawnedVehicles; }
+	const TArray<TObjectPtr<AVDSCrashProp>>& GetProps() const { return SpawnedProps; }
 
 	/** True once the player has placed or deleted anything in this layout. */
 	bool IsLayoutEdited() const { return bLayoutEdited; }
@@ -254,7 +275,8 @@ private:
 	void ClearProps();
 	void ClearDebris();
 	void SpawnFleetFromSubsystem();
-	void PopulatePresetLayout(EVDSCrashPreset Preset);
+	/** Sets the traffic out afresh. bKeepPlaced keeps the objects the player placed. */
+	void PopulatePresetLayout(EVDSCrashPreset Preset, bool bKeepPlaced);
 
 	static FLinearColor PaintColourForIndex(int32 Index);
 
@@ -269,6 +291,12 @@ private:
 	TArray<FVDSStagedVehicleDef> StagedVehicles;
 	TArray<FVDSStagedPropDef> StagedProps;
 	bool bLayoutEdited = false;
+	TMap<EVDSCrashPreset, VDS::LayoutSettings> LayoutChoices;
+	/** The settings the staged layout was set out with. */
+	VDS::LayoutSettings BuiltSettings;
+	/** Junction traffic goes round from LoopMinX + LoopLength back to LoopMinX. */
+	float LoopMinX = 0.0f;
+	float LoopLength = 0.0f;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSDestructibleVehicle>> SpawnedVehicles;

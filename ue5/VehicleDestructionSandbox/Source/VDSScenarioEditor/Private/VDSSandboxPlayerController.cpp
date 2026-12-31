@@ -22,6 +22,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "VDSLayoutCheck.h"
 #include "UnrealClient.h"
 
 AVDSSandboxPlayerController::AVDSSandboxPlayerController()
@@ -41,8 +42,15 @@ void AVDSSandboxPlayerController::BeginPlay()
 		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Enabled via -VDSAutoShowcase. Capturing 4 QA frames then exiting cleanly."));
 		return;
 	}
-	InitModeBot();
-	if (ModeBot)
+	if (FParse::Param(FCommandLine::Get(), TEXT("VDSLayoutCheck")))
+	{
+		LayoutCheck = MakeShared<FVDSLayoutCheck>();
+	}
+	else
+	{
+		InitModeBot();
+	}
+	if (ModeBot || LayoutCheck)
 	{
 		bAutoImpactSlowMo = false;
 	}
@@ -78,6 +86,8 @@ void AVDSSandboxPlayerController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::N, IE_Pressed, this, &AVDSSandboxPlayerController::TriggerRunawayWave);
 	InputComponent->BindKey(EKeys::RightBracket, IE_Pressed, this, &AVDSSandboxPlayerController::IncreaseTrafficSpeed);
 	InputComponent->BindKey(EKeys::LeftBracket, IE_Pressed, this, &AVDSSandboxPlayerController::DecreaseTrafficSpeed);
+	InputComponent->BindKey(EKeys::Period, IE_Pressed, this, &AVDSSandboxPlayerController::MoreVehicles);
+	InputComponent->BindKey(EKeys::Comma, IE_Pressed, this, &AVDSSandboxPlayerController::FewerVehicles);
 
 	InputComponent->BindKey(EKeys::T, IE_Pressed, this, &AVDSSandboxPlayerController::CycleSlowMo);
 	InputComponent->BindKey(EKeys::K, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleAutoSlowMo);
@@ -268,7 +278,16 @@ void AVDSSandboxPlayerController::PlayerTick(float DeltaTime)
 	// -ExecCmds runs at the end of the first frame, so wait for the second.
 	if (StartupTicks < 2 && ++StartupTicks == 2 && !(GetWorld() && GetWorld()->IsPlayingReplay()))
 	{
-		VDSGraphics::StartUp(bAutoShowcaseMode || ModeBot.IsValid());
+		VDSGraphics::StartUp(bAutoShowcaseMode || ModeBot.IsValid() || LayoutCheck.IsValid());
+	}
+	if (LayoutCheck && StartupTicks >= 2)
+	{
+		AVDSHighwayArena* Arena = GetArena();
+		if (Arena && LayoutCheck->Tick(*Arena))
+		{
+			FPlatformMisc::RequestExitWithStatus(false, LayoutCheck->Failures > 0 ? 1 : 0);
+			LayoutCheck.Reset();
+		}
 	}
 
 	// Track real (undilated) delta time for smooth auto impact slow-mo recovery.
@@ -675,34 +694,23 @@ void AVDSSandboxPlayerController::CycleHeroVehicle()
 	}
 }
 
-void AVDSSandboxPlayerController::IncreaseTrafficSpeed()
+void AVDSSandboxPlayerController::StepTraffic(int32 SpeedSteps, int32 VehicleSteps)
 {
-	if (UWorld* World = GetWorld())
-	{
-		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
-		{
-			if (AVDSHighwayArena* Arena = GM->GetArena())
-			{
-				Arena->AdjustTrafficSpeedMps(3.0f);
-				SetToast(FString::Printf(TEXT("AI Traffic Speed: %.0f km/h"), Arena->StagedTrafficSpeedMps * 3.6f));
-			}
-		}
-	}
-}
+	AVDSHighwayArena* Arena = GetArena();
+	if (!Arena || (VehicleSteps != 0 && !bInStagingMode)) return;
 
-void AVDSSandboxPlayerController::DecreaseTrafficSpeed()
-{
-	if (UWorld* World = GetWorld())
+	VDS::LayoutSettings Settings = Arena->GetLayoutSettings(Arena->ActivePreset);
+	if (SpeedSteps != 0) Settings.SpeedKmh = VDS::StepTrafficSpeed(Settings.SpeedKmh, SpeedSteps);
+	if (VehicleSteps != 0)
 	{
-		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
-		{
-			if (AVDSHighwayArena* Arena = GM->GetArena())
-			{
-				Arena->AdjustTrafficSpeedMps(-3.0f);
-				SetToast(FString::Printf(TEXT("AI Traffic Speed: %.0f km/h"), Arena->StagedTrafficSpeedMps * 3.6f));
-			}
-		}
+		Settings.Vehicles = VDS::StepVehicleCount(UVDSChallengeSubsystem::GetLayoutIndex(Arena->ActivePreset), Settings.Vehicles, VehicleSteps);
 	}
+	Arena->SetLayoutSettings(Arena->ActivePreset, Settings);
+	if (bInStagingMode && Arena->NeedsRelayout())
+	{
+		Arena->RebuildFromStagedLayout(true);
+	}
+	SetToast(FString::Printf(TEXT("Traffic: %.0f km/h, %d vehicles"), Settings.SpeedKmh, Settings.Vehicles));
 }
 
 void AVDSSandboxPlayerController::TriggerRunawayWave()
@@ -734,14 +742,14 @@ void AVDSSandboxPlayerController::RotatePlacementCW()
 {
 	if (!bInStagingMode) return;
 	PlacementYawDeg = FMath::Fmod(PlacementYawDeg + 15.0f + 360.0f, 360.0f);
-	SetToast(FString::Printf(TEXT("Placement Yaw: %.0f deg"), PlacementYawDeg));
+	SetToast(FString::Printf(TEXT("Turned %.0f deg from the lane"), PlacementYawDeg));
 }
 
 void AVDSSandboxPlayerController::RotatePlacementCCW()
 {
 	if (!bInStagingMode) return;
 	PlacementYawDeg = FMath::Fmod(PlacementYawDeg - 15.0f + 360.0f, 360.0f);
-	SetToast(FString::Printf(TEXT("Placement Yaw: %.0f deg"), PlacementYawDeg));
+	SetToast(FString::Printf(TEXT("Turned %.0f deg from the lane"), PlacementYawDeg));
 }
 
 void AVDSSandboxPlayerController::CycleSlowMo()
@@ -919,57 +927,26 @@ void AVDSSandboxPlayerController::PlayLastReplay()
 void AVDSSandboxPlayerController::EditorPlaceVehicle()
 {
 	if (!bInStagingMode) return;
-	UWorld* World = GetWorld();
-	if (!World) return;
+	AVDSHighwayArena* Arena = GetArena();
+	if (!Arena) return;
+
+	if (GetChallengeMode() == VDS::ChallengeMode::SetPiece)
+	{
+		const int32 Cost = VDS::SetPieceCost(static_cast<int32>(SelectedBrush));
+		const int32 Left = VDS::GetChallengeSpec(VDS::ChallengeMode::SetPiece,
+			UVDSChallengeSubsystem::GetLayoutIndex(Arena->ActivePreset)).Budget - Arena->GetPlacedCost();
+		if (Cost > Left)
+		{
+			SetToast(FString::Printf(TEXT("Not enough credits: costs %d, %d left"), Cost, Left));
+			return;
+		}
+	}
 
 	FVector Loc; FRotator Rot;
 	GetPlayerViewPoint(Loc, Rot);
-	const FVector End = Loc + Rot.Vector() * 22000.0f;
-
-	FHitResult Hit;
-	if (World->LineTraceSingleByChannel(Hit, Loc, End, ECC_Visibility))
-	{
-		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
-		{
-			if (AVDSHighwayArena* Arena = GM->GetArena())
-			{
-				if (GetChallengeMode() == VDS::ChallengeMode::SetPiece)
-				{
-					const int32 Cost = VDS::SetPieceCost(static_cast<int32>(SelectedBrush));
-					const int32 Left = VDS::GetChallengeSpec(VDS::ChallengeMode::SetPiece,
-						UVDSChallengeSubsystem::GetLayoutIndex(Arena->ActivePreset)).Budget - Arena->GetPlacedCost();
-					if (Cost > Left)
-					{
-						SetToast(FString::Printf(TEXT("Not enough credits: costs %d, %d left"), Cost, Left));
-						return;
-					}
-				}
-				switch (SelectedBrush)
-				{
-				case EVDSStagingBrush::Car:
-				case EVDSStagingBrush::SUV:
-				case EVDSStagingBrush::Van:
-				case EVDSStagingBrush::Bus:
-				case EVDSStagingBrush::Lorry:
-					Arena->SpawnEditorVehicleAt(Hit.ImpactPoint, PlacementYawDeg, SelectedSpawnCategory);
-					SetToast(FString::Printf(TEXT("Placed vehicle (Yaw %.0f deg)"), PlacementYawDeg));
-					break;
-				case EVDSStagingBrush::LaunchRamp:
-					Arena->SpawnEditorPropAt(Hit.ImpactPoint, PlacementYawDeg, EVDSCrashPropType::LaunchRamp);
-					SetToast(TEXT("Placed Launch Ramp"));
-					break;
-				case EVDSStagingBrush::ConcreteBlockade:
-					Arena->SpawnEditorPropAt(Hit.ImpactPoint, PlacementYawDeg, EVDSCrashPropType::ConcreteBlockade);
-					SetToast(TEXT("Placed Concrete Blockade"));
-					break;
-				case EVDSStagingBrush::HazardDrumCluster:
-					Arena->SpawnEditorPropAt(Hit.ImpactPoint, PlacementYawDeg, EVDSCrashPropType::HazardDrumCluster);
-					SetToast(TEXT("Placed Hazard Drum Cluster"));
-					break;
-				}
-			}
-		}
-	}
+	FString Message;
+	Arena->PlaceStagedObject(SelectedBrush, Loc, Rot.Vector(), PlacementYawDeg, Message);
+	SetToast(Message);
 }
 
 void AVDSSandboxPlayerController::EditorDeleteVehicle()

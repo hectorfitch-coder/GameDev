@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/TrafficLayout.h"
 #include "GenericPlatform/GenericWindow.h"
 #include "Scalability.h"
 #include "UObject/Object.h"
@@ -41,6 +42,13 @@ public:
 
 	/** One "mode:layout=score" entry each. Strings with their key, as the ini can drop repeated values. */
 	UPROPERTY(config) TArray<FString> BestScores;
+
+	/** One "layout=speed,vehicles" entry for each layout not at its standard settings. */
+	UPROPERTY(config) TArray<FString> LayoutChoices;
+
+	/** Replaces InOut with the saved choice for a layout, if there is one. */
+	void GetLayoutChoice(int32 Layout, VDS::LayoutSettings& InOut) const;
+	void SetLayoutChoice(int32 Layout, const VDS::LayoutSettings& Choice);
 
 	static UVDSPlayerSettings* Get();
 

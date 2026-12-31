@@ -50,11 +50,11 @@ namespace
 		{
 		case EVDSCrashPreset::JunctionTBone: return TEXT("Junction T-Bone");
 		case EVDSCrashPreset::SlipRoadMerge: return TEXT("Slip-road merge");
-		case EVDSCrashPreset::HighwayPileup15: return TEXT("Highway pileup (15)");
-		case EVDSCrashPreset::RushHourGridlock30: return TEXT("Rush-hour gridlock (30)");
-		case EVDSCrashPreset::OncomingHeadOn40: return TEXT("Oncoming head-on (40)");
-		case EVDSCrashPreset::MegaConvoyRamps55: return TEXT("Mega convoy and ramps (55)");
-		case EVDSCrashPreset::StressPileup100: return TEXT("Stress pileup (100)");
+		case EVDSCrashPreset::HighwayPileup15: return TEXT("Highway pile-up");
+		case EVDSCrashPreset::RushHourGridlock30: return TEXT("Rush-hour gridlock");
+		case EVDSCrashPreset::OncomingHeadOn40: return TEXT("Head-on contraflow");
+		case EVDSCrashPreset::MegaConvoyRamps55: return TEXT("Mega convoy and ramps");
+		case EVDSCrashPreset::StressPileup100: return TEXT("Stress pile-up");
 		default: return TEXT("Custom");
 		}
 	}
@@ -389,6 +389,34 @@ void SVDSPauseMenu::BuildSetupRows()
 			if (Next != WeakArena->ActivePreset) Owner->PendingSetup.Preset = Next;
 		});
 
+	// The traffic settings of the layout shown above. Speed applies at once; a new number needs a rebuild.
+	const auto ShownTraffic = [WeakArena, ShownPreset]() { return WeakArena->GetLayoutSettings(ShownPreset()); };
+	const auto SetTraffic = [this, WeakArena, ShownPreset](const VDS::LayoutSettings& Settings)
+	{
+		WeakArena->SetLayoutSettings(ShownPreset(), Settings);
+		Owner->PendingSetup.bRelayout = Owner->bInStagingMode ? WeakArena->NeedsRelayout() : WeakArena->IsVehicleCountPending();
+	};
+	AddSelector(TEXT("Traffic speed"), TEXT("Speed of this layout's fastest traffic"),
+		[ShownTraffic]() { return FString::Printf(TEXT("%.0f km/h"), ShownTraffic().SpeedKmh); },
+		[ShownTraffic, SetTraffic](int32 Direction)
+		{
+			VDS::LayoutSettings Settings = ShownTraffic();
+			Settings.SpeedKmh = VDS::StepTrafficSpeed(Settings.SpeedKmh, Direction);
+			SetTraffic(Settings);
+		});
+	AddSelector(TEXT("Vehicles"), TEXT("Other vehicles in this layout; takes effect when the crash is rebuilt"),
+		[ShownTraffic]() { return FString::Printf(TEXT("%d"), ShownTraffic().Vehicles); },
+		[ShownTraffic, SetTraffic, ShownPreset](int32 Direction)
+		{
+			VDS::LayoutSettings Settings = ShownTraffic();
+			Settings.Vehicles = VDS::StepVehicleCount(UVDSChallengeSubsystem::GetLayoutIndex(ShownPreset()), Settings.Vehicles, Direction);
+			SetTraffic(Settings);
+		});
+	AddAction(TEXT("Standard traffic"), TEXT("Restores this layout's standard speed and number"), [SetTraffic, ShownPreset]()
+	{
+		SetTraffic(VDS::GetStandardSettings(UVDSChallengeSubsystem::GetLayoutIndex(ShownPreset())));
+	});
+
 	const auto ShownHero = [this, WeakArena]()
 	{
 		return Owner->PendingSetup.HeroChoice.Get(WeakArena->GetHeroChoice());
@@ -415,10 +443,6 @@ void SVDSPauseMenu::BuildSetupRows()
 		{
 			WeakArena->ApplyTimeOfDay(static_cast<EVDSTimeOfDay>(Wrap(static_cast<int32>(WeakArena->ActiveTimeOfDay) + Direction, 4)));
 		});
-
-	AddSelector(TEXT("Traffic speed"), TEXT("Cruising speed of the other vehicles"),
-		[WeakArena]() { return FString::Printf(TEXT("%.0f km/h"), WeakArena->StagedTrafficSpeedMps * 3.6f); },
-		[WeakArena](int32 Direction) { WeakArena->AdjustTrafficSpeedMps(3.0f * Direction); });
 
 	AddSelector(TEXT("Automatic slow motion"), TEXT("Slows time on a heavy impact"),
 		[this]() { return FString(Owner->bAutoImpactSlowMo ? TEXT("On") : TEXT("Off")); },
@@ -707,6 +731,7 @@ void SVDSPauseMenu::BuildControlsRows()
 		{ TEXT("E"), TEXT("Next weather") },
 		{ TEXT("L"), TEXT("Next time of day") },
 		{ TEXT("[ and ]"), TEXT("Traffic speed") },
+		{ TEXT(", and ."), TEXT("Fewer or more vehicles (staging)") },
 		{ TEXT("Staging and spectator"), nullptr },
 		{ TEXT("W A S D, mouse"), TEXT("Fly and look") },
 		{ TEXT("Space / Left Ctrl"), TEXT("Up / down") },

@@ -248,3 +248,14 @@
   3 vehicles hit and 34 to 35 parts. The menu opened, moved to Controls and closed by keyboard. Native tests 53 of 53. DX12, an
   RTX card, a controller and changing graphics settings were not tested.
 - **DLSS packaging script** calls the engine's x64 .NET directly, because the batch files pick the ARM one on this laptop.
+
+## 2026-12-31 (Layout Rules and Per-Layout Traffic Settings; not compiled in Unreal yet)
+
+- **Rules:** layouts are now set out by `Core/TrafficLayout`, plain C++17, and checked against the rules in `docs/highways.md`.
+- **Fixed:** ramps in oncoming lanes face the traffic that reaches them; props are spawned at their exact place, not lifted by
+  Unreal; a jackknifed convoy lorry no longer reaches into the oncoming lane.
+- **Speed and number of vehicles** are chosen for each layout and kept: pause menu, `[` `]`, and `,` `.` in staging. Speed is now the
+  real speed of the fastest traffic, so the standard speeds differ from before by up to 3 km/h. Medals and best scores count only at
+  the standard settings.
+- **Placing:** objects go on the road under the aim, facing as that lane drives; a taken place is refused.
+- **`-VDSLayoutCheck`** builds every layout, checks what was spawned and exits.

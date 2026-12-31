@@ -49,7 +49,8 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
 3. Nothing overlaps anything else at the start, using real vehicle sizes, and everything is on the road and at least 20 m from its ends.
 4. The low end of every ramp faces the traffic that reaches it. Yaw is 0 in a +X lane and 180 in a -X lane.
 5. No moving traffic starts behind a blockade, drums, a ramp or a parked vehicle in its path, so no crash starts without the player. The convoy's two
-   jackknifed lorries therefore block lanes 0 to 2 and leave the oncoming lane 3 clear.
+   jackknifed lorries therefore block lanes 0 to 2 and leave the oncoming lane 3 clear. A lorry too long to stand square between
+   the barrier and lane 3 is angled.
    Ramps in an oncoming lane are the exception: that traffic is meant to jump.
 6. The player's own lane is clear from the start to the first ramp.
 7. At the standard settings every layout looks as it did before, apart from the corrections above. Old and new output are compared.
@@ -93,6 +94,7 @@ is within 300 m of the player. If not, it stops. Junction layouts keep their own
 - Props are created without Unreal's overlap adjustment. It probably lifted ramps by about 60 cm, because the default box overlaps the road before the ramp's own shape exists.
 - The heading starts as that lane's traffic direction. The player's rotation is added to it, so a ramp is right without turning and can still be turned.
 - A place already taken is refused with a message, and costs nothing in Set Piece.
+- A vehicle placed on a side or slip road stays parked.
 
 ## 7. Checks
 

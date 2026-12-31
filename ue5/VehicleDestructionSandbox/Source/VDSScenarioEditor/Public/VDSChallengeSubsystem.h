@@ -43,7 +43,8 @@ public:
 
 	double GetBestScore() const;
 	bool IsNewBest() const { return bNewBest; }
-	bool IsStandardSpeed() const { return bStandardSpeed; }
+	/** False once the run is at any but the standard speed and number: no medal or best score. */
+	bool IsStandardSettings() const { return bStandardSettings; }
 	bool IsLayoutAsShipped() const { return bLayoutAsShipped; }
 
 	/** Off for the test bot, which must not write anything. */
@@ -67,7 +68,7 @@ private:
 	/** Vehicles beyond the Roadblock line, so that each counts once a pass. */
 	TSet<uint32> PastLine;
 	float FactsWait = 0.0f;
-	bool bStandardSpeed = true;
+	bool bStandardSettings = true;
 	bool bLayoutAsShipped = true;
 	bool bNewBest = false;
 	bool bResultRecorded = false;

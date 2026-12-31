@@ -185,7 +185,7 @@ void AVDSSandboxHUD::DrawHUD()
 	float Friction = 0.92f;
 	int32 VehCount = 0;
 	int32 PropCount = 0;
-	float AISpeedKmh = 94.0f;
+	float AISpeedKmh = 70.0f;
 	FString HeroStr = TEXT("SUV");
 	if (Arena)
 	{
@@ -281,6 +281,7 @@ void AVDSSandboxHUD::DrawHUD()
 
 	const UVDSChallengeSubsystem* Challenge = World ? World->GetSubsystem<UVDSChallengeSubsystem>() : nullptr;
 	const bool bMode = Challenge && Challenge->IsModeActive();
+	const TCHAR* const CustomSettingsText = TEXT("Custom settings: no medal or best score");
 	const TCHAR* const MedalNames[] = { TEXT("No medal"), TEXT("Bronze"), TEXT("Silver"), TEXT("Gold"), TEXT("Platinum") };
 	const bool bRunOver = bMode && Challenge->GetRun().GetState() == VDS::ChallengeState::Finished;
 
@@ -299,7 +300,12 @@ void AVDSSandboxHUD::DrawHUD()
 		const FString BrushName = StaticEnum<EVDSStagingBrush>()->GetDisplayNameTextByValue(static_cast<int64>(PC->SelectedBrush)).ToString();
 		BannerBack = FLinearColor(0.08f, 0.14f, 0.06f, 0.88f);
 		AddBanner(TEXT("STAGING TIME -- ENTER to START DRIVING"), FLinearColor(0.48f, 1.0f, 0.58f));
-		AddBanner(FString::Printf(TEXT("Brush: [%s] | Yaw: %.0f deg | Hero: %s | AI: %.0f km/h"), *BrushName, PC->PlacementYawDeg, *HeroStr, AISpeedKmh), FLinearColor(0.92f, 0.96f, 0.92f));
+		AddBanner(FString::Printf(TEXT("Brush: [%s] | Turn: %.0f deg | Hero: %s"), *BrushName, PC->PlacementYawDeg, *HeroStr), FLinearColor(0.92f, 0.96f, 0.92f));
+		if (Arena)
+		{
+			AddBanner(FString::Printf(TEXT("Traffic: %.0f km/h [ ] | %d vehicles , ."), AISpeedKmh,
+				Arena->GetLayoutSettings(Arena->ActivePreset).Vehicles), FLinearColor(0.92f, 0.96f, 0.92f));
+		}
 		if (bMode && Arena)
 		{
 			FString ModeLine = FString::Printf(TEXT("Mode: %s"), UVDSChallengeSubsystem::GetModeName(Challenge->GetMode()));
@@ -333,8 +339,8 @@ void AVDSSandboxHUD::DrawHUD()
 			}
 			AddBanner(RunLine, FLinearColor(1.0f, 0.85f, 0.32f));
 			const int32 Medal = static_cast<int32>(Run.GetMedal());
-			AddBanner(Medal < 4
-				? FString::Printf(TEXT("Next: %s in £%.0f"), MedalNames[Medal + 1], Run.GetToNextMedal())
+			AddBanner(!Challenge->IsStandardSettings() ? FString(CustomSettingsText)
+				: Medal < 4 ? FString::Printf(TEXT("Next: %s in £%.0f"), MedalNames[Medal + 1], Run.GetToNextMedal())
 				: FString(TEXT("Platinum reached")), FLinearColor(0.82f, 0.90f, 1.0f));
 		}
 		else if (PC && PC->bInSpectatorMode)
@@ -371,10 +377,12 @@ void AVDSSandboxHUD::DrawHUD()
 			AddRow(*this, Results, Text, Color, Font, ResultsMaxText);
 		};
 		AddRow(*this, Results, FString::Printf(TEXT("%s RESULTS"), *FString(UVDSChallengeSubsystem::GetModeName(Challenge->GetMode())).ToUpper()), TitleColor, TitleFont, ResultsMaxText);
-		AddRow(*this, Results, MedalNames[Medal], FLinearColor(1.0f, 0.85f, 0.32f), TitleFont, ResultsMaxText);
+		const bool bCounts = Challenge->IsStandardSettings();
+		if (bCounts) AddRow(*this, Results, MedalNames[Medal], FLinearColor(1.0f, 0.85f, 0.32f), TitleFont, ResultsMaxText);
+		else AddResult(CustomSettingsText, FLinearColor(1.0f, 0.72f, 0.36f));
 		AddResult(FString::Printf(TEXT("Score: £%.0f"), Run.GetScore()), FLinearColor::White);
-		if (Medal < 4) AddResult(FString::Printf(TEXT("%s needs £%.0f more"), MedalNames[Medal + 1], Run.GetToNextMedal()), FLinearColor(0.82f, 0.90f, 1.0f));
-		AddResult(FString::Printf(TEXT("Best: £%.0f%s"), Challenge->GetBestScore(), Challenge->IsNewBest() ? TEXT("  NEW BEST") : TEXT("")), FLinearColor(0.45f, 0.96f, 0.62f));
+		if (bCounts && Medal < 4) AddResult(FString::Printf(TEXT("%s needs £%.0f more"), MedalNames[Medal + 1], Run.GetToNextMedal()), FLinearColor(0.82f, 0.90f, 1.0f));
+		if (bCounts) AddResult(FString::Printf(TEXT("Best: £%.0f%s"), Challenge->GetBestScore(), Challenge->IsNewBest() ? TEXT("  NEW BEST") : TEXT("")), FLinearColor(0.45f, 0.96f, 0.62f));
 		AddResult(FString::Printf(TEXT("Vehicles wrecked: %d | Blasts used: %d"), Run.GetWrecks(), Run.GetBlastsUsed()), FLinearColor(0.84f, 0.88f, 0.92f));
 		const TCHAR* Reason = TEXT("");
 		switch (Run.GetEndReason())
@@ -388,7 +396,6 @@ void AVDSSandboxHUD::DrawHUD()
 		default: break;
 		}
 		AddResult(Reason, FLinearColor(0.84f, 0.88f, 0.92f));
-		if (!Challenge->IsStandardSpeed()) AddResult(TEXT("Traffic speed changed: best score not saved"), FLinearColor(1.0f, 0.72f, 0.36f));
 		if (!Challenge->IsLayoutAsShipped()) AddResult(TEXT("Layout changed: best score not saved"), FLinearColor(1.0f, 0.72f, 0.36f));
 		AddResult(TEXT("R Retry  |  M Mode  |  Tab Staging"), FLinearColor(0.48f, 1.0f, 0.58f));
 		const FVector2f Size = RowsSize(Results, RowGap) + FVector2f(2.0f * Pad, 2.0f * Pad);
@@ -415,7 +422,7 @@ void AVDSSandboxHUD::DrawHUD()
 		: TEXT("Esc Menu  |  WASD Drive  |  Shift Nitro  |  Space Handbrake  |  C Camera  |  V Spectator  |  Tab Staging"),
 		BarColor, Font, BarW - 2.0f * Pad);
 	AddRow(*this, Bar, bStaging
-		? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] AI Speed  |  M Mode  |  G Preset  |  L Time  |  E Weather")
+		? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] Speed  |  , . Vehicles  |  M Mode  |  G Preset  |  L Time  |  E Weather")
 		: bMode && (Challenge->GetMode() == VDS::ChallengeMode::SetPiece || Challenge->GetRun().IsFinalSettle())
 			? TEXT("R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
 		: bMode ? TEXT("B Blast  |  R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")

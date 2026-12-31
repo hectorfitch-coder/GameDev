@@ -131,7 +131,7 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 	{
 		UE_LOG(LogTemp, Display, TEXT("[VDSModeBot] %s,%s,%s,%d,%d,%.0f,%s,%d,%d,%d,%.2f,%s,%.3f"),
 			*Bot.ModeName, *Bot.LayoutName, *Bot.DriverName, Bot.Run, Bot.Seed + Bot.Run - 1, Run.GetScore(),
-			BotMedalNames[static_cast<int32>(Run.GetMedal())], Run.GetWrecks(), Run.GetEscapes(), Run.GetBlastsUsed(),
+			BotMedalNames[Challenge->IsStandardSettings() ? static_cast<int32>(Run.GetMedal()) : 0], Run.GetWrecks(), Run.GetEscapes(), Run.GetBlastsUsed(),
 			Run.GetElapsed(), BotEndNames[static_cast<int32>(Run.GetEndReason())], Bot.RestartSeconds);
 		if (Bot.Run >= Bot.Runs)
 		{

@@ -12,6 +12,7 @@ class AVDSHighwayArena;
 class AVDSSpectatorPawn;
 class SVDSPauseMenu;
 class UVDSChallengeSubsystem;
+struct FVDSLayoutCheck;
 struct FVDSModeBot;
 
 /** What the pause menu asks for as it closes. */
@@ -24,8 +25,10 @@ struct FVDSPendingSetup
 	TOptional<int32> HeroChoice; // as AVDSHighwayArena::GetHeroChoice
 	TOptional<int32> RoadPeople;
 	TOptional<VDS::ChallengeMode> Mode;
+	/** The active layout's traffic settings have changed enough to need a rebuild. */
+	bool bRelayout = false;
 
-	bool IsEmpty() const { return !Preset.IsSet() && !HeroChoice.IsSet() && !RoadPeople.IsSet() && !Mode.IsSet(); }
+	bool IsEmpty() const { return !Preset.IsSet() && !HeroChoice.IsSet() && !RoadPeople.IsSet() && !Mode.IsSet() && !bRelayout; }
 };
 
 /**
@@ -120,8 +123,12 @@ private:
 	void CycleWeather();
 	void CycleTimeOfDay();
 	void CycleHeroVehicle();
-	void IncreaseTrafficSpeed();
-	void DecreaseTrafficSpeed();
+	void IncreaseTrafficSpeed() { StepTraffic(1, 0); }
+	void DecreaseTrafficSpeed() { StepTraffic(-1, 0); }
+	void MoreVehicles() { StepTraffic(0, 1); }
+	void FewerVehicles() { StepTraffic(0, -1); }
+	/** Steps the active layout's speed or, in staging, its number of vehicles. */
+	void StepTraffic(int32 SpeedSteps, int32 VehicleSteps);
 	void TriggerRunawayWave();
 	void RotatePlacementCW();
 	void RotatePlacementCCW();
@@ -163,6 +170,8 @@ private:
 	TSharedPtr<SVDSPauseMenu> PauseMenu;
 	/** Set only when the game was launched with -VDSModeBot. */
 	TSharedPtr<FVDSModeBot> ModeBot;
+	/** Set only when the game was launched with -VDSLayoutCheck. */
+	TSharedPtr<FVDSLayoutCheck> LayoutCheck;
 	FVDSPendingSetup PendingSetup;
 	bool bMenuWasPaused = false;
 	bool bMenuSavedCursor = false;

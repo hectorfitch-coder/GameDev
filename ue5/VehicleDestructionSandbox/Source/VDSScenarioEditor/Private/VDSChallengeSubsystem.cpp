@@ -104,6 +104,7 @@ void UVDSChallengeSubsystem::BeginRun(AVDSHighwayArena* InArena)
 	const int32 Layout = GetLayoutIndex(InArena->ActivePreset);
 	if (!VDS::ModeSupportsLayout(Mode, Layout)) return;
 	Run.Start(VDS::GetChallengeSpec(Mode, Layout));
+	bStandardSettings = InArena->IsAtStandardSettings();
 	// Set Piece is all about what the player places.
 	bLayoutAsShipped = Mode == VDS::ChallengeMode::SetPiece || !InArena->IsLayoutEdited();
 }
@@ -114,7 +115,7 @@ void UVDSChallengeSubsystem::ClearRun()
 	Facts = VDS::ChallengeFacts();
 	PastLine.Reset();
 	FactsWait = 0.0f;
-	bStandardSpeed = true;
+	bStandardSettings = true;
 	bLayoutAsShipped = true;
 	bNewBest = false;
 	bResultRecorded = false;
@@ -128,7 +129,7 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 
 	if (Run.IsRunning())
 	{
-		bStandardSpeed &= FMath::IsNearlyEqual(Current->StagedTrafficSpeedMps, AVDSHighwayArena::DefaultTrafficSpeedMps, 0.1f);
+		bStandardSettings &= Current->IsAtStandardSettings();
 		FactsWait -= DeltaTime;
 		if (FactsWait <= 0.0f)
 		{
@@ -270,7 +271,7 @@ double UVDSChallengeSubsystem::GetBestScore() const
 void UVDSChallengeSubsystem::RecordResult()
 {
 	bResultRecorded = true;
-	if (!bSaveBestScores || !bStandardSpeed || !bLayoutAsShipped || Run.GetScore() <= GetBestScore()) return;
+	if (!bSaveBestScores || !bStandardSettings || !bLayoutAsShipped || Run.GetScore() <= GetBestScore()) return;
 
 	const FString Key = GetBestKey();
 	TArray<FString>& Best = UVDSPlayerSettings::Get()->BestScores;
