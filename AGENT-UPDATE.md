@@ -14,7 +14,7 @@ Pileup Lab. Follow this page only.
 
 ## Install or update
 
-1. Tell the owner it will download about 4 GB and needs about 15 GB free, and get their OK. Ask where to
+1. Tell the owner it will download about 5.5 GB and needs about 21 GB free, and get their OK. Ask where to
    put it if `<home>\Pileup-Lab` does not suit them.
 2. Get the updater. In a clone, run `git pull` and use `tools\update\Update-Pileup-Lab.ps1`. Without one,
    download just that file:

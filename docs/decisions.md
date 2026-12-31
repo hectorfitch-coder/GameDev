@@ -204,3 +204,14 @@ The owner asked for the next download to hold everything: ragdolls, real broken 
 pause menu. `test-3` is not published until those are merged and pass the crash tests. Source is still pushed as it is ready.
 Neural rendering stays an off-by-default option that uses only a file the player supplies from NVIDIA; no such file is
 bundled, linked to or downloaded.
+
+## ADR-024: DLSS is built on the laptop; the streamed version has no DLSS (31 December 2026)
+
+The owner chose to build the DLSS version on the laptop, with no cloud cost. It stays a separate release and is not published until
+it has been tested on an RTX card. The cloud streaming test uses the normal build, because NVIDIA's licence restricts DLSS in cloud services.
+
+## ADR-025: The fully destructible SUV is a player-only car (31 December 2026)
+
+The owner asked for the `SUVDamage` car from the SUV session to be drivable in the game, with its known faults left for later.
+It is about 800,000 triangles with one detail level, so traffic keeps the simpler merged SUV. Its source files and plugin are
+kept out of the public repository unless the owner decides otherwise. Work is on `feature/destructible-suv`.

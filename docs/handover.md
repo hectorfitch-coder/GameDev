@@ -1,11 +1,18 @@
 # Handover Note — Pileup Lab
 
-**Last updated:** 31 December 2026 (City Sample world, `ADR-017`; `dist\Pileup-Lab-Win64.zip` = `3808.58 MB`, `74` files)  
+**Last updated:** 31 December 2026, evening (test build 3)  
 **Local repo:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)  
 **GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (public)  
 **Engine:** Unreal Engine `5.9.0` (`++UE5+Release-5.9`, CL `61469031`)
 
 ## Where Things Stand
+
+- **Current state:** `main` is the code of release `test-3`, packaged in `dist\Win64-parts`. Items below this list are older history.
+- **Git worktrees** beside the repo: `vds-dlss` (`feature/dlss`) and `vds-suv` (`feature/destructible-suv`). Their Fab content folders are
+  junctions to this repo's `Content`: remove the junctions before deleting a worktree, or the originals could go with it.
+- **DLSS:** `tools/dlss/Setup-DLSS.ps1`, then `Build-DLSS.ps1`, in `vds-dlss`. Needs an RTX test before publishing.
+- **Destructible SUV:** package copied to `C:/Users/hecto/code/vds-suv-package`. Read its `HANDOVER_PILEUP_LAB.md`.
+- **Unreal builds:** one at a time on this laptop. Editor and cook runs add a token to `DefaultEngine.ini`; restore that file before committing.
 
 - **IN PROGRESS (`ADR-018`, `ADR-019`):** Hector's own SUV and a round of speed fixes are on `main`. The packaged build with both is being made in `dist\Win64-new`. Still to check: how the SUV looks and crashes, that sleeping wrecks react when hit, and speed before and after.
 - **Why a clone looks worse:** GitHub has no Fab files (licence), so it shows simple fallback cars and no city. The full game is the packaged build, to be shared as a GitHub release in parts under 2 GB (`dist\release`, not published yet).

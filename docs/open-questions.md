@@ -32,3 +32,8 @@
   build, after `test-3` is published: `gen6n_ultra_win2022`, minimum capacity 0, maximum 1, at most one hour (about $2), then
   delete it all. Open: does an Unreal 5.9 build run there, when AWS lists support up to 5.6? No DLSS in a streamed build.
   AirGPU and an AWS build machine were looked at and not chosen: DLSS is built on the laptop after `test-3`.
+
+- **Destructible SUV:** should its model files (about 150 MB) and plugin source be put in the public repository? Kept out for now.
+- **Test build 3 on an RTX card:** frame rate, which graphics card, and any faults. Waiting for feedback from the owner's brother.
+- **A cloud Windows PC with a GPU:** EC2 GPU limits are 0, but this account may already create one Amazon WorkSpaces `Graphics.g6`
+  desktop in London. Not priced or tried.
