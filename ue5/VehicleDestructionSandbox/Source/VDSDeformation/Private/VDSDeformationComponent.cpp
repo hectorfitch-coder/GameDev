@@ -10,6 +10,7 @@
 #include "GameFramework/Actor.h"
 #include "KismetProceduralMeshLibrary.h"
 #include "ProceduralMeshComponent.h"
+#include <atomic>
 
 UVDSDeformationComponent::UVDSDeformationComponent()
 {
@@ -275,6 +276,17 @@ void UVDSDeformationComponent::CutParts(TConstArrayView<uint8> PartIds, TArray<T
 
 namespace
 {
+	/** Runs Body(First, End) over all vertices, spread over the worker threads: one body section holds most of a car. */
+	template <typename BodyType>
+	void ForVertexRanges(int32 NumVerts, const BodyType& Body)
+	{
+		constexpr int32 RangeSize = 4096;
+		ParallelFor(FMath::DivideAndRoundUp(NumVerts, RangeSize), [NumVerts, &Body](int32 Range)
+		{
+			Body(Range * RangeSize, FMath::Min((Range + 1) * RangeSize, NumVerts));
+		});
+	}
+
 	void SumFaceNormals(const TArray<FVector>& Verts, const TArray<int32>& Tris, TArray<FVector>& Out)
 	{
 		Out.Init(FVector::ZeroVector, Verts.Num());
@@ -365,15 +377,25 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 		FVDSBoundMeshSection& Sec = BoundSections[SecIdx];
 		FSectionResult& Res = Results[SecIdx];
 		const int32 NumVerts = Sec.RestVerticesCm.Num();
-		for (int32 i = 0; i < NumVerts; ++i)
+		std::atomic<bool> bAnyMoved{ false };
+		ForVertexRanges(NumVerts, [this, &Sec, &bAnyMoved](int32 First, int32 End)
 		{
-			const FVector NewPos = Sec.RestVerticesCm[i] + EvaluateLocalDisplacementCm(Sec.RestVerticesCm[i]);
-			if (!NewPos.Equals(Sec.DeformedVerticesCm[i], 0.05))
+			bool bMoved = false;
+			for (int32 i = First; i < End; ++i)
 			{
-				Sec.DeformedVerticesCm[i] = NewPos;
-				Res.bChanged = true;
+				const FVector NewPos = Sec.RestVerticesCm[i] + EvaluateLocalDisplacementCm(Sec.RestVerticesCm[i]);
+				if (!NewPos.Equals(Sec.DeformedVerticesCm[i], 0.05))
+				{
+					Sec.DeformedVerticesCm[i] = NewPos;
+					bMoved = true;
+				}
 			}
-		}
+			if (bMoved)
+			{
+				bAnyMoved = true;
+			}
+		});
+		Res.bChanged = bAnyMoved;
 		if (!Res.bChanged)
 		{
 			return;
@@ -382,11 +404,14 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 		if (Sec.bPaint)
 		{
 			Res.Colors.SetNumUninitialized(NumVerts);
-			for (int32 i = 0; i < NumVerts; ++i)
+			ForVertexRanges(NumVerts, [this, &Sec, &Res, &ScratchedMetalCol](int32 First, int32 End)
 			{
-				const float ScrapeT = FMath::SmoothStep(0.18f, 0.72f, EvaluateLocalStrain(Sec.RestVerticesCm[i]));
-				Res.Colors[i] = FMath::Lerp(Sec.RestColors[i], ScratchedMetalCol, ScrapeT);
-			}
+				for (int32 i = First; i < End; ++i)
+				{
+					const float ScrapeT = FMath::SmoothStep(0.18f, 0.72f, EvaluateLocalStrain(Sec.RestVerticesCm[i]));
+					Res.Colors[i] = FMath::Lerp(Sec.RestColors[i], ScratchedMetalCol, ScrapeT);
+				}
+			});
 		}
 
 		// Turn each authored normal by as much as the faces around it turned. This keeps the model's own smooth and hard
@@ -399,18 +424,25 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 		SumFaceNormals(Sec.DeformedVerticesCm, Sec.CachedTriangles, FaceNormals);
 		Res.Normals = Sec.RestNormals;
 		Res.Tangents = Sec.RestTangents;
-		for (int32 i = 0; i < NumVerts; ++i)
+		ForVertexRanges(NumVerts, [&Sec, &Res, &FaceNormals](int32 First, int32 End)
 		{
-			const FVector From = Sec.RestFaceNormals[i].GetSafeNormal();
-			const FVector To = FaceNormals[i].GetSafeNormal();
-			if (From.IsZero() || To.IsZero() || FVector::DotProduct(From, To) > 0.99999)
+			for (int32 i = First; i < End; ++i)
 			{
-				continue;
+				if (FaceNormals[i] == Sec.RestFaceNormals[i])
+				{
+					continue; // most of the car has not moved
+				}
+				const FVector From = Sec.RestFaceNormals[i].GetSafeNormal();
+				const FVector To = FaceNormals[i].GetSafeNormal();
+				if (From.IsZero() || To.IsZero() || FVector::DotProduct(From, To) > 0.99999)
+				{
+					continue;
+				}
+				const FQuat Turn = FQuat::FindBetweenNormals(From, To);
+				Res.Normals[i] = Turn.RotateVector(Sec.RestNormals[i]);
+				Res.Tangents[i].TangentX = Turn.RotateVector(Sec.RestTangents[i].TangentX);
 			}
-			const FQuat Turn = FQuat::FindBetweenNormals(From, To);
-			Res.Normals[i] = Turn.RotateVector(Sec.RestNormals[i]);
-			Res.Tangents[i].TangentX = Turn.RotateVector(Sec.RestTangents[i].TangentX);
-		}
+		});
 	});
 
 	UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
