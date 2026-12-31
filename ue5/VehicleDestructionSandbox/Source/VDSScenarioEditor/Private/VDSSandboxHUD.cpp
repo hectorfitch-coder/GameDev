@@ -231,8 +231,11 @@ void AVDSSandboxHUD::DrawHUD()
 	DrawRows(Status, Margin, Margin, LeftW, PanelColor);
 
 	// --- Top-right fictional property-damage scoreboard, and the injury report under it ---
+	const UVDSChallengeSubsystem* Challenge = World ? World->GetSubsystem<UVDSChallengeSubsystem>() : nullptr;
+	const bool bMode = Challenge && Challenge->IsModeActive();
+	// A mode has its own score, so no second one is shown.
 	FVDSHudRows Damage;
-	AddRow(*this, Damage, TEXT("PROPERTY DAMAGE"), TitleColor, TitleFont, SideMaxText);
+	AddRow(*this, Damage, bMode ? TEXT("DAMAGE") : TEXT("PROPERTY DAMAGE"), TitleColor, TitleFont, SideMaxText);
 	auto AddDamage = [&](const FString& Text, const FLinearColor& Color)
 	{
 		AddRow(*this, Damage, Text, Color, Font, SideMaxText);
@@ -242,8 +245,11 @@ void AVDSSandboxHUD::DrawHUD()
 		if (UVDSScoringSubsystem* Scoring = World->GetSubsystem<UVDSScoringSubsystem>())
 		{
 			const FVDSDamageTelemetry T = Scoring->GetDamageTelemetry();
-			AddDamage(FString::Printf(TEXT("Damage Value: £%.0f"), T.TotalPropertyDamage), FLinearColor::White);
-			AddDamage(FString::Printf(TEXT("Chain Bonus:  £%.0f (Peak x%d)"), T.ChainBonusScore, T.PeakCombo), FLinearColor(0.45f, 0.96f, 0.62f));
+			if (!bMode)
+			{
+				AddDamage(FString::Printf(TEXT("Damage Value: £%.0f"), T.TotalPropertyDamage), FLinearColor::White);
+				AddDamage(FString::Printf(TEXT("Chain Bonus:  £%.0f (Peak x%d)"), T.ChainBonusScore, T.PeakCombo), FLinearColor(0.45f, 0.96f, 0.62f));
+			}
 			AddDamage(FString::Printf(TEXT("Vehicles Hit: %d | Parts: %d"), T.VehiclesDamaged, T.DetachedParts), FLinearColor(0.84f, 0.88f, 0.92f));
 			AddDamage(FString::Printf(TEXT("Glass: %d | Combo: x%d"), T.ShatteredGlassPanes, T.CurrentCombo), FLinearColor(0.75f, 0.88f, 1.0f));
 		}
@@ -279,8 +285,6 @@ void AVDSSandboxHUD::DrawHUD()
 		DrawRows(Injuries, RightX, Margin + DamageH + Pad, RightW, PanelColor);
 	}
 
-	const UVDSChallengeSubsystem* Challenge = World ? World->GetSubsystem<UVDSChallengeSubsystem>() : nullptr;
-	const bool bMode = Challenge && Challenge->IsModeActive();
 	const TCHAR* const CustomSettingsText = TEXT("Custom settings: no medal or best score");
 	const TCHAR* const MedalNames[] = { TEXT("No medal"), TEXT("Bronze"), TEXT("Silver"), TEXT("Gold"), TEXT("Platinum") };
 	const bool bRunOver = bMode && Challenge->GetRun().GetState() == VDS::ChallengeState::Finished;
