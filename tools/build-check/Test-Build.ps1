@@ -57,7 +57,7 @@ function Read-FrameTimes([string]$Path) {
 function Read-Run([string]$Dir, [string]$Id) {
     $R = [ordered]@{ id = $Id; status = 'no log'; avgFrameMs = $null; worstFrameMs = $null; p95FrameMs = $null; avgFps = $null
         frameSource = $null; framesMeasured = 0; speedBeforeImpactKmh = $null; impactSpeedKmh = $null; vehiclesHit = $null
-        looseParts = $null; crushM = $null; contacts = $null; partsOff = @(); nitroInCrash = $null; glass = $null; damageValue = $null; screenshots = 0; errors = @(); warnings = 0 }
+        looseParts = $null; crushM = $null; contacts = $null; partsOff = @(); nitroInCrash = $null; softSuv = $false; glass = $null; damageValue = $null; screenshots = 0; errors = @(); warnings = 0 }
     $R.screenshots = @(Get-ChildItem $Dir -Filter "$Id-VDS_QA_*.png" -ErrorAction SilentlyContinue).Count
     $Log = Join-Path $Dir "$Id.log"
     if (-not (Test-Path -LiteralPath $Log)) { return [pscustomobject]$R }
@@ -66,6 +66,7 @@ function Read-Run([string]$Dir, [string]$Id) {
     $Start = Get-Stamp (& $Find 'Launching Driving Time'); $End = Get-Stamp (& $Find 'Shot 4/4')
     $Done = & $Find 'All 4 shots captured'; $Exit = & $Find 'LogExit: Exiting.'
     $R.status = if ($Done -and $Exit) { 'closed normally' } elseif ($Done) { 'finished, but did not close normally' } else { 'did not finish' }
+    $R.softSuv = [bool](& $Find 'Soft SUV test: on')
     if ((& $Find 'Shot 2/4') -match 'Speed=([\d.]+)') { $R.speedBeforeImpactKmh = [double]$Matches[1] }
     # The destructible SUV's own crash log. Its speed is from just before the contact. The road counts as a contact too.
     $Crash = @($Lines | Where-Object { $_.Contains('[SUVCrash]') })
@@ -137,12 +138,20 @@ function Get-OtherWork([switch]$Quick) {
     }
     $Found | Select-Object -Unique
 }
-function Test-OwnGame($Process) { $BuildDir -and $Process.Path -and $Process.Path.StartsWith("$BuildDir\", [StringComparison]::OrdinalIgnoreCase) }
+function Test-OwnGame($Process) {
+    if (-not $BuildDir) { return $false }
+    if (-not $Process.Path) { # it is starting or closing: look again
+        Start-Sleep -Milliseconds 300; $Process = Get-Process -Id $Process.Id -ErrorAction SilentlyContinue
+        if (-not $Process) { return $true } # gone, so it is nobody's running game
+    }
+    [bool]$Process.Path -and $Process.Path.StartsWith("$BuildDir\", [StringComparison]::OrdinalIgnoreCase)
+}
 
 function Get-Problems($Run) {
     if ($Run.status -ne 'closed normally') { $Run.status }
     if ($Run.errors.Count) { "$($Run.errors.Count) errors" }
     if ($Run.screenshots -ne 4) { "$($Run.screenshots) of 4 pictures" }
+    if ($Run.id -like 'suv_*' -and -not $Run.softSuv) { 'not the destructible SUV' }
     if (-not $Run.vehiclesHit) { 'no vehicle was hit' }
     if (-not $Run.avgFrameMs) { 'no frame time' }
     if ($CrashLog -and $Run.id -like 'suv_*' -and -not $Run.contacts) { 'crash log is empty' }
@@ -167,18 +176,22 @@ function Save-Results {
     $Text = @("# $Name", '')
     if ($Stopped) { $Text += "**Stopped early:** $Stopped", '' }
     if (-not $NoNitro) { $Text += 'Without nitro: not tested, because this build has no `-VDSNoNitro` switch.', '' }
-    $Text += '## Medians', '', '| Test | Runs | Average ms (range) | Worst ms | FPS | Average ms before | Change |', '|---|---|---|---|---|---|---|'
+    $Text += '## Medians', '', '| Test | Runs | Average ms (range) | Worst ms | FPS | Average ms before (range) | Change |', '|---|---|---|---|---|---|---|'
+    $NotCompared = 0
     foreach ($Group in $Runs | Group-Object { Get-Group $_.id }) {
         $Good = @($Group.Group | Where-Object { -not $_.problems.Count }); $Average = Get-Median $Good.avgFrameMs
         $Range = if ($Good.Count) { $M = $Good.avgFrameMs | Measure-Object -Minimum -Maximum; "$Average ($($M.Minimum) to $($M.Maximum))" } else { 'no good run' }
         $Then = '-'; $Change = '-'
         if ($Base) {
-            $Old = @($Base.runs | Where-Object { (Get-Group $_.id) -eq $Group.Name -and -not $_.problems.Count }); $Then = & $Show (Get-Median $Old.avgFrameMs)
+            $Old = @($Base.runs | Where-Object { (Get-Group $_.id) -eq $Group.Name -and -not $_.problems.Count }); $Was = $Old.avgFrameMs | Measure-Object -Minimum -Maximum
+            $Then = if ($Old.Count) { "$(Get-Median $Old.avgFrameMs) ($($Was.Minimum) to $($Was.Maximum))" } else { 'no good run' }
             $Sources = @(@($Good.frameSource) + @($Old.frameSource) | Select-Object -Unique)
             $Change = if (-not $Good.Count -or -not $Old.Count) { 'not comparable: no good run' }
                 elseif ((& $Plain $Base.settings) -ne (& $Plain $Used)) { 'not comparable: different settings' }
                 elseif ($Sources.Count -ne 1) { 'not comparable: frame times from different sources' }
+                elseif ($M.Minimum -le $Was.Maximum -and $Was.Minimum -le $M.Maximum) { 'no clear difference' }
                 else { $Percent = [math]::Round(100 * ($Average / (Get-Median $Old.avgFrameMs) - 1), 1); "$([math]::Abs($Percent))% $(if ($Percent -gt 0) { 'slower' } else { 'faster' })" }
+            if ($Change -like 'not comparable*') { $NotCompared++ }
         }
         $Text += "| $($Group.Name) | $($Good.Count) of $($Group.Count) good | $Range | $(& $Show (Get-Median $Good.worstFrameMs)) | $(if ($Average) { [math]::Round(1000 / $Average, 1) }) | $Then | $Change |"
     }
@@ -187,7 +200,7 @@ function Save-Results {
         $Text += "| $($Run.id) | $(& $Show $Run.avgFrameMs) | $(& $Show $Run.worstFrameMs) | $(& $Show $Run.speedBeforeImpactKmh) | $(& $Show $Run.impactSpeedKmh) | $(& $Show $Run.crushM) | $(& $Show $Run.vehiclesHit) | $(& $Show $Run.looseParts) | $($Run.frameSource), $($Run.framesMeasured) frames | $($Run.problems -join '; ') |"
     }
     $Text | Set-Content -LiteralPath "$Out\summary.md" -Encoding utf8
-    @($Runs | Where-Object { $_.problems.Count }).Count
+    @($Runs | Where-Object { $_.problems.Count }).Count + $NotCompared
 }
 
 function Invoke-Game([string]$Folder, [string]$Id, [string]$Extra) {
@@ -213,7 +226,8 @@ if ($ReadOnly) {
     $Out = (Resolve-Path -LiteralPath $ReadOnly).Path; $BuildDir = $null
     $Old = Join-Path $Out 'results.json'
     $Meta = if (Test-Path -LiteralPath $Old) { Get-Content -LiteralPath $Old -Raw | ConvertFrom-Json }
-    $Ids = @(Get-ChildItem -LiteralPath $Out -Filter '*.log' | Sort-Object Name | ForEach-Object BaseName)
+    $Ids = @(@($Meta.runs.id) + @(Get-ChildItem -LiteralPath $Out -Filter '*.log' | Sort-Object Name | ForEach-Object BaseName) | Where-Object { $_ } | Select-Object -Unique)
+    if (-not $Ids.Count) { throw "$Out holds no runs." }
     if (-not $Name) { $Name = if ($Meta) { $Meta.name } else { Split-Path $Out -Leaf } }
     $Made = $Meta.made; $Build = $Meta.build; $Checkout = $Meta.checkout; $Stopped = $Meta.stoppedEarly
     $Used = if ($Meta) { $Meta.settings } else { 'unknown' }
@@ -254,4 +268,4 @@ if ($ReadOnly) {
 }
 Get-Content -LiteralPath "$Out\summary.md"
 Write-Host "Results: $Out\results.json"
-if ($Bad -or $Stopped) { Write-Host 'NEEDS A LOOK: see Problems.'; exit 1 }
+if ($Bad -or $Stopped) { Write-Host 'NEEDS A LOOK: see Problems and Change.'; exit 1 }
