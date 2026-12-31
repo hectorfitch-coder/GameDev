@@ -215,3 +215,7 @@ it has been tested on an RTX card. The cloud streaming test uses the normal buil
 The owner asked for the `SUVDamage` car from the SUV session to be drivable in the game, with its known faults left for later.
 It is about 800,000 triangles with one detail level, so traffic keeps the simpler merged SUV. Its source files and plugin are
 kept out of the public repository unless the owner decides otherwise. Work is on `feature/destructible-suv`.
+
+## 2026-12-31 — Publish the combined DLSS and destructible SUV build
+
+The owner chose to publish it on GitHub as `dlss-suv-test-1`, including three damage-plugin data files but not the plugin's source.

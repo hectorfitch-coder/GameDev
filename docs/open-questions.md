@@ -39,3 +39,5 @@
   London now: $25 a month plus $2.93 an hour with AutoStop (31 December 2026, before tax). It needs a directory first. Not created.
 - **DLSS test (decided 31 December 2026):** the owner's brother tests a private copy on his RTX PC. Nothing is to be created on AWS, so
   the WorkSpaces PC is not set up and the GameLift Streams test above is on hold until the owner asks for it again.
+- **Destructible SUV on an RTX card:** frame rate in a crash, and whether its break-up is too heavy. Not tested there.
+- **Is the destructible SUV's break-up realistic?** The crash test holds nitro throughout, and the ram shove in `TryNitroRam` can add speed to what it hits. The laptop runs at 4-5 fps, while the crush solver handles at most 0.05 s a frame. Repeat it on an RTX card without nitro, and log impact speed, crush depth and each part as it comes off.
