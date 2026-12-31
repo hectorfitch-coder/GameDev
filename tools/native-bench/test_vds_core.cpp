@@ -186,6 +186,39 @@ namespace
 		Check(Sim.GetDamageSummary().VehiclesDamaged == 0 && Sim.GetPooledDebrisCount() == 0,
 			"Simulator reset clears damage summary and pooled debris");
 	}
+
+	void TestStrainStressAndDeformedBounds()
+	{
+		VDS::DeformationLattice Car(VDS::VehicleCategory::Car, 7, 4, 11);
+		VDS::Vec3 RestMin, RestMax;
+		Car.ComputeDeformedBoundsMeters(RestMin, RestMax);
+		const float RestLen = RestMax.z - RestMin.z;
+
+		VDS::ImpactEvent Hit;
+		Hit.LocalPoint = { 0.0f, 0.15f, Car.GetSpec().DimensionsMeters.z * 0.48f };
+		Hit.LocalDirection = { 0.0f, 0.0f, -1.0f };
+		Hit.ImpulseNs = 9000.0f;
+		Hit.ContactRadius = 1.15f;
+		Car.ApplyImpact(Hit);
+		const float Stress1 = Car.GetPartStressRatio(VDS::DetachablePartId::Bonnet);
+
+		Hit.ImpulseNs = 16000.0f;
+		Hit.ContactRadius = 1.65f; // Full-width barrier/vehicle frontal crush
+		Car.ApplyImpact(Hit);
+		const float Stress2 = Car.GetPartStressRatio(VDS::DetachablePartId::Bonnet);
+
+		const VDS::Vec3 NoseVertex = { 0.0f, 0.15f, Car.GetSpec().DimensionsMeters.z * 0.48f };
+		const VDS::Vec3 RearVertex = { 0.0f, 0.15f, -Car.GetSpec().DimensionsMeters.z * 0.48f };
+		Check(Car.EvaluateVertexStrain(NoseVertex) > 0.05f && Car.EvaluateVertexStrain(RearVertex) < 1e-4f,
+			"EvaluateVertexStrain is positive at impacted nose and zero at unimpacted rear");
+		Check(Stress1 > 0.0f && Stress2 >= Stress1 && Car.GetFrontDamageRatio() > 0.0f,
+			"Part stress ratio increases monotonically and front damage ratio is positive");
+
+		VDS::Vec3 DefMin, DefMax;
+		Car.ComputeDeformedBoundsMeters(DefMin, DefMax);
+		const float DefLen = DefMax.z - DefMin.z;
+		Check(DefLen < RestLen - 0.02f, "ComputeDeformedBoundsMeters shrinks longitudinal extent after frontal crush");
+	}
 }
 
 int main()
@@ -196,6 +229,7 @@ int main()
 	TestDetachablePartsGlassAndDebris();
 	TestScenarioJsonRoundTrip();
 	TestChainReactionScoringAndSimulator();
+	TestStrainStressAndDeformedBounds();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -24,7 +24,7 @@ void AVDSSandboxHUD::DrawHUD()
 	// --- Top-left status card (sized cleanly to avoid centre banner overlap at 1280x720) ---
 	const float SideW = 295.0f;
 	const float LeftX = 16.0f;
-	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.84f), LeftX, 16.0f, SideW, 172.0f);
+	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.84f), LeftX, 16.0f, SideW, 186.0f);
 	DrawText(TEXT("PILEUP LAB"), FLinearColor(0.98f, 0.62f, 0.14f), LeftX + 12.0f, 24.0f, MedFont, 1.0f);
 
 	FString PhaseStr = TEXT("DRIVING TIME");
@@ -39,11 +39,18 @@ void AVDSSandboxHUD::DrawHUD()
 	float SpeedKmh = 0.0f;
 	float DamagePct = 0.0f;
 	FString CamStr = TEXT("Third Person");
+	FString MechStr = TEXT("Engine: OK");
+	FLinearColor MechCol(0.45f, 0.96f, 0.62f);
 	if (Arena && Arena->GetPlayerVehicle())
 	{
-		SpeedKmh = Arena->GetPlayerVehicle()->GetSpeedKmh();
-		DamagePct = Arena->GetPlayerVehicle()->GetDamagePercent();
-		switch (Arena->GetPlayerVehicle()->ActiveCameraMode)
+		AVDSDestructibleVehicle* PV = Arena->GetPlayerVehicle();
+		SpeedKmh = PV->GetSpeedKmh();
+		DamagePct = PV->GetDamagePercent();
+		if (PV->EngineHealth <= 0.12f) { MechStr = TEXT("Engine: STALLED"); MechCol = FLinearColor(1.0f, 0.25f, 0.22f); }
+		else if (PV->EngineHealth < 0.35f) { MechStr = TEXT("Engine: SMOKING"); MechCol = FLinearColor(1.0f, 0.52f, 0.18f); }
+		else if (PV->EngineHealth < 0.65f) { MechStr = TEXT("Engine: STEAMING"); MechCol = FLinearColor(1.0f, 0.85f, 0.32f); }
+		if (PV->bHasBentAxle) { MechStr += TEXT(" | AXLE BENT"); }
+		switch (PV->ActiveCameraMode)
 		{
 		case EVDSCameraMode::FirstPerson: CamStr = TEXT("First Person"); break;
 		case EVDSCameraMode::ExteriorOrbit: CamStr = TEXT("Exterior Orbit"); break;
@@ -80,10 +87,11 @@ void AVDSSandboxHUD::DrawHUD()
 	DrawText(FString::Printf(TEXT("Preset: %s"), *PresetStr), FLinearColor(0.95f, 0.86f, 0.56f), LeftX + 12.0f, 92.0f, Font, 1.0f);
 	DrawText(FString::Printf(TEXT("Veh: %d | Props: %d | %s"), VehCount, PropCount, *CamStr), FLinearColor(0.82f, 0.85f, 0.90f), LeftX + 12.0f, 112.0f, Font, 1.0f);
 	DrawText(FString::Printf(TEXT("%s / %s (%.2f) | %.2fx"), *ToDStr, *WeatherStr, Friction, UGameplayStatics::GetGlobalTimeDilation(World)), FLinearColor(0.82f, 0.85f, 0.90f), LeftX + 12.0f, 132.0f, Font, 1.0f);
+	DrawText(FString::Printf(TEXT("%s | Auto Slow-Mo [K]: %s"), *MechStr, (PC && PC->bAutoImpactSlowMo) ? TEXT("ON") : TEXT("OFF")), MechCol, LeftX + 12.0f, 150.0f, Font, 1.0f);
 
 	if (PC && !PC->StatusToast.IsEmpty())
 	{
-		DrawText(PC->StatusToast, FLinearColor(0.45f, 0.96f, 0.62f), LeftX + 12.0f, 156.0f, Font, 1.0f);
+		DrawText(PC->StatusToast, FLinearColor(0.45f, 0.96f, 0.62f), LeftX + 12.0f, 168.0f, Font, 1.0f);
 	}
 
 	// --- Top-centre unmistakable Phase Banner (guaranteed non-overlapping gap on 1280x720) ---

@@ -44,6 +44,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "VDS|Prop")
 	void InitialiseProp(EVDSCrashPropType InType);
 
+	UFUNCTION(BlueprintCallable, Category = "VDS|Prop")
+	void InitialiseBreakablePole();
+
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|Prop")
+	bool bIsBreakablePole = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|Prop")
+	bool bPoleSnapped = false;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -60,6 +69,7 @@ private:
 	void BuildLaunchRampMesh();
 	void BuildConcreteBlockadeMesh();
 	void BuildHazardDrumClusterMesh();
+	void BuildBreakableLightPoleMesh();
 	void ApplyDefaultMaterial();
 
 	bool bInitialised = false;

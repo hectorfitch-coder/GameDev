@@ -259,6 +259,59 @@ namespace VDS
 		return Count;
 	}
 
+	float DeformationLattice::GetPartStressRatio(DetachablePartId Part) const
+	{
+		const PartSlot& Slot = Parts[static_cast<size_t>(Part)];
+		if (Slot.bDetached)
+		{
+			return 1.0f;
+		}
+		return Clamp(Slot.AccumulatedStress / std::max(Slot.BreakThreshold, 1.0f), 0.0f, 1.0f);
+	}
+
+	float DeformationLattice::GetFrontDamageRatio() const
+	{
+		const int StartIz = (Nz >= 2) ? (Nz - 2) : 0;
+		float Sum = 0.0f;
+		size_t Count = 0;
+		for (int Iz = StartIz; Iz < Nz; ++Iz)
+		{
+			for (int Iy = 0; Iy < Ny; ++Iy)
+			{
+				for (int Ix = 0; Ix < Nx; ++Ix)
+				{
+					Sum += Nodes[NodeIndex(Ix, Iy, Iz)].PlasticStrain;
+					++Count;
+				}
+			}
+		}
+		return (Count > 0) ? (Sum / static_cast<float>(Count)) : 0.0f;
+	}
+
+	void DeformationLattice::ComputeDeformedBoundsMeters(Vec3& OutMin, Vec3& OutMax) const
+	{
+		if (Nodes.empty())
+		{
+			OutMin = { 0.0f, 0.0f, 0.0f };
+			OutMax = { 0.0f, 0.0f, 0.0f };
+			return;
+		}
+		Vec3 MinV = Nodes[0].RestLocalPos + Nodes[0].Displacement;
+		Vec3 MaxV = MinV;
+		for (const LatticeNode& Node : Nodes)
+		{
+			const Vec3 P = Node.RestLocalPos + Node.Displacement;
+			MinV.x = std::min(MinV.x, P.x);
+			MinV.y = std::min(MinV.y, P.y);
+			MinV.z = std::min(MinV.z, P.z);
+			MaxV.x = std::max(MaxV.x, P.x);
+			MaxV.y = std::max(MaxV.y, P.y);
+			MaxV.z = std::max(MaxV.z, P.z);
+		}
+		OutMin = MinV;
+		OutMax = MaxV;
+	}
+
 	ImpactResult DeformationLattice::ApplyImpact(const ImpactEvent& Event)
 	{
 		ImpactResult Result;
@@ -304,7 +357,17 @@ namespace VDS
 
 			// Strain hardening: already-compressed nodes progressively resist further crush.
 			const float HardeningFactor = 1.0f / (1.0f + 2.8f * Node.PlasticStrain);
-			const float RawCrush = (YieldDeltaV * 0.085f * SmoothFalloff * HardeningFactor) / Node.Stiffness;
+
+			// Normalised node coords for progressive buckling & roof-crush compliance.
+			const float Uz = (Node.RestLocalPos.z + Spec.DimensionsMeters.z * 0.5f) / std::max(Spec.DimensionsMeters.z, 1e-4f);
+			const float Uy = (Node.RestLocalPos.y + Spec.DimensionsMeters.y * 0.5f) / std::max(Spec.DimensionsMeters.y, 1e-4f);
+
+			// Roof-crush compliance on rollover/top-down hits so inverted cars cave in pillars realistically.
+			const float EffectiveStiffness = (Dir.y < -0.45f && Uy >= 0.65f)
+				? std::max(0.55f, Node.Stiffness * 0.55f)
+				: Node.Stiffness;
+
+			const float RawCrush = (YieldDeltaV * 0.085f * SmoothFalloff * HardeningFactor) / EffectiveStiffness;
 
 			if (RawCrush <= 1e-5f)
 			{
@@ -319,6 +382,12 @@ namespace VDS
 			{
 				const Vec3 BulgeDir = Tangential / TangentialLen;
 				Delta += BulgeDir * (RawCrush * 0.18f * (1.0f - Falloff));
+			}
+
+			// BeamNG/Wreckfest-style sheet-metal V-buckling: longitudinal crush folds hood/boot upward.
+			if ((Uz >= 0.65f || Uz <= 0.32f) && Uy >= 0.45f && std::fabs(Dir.z) > 0.45f && Node.PlasticStrain > 0.22f)
+			{
+				Delta.y += RawCrush * 0.55f * (0.3f + Node.PlasticStrain);
 			}
 
 			Vec3 NewDisp = Node.Displacement + Delta;
@@ -447,6 +516,45 @@ namespace VDS
 		const Vec3 Y1 = Lerp(X01, X11, Ty);
 
 		return Lerp(Y0, Y1, Tz);
+	}
+
+	float DeformationLattice::EvaluateVertexStrain(const Vec3& RestLocalPos) const
+	{
+		const Vec3 Half = Spec.DimensionsMeters * 0.5f;
+		const float Ux = Clamp((RestLocalPos.x + Half.x) / std::max(Spec.DimensionsMeters.x, 1e-4f), 0.0f, 1.0f);
+		const float Uy = Clamp((RestLocalPos.y + Half.y) / std::max(Spec.DimensionsMeters.y, 1e-4f), 0.0f, 1.0f);
+		const float Uz = Clamp((RestLocalPos.z + Half.z) / std::max(Spec.DimensionsMeters.z, 1e-4f), 0.0f, 1.0f);
+
+		const float Fx = Ux * static_cast<float>(Nx - 1);
+		const float Fy = Uy * static_cast<float>(Ny - 1);
+		const float Fz = Uz * static_cast<float>(Nz - 1);
+
+		const int Ix0 = std::min(static_cast<int>(Fx), Nx - 2);
+		const int Iy0 = std::min(static_cast<int>(Fy), Ny - 2);
+		const int Iz0 = std::min(static_cast<int>(Fz), Nz - 2);
+
+		const float Tx = Fx - static_cast<float>(Ix0);
+		const float Ty = Fy - static_cast<float>(Iy0);
+		const float Tz = Fz - static_cast<float>(Iz0);
+
+		const float S000 = Nodes[NodeIndex(Ix0,     Iy0,     Iz0)].PlasticStrain;
+		const float S100 = Nodes[NodeIndex(Ix0 + 1, Iy0,     Iz0)].PlasticStrain;
+		const float S010 = Nodes[NodeIndex(Ix0,     Iy0 + 1, Iz0)].PlasticStrain;
+		const float S110 = Nodes[NodeIndex(Ix0 + 1, Iy0 + 1, Iz0)].PlasticStrain;
+		const float S001 = Nodes[NodeIndex(Ix0,     Iy0,     Iz0 + 1)].PlasticStrain;
+		const float S101 = Nodes[NodeIndex(Ix0 + 1, Iy0,     Iz0 + 1)].PlasticStrain;
+		const float S011 = Nodes[NodeIndex(Ix0,     Iy0 + 1, Iz0 + 1)].PlasticStrain;
+		const float S111 = Nodes[NodeIndex(Ix0 + 1, Iy0 + 1, Iz0 + 1)].PlasticStrain;
+
+		const float X00 = S000 + (S100 - S000) * Tx;
+		const float X10 = S010 + (S110 - S010) * Tx;
+		const float X01 = S001 + (S101 - S001) * Tx;
+		const float X11 = S011 + (S111 - S011) * Tx;
+
+		const float Y0 = X00 + (X10 - X00) * Ty;
+		const float Y1 = X01 + (X11 - X01) * Ty;
+
+		return Clamp(Y0 + (Y1 - Y0) * Tz, 0.0f, 1.0f);
 	}
 
 	void DeformationLattice::EvaluateMeshDisplacements(const std::vector<Vec3>& RestPositions,

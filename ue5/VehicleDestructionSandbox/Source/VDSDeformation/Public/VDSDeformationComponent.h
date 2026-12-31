@@ -29,13 +29,13 @@ public:
 	EVDSVehicleCategory VehicleCategory = EVDSVehicleCategory::Car;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Deformation", meta = (ClampMin = "2", ClampMax = "12"))
-	int32 LatticeWidth = VDS::DeformationLattice::DefaultNx;
+	int32 LatticeWidth = 7;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Deformation", meta = (ClampMin = "2", ClampMax = "8"))
-	int32 LatticeHeight = VDS::DeformationLattice::DefaultNy;
+	int32 LatticeHeight = 4;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Deformation", meta = (ClampMin = "2", ClampMax = "16"))
-	int32 LatticeLength = VDS::DeformationLattice::DefaultNz;
+	int32 LatticeLength = 11;
 
 	UPROPERTY(BlueprintAssignable, Category = "VDS|Events")
 	FOnVDSPanelDetached OnPanelDetached;
@@ -67,6 +67,21 @@ public:
 	UFUNCTION(BlueprintPure, Category = "VDS|Deformation")
 	FVector EvaluateLocalDisplacementCm(const FVector& RestLocalPosCm) const;
 
+	UFUNCTION(BlueprintPure, Category = "VDS|Deformation")
+	float EvaluateLocalStrain(const FVector& RestLocalPosCm) const;
+
+	UFUNCTION(BlueprintPure, Category = "VDS|Deformation")
+	float GetFrontDamageRatio() const;
+
+	UFUNCTION(BlueprintPure, Category = "VDS|Deformation")
+	float GetBonnetStressRatio() const;
+
+	UFUNCTION(BlueprintPure, Category = "VDS|Deformation")
+	void GetDeformedBoundsCm(FVector& OutMinCm, FVector& OutMaxCm) const;
+
+	UFUNCTION(BlueprintPure, Category = "VDS|Deformation")
+	float GetPartStressRatioByName(FName PartName) const;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -85,6 +100,7 @@ private:
 		TArray<FVector2D> CachedUVs;
 		TArray<FVector> RestNormals;
 		TArray<FProcMeshTangent> RestTangents;
+		TArray<FLinearColor> RestColors;
 	};
 
 	bool CaptureProcMeshSection(UProceduralMeshComponent* MeshComp, int32 SectionIndex, FVDSBoundMeshSection& OutSection) const;

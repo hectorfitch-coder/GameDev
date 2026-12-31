@@ -1,14 +1,17 @@
 #include "VDSDestructibleVehicle.h"
+#include "VDSCrashFXSubsystem.h"
 #include "VDSDebrisPiece.h"
 #include "VDSDeformationComponent.h"
 #include "Core/DeformationLattice.h"
 #include "Camera/CameraComponent.h"
+#include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
+#include "Sound/SoundBase.h"
 
 AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 {
@@ -29,6 +32,33 @@ AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 	BodyMesh->SetupAttachment(ChassisBox);
 	BodyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	BodyMesh->bUseAsyncCooking = false;
+
+	BonnetMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("BonnetMesh"));
+	BonnetMesh->SetupAttachment(ChassisBox);
+	BonnetMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	BonnetMesh->bUseAsyncCooking = false;
+
+	FrontBumperMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("FrontBumperMesh"));
+	FrontBumperMesh->SetupAttachment(ChassisBox);
+	FrontBumperMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FrontBumperMesh->bUseAsyncCooking = false;
+
+	RearBumperMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("RearBumperMesh"));
+	RearBumperMesh->SetupAttachment(ChassisBox);
+	RearBumperMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RearBumperMesh->bUseAsyncCooking = false;
+
+	EngineAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineAudioComp"));
+	EngineAudioComp->SetupAttachment(ChassisBox);
+	EngineAudioComp->bAutoActivate = false;
+
+	ScreechAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("ScreechAudioComp"));
+	ScreechAudioComp->SetupAttachment(ChassisBox);
+	ScreechAudioComp->bAutoActivate = false;
+
+	ScrapeAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("ScrapeAudioComp"));
+	ScrapeAudioComp->SetupAttachment(ChassisBox);
+	ScrapeAudioComp->bAutoActivate = false;
 
 	WheelMeshes.SetNum(4);
 	for (int32 i = 0; i < 4; ++i)
@@ -129,9 +159,23 @@ void AVDSDestructibleVehicle::ApplyBodyMaterial()
 	if (BodyMesh)
 	{
 		BodyMesh->SetMaterial(0, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CarPaint.M_VDS_CarPaint")));
-		BodyMesh->SetMaterial(1, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CarGlass.M_VDS_CarGlass")));
+		BodyMesh->SetMaterial(1, LoadVDSMaterial(bGlassCrackedMaterialApplied
+			? TEXT("/Game/Materials/M_VDS_CrackedGlass.M_VDS_CrackedGlass")
+			: TEXT("/Game/Materials/M_VDS_CarGlass.M_VDS_CarGlass")));
 		BodyMesh->SetMaterial(2, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_Rubber.M_VDS_Rubber")));
 		BodyMesh->SetMaterial(3, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_Emissive.M_VDS_Emissive")));
+	}
+	if (BonnetMesh)
+	{
+		BonnetMesh->SetMaterial(0, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CarPaint.M_VDS_CarPaint")));
+	}
+	if (FrontBumperMesh)
+	{
+		FrontBumperMesh->SetMaterial(0, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_Rubber.M_VDS_Rubber")));
+	}
+	if (RearBumperMesh)
+	{
+		RearBumperMesh->SetMaterial(0, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_Rubber.M_VDS_Rubber")));
 	}
 	for (auto& W : WheelMeshes)
 	{
@@ -177,6 +221,7 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	}
 
 	const FVector BoxHalf(ChassisDimensionsCm.X * 0.5f, ChassisDimensionsCm.Y * 0.5f, ChassisDimensionsCm.Z * 0.42f);
+	RestChassisHalfCm = BoxHalf;
 	ChassisBox->SetBoxExtent(BoxHalf, true);
 	ChassisBox->SetMassOverrideInKg(NAME_None, ChassisMassKg, true);
 	ChassisBox->SetCenterOfMass(FVector(0.0f, 0.0f, -BoxHalf.Z * 0.45f));
@@ -192,16 +237,45 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	for (int32 i = 0; i < 4; ++i)
 	{
 		bWheelAttached[i] = true;
+		WheelDamage[i] = 0.0f;
+		WheelCamberDeg[i] = 0.0f;
+		WheelToeDeg[i] = 0.0f;
+		bWheelLocked[i] = false;
+		bHadLastSkid[i] = false;
 		if (WheelMeshes[i])
 		{
 			WheelMeshes[i]->SetVisibility(true);
 		}
 	}
 
-	ChaseSpringArm->TargetArmLength = FMath::Max(680.0f, ChassisDimensionsCm.X * 1.55f);
-	ChaseSpringArm->SocketOffset = FVector(0.0f, 0.0f, FMath::Max(190.0f, ChassisDimensionsCm.Z * 1.15f));
+	EngineHealth = 1.0f;
+	bHasBentAxle = false;
+	SteeringBias = 0.0f;
+	bBonnetAttached = true;
+	bFrontBumperAttached = true;
+	bRearBumperAttached = true;
+	BonnetFlapAngleDeg = 0.0f;
+	BonnetFlapVelDeg = 0.0f;
+	LastForwardSpeedCm = 0.0f;
+	bGlassCrackedMaterialApplied = false;
+	LastColliderShrinkRatio = 0.0f;
+	CameraShakeIntensity = 0.0f;
+	CameraFovKick = 0.0f;
+	CurrentMaxSlip = 0.0f;
+	bCurrentlyScraping = false;
+
+	if (BonnetMesh) BonnetMesh->SetVisibility(true);
+	if (FrontBumperMesh) { FrontBumperMesh->SetVisibility(true); FrontBumperMesh->SetRelativeRotation(FRotator::ZeroRotator); }
+	if (RearBumperMesh) { RearBumperMesh->SetVisibility(true); RearBumperMesh->SetRelativeRotation(FRotator::ZeroRotator); }
+
+	BaseChaseArmLength = FMath::Max(680.0f, ChassisDimensionsCm.X * 1.55f);
+	BaseChaseOffset = FVector(0.0f, 0.0f, FMath::Max(190.0f, ChassisDimensionsCm.Z * 1.15f));
+	ChaseSpringArm->TargetArmLength = BaseChaseArmLength;
+	ChaseSpringArm->SocketOffset = BaseChaseOffset;
 	FirstPersonCamera->SetRelativeLocation(FVector(ChassisDimensionsCm.X * 0.12f, -ChassisDimensionsCm.Y * 0.22f, BoxHalf.Z * 0.92f));
 	ExteriorSpringArm->TargetArmLength = FMath::Max(440.0f, ChassisDimensionsCm.X * 1.15f);
+
+	InitPlayerAudioComponents();
 
 	DesiredHeadingYawDeg = static_cast<float>(GetActorRotation().Yaw);
 	LaneOriginWorld = GetActorLocation();
@@ -228,6 +302,7 @@ void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 {
 	BodyMesh->ClearAllMeshSections();
 	BuildSubdividedBoxSections(ChassisDimensionsCm);
+	BuildHingedBonnetAndBumpers(ChassisDimensionsCm);
 	ApplyBodyMaterial();
 
 	if (DeformationComponent)
@@ -242,6 +317,65 @@ void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 			BuildWheelCylinder(WheelMeshes[i], WheelRadiusCm, WheelWidthCm);
 			WheelMeshes[i]->SetRelativeLocation(WheelLocalOffsets[i] - FVector(0, 0, WheelRadiusCm * 0.35f));
 		}
+	}
+}
+
+void AVDSDestructibleVehicle::BuildHingedBonnetAndBumpers(const FVector& Dim)
+{
+	const float HX = Dim.X * 0.5f;
+	const float HY = Dim.Y * 0.5f;
+	const float HZ = Dim.Z * 0.5f;
+
+	auto AddSimpleBox = [](UProceduralMeshComponent* Comp, const FVector& Center, const FVector& Half, const FLinearColor& Col)
+	{
+		if (!Comp) return;
+		TArray<FVector> V; TArray<int32> T; TArray<FVector> N;
+		TArray<FVector2D> UV; TArray<FLinearColor> C; TArray<FProcMeshTangent> Tan;
+		auto Q = [&](const FVector& A, const FVector& B, const FVector& Cc, const FVector& D, const FVector& Norm)
+		{
+			const int32 Base = V.Num();
+			V.Add(Center + A); V.Add(Center + B); V.Add(Center + Cc); V.Add(Center + D);
+			for (int32 k = 0; k < 4; ++k) { N.Add(Norm); C.Add(Col); UV.Add(FVector2D((k == 1 || k == 2) ? 1.0f : 0.0f, (k >= 2) ? 1.0f : 0.0f)); Tan.Add(FProcMeshTangent(1, 0, 0)); }
+			T.Add(Base); T.Add(Base + 2); T.Add(Base + 1);
+			T.Add(Base); T.Add(Base + 3); T.Add(Base + 2);
+		};
+		Q({ Half.X,-Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 1,0,0 });
+		Q({-Half.X, Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, {-1,0,0 });
+		Q({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, { 0,1,0 });
+		Q({ Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 0,-1,0 });
+		Q({-Half.X,-Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { Half.X, Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, { 0,0,1 });
+		Q({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, { 0,0,-1 });
+		Comp->ClearAllMeshSections();
+		Comp->CreateMeshSection_LinearColor(0, V, T, N, UV, C, Tan, false);
+	};
+
+	const bool bHasHood = (VehicleCategory == EVDSVehicleCategory::Car || VehicleCategory == EVDSVehicleCategory::SUV || VehicleCategory == EVDSVehicleCategory::Van);
+	if (BonnetMesh)
+	{
+		if (bHasHood)
+		{
+			const float HoodLen = (VehicleCategory == EVDSVehicleCategory::Van) ? Dim.X * 0.16f : Dim.X * 0.28f;
+			const float HingeX = HX - HoodLen - 6.0f;
+			const float HoodZ = (VehicleCategory == EVDSVehicleCategory::Car) ? HZ * 0.22f : HZ * 0.14f;
+			BonnetMesh->SetRelativeLocationAndRotation(FVector(HingeX, 0.0f, HoodZ), FRotator::ZeroRotator);
+			AddSimpleBox(BonnetMesh, FVector(HoodLen * 0.5f, 0.0f, 3.0f), FVector(HoodLen * 0.5f, HY * 0.84f, 4.5f), BodyPaintColour);
+		}
+		else
+		{
+			BonnetMesh->ClearAllMeshSections();
+		}
+	}
+
+	const FLinearColor BumperCol(0.06f, 0.065f, 0.075f);
+	if (FrontBumperMesh)
+	{
+		FrontBumperMesh->SetRelativeLocationAndRotation(FVector(HX + 4.0f, 0.0f, -HZ * 0.56f), FRotator::ZeroRotator);
+		AddSimpleBox(FrontBumperMesh, FVector::ZeroVector, FVector(12.0f, HY * 0.96f, 16.0f), BumperCol);
+	}
+	if (RearBumperMesh)
+	{
+		RearBumperMesh->SetRelativeLocationAndRotation(FVector(-HX - 4.0f, 0.0f, -HZ * 0.56f), FRotator::ZeroRotator);
+		AddSimpleBox(RearBumperMesh, FVector::ZeroVector, FVector(11.0f, HY * 0.96f, 16.0f), BumperCol);
 	}
 }
 
@@ -308,6 +442,24 @@ void AVDSDestructibleVehicle::BuildSubdividedBoxSections(const FVector& Dim)
 			}
 		}
 
+		// Sculpt silhouette by tapering height/width slightly for realistic Car/SUV/Van/Bus/Lorry profiles.
+		const float AxleNormF = 0.82f;
+		const float AxleNormR = 0.18f;
+		if (FMath::Abs(P.Y) > HY * 0.72f && Uz < 0.38f)
+		{
+			// Recessed wheel-arch cutouts around front and rear axles so tyres sit inside wells.
+			const float DistF = FMath::Abs(Ux - AxleNormF);
+			const float DistR = FMath::Abs(Ux - AxleNormR);
+			const float ArchW = (VehicleCategory == EVDSVehicleCategory::Car || VehicleCategory == EVDSVehicleCategory::SUV) ? 0.115f : 0.075f;
+			const float ArchMin = FMath::Min(DistF, DistR);
+			if (ArchMin < ArchW)
+			{
+				const float Lift = (1.0f - (ArchMin / ArchW));
+				Out.Z += HZ * 0.28f * Lift;
+				Out.Y *= (1.0f + 0.045f * Lift); // Subtle flared fender lip.
+			}
+		}
+
 		// Shift body up slightly relative to ChassisBox so tyres sit visibly underneath.
 		Out.Z += HZ * 0.10f;
 		return Out;
@@ -319,22 +471,23 @@ void AVDSDestructibleVehicle::BuildSubdividedBoxSections(const FVector& Dim)
 		const float Uy = FMath::Abs(P.Y) / FMath::Max(HY, 1.0f);
 		const float Uz = (P.Z + HZ) / FMath::Max(Dim.Z, 1.0f);
 
-		// Section 3: Emissive headlights (front) & taillights (rear).
-		if (Normal.X > 0.6f && Uz > 0.18f && Uz < 0.46f && Uy > 0.52f)
+		// Section 3: Emissive headlights (front) & wide LED taillights (rear).
+		if (Normal.X > 0.6f && Uz > 0.18f && Uz < 0.46f && Uy > 0.48f)
 		{
 			OutCol = FLinearColor(1.0f, 0.94f, 0.72f);
 			return 3;
 		}
-		if (Normal.X < -0.6f && Uz > 0.20f && Uz < 0.48f && Uy > 0.52f)
+		if (Normal.X < -0.6f && Uz > 0.20f && Uz < 0.48f && Uy > 0.44f)
 		{
 			OutCol = FLinearColor(1.0f, 0.06f, 0.04f);
 			return 3;
 		}
 
-		// Section 2: Matte rubber lower trim / bumpers / underbody.
-		if (Uz < 0.19f || Normal.Z < -0.5f)
+		// Section 2: Matte dark front radiator grille, lower trim, bumpers, underbody & pillar framing.
+		const bool bGrille = (Normal.X > 0.6f && Uz > 0.16f && Uz < 0.44f && Uy <= 0.48f);
+		if (Uz < 0.19f || Normal.Z < -0.5f || bGrille)
 		{
-			OutCol = FLinearColor(0.08f, 0.08f, 0.09f);
+			OutCol = FLinearColor(0.06f, 0.065f, 0.075f);
 			return 2;
 		}
 
@@ -494,12 +647,95 @@ void AVDSDestructibleVehicle::BuildWheelCylinder(UProceduralMeshComponent* Wheel
 	ApplyWheelMaterial(WheelComp);
 }
 
+void AVDSDestructibleVehicle::InitPlayerAudioComponents()
+{
+	if (bAIControlled || bAudioInitialised)
+	{
+		return;
+	}
+	bAudioInitialised = true;
+
+	auto BindLoop = [](UAudioComponent* Comp, const TCHAR* Path)
+	{
+		if (!Comp) return;
+		if (USoundBase* Snd = LoadObject<USoundBase>(nullptr, Path))
+		{
+			Comp->SetSound(Snd);
+			Comp->SetVolumeMultiplier(0.0f);
+		}
+	};
+	BindLoop(EngineAudioComp, TEXT("/Game/Audio/SFX_Engine_Loop.SFX_Engine_Loop"));
+	BindLoop(ScreechAudioComp, TEXT("/Game/Audio/SFX_Tyre_Screech.SFX_Tyre_Screech"));
+	BindLoop(ScrapeAudioComp, TEXT("/Game/Audio/SFX_Metal_Scrape.SFX_Metal_Scrape"));
+}
+
+void AVDSDestructibleVehicle::UpdateAudioLoops(float /*DeltaSeconds*/, float SpeedKmh, float MaxSlipRatio, bool bScraping)
+{
+	if (bAIControlled)
+	{
+		if (EngineAudioComp && EngineAudioComp->IsPlaying()) EngineAudioComp->Stop();
+		if (ScreechAudioComp && ScreechAudioComp->IsPlaying()) ScreechAudioComp->Stop();
+		if (ScrapeAudioComp && ScrapeAudioComp->IsPlaying()) ScrapeAudioComp->Stop();
+		return;
+	}
+
+	InitPlayerAudioComponents();
+
+	if (EngineAudioComp && EngineAudioComp->Sound)
+	{
+		if (bStagingFrozen || EngineHealth <= 0.12f)
+		{
+			if (EngineAudioComp->IsPlaying()) EngineAudioComp->Stop();
+		}
+		else
+		{
+			if (!EngineAudioComp->IsPlaying()) EngineAudioComp->Play();
+			const float SpeedNorm = FMath::Clamp(SpeedKmh / 150.0f, 0.0f, 1.0f);
+			const float Pitch = FMath::Lerp(0.72f, bBoost ? 2.25f : 1.90f, SpeedNorm) + (FMath::Abs(ThrottleInput) * 0.18f);
+			const float Vol = FMath::Lerp(0.18f, 0.42f, FMath::Max(SpeedNorm, FMath::Abs(ThrottleInput) * 0.7f));
+			EngineAudioComp->SetPitchMultiplier(Pitch);
+			EngineAudioComp->SetVolumeMultiplier(Vol);
+		}
+	}
+
+	if (ScreechAudioComp && ScreechAudioComp->Sound)
+	{
+		if (!bStagingFrozen && MaxSlipRatio > 0.35f && SpeedKmh > 14.0f)
+		{
+			if (!ScreechAudioComp->IsPlaying()) ScreechAudioComp->Play();
+			ScreechAudioComp->SetVolumeMultiplier(FMath::Clamp((MaxSlipRatio - 0.35f) * 0.9f, 0.0f, 0.65f));
+			ScreechAudioComp->SetPitchMultiplier(FMath::Lerp(0.92f, 1.15f, FMath::Clamp(SpeedKmh / 140.0f, 0.0f, 1.0f)));
+		}
+		else if (ScreechAudioComp->IsPlaying())
+		{
+			ScreechAudioComp->SetVolumeMultiplier(0.0f);
+			ScreechAudioComp->Stop();
+		}
+	}
+
+	if (ScrapeAudioComp && ScrapeAudioComp->Sound)
+	{
+		if (!bStagingFrozen && bScraping && SpeedKmh > 10.0f)
+		{
+			if (!ScrapeAudioComp->IsPlaying()) ScrapeAudioComp->Play();
+			ScrapeAudioComp->SetVolumeMultiplier(FMath::Clamp(SpeedKmh / 90.0f, 0.2f, 0.72f));
+			ScrapeAudioComp->SetPitchMultiplier(FMath::Lerp(0.88f, 1.18f, FMath::Clamp(SpeedKmh / 120.0f, 0.0f, 1.0f)));
+		}
+		else if (ScrapeAudioComp->IsPlaying())
+		{
+			ScrapeAudioComp->SetVolumeMultiplier(0.0f);
+			ScrapeAudioComp->Stop();
+		}
+	}
+}
+
 void AVDSDestructibleVehicle::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
 	if (bStagingFrozen)
 	{
+		UpdateAudioLoops(DeltaSeconds, 0.0f, 0.0f, false);
 		return;
 	}
 
@@ -508,6 +744,9 @@ void AVDSDestructibleVehicle::Tick(float DeltaSeconds)
 		UpdateAICruise();
 	}
 	UpdateSuspensionAndDrive(DeltaSeconds);
+	UpdateMechanicalAndFX(DeltaSeconds);
+	UpdateCameraEffects(DeltaSeconds);
+	UpdateAudioLoops(DeltaSeconds, GetSpeedKmh(), CurrentMaxSlip, bCurrentlyScraping);
 }
 
 void AVDSDestructibleVehicle::SetStagingFrozen(bool bFrozen)
@@ -594,44 +833,74 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 	const float DamperC = Mass * 4.2f;
 	const float MaxTraceLen = SuspensionRestLengthCm + WheelRadiusCm;
 	const float DriveAccelBase = (VehicleCategory == EVDSVehicleCategory::Bus || VehicleCategory == EVDSVehicleCategory::Lorry) ? 820.0f : 1480.0f;
-	const float EffectiveAccel = bBoost ? DriveAccelBase * 2.15f : DriveAccelBase;
-	const float LateralGrip = (bHandbrake ? 1.8f : 7.8f) * FMath::Clamp(RoadFrictionMultiplier, 0.25f, 1.25f);
+	float EffectiveAccel = bBoost ? DriveAccelBase * 2.15f : DriveAccelBase;
+	if (EngineHealth <= 0.12f)
+	{
+		EffectiveAccel = 0.0f; // Engine stalled from severe front crush.
+	}
+	else if (EngineHealth < 0.35f)
+	{
+		const float Sputter = 0.45f + 0.55f * FMath::Abs(FMath::Sin(GetWorld()->GetTimeSeconds() * 14.0f));
+		EffectiveAccel *= Sputter * 0.55f;
+	}
+	const float BaseLateralGrip = (bHandbrake ? 2.1f : 8.2f) * FMath::Clamp(RoadFrictionMultiplier, 0.25f, 1.25f);
+	const float EffectiveSteer = FMath::Clamp(SteerInput + SteeringBias, -1.0f, 1.0f);
 
 	int32 GroundedWheels = 0;
 	const float ForwardSpeedCm = FVector::DotProduct(ChassisBox->GetPhysicsLinearVelocity(), Fwd);
+	const float SpeedKmh = ChassisBox->GetPhysicsLinearVelocity().Size() * 0.036f;
 	WheelSpinDegrees += (ForwardSpeedCm * DeltaSeconds / FMath::Max(WheelRadiusCm, 10.0f)) * (180.0f / PI);
+	WheelWobblePhase += FMath::Abs(ForwardSpeedCm) * DeltaSeconds * 0.025f;
 
+	CurrentMaxSlip = 0.0f;
+	bCurrentlyScraping = false;
+	UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>();
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(VDSSuspension), false, this);
 
 	for (int32 i = 0; i < 4; ++i)
 	{
 		if (!bWheelAttached[i])
 		{
+			bHadLastSkid[i] = false;
+			if (SpeedKmh > 14.0f && Up.Z > 0.3f)
+			{
+				bCurrentlyScraping = true;
+			}
 			continue;
 		}
 
+		const float CornerRestLen = SuspensionRestLengthCm * (1.0f - WheelDamage[i] * 0.35f);
 		const FVector AnchorWorld = T.TransformPosition(WheelLocalOffsets[i]);
-		const FVector TraceEnd = AnchorWorld - Up * MaxTraceLen;
+		const FVector TraceEnd = AnchorWorld - Up * (CornerRestLen + WheelRadiusCm);
 
 		FHitResult Hit;
 		if (World->LineTraceSingleByChannel(Hit, AnchorWorld, TraceEnd, ECC_Visibility, Params))
 		{
 			++GroundedWheels;
 			const float CurrentLen = Hit.Distance - WheelRadiusCm;
-			const float Compression = FMath::Clamp(SuspensionRestLengthCm - CurrentLen, 0.0f, SuspensionRestLengthCm);
+			const float Compression = FMath::Clamp(CornerRestLen - CurrentLen, 0.0f, CornerRestLen);
 
 			const FVector PointVel = ChassisBox->GetPhysicsLinearVelocityAtPoint(AnchorWorld);
 			const float VelAlongUp = FVector::DotProduct(PointVel, Up);
 			const float SpringForce = FMath::Max(0.0f, Compression * SpringK - VelAlongUp * DamperC);
 			ChassisBox->AddForceAtLocation(Up * SpringForce, AnchorWorld);
 
-			// Lateral tyre friction prevents sliding sideways.
+			// Pacejka-style lateral slip curve: peaks cleanly then breaks away into slide + skid marks.
 			const float LatVel = FVector::DotProduct(PointVel, Right);
-			const float LatForce = -LatVel * (Mass * 0.25f) * LateralGrip;
+			const float AbsLat = FMath::Abs(LatVel);
+			const float SlipRatio = FMath::Clamp(AbsLat / 420.0f + (bHandbrake && i >= 2 ? 0.85f : 0.0f) + (bWheelLocked[i] ? 0.9f : 0.0f), 0.0f, 1.5f);
+			CurrentMaxSlip = FMath::Max(CurrentMaxSlip, SlipRatio);
+			const float GripFalloff = (SlipRatio > 0.55f) ? FMath::Lerp(1.0f, 0.52f, FMath::Clamp((SlipRatio - 0.55f) / 0.85f, 0.0f, 1.0f)) : 1.0f;
+			const float LatForce = -LatVel * (Mass * 0.25f) * BaseLateralGrip * GripFalloff;
 			ChassisBox->AddForceAtLocation(Right * LatForce, AnchorWorld);
 
 			// Drive/brake force along forward axis.
-			if (FMath::Abs(ThrottleInput) > 0.02f)
+			if (bWheelLocked[i])
+			{
+				const float LockDrag = -ForwardSpeedCm * (Mass * 0.25f) * 2.8f;
+				ChassisBox->AddForceAtLocation(Fwd * LockDrag, AnchorWorld);
+			}
+			else if (FMath::Abs(ThrottleInput) > 0.02f && EffectiveAccel > 0.0f)
 			{
 				const float DriveForce = ThrottleInput * EffectiveAccel * (Mass * 0.25f) * FMath::Clamp(RoadFrictionMultiplier, 0.35f, 1.2f);
 				ChassisBox->AddForceAtLocation(Fwd * DriveForce, AnchorWorld);
@@ -642,34 +911,165 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 				ChassisBox->AddForceAtLocation(Fwd * BrakeForce, AnchorWorld);
 			}
 
+			// Emit dark asphalt skid marks + tyre smoke on high slip or locked wheels.
+			if (FX && SlipRatio > 0.50f && SpeedKmh > 16.0f)
+			{
+				if (bHadLastSkid[i])
+				{
+					FX->AddSkidSegment(LastSkidPos[i], Hit.ImpactPoint, WheelWidthCm * 1.05f, FMath::Clamp(SlipRatio * 0.72f, 0.25f, 0.88f));
+				}
+				LastSkidPos[i] = Hit.ImpactPoint;
+				bHadLastSkid[i] = true;
+				if (!bAIControlled && TyreSmokeAccum >= 0.06f)
+				{
+					FX->SpawnSmokePuff(Hit.ImpactPoint + FVector(0.0f, 0.0f, 14.0f), FVector(0.0f, 0.0f, 65.0f), FLinearColor(0.84f, 0.84f, 0.86f, 0.42f), 26.0f, 115.0f, 0.95f);
+				}
+			}
+			else
+			{
+				bHadLastSkid[i] = false;
+			}
+
 			if (WheelMeshes[i])
 			{
 				WheelMeshes[i]->SetRelativeLocation(WheelLocalOffsets[i] - FVector(0.0f, 0.0f, FMath::Max(0.0f, Hit.Distance - WheelRadiusCm)));
-				const float SteerYaw = (i < 2) ? (SteerInput * 26.0f) : 0.0f;
-				WheelMeshes[i]->SetRelativeRotation(FRotator(-WheelSpinDegrees, SteerYaw, 0.0f));
+				const float SteerYaw = ((i < 2) ? (EffectiveSteer * 26.0f) : 0.0f) + WheelToeDeg[i];
+				const float WobbleDeg = (WheelDamage[i] > 0.05f) ? FMath::Sin(WheelWobblePhase + i * 1.7f) * (WheelDamage[i] * 14.0f) : 0.0f;
+				const float SpinOut = bWheelLocked[i] ? 0.0f : -WheelSpinDegrees;
+				WheelMeshes[i]->SetRelativeRotation(FRotator(SpinOut, SteerYaw + WobbleDeg, WheelCamberDeg[i]));
 			}
 		}
-		else if (WheelMeshes[i])
+		else
 		{
-			WheelMeshes[i]->SetRelativeLocation(WheelLocalOffsets[i] - FVector(0.0f, 0.0f, SuspensionRestLengthCm));
-			const float SteerYaw = (i < 2) ? (SteerInput * 26.0f) : 0.0f;
-			WheelMeshes[i]->SetRelativeRotation(FRotator(-WheelSpinDegrees, SteerYaw, 0.0f));
+			bHadLastSkid[i] = false;
+			if (WheelMeshes[i])
+			{
+				WheelMeshes[i]->SetRelativeLocation(WheelLocalOffsets[i] - FVector(0.0f, 0.0f, CornerRestLen));
+				const float SteerYaw = ((i < 2) ? (EffectiveSteer * 26.0f) : 0.0f) + WheelToeDeg[i];
+				WheelMeshes[i]->SetRelativeRotation(FRotator(bWheelLocked[i] ? 0.0f : -WheelSpinDegrees, SteerYaw, WheelCamberDeg[i]));
+			}
 		}
 	}
 
-	if (GroundedWheels > 0 && bBoost && ThrottleInput > 0.2f)
+	if (TyreSmokeAccum >= 0.06f)
+	{
+		TyreSmokeAccum = 0.0f;
+	}
+	TyreSmokeAccum += DeltaSeconds;
+
+	if (GroundedWheels > 0 && bBoost && ThrottleInput > 0.2f && EngineHealth > 0.12f)
 	{
 		// Nitro Ram Overdrive helps hero SUVs/Lorries reach 150-190 km/h for massive pileups.
 		ChassisBox->AddForce(Fwd * (Mass * 420.0f));
 	}
 
-	if (GroundedWheels > 0 && FMath::Abs(SteerInput) > 0.01f && FMath::Abs(ForwardSpeedCm) > 40.0f)
+	if (GroundedWheels > 0 && FMath::Abs(EffectiveSteer) > 0.01f && FMath::Abs(ForwardSpeedCm) > 40.0f)
 	{
 		const float DirSign = (ForwardSpeedCm >= 0.0f) ? 1.0f : -1.0f;
 		const float SpeedScale = FMath::Clamp(FMath::Abs(ForwardSpeedCm) / 900.0f, 0.25f, 1.0f);
 		const float TurnStrength = (VehicleCategory == EVDSVehicleCategory::Bus || VehicleCategory == EVDSVehicleCategory::Lorry) ? 1.7f : 2.9f;
-		ChassisBox->AddTorqueInRadians(Up * (SteerInput * DirSign * SpeedScale * TurnStrength * Mass * 180000.0f));
+		ChassisBox->AddTorqueInRadians(Up * (EffectiveSteer * DirSign * SpeedScale * TurnStrength * Mass * 180000.0f));
 	}
+}
+
+void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
+{
+	UWorld* World = GetWorld();
+	if (!World || !ChassisBox) return;
+
+	const FTransform T = ChassisBox->GetComponentTransform();
+	const FVector Up = T.GetUnitAxis(EAxis::Z);
+	const FVector Fwd = T.GetUnitAxis(EAxis::X);
+	const float ForwardSpeedCm = FVector::DotProduct(ChassisBox->GetPhysicsLinearVelocity(), Fwd);
+	const float DecelCmS = (LastForwardSpeedCm - ForwardSpeedCm) / FMath::Max(DeltaSeconds, 0.005f);
+	LastForwardSpeedCm = ForwardSpeedCm;
+	const float SpeedMps = ChassisBox->GetPhysicsLinearVelocity().Size() * 0.01f;
+
+	// Hinged flopping bonnet physics driven by stress, speed wind lift & impact deceleration.
+	if (BonnetMesh && bBonnetAttached && DeformationComponent)
+	{
+		const float BonnetStress = DeformationComponent->GetBonnetStressRatio();
+		if (BonnetStress >= 0.45f)
+		{
+			const float TargetAngle = FMath::Clamp(14.0f + BonnetStress * 28.0f + FMath::Max(0.0f, SpeedMps * 1.15f), 12.0f, 72.0f);
+			const float SpringForce = (TargetAngle - BonnetFlapAngleDeg) * 26.0f + DecelCmS * 0.008f;
+			BonnetFlapVelDeg += SpringForce * DeltaSeconds;
+			BonnetFlapVelDeg *= FMath::Clamp(1.0f - DeltaSeconds * 4.5f, 0.0f, 1.0f);
+			BonnetFlapAngleDeg = FMath::Clamp(BonnetFlapAngleDeg + BonnetFlapVelDeg * DeltaSeconds, 4.0f, 78.0f);
+			BonnetMesh->SetRelativeRotation(FRotator(BonnetFlapAngleDeg, 0.0f, 0.0f));
+		}
+	}
+
+	// Bumper sag when stressed >= 0.45.
+	if (DeformationComponent)
+	{
+		if (FrontBumperMesh && bFrontBumperAttached)
+		{
+			const float FStress = DeformationComponent->GetPartStressRatioByName(TEXT("FrontBumper"));
+			if (FStress >= 0.45f)
+			{
+				FrontBumperMesh->SetRelativeRotation(FRotator(-FStress * 10.0f, 0.0f, FStress * 14.0f));
+			}
+		}
+		if (RearBumperMesh && bRearBumperAttached)
+		{
+			const float RStress = DeformationComponent->GetPartStressRatioByName(TEXT("RearBumper"));
+			if (RStress >= 0.45f)
+			{
+				RearBumperMesh->SetRelativeRotation(FRotator(RStress * 10.0f, 0.0f, -RStress * 12.0f));
+			}
+		}
+	}
+
+	UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>();
+	if (!FX) return;
+
+	// Radiator steam / heavy dark engine smoke from crushed engine bay.
+	SmokeAccum += DeltaSeconds;
+	if (EngineHealth < 0.65f && SmokeAccum >= (EngineHealth < 0.35f ? 0.12f : 0.22f))
+	{
+		SmokeAccum = 0.0f;
+		const FVector NoseWorld = T.TransformPosition(FVector(RestChassisHalfCm.X * 0.72f, 0.0f, RestChassisHalfCm.Z * 0.45f));
+		const FLinearColor Tint = (EngineHealth < 0.35f)
+			? FLinearColor(0.14f, 0.14f, 0.16f, 0.72f)
+			: FLinearColor(0.86f, 0.88f, 0.90f, 0.50f);
+		FX->SpawnSmokePuff(NoseWorld, ChassisBox->GetPhysicsLinearVelocity() * 0.18f + FVector(0, 0, 120), Tint, 32.0f, 165.0f, 1.45f);
+	}
+
+	// Flipped roof / bare wheel-rim tarmac scrape sparks.
+	const bool bInvertedScrape = (Up.Z < 0.55f && SpeedMps > 4.0f && GetActorLocation().Z < 240.0f);
+	if (bInvertedScrape || bCurrentlyScraping)
+	{
+		bCurrentlyScraping = true;
+		ScrapeSparkAccum += DeltaSeconds;
+		if (ScrapeSparkAccum >= 0.07f)
+		{
+			ScrapeSparkAccum = 0.0f;
+			const FVector SparkOrigin(GetActorLocation().X, GetActorLocation().Y, 8.0f);
+			FX->SpawnSparkBurst(SparkOrigin, FVector::UpVector, -ChassisBox->GetPhysicsLinearVelocity() * 0.5f, 4, 0.65f);
+		}
+	}
+}
+
+void AVDSDestructibleVehicle::UpdateCameraEffects(float DeltaSeconds)
+{
+	if (bAIControlled)
+	{
+		return;
+	}
+	CameraShakeIntensity = FMath::FInterpTo(CameraShakeIntensity, 0.0f, DeltaSeconds, 5.5f);
+	CameraFovKick = FMath::FInterpTo(CameraFovKick, 0.0f, DeltaSeconds, 4.8f);
+
+	const float ShakeX = FMath::FRandRange(-1.0f, 1.0f) * CameraShakeIntensity;
+	const float ShakeY = FMath::FRandRange(-1.0f, 1.0f) * CameraShakeIntensity;
+	if (ChaseSpringArm)
+	{
+		ChaseSpringArm->SocketOffset = BaseChaseOffset + FVector(0.0f, ShakeX, ShakeY);
+	}
+	const float TargetFov = 90.0f + CameraFovKick;
+	if (ChaseCamera) ChaseCamera->SetFieldOfView(TargetFov);
+	if (FirstPersonCamera) FirstPersonCamera->SetFieldOfView(TargetFov);
+	if (ExteriorCamera) ExteriorCamera->SetFieldOfView(TargetFov);
 }
 
 void AVDSDestructibleVehicle::HandleChassisHit(
@@ -684,12 +1084,73 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 		return;
 	}
 
-	if (NormalImpulse.Size() * 0.01f > 1300.0f)
+	const float ImpulseNs = static_cast<float>(NormalImpulse.Size() * 0.01);
+	const float DeltaVMps = ImpulseNs / FMath::Max(ChassisMassKg, 400.0f);
+
+	if (ImpulseNs > 1300.0f)
 	{
 		bYieldedToPhysics = true;
 		if (DeformationComponent)
 		{
 			DeformationComponent->ApplyWorldImpact(Hit.ImpactPoint, NormalImpulse, 1.15f);
+			EngineHealth = FMath::Clamp(1.0f - DeformationComponent->GetFrontDamageRatio() * 1.35f, 0.0f, 1.0f);
+
+			// Real collider shrink so crumpled cars visibly pack closer together in pileups.
+			const float TotalDmg = DeformationComponent->GetTotalDamageRatio();
+			if (TotalDmg - LastColliderShrinkRatio > 0.08f)
+			{
+				LastColliderShrinkRatio = TotalDmg;
+				FVector MinCm, MaxCm;
+				DeformationComponent->GetDeformedBoundsCm(MinCm, MaxCm);
+				const float NewHalfX = FMath::Clamp((MaxCm.X - MinCm.X) * 0.5f, RestChassisHalfCm.X * 0.70f, RestChassisHalfCm.X);
+				ChassisBox->SetBoxExtent(FVector(NewHalfX, RestChassisHalfCm.Y, RestChassisHalfCm.Z), true);
+			}
+		}
+
+		// Corner mechanical damage: bend camber/toe, lock severely hit wheels, add steering pull.
+		const FTransform T = ChassisBox->GetComponentTransform();
+		const FVector LocalHitCm = T.InverseTransformPosition(Hit.ImpactPoint);
+		for (int32 i = 0; i < 4; ++i)
+		{
+			if (!bWheelAttached[i]) continue;
+			const float DistM = FVector::Dist(LocalHitCm, WheelLocalOffsets[i]) * 0.01f;
+			if (DistM < 1.85f)
+			{
+				const float Sev = FMath::Clamp((DeltaVMps * 0.055f) * (1.0f - DistM / 1.85f), 0.0f, 0.85f);
+				if (Sev > 0.04f)
+				{
+					WheelDamage[i] = FMath::Clamp(WheelDamage[i] + Sev, 0.0f, 1.0f);
+					const float SideSign = (i % 2 == 0) ? -1.0f : 1.0f;
+					WheelCamberDeg[i] = FMath::Clamp(WheelCamberDeg[i] + SideSign * Sev * 22.0f, -24.0f, 24.0f);
+					WheelToeDeg[i] = FMath::Clamp(WheelToeDeg[i] - SideSign * Sev * 18.0f, -22.0f, 22.0f);
+					if (WheelDamage[i] > 0.75f) bWheelLocked[i] = true;
+					bHasBentAxle = true;
+				}
+			}
+		}
+		SteeringBias = FMath::Clamp((WheelToeDeg[0] + WheelToeDeg[1]) * 0.016f, -0.35f, 0.35f);
+
+		if (UWorld* World = GetWorld())
+		{
+			if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+			{
+				if (DeltaVMps > 2.2f)
+				{
+					FX->SpawnSparkBurst(Hit.ImpactPoint, Hit.ImpactNormal, ChassisBox->GetPhysicsLinearVelocity(), FMath::Clamp(static_cast<int32>(DeltaVMps * 2.4f), 8, 34), 1.0f);
+					FX->SpawnSmokePuff(Hit.ImpactPoint + Hit.ImpactNormal * 20.0f, FVector(0, 0, 80), FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, 1.2f);
+				}
+				FX->PlayCrashSound(Hit.ImpactPoint, DeltaVMps);
+			}
+		}
+
+		if (!bAIControlled)
+		{
+			CameraShakeIntensity = FMath::Max(CameraShakeIntensity, FMath::Clamp(DeltaVMps * 2.6f, 0.0f, 44.0f));
+			CameraFovKick = FMath::Max(CameraFovKick, FMath::Clamp(DeltaVMps * 0.9f, 0.0f, 14.0f));
+			if (DeltaVMps > 15.0f)
+			{
+				OnHeavyImpact.Broadcast(DeltaVMps);
+			}
 		}
 	}
 
@@ -725,6 +1186,22 @@ void AVDSDestructibleVehicle::HandlePanelDetached(FName PartName, FVector LocalR
 	const FVector WorldVel = ChassisBox->GetPhysicsLinearVelocity() + T.TransformVectorNoScale(ImpulseVel);
 
 	const FString NameStr = PartName.ToString();
+	if (NameStr.Contains(TEXT("Bonnet")))
+	{
+		bBonnetAttached = false;
+		if (BonnetMesh) BonnetMesh->SetVisibility(false);
+	}
+	else if (NameStr.Contains(TEXT("FrontBumper")))
+	{
+		bFrontBumperAttached = false;
+		if (FrontBumperMesh) FrontBumperMesh->SetVisibility(false);
+	}
+	else if (NameStr.Contains(TEXT("RearBumper")))
+	{
+		bRearBumperAttached = false;
+		if (RearBumperMesh) RearBumperMesh->SetVisibility(false);
+	}
+
 	const bool bIsWheel = NameStr.Contains(TEXT("Wheel"));
 	if (bIsWheel)
 	{
@@ -764,14 +1241,26 @@ void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector L
 	UWorld* World = GetWorld();
 	if (!World) return;
 
+	if (!bGlassCrackedMaterialApplied && BodyMesh)
+	{
+		bGlassCrackedMaterialApplied = true;
+		BodyMesh->SetMaterial(1, LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CrackedGlass.M_VDS_CrackedGlass")));
+	}
+
 	const FTransform T = ChassisBox->GetComponentTransform();
 	const FVector BaseLoc = T.TransformPosition(LocalCentre);
 	const FVector BaseVel = ChassisBox->GetPhysicsLinearVelocity();
 
-	for (int32 s = 0; s < 7; ++s)
+	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
 	{
-		const FVector Jitter(FMath::FRandRange(-25.0f, 25.0f), FMath::FRandRange(-35.0f, 35.0f), FMath::FRandRange(10.0f, 35.0f));
-		const FVector Vel = BaseVel + FVector(FMath::FRandRange(-280.0f, 280.0f), FMath::FRandRange(-280.0f, 280.0f), FMath::FRandRange(120.0f, 380.0f));
+		FX->PlayGlassShatterSound(BaseLoc);
+		FX->SpawnSmokePuff(BaseLoc, FVector(0, 0, 95), FLinearColor(0.88f, 0.92f, 0.96f, 0.52f), 32.0f, 130.0f, 1.0f);
+	}
+
+	for (int32 s = 0; s < 14; ++s)
+	{
+		const FVector Jitter(FMath::FRandRange(-28.0f, 28.0f), FMath::FRandRange(-38.0f, 38.0f), FMath::FRandRange(10.0f, 38.0f));
+		const FVector Vel = BaseVel + FVector(FMath::FRandRange(-320.0f, 320.0f), FMath::FRandRange(-320.0f, 320.0f), FMath::FRandRange(140.0f, 420.0f));
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		if (AVDSDebrisPiece* Shard = World->SpawnActor<AVDSDebrisPiece>(BaseLoc + Jitter, FRotator(FMath::FRandRange(0.0f, 180.0f), FMath::FRandRange(0.0f, 180.0f), 0.0f), Params))

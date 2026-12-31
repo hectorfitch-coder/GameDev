@@ -1,4 +1,5 @@
 #include "VDSHighwayArena.h"
+#include "VDSCrashFXSubsystem.h"
 #include "VDSCrashProp.h"
 #include "VDSDebrisPiece.h"
 #include "VDSDestructibleVehicle.h"
@@ -315,6 +316,24 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 			{
 				Barrel->InitialiseCylinderDebris(34.0f, 88.0f, FLinearColor(0.95f, 0.42f, 0.06f), 42.0f, FVector::ZeroVector, FVector::ZeroVector);
 				HandleDebrisSpawned(Barrel);
+			}
+		}
+	}
+
+	// 12 breakable steel highway lamp-posts along both shoulders (snap into dynamic physics on hit).
+	const float PoleXs[6] = { 1800.0f, 4200.0f, 6600.0f, 9000.0f, 11400.0f, 13800.0f };
+	for (float X : PoleXs)
+	{
+		for (int32 Side = -1; Side <= 1; Side += 2)
+		{
+			const float PoleY = Side * (RoadWidthCm * 0.5f - 52.0f);
+			const float PoleYaw = (Side < 0) ? 0.0f : 180.0f;
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			if (AVDSCrashProp* Pole = World->SpawnActor<AVDSCrashProp>(FVector(X, PoleY, 360.0f), FRotator(0.0f, PoleYaw, 0.0f), Params))
+			{
+				Pole->InitialiseBreakablePole();
+				SpawnedProps.Add(Pole);
 			}
 		}
 	}
@@ -973,6 +992,13 @@ void AVDSHighwayArena::ClearDebris()
 		if (D) D->Destroy();
 	}
 	ActiveDebris.Reset();
+	if (UWorld* World = GetWorld())
+	{
+		if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+		{
+			FX->ClearAllFX();
+		}
+	}
 }
 
 void AVDSHighwayArena::SpawnFleetFromSubsystem()

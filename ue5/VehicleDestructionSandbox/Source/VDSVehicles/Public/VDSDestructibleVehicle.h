@@ -5,15 +5,18 @@
 #include "VDSTypes.h"
 #include "VDSDestructibleVehicle.generated.h"
 
+class UAudioComponent;
 class UBoxComponent;
 class UCameraComponent;
 class UProceduralMeshComponent;
+class USoundBase;
 class USpotLightComponent;
 class USpringArmComponent;
 class UVDSDeformationComponent;
 class AVDSDebrisPiece;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnVDSDebrisActorSpawned, AVDSDebrisPiece*, DebrisPiece);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnVDSPlayerHeavyImpact, float, ImpactDeltaVMps);
 
 /**
  * Self-contained Milestone 1 drivable, AI-capable, permanently deformable vehicle.
@@ -37,7 +40,25 @@ public:
 	TObjectPtr<UProceduralMeshComponent> BodyMesh;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Visuals")
+	TObjectPtr<UProceduralMeshComponent> BonnetMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Visuals")
+	TObjectPtr<UProceduralMeshComponent> FrontBumperMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Visuals")
+	TObjectPtr<UProceduralMeshComponent> RearBumperMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Visuals")
 	TArray<TObjectPtr<UProceduralMeshComponent>> WheelMeshes;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> EngineAudioComp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> ScreechAudioComp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> ScrapeAudioComp;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Deformation")
 	TObjectPtr<UVDSDeformationComponent> DeformationComponent;
@@ -98,6 +119,15 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "VDS|Debris")
 	FOnVDSDebrisActorSpawned OnDebrisSpawned;
+
+	UPROPERTY(BlueprintAssignable, Category = "VDS|Events")
+	FOnVDSPlayerHeavyImpact OnHeavyImpact;
+
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|Mechanical")
+	float EngineHealth = 1.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "VDS|Mechanical")
+	bool bHasBentAxle = false;
 
 	// Live driving inputs (set by AVDSSandboxPlayerController or AI controller).
 	float ThrottleInput = 0.0f;
@@ -165,13 +195,19 @@ private:
 
 	void RebuildBodyAndWheelMeshes();
 	void BuildSubdividedBoxSections(const FVector& DimensionsCm);
+	void BuildHingedBonnetAndBumpers(const FVector& DimensionsCm);
 	void BuildWheelCylinder(UProceduralMeshComponent* WheelComp, float RadiusCm, float WidthCm);
 	void UpdateSuspensionAndDrive(float DeltaSeconds);
+	void UpdateMechanicalAndFX(float DeltaSeconds);
+	void UpdateCameraEffects(float DeltaSeconds);
 	void UpdateAICruise();
 	void ApplyBodyMaterial();
 	void ApplyWheelMaterial(UProceduralMeshComponent* WheelComp);
+	void InitPlayerAudioComponents();
+	void UpdateAudioLoops(float DeltaSeconds, float SpeedKmh, float MaxSlipRatio, bool bScraping);
 
 	FVector ChassisDimensionsCm = FVector(450.0f, 185.0f, 145.0f);
+	FVector RestChassisHalfCm = FVector(225.0f, 92.5f, 60.9f);
 	float ChassisMassKg = 1450.0f;
 	float WheelRadiusCm = 35.0f;
 	float WheelWidthCm = 24.0f;
@@ -179,4 +215,34 @@ private:
 	float WheelSpinDegrees = 0.0f;
 	FVector WheelLocalOffsets[4];
 	bool bWheelAttached[4] = { true, true, true, true };
+	float WheelDamage[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	float WheelCamberDeg[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	float WheelToeDeg[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	bool bWheelLocked[4] = { false, false, false, false };
+	FVector LastSkidPos[4];
+	bool bHadLastSkid[4] = { false, false, false, false };
+	float WheelWobblePhase = 0.0f;
+	float SteeringBias = 0.0f;
+
+	// Hinged panel & bumper states.
+	bool bBonnetAttached = true;
+	bool bFrontBumperAttached = true;
+	bool bRearBumperAttached = true;
+	float BonnetFlapAngleDeg = 0.0f;
+	float BonnetFlapVelDeg = 0.0f;
+	float LastForwardSpeedCm = 0.0f;
+	bool bGlassCrackedMaterialApplied = false;
+
+	// FX & camera punch accumulators.
+	float SmokeAccum = 0.0f;
+	float TyreSmokeAccum = 0.0f;
+	float ScrapeSparkAccum = 0.0f;
+	float LastColliderShrinkRatio = 0.0f;
+	float CameraShakeIntensity = 0.0f;
+	float CameraFovKick = 0.0f;
+	float CurrentMaxSlip = 0.0f;
+	bool bCurrentlyScraping = false;
+	bool bAudioInitialised = false;
+	float BaseChaseArmLength = 780.0f;
+	FVector BaseChaseOffset = FVector(0.0f, 0.0f, 220.0f);
 };

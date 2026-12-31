@@ -35,6 +35,7 @@ void AVDSSandboxPlayerController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::LeftBracket, IE_Pressed, this, &AVDSSandboxPlayerController::DecreaseTrafficSpeed);
 
 	InputComponent->BindKey(EKeys::T, IE_Pressed, this, &AVDSSandboxPlayerController::CycleSlowMo);
+	InputComponent->BindKey(EKeys::K, IE_Pressed, this, &AVDSSandboxPlayerController::ToggleAutoSlowMo);
 	InputComponent->BindKey(EKeys::P, IE_Pressed, this, &AVDSSandboxPlayerController::TogglePause).bExecuteWhenPaused = true;
 	InputComponent->BindKey(EKeys::R, IE_Pressed, this, &AVDSSandboxPlayerController::ResetScenario).bExecuteWhenPaused = true;
 	InputComponent->BindKey(EKeys::F5, IE_Pressed, this, &AVDSSandboxPlayerController::SaveScenario);
@@ -163,6 +164,7 @@ void AVDSSandboxPlayerController::LaunchDrivingMode()
 		Arena->StartDrivingPhase();
 		if (Arena->GetPlayerVehicle())
 		{
+			BindPlayerImpactDelegate(Arena->GetPlayerVehicle());
 			Possess(Arena->GetPlayerVehicle());
 		}
 	}
@@ -186,9 +188,32 @@ void AVDSSandboxPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
 
+	// Track real (undilated) delta time for smooth auto impact slow-mo recovery.
+	UWorld* World = GetWorld();
+	const double RealNow = World ? World->GetRealTimeSeconds() : 0.0;
+	const float RealDt = (LastRealWorldTimeSec > 0.0) ? FMath::Clamp(static_cast<float>(RealNow - LastRealWorldTimeSec), 0.0f, 0.2f) : DeltaTime;
+	LastRealWorldTimeSec = RealNow;
+
+	if (AutoSlowMoCooldownRealSec > 0.0f)
+	{
+		AutoSlowMoCooldownRealSec -= RealDt;
+	}
+	if (AutoSlowMoRemainingRealSec > 0.0f && World && SlowMoIndex == 0 && !UGameplayStatics::IsGamePaused(World))
+	{
+		AutoSlowMoRemainingRealSec -= RealDt;
+		const float Blend = (AutoSlowMoRemainingRealSec > 0.35f)
+			? 0.30f
+			: FMath::Lerp(1.0f, 0.30f, FMath::Clamp(AutoSlowMoRemainingRealSec / 0.35f, 0.0f, 1.0f));
+		UGameplayStatics::SetGlobalTimeDilation(World, Blend);
+		if (AutoSlowMoRemainingRealSec <= 0.0f)
+		{
+			UGameplayStatics::SetGlobalTimeDilation(World, 1.0f);
+		}
+	}
+
 	if (ToastTimer > 0.0f)
 	{
-		ToastTimer -= DeltaTime;
+		ToastTimer -= RealDt;
 		if (ToastTimer <= 0.0f) StatusToast.Empty();
 	}
 
@@ -469,6 +494,36 @@ void AVDSSandboxPlayerController::TogglePause()
 	UGameplayStatics::SetGamePaused(World, !UGameplayStatics::IsGamePaused(World));
 }
 
+void AVDSSandboxPlayerController::ToggleAutoSlowMo()
+{
+	bAutoImpactSlowMo = !bAutoImpactSlowMo;
+	if (!bAutoImpactSlowMo && AutoSlowMoRemainingRealSec > 0.0f && SlowMoIndex == 0)
+	{
+		AutoSlowMoRemainingRealSec = 0.0f;
+		UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 1.0f);
+	}
+	SetToast(bAutoImpactSlowMo ? TEXT("Auto Impact Slow-Mo [K]: ON") : TEXT("Auto Impact Slow-Mo [K]: OFF"));
+}
+
+void AVDSSandboxPlayerController::BindPlayerImpactDelegate(AVDSDestructibleVehicle* Veh)
+{
+	if (!Veh) return;
+	Veh->OnHeavyImpact.RemoveDynamic(this, &AVDSSandboxPlayerController::HandlePlayerHeavyImpact);
+	Veh->OnHeavyImpact.AddDynamic(this, &AVDSSandboxPlayerController::HandlePlayerHeavyImpact);
+}
+
+void AVDSSandboxPlayerController::HandlePlayerHeavyImpact(float ImpactDeltaVMps)
+{
+	if (!bAutoImpactSlowMo || SlowMoIndex != 0 || AutoSlowMoCooldownRealSec > 0.0f || ImpactDeltaVMps < 15.0f)
+	{
+		return;
+	}
+	AutoSlowMoRemainingRealSec = 0.95f;
+	AutoSlowMoCooldownRealSec = 8.0f;
+	UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 0.30f);
+	SetToast(FString::Printf(TEXT("IMPACT SLOW-MO (%.0f m/s Delta-V)"), ImpactDeltaVMps));
+}
+
 void AVDSSandboxPlayerController::ResetScenario()
 {
 	UWorld* World = GetWorld();
@@ -491,6 +546,7 @@ void AVDSSandboxPlayerController::ResetScenario()
 			}
 			else if (PlayerVeh)
 			{
+				BindPlayerImpactDelegate(PlayerVeh);
 				Possess(PlayerVeh);
 				bInSpectatorMode = false;
 				GM->BeginDriving();

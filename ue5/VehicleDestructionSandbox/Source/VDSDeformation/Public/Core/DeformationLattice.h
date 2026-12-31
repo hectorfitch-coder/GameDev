@@ -145,12 +145,18 @@ namespace VDS
 		bool IsGlassShattered(GlassPaneId Pane) const;
 		size_t GetDetachedPartCount() const;
 		size_t GetShatteredGlassCount() const;
+		float GetPartStressRatio(DetachablePartId Part) const;
+		float GetFrontDamageRatio() const;
+		void ComputeDeformedBoundsMeters(Vec3& OutMin, Vec3& OutMax) const;
 
 		// Applies an impulse impact permanently deforming the lattice, checking detach/glass thresholds.
 		ImpactResult ApplyImpact(const ImpactEvent& Event);
 
 		// Trilinearly evaluates the deformed displacement offset for an arbitrary rest local-space vertex.
 		Vec3 EvaluateVertexDisplacement(const Vec3& RestLocalPos) const;
+
+		// Trilinearly evaluates accumulated plastic strain (0..1) for paint scraping / bare-metal reveal.
+		float EvaluateVertexStrain(const Vec3& RestLocalPos) const;
 
 		// Batch-evaluates vertex displacements for a mesh section (e.g. feeding RealtimeMeshComponent).
 		void EvaluateMeshDisplacements(const std::vector<Vec3>& RestPositions,

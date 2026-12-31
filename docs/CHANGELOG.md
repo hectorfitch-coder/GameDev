@@ -157,3 +157,20 @@
   - `BuildCookRun Win64 Development` (`-cook -allmaps -build -stage -pak -archive`): **`BUILD SUCCESSFUL`**, **`ExitCode=0`** (`2m 58s`); verified all 10 `M_VDS_*` shader maps compiled for both **`PCD3D_SM5`** and **`PCD3D_SM6`** (`588` cooked packages).
   - Reverted UE 5.9 auto-appended `[AndroidFileServerEditor.AndroidFileServerRuntimeSettings]` token block from `Config/DefaultEngine.ini`.
   - Rebuilt **`dist\Pileup-Lab-Win64.zip`**: **`571.87 MB`**, **`60` files**.
+
+## 2026-12-31 (Real-Crash Engineering Overhaul — `ADR-015`, Clean-Room Techniques from BeamNG, Wreckfest, Burnout & GTA V)
+
+- **Original procedural crash audio (8 WAVs, zero copyright/pip deps):** Added `tools/assets/generate_crash_audio.py` (stdlib Python DSP) producing `SFX_Crash_Light`, `SFX_Crash_Medium`, `SFX_Crash_Heavy`, `SFX_Glass_Shatter`, `SFX_Tyre_Screech` (loop), `SFX_Metal_Scrape` (loop), `SFX_Engine_Loop` (loop), and `SFX_Shockwave_Boom` (`0.04–0.16 MB` `.uasset`). Added `tools/assets/build_crash_assets.py` importing all 8 WAVs into `/Game/Audio/` (`+DirectoriesToAlwaysCook` in `DefaultGame.ini`, `Content/RawAudio/` ignored in `.gitignore`) and compiling 4 new standard-node VFX/glass materials (`M_VDS_Spark`, `M_VDS_Smoke`, `M_VDS_SkidMark`, `M_VDS_CrackedGlass`) safe on `SM5`, `SM6`, and `WebGPU`.
+- **BeamNG/Wreckfest deformation upgrades (`VDSDeformation`):** Raised UE lattice to `7×4×11` (`308` nodes); added progressive hood/boot **V-buckling** on longitudinal crush, **roof-crush compliance** on rollover hits, trilinear `EvaluateVertexStrain` for **bare-metal/primer paint scraping**, `GetPartStressRatio` / `GetBonnetStressRatio` / `GetPartStressRatioByName`, `GetFrontDamageRatio`, and `ComputeDeformedBoundsMeters` for real **collider shrink**. Added 3 new pure C++17 unit tests.
+- **Pooled VFX, skid marks & throttled audio (`UVDSCrashFXSubsystem`):** New world subsystem + `AVDSCrashFXActor` rendering capped `220` gravity-bouncing sparks, `150` camera-facing smoke/steam/tyre-smoke puffs, `500` persistent asphalt skid segments, and globally throttled (`0.055 s`) 3D crash/glass/shockwave audio.
+- **Multi-part vehicles, mechanical damage, breakable poles & cinematic impact:**
+  - `AVDSDestructibleVehicle`: dedicated hinged flopping `BonnetMesh`, sagging/detachable `FrontBumperMesh`/`RearBumperMesh`, wheel-arch cutouts + flared fenders + dark radiator grille, `M_VDS_CrackedGlass` swap + 14 glass shards, corner **camber/toe/wobble/wheel-lock** + steering pull bias, Pacejka-style tyre slip curve + skid marks + tyre smoke + screech audio, flipped/rim-scrape sparks + scrape audio, radiator steam → dark smoke → **engine stall** + engine loop audio, real collider shrink, camera shake + FOV punch, and `OnHeavyImpact` delegate.
+  - `AVDSCrashProp` & `AVDSHighwayArena`: shockwave sound + 40 sparks + smoke burst on `HazardDrumCluster`; 12 **breakable steel highway lamp-posts** snapping into dynamic physics on hit; `ClearAllFX()` wired on reset.
+  - `AVDSSandboxPlayerController` & `AVDSSandboxHUD`: **`[K]`** toggles **Auto Impact Slow-Mo** (`0.30×` easing over `0.95 s` real-time on `DeltaV > 15 m/s`, `8 s` cooldown); HUD displays Engine status (`OK`/`STEAMING`/`SMOKING`/`STALLED`), `AXLE BENT`, and `Auto Slow-Mo [K]`.
+- **Verification:**
+  - Native MSVC ARM64 tests: **`21 passed, 0 failed`** (`0.010 ms/frame` @ 100).
+  - Emscripten `6.0.10` Wasm SIMD128 tests: **`21 passed, 0 failed`** (`0.022 ms/frame` @ 100, zero warnings under `-Werror`).
+  - `VehicleDestructionSandboxEditor Win64 Development -NoUBA`: **`Result: Succeeded`** (`23/23` actions, `69.52 s`).
+  - `BuildCookRun Win64 Development`: **`BUILD SUCCESSFUL`**, **`ExitCode=0`** (`2m 59s`, `593` packages); verified all 4 new `M_VDS_*` materials compiled for `PCD3D_SM5` + `PCD3D_SM6` and all 8 `SFX_*` WAVs in `FinalCopyWin64_UFSFiles.txt`.
+  - Reverted UE 5.9 auto-appended `AndroidFileServerRuntimeSettings` token block from `DefaultEngine.ini`.
+  - Rebuilt **`dist\Pileup-Lab-Win64.zip`**: **`572.51 MB`**, **`60` files**.

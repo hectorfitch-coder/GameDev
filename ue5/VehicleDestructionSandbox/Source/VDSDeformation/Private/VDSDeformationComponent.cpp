@@ -54,6 +54,7 @@ bool UVDSDeformationComponent::CaptureProcMeshSection(
 	OutSection.CachedUVs.SetNumUninitialized(NumVerts);
 	OutSection.RestNormals.SetNumUninitialized(NumVerts);
 	OutSection.RestTangents.SetNumUninitialized(NumVerts);
+	OutSection.RestColors.SetNumUninitialized(NumVerts);
 	for (int32 i = 0; i < NumVerts; ++i)
 	{
 		const FProcMeshVertex& V = Section->ProcVertexBuffer[i];
@@ -62,6 +63,7 @@ bool UVDSDeformationComponent::CaptureProcMeshSection(
 		OutSection.CachedUVs[i] = V.UV0;
 		OutSection.RestNormals[i] = V.Normal;
 		OutSection.RestTangents[i] = V.Tangent;
+		OutSection.RestColors[i] = FLinearColor(V.Color);
 	}
 	const int32 NumIdx = Section->ProcIndexBuffer.Num();
 	OutSection.CachedTriangles.SetNumUninitialized(NumIdx);
@@ -112,6 +114,7 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 	}
 
 	UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
+	const FLinearColor ScratchedMetalCol(0.11f, 0.115f, 0.13f, 1.0f);
 	for (FVDSBoundMeshSection& Sec : BoundSections)
 	{
 		const int32 NumVerts = Sec.RestVerticesCm.Num();
@@ -119,9 +122,22 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 		{
 			continue;
 		}
+		TArray<FLinearColor> UpdatedColors;
+		const bool bScrapePaint = (Sec.SectionIndex == 0 && Sec.RestColors.Num() == NumVerts);
+		if (bScrapePaint)
+		{
+			UpdatedColors.SetNumUninitialized(NumVerts);
+		}
+
 		for (int32 i = 0; i < NumVerts; ++i)
 		{
 			Sec.DeformedVerticesCm[i] = Sec.RestVerticesCm[i] + EvaluateLocalDisplacementCm(Sec.RestVerticesCm[i]);
+			if (bScrapePaint)
+			{
+				const float Strain = EvaluateLocalStrain(Sec.RestVerticesCm[i]);
+				const float ScrapeT = FMath::SmoothStep(0.18f, 0.72f, Strain);
+				UpdatedColors[i] = FMath::Lerp(Sec.RestColors[i], ScratchedMetalCol, ScrapeT);
+			}
 		}
 
 		TArray<FVector> NewNormals;
@@ -141,7 +157,7 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 			Sec.DeformedVerticesCm,
 			NewNormals,
 			TArray<FVector2D>(),
-			TArray<FLinearColor>(),
+			UpdatedColors,
 			NewTangents);
 	}
 	Lattice->ClearDirty();
@@ -164,7 +180,7 @@ void UVDSDeformationComponent::ResetDeformation()
 						Sec.RestVerticesCm,
 						Sec.RestNormals,
 						TArray<FVector2D>(),
-						TArray<FLinearColor>(),
+						Sec.RestColors,
 						Sec.RestTangents);
 				}
 			}
@@ -265,4 +281,55 @@ FVector UVDSDeformationComponent::EvaluateLocalDisplacementCm(const FVector& Res
 	};
 	const VDS::Vec3 DispM = Lattice->EvaluateVertexDisplacement(CorePos);
 	return FVector(DispM.z * 100.0f, DispM.x * 100.0f, DispM.y * 100.0f);
+}
+
+float UVDSDeformationComponent::EvaluateLocalStrain(const FVector& RestLocalPosCm) const
+{
+	if (!Lattice.IsValid())
+	{
+		return 0.0f;
+	}
+	const VDS::Vec3 CorePos = {
+		static_cast<float>(RestLocalPosCm.Y * 0.01),
+		static_cast<float>(RestLocalPosCm.Z * 0.01),
+		static_cast<float>(RestLocalPosCm.X * 0.01)
+	};
+	return Lattice->EvaluateVertexStrain(CorePos);
+}
+
+float UVDSDeformationComponent::GetFrontDamageRatio() const
+{
+	return Lattice.IsValid() ? Lattice->GetFrontDamageRatio() : 0.0f;
+}
+
+float UVDSDeformationComponent::GetBonnetStressRatio() const
+{
+	return Lattice.IsValid() ? Lattice->GetPartStressRatio(VDS::DetachablePartId::Bonnet) : 0.0f;
+}
+
+float UVDSDeformationComponent::GetPartStressRatioByName(FName PartName) const
+{
+	if (!Lattice.IsValid())
+	{
+		return 0.0f;
+	}
+	const FString NameStr = PartName.ToString();
+	if (NameStr.Contains(TEXT("FrontBumper"))) return Lattice->GetPartStressRatio(VDS::DetachablePartId::FrontBumper);
+	if (NameStr.Contains(TEXT("RearBumper")))  return Lattice->GetPartStressRatio(VDS::DetachablePartId::RearBumper);
+	if (NameStr.Contains(TEXT("Bonnet")))      return Lattice->GetPartStressRatio(VDS::DetachablePartId::Bonnet);
+	return 0.0f;
+}
+
+void UVDSDeformationComponent::GetDeformedBoundsCm(FVector& OutMinCm, FVector& OutMaxCm) const
+{
+	if (!Lattice.IsValid())
+	{
+		OutMinCm = FVector::ZeroVector;
+		OutMaxCm = FVector::ZeroVector;
+		return;
+	}
+	VDS::Vec3 MinM, MaxM;
+	Lattice->ComputeDeformedBoundsMeters(MinM, MaxM);
+	OutMinCm = FVector(MinM.z * 100.0f, MinM.x * 100.0f, MinM.y * 100.0f);
+	OutMaxCm = FVector(MaxM.z * 100.0f, MaxM.x * 100.0f, MaxM.y * 100.0f);
 }

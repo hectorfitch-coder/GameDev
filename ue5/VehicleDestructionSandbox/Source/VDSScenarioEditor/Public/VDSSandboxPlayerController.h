@@ -43,6 +43,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "PileupLab|UI")
 	FString StatusToast;
 
+	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Cinematic")
+	bool bAutoImpactSlowMo = true;
+
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Phase")
 	void EnterStagingMode(bool bRebuildStaged = false);
 
@@ -70,6 +73,12 @@ private:
 	void RotatePlacementCCW();
 	void CycleSlowMo();
 	void TogglePause();
+	void ToggleAutoSlowMo();
+	void BindPlayerImpactDelegate(class AVDSDestructibleVehicle* Veh);
+
+	UFUNCTION()
+	void HandlePlayerHeavyImpact(float ImpactDeltaVMps);
+
 	void ResetScenario();
 	void SaveScenario();
 	void LoadScenario();
@@ -98,4 +107,7 @@ private:
 	int32 PresetIndex = 0;
 	bool bRecordingReplay = false;
 	float ToastTimer = 0.0f;
+	float AutoSlowMoRemainingRealSec = 0.0f;
+	float AutoSlowMoCooldownRealSec = 0.0f;
+	double LastRealWorldTimeSec = 0.0;
 };

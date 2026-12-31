@@ -1,4 +1,5 @@
 #include "VDSCrashProp.h"
+#include "VDSCrashFXSubsystem.h"
 #include "VDSDebrisPiece.h"
 #include "VDSDeformationComponent.h"
 #include "VDSDestructibleVehicle.h"
@@ -53,7 +54,15 @@ void AVDSCrashProp::ApplyDefaultMaterial()
 		return LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"));
 	};
 
-	if (PropType == EVDSCrashPropType::LaunchRamp)
+	if (bIsBreakablePole)
+	{
+		VisualMesh->SetMaterial(0, LoadMat(TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel")));
+		if (VisualMesh->GetNumSections() > 1)
+		{
+			VisualMesh->SetMaterial(1, LoadMat(TEXT("/Game/Materials/M_VDS_Emissive.M_VDS_Emissive")));
+		}
+	}
+	else if (PropType == EVDSCrashPropType::LaunchRamp)
 	{
 		VisualMesh->SetMaterial(0, LoadMat(TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel")));
 		if (VisualMesh->GetNumSections() > 1)
@@ -122,6 +131,71 @@ void AVDSCrashProp::InitialiseProp(EVDSCrashPropType InType)
 	}
 
 	ApplyDefaultMaterial();
+}
+
+void AVDSCrashProp::InitialiseBreakablePole()
+{
+	bIsBreakablePole = true;
+	bPoleSnapped = false;
+	bInitialised = true;
+	bDetonated = false;
+
+	VisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CollisionBox->SetBoxExtent(FVector(16.0f, 16.0f, 360.0f), true);
+	CollisionBox->SetCollisionProfileName(TEXT("BlockAll"));
+	CollisionBox->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	CollisionBox->SetSimulatePhysics(false);
+	CollisionBox->SetEnableGravity(true);
+	CollisionBox->SetNotifyRigidBodyCollision(true);
+	CollisionBox->SetLinearDamping(0.22f);
+	CollisionBox->SetAngularDamping(0.45f);
+	BuildBreakableLightPoleMesh();
+	ApplyDefaultMaterial();
+}
+
+void AVDSCrashProp::BuildBreakableLightPoleMesh()
+{
+	// Tall 720 cm steel highway lamp-post with horizontal overhead arm & glowing lamp head.
+	TArray<FVector> V0, V1; TArray<int32> T0, T1; TArray<FVector> N0, N1;
+	TArray<FVector2D> UV0, UV1; TArray<FLinearColor> C0, C1; TArray<FProcMeshTangent> Tan0, Tan1;
+
+	auto AddBox = [&](bool bLamp, const FVector& Center, const FVector& Half, const FLinearColor& Col)
+	{
+		auto& Verts = bLamp ? V1 : V0; auto& Tris = bLamp ? T1 : T0; auto& Normals = bLamp ? N1 : N0;
+		auto& UVs = bLamp ? UV1 : UV0; auto& Colors = bLamp ? C1 : C0; auto& Tangents = bLamp ? Tan1 : Tan0;
+		auto AddQuad = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D, const FVector& N)
+		{
+			const int32 Base = Verts.Num();
+			Verts.Add(Center + A); Verts.Add(Center + B); Verts.Add(Center + C); Verts.Add(Center + D);
+			for (int32 i = 0; i < 4; ++i)
+			{
+				Normals.Add(N);
+				Colors.Add(Col);
+				UVs.Add(FVector2D((i == 1 || i == 2) ? 1.0f : 0.0f, (i >= 2) ? 1.0f : 0.0f));
+				Tangents.Add(FProcMeshTangent(1, 0, 0));
+			}
+			Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
+			Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
+		};
+		AddQuad({ Half.X,-Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 1, 0, 0 });
+		AddQuad({-Half.X, Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, {-1, 0, 0 });
+		AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, { 0, 1, 0 });
+		AddQuad({ Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 0,-1, 0 });
+		AddQuad({-Half.X,-Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { Half.X, Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, { 0, 0, 1 });
+		AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, { 0, 0,-1 });
+	};
+
+	const FLinearColor SteelCol(0.45f, 0.48f, 0.52f);
+	const FLinearColor LampCol(1.0f, 0.90f, 0.65f);
+	// Vertical shaft + base flange + overhead cantilevered arm pointing along +Y (towards road centre).
+	AddBox(false, FVector(0.0f, 0.0f, -345.0f), FVector(28.0f, 28.0f, 15.0f), SteelCol);
+	AddBox(false, FVector(0.0f, 0.0f, 0.0f), FVector(12.0f, 12.0f, 360.0f), SteelCol);
+	AddBox(false, FVector(0.0f, 95.0f, 350.0f), FVector(9.0f, 105.0f, 9.0f), SteelCol);
+	AddBox(true,  FVector(0.0f, 185.0f, 336.0f), FVector(22.0f, 34.0f, 6.0f), LampCol);
+
+	VisualMesh->ClearAllMeshSections();
+	VisualMesh->CreateMeshSection_LinearColor(0, V0, T0, N0, UV0, C0, Tan0, false);
+	VisualMesh->CreateMeshSection_LinearColor(1, V1, T1, N1, UV1, C1, Tan1, false);
 }
 
 void AVDSCrashProp::BuildLaunchRampMesh()
@@ -335,9 +409,28 @@ void AVDSCrashProp::HandlePropHit(
 	AActor* /*OtherActor*/,
 	UPrimitiveComponent* /*OtherComp*/,
 	FVector NormalImpulse,
-	const FHitResult& /*Hit*/)
+	const FHitResult& Hit)
 {
-	if (PropType == EVDSCrashPropType::HazardDrumCluster && !bDetonated && NormalImpulse.Size() * 0.01f > 950.0f)
+	const float ImpulseNs = static_cast<float>(NormalImpulse.Size() * 0.01);
+	if (bIsBreakablePole && !bPoleSnapped && ImpulseNs > 600.0f)
+	{
+		bPoleSnapped = true;
+		CollisionBox->SetCollisionProfileName(TEXT("PhysicsActor"));
+		CollisionBox->SetSimulatePhysics(true);
+		CollisionBox->SetMassOverrideInKg(NAME_None, 240.0f, true);
+		const FVector KickDir = NormalImpulse.GetSafeNormal();
+		CollisionBox->AddImpulseAtLocation(KickDir * 520.0f + FVector(0.0f, 0.0f, 180.0f), Hit.ImpactPoint);
+		if (UWorld* World = GetWorld())
+		{
+			if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+			{
+				FX->SpawnSparkBurst(Hit.ImpactPoint, Hit.ImpactNormal, KickDir * 400.0f, 18, 0.9f);
+				FX->PlayCrashSound(Hit.ImpactPoint, 5.5f);
+			}
+		}
+		return;
+	}
+	if (PropType == EVDSCrashPropType::HazardDrumCluster && !bDetonated && ImpulseNs > 950.0f)
 	{
 		TriggerHazardShockwave();
 	}
@@ -351,6 +444,21 @@ void AVDSCrashProp::TriggerHazardShockwave()
 
 	const FVector MyLoc = GetActorLocation();
 	constexpr float ShockRadiusCm = 1600.0f;
+
+	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+	{
+		FX->PlayShockwaveSound(MyLoc);
+		FX->SpawnSparkBurst(MyLoc + FVector(0.0f, 0.0f, 40.0f), FVector::UpVector, FVector::ZeroVector, 40, 1.45f);
+		for (int32 p = 0; p < 10; ++p)
+		{
+			const FVector Jitter(FMath::FRandRange(-90.0f, 90.0f), FMath::FRandRange(-90.0f, 90.0f), FMath::FRandRange(20.0f, 95.0f));
+			const FVector Vel(FMath::FRandRange(-280.0f, 280.0f), FMath::FRandRange(-280.0f, 280.0f), FMath::FRandRange(180.0f, 420.0f));
+			const FLinearColor SmokeTint = (p % 3 == 0)
+				? FLinearColor(0.95f, 0.48f, 0.14f, 0.78f)
+				: FLinearColor(0.18f, 0.18f, 0.20f, 0.80f);
+			FX->SpawnSmokePuff(MyLoc + Jitter, Vel, SmokeTint, 65.0f, 340.0f, FMath::FRandRange(1.6f, 2.8f));
+		}
+	}
 
 	// Emergent pure-physics shockwave launches and crumples nearby vehicles.
 	for (TActorIterator<AVDSDestructibleVehicle> It(World); It; ++It)
