@@ -3,6 +3,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 #include "VDSCrashFXSubsystem.h"
+#include "VDSCrashProp.h"
 #include "VDSDebrisPiece.h"
 #include "VDSDeformationComponent.h"
 #include "VDSDriverHelper.h"
@@ -154,6 +155,8 @@ void AVDSDestructibleVehicle::BeginPlay()
 	ChassisBox->OnComponentHit.AddDynamic(this, &AVDSDestructibleVehicle::HandleChassisHit);
 	if (DeformationComponent)
 	{
+		// HandleChassisHit passes hits on. The component's own handler would count each one twice.
+		ChassisBox->OnComponentHit.RemoveAll(DeformationComponent);
 		DeformationComponent->OnPanelDetached.AddDynamic(this, &AVDSDestructibleVehicle::HandlePanelDetached);
 		DeformationComponent->OnGlassShattered.AddDynamic(this, &AVDSDestructibleVehicle::HandleGlassShattered);
 	}
@@ -386,13 +389,15 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 		RightHeadlight->SetRelativeLocationAndRotation(FVector(LightX,  LightY, LightZ), FRotator(-6.0f, 0.0f, 0.0f));
 	}
 
+	RebuildBodyAndWheelMeshes();
+
+	// After the body is built, so that the crush model matches its real size.
 	if (DeformationComponent)
 	{
 		DeformationComponent->VehicleCategory = InCategory;
+		DeformationComponent->BodyDimensionsCm = FVector(RestChassisHalfCm.X * 2.0f, RestChassisHalfCm.Y * 2.0f, RestChassisHalfCm.Z / 0.42f);
 		DeformationComponent->ResetDeformation();
 	}
-
-	RebuildBodyAndWheelMeshes();
 }
 
 namespace
@@ -630,6 +635,34 @@ namespace
 	{
 		return (Category == EVDSVehicleCategory::SUV && HasHeroSUV()) ? TEXT("/Game/HeroSUV") : TEXT("/Game/VDSVehicles");
 	}
+}
+
+FVector2D AVDSDestructibleVehicle::GetBodyHalfSizeCm(EVDSVehicleCategory Category)
+{
+	const VDS::VehicleSpec Spec = VDS::GetVehicleSpec(static_cast<VDS::VehicleCategory>(static_cast<uint8>(Category)));
+	const FVector2D SpecSize(Spec.DimensionsMeters.z * 100.0f, Spec.DimensionsMeters.x * 100.0f);
+	static const TCHAR* Names[] = { TEXT("Car"), TEXT("SUV"), TEXT("Van"), TEXT("Bus"), TEXT("Lorry") };
+	const TCHAR* Name = Names[static_cast<uint8>(Category)];
+	const UStaticMesh* Body = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("%s/SM_VDS_%s.SM_VDS_%s"), GetVehicleMeshFolder(Category), Name, Name));
+	if (!Body || !Body->bAllowCPUAccess)
+	{
+		return SpecSize * 0.5;
+	}
+	// Same scaling as TryBuildBodyFromStaticMesh.
+	const FVector Size = Body->GetBoundingBox().GetSize();
+	const bool bRotate = Size.Y > Size.X * 1.15;
+	const double Length = bRotate ? Size.Y : Size.X;
+	const double Width = (Category == EVDSVehicleCategory::SUV && HasHeroSUV()) ? 194.0 : (bRotate ? Size.X : Size.Y);
+	const double Scale = FMath::Min3(SpecSize.X / Length, SpecSize.Y / Width, Spec.DimensionsMeters.y * 100.0 / Size.Z);
+	return FVector2D(Length, Width) * (0.5 * Scale);
+}
+
+void AVDSDestructibleVehicle::PlaceOnRoad()
+{
+	constexpr float StaticSagCm = 980.0f / (4.0f * 22.0f);
+	FVector Loc = GetActorLocation();
+	Loc.Z = -WheelLocalOffsets[0].Z + SuspensionRestLengthCm + WheelRadiusCm - StaticSagCm;
+	SetActorLocation(Loc, false, nullptr, ETeleportType::TeleportPhysics);
 }
 
 bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
@@ -1611,7 +1644,8 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 			const float Compression = FMath::Clamp(CornerRestLen - CurrentLen, 0.0f, CornerRestLen);
 
 			const FVector PointVel = ChassisBox->GetPhysicsLinearVelocityAtPoint(AnchorWorld);
-			const float VelAlongUp = FVector::DotProduct(PointVel, Up);
+			// Damp movement relative to the surface. Damping against Up alone held the nose down on slopes and drove it into ramps.
+			const float VelAlongUp = FVector::DotProduct(PointVel, Hit.ImpactNormal) / FMath::Max(0.35f, static_cast<float>(FVector::DotProduct(Up, Hit.ImpactNormal)));
 			const float SpringForce = FMath::Max(0.0f, Compression * SpringK - VelAlongUp * DamperC);
 			ChassisBox->AddForceAtLocation(Up * SpringForce, AnchorWorld);
 
@@ -1915,6 +1949,14 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 
 	const float ImpulseNs = static_cast<float>(NormalImpulse.Size() * 0.01);
 	const float DeltaVMps = ImpulseNs / FMath::Max(ChassisMassKg, 400.0f);
+
+	// Sliding up the face of a ramp is not a crash. Hitting its back or side, or landing hard on it, still is.
+	const AVDSCrashProp* Prop = Cast<AVDSCrashProp>(OtherActor);
+	if (Prop && !Prop->bIsBreakablePole && Prop->PropType == EVDSCrashPropType::LaunchRamp
+		&& FMath::Abs(Hit.ImpactNormal.Z) > 0.7f && DeltaVMps < 11.0f)
+	{
+		return;
+	}
 
 	// Scale with mass: a resting lorry pushes more than 1300 Ns into anything it touches, every physics step.
 	if (ImpulseNs > FMath::Max(1300.0f, ChassisMassKg * 0.45f))

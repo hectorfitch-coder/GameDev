@@ -9,7 +9,7 @@ public class VDSVehicles : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
-			"Core", "CoreUObject", "Engine", "InputCore", "AIModule",
+			"Core", "CoreUObject", "Engine", "PhysicsCore", "InputCore", "AIModule",
 			"EnhancedInput", "ChaosVehicles", "ProceduralMeshComponent",
 			"VDSCore", "VDSDeformation"
 		});

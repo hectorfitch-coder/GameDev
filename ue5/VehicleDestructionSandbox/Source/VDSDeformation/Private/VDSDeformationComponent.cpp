@@ -275,9 +275,16 @@ void UVDSDeformationComponent::ResetDeformation()
 {
 	if (Lattice.IsValid())
 	{
-		// Rebuild rather than Reset(): the category (size, mass, stiffness) may have changed since BeginPlay.
-		Lattice = MakeUnique<VDS::DeformationLattice>(
-			ToCoreCategory(VehicleCategory), LatticeWidth, LatticeHeight, LatticeLength);
+		// Rebuild rather than Reset(): the category and body size may have changed since BeginPlay.
+		VDS::VehicleSpec Spec = VDS::GetVehicleSpec(ToCoreCategory(VehicleCategory));
+		if (!BodyDimensionsCm.IsNearlyZero())
+		{
+			Spec.DimensionsMeters = {
+				static_cast<float>(BodyDimensionsCm.Y * 0.01),
+				static_cast<float>(BodyDimensionsCm.Z * 0.01),
+				static_cast<float>(BodyDimensionsCm.X * 0.01) };
+		}
+		Lattice = MakeUnique<VDS::DeformationLattice>(Spec, LatticeWidth, LatticeHeight, LatticeLength);
 		if (BoundProcMesh.IsValid())
 		{
 			UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();

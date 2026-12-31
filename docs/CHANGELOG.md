@@ -219,3 +219,5 @@
 
 - **Cars no longer explode at the start (compiled, not play-tested):** vehicles start at their own ride height (lorries used to start about 50 cm inside the road) with clear gaps, damage thresholds scale with weight, and suspension stays stable at low frame rates.
 - The download joiner handles any number of parts.
+- **Review fixes (compiled, native tests pass, not play-tested):** the crush model now uses each vehicle's real body size, so lorries and buses dent properly; hits are no longer counted twice; vehicles start exactly at rest height; sideways lorries, ramps and drums start clear of traffic and near their planned spots; the streaming launcher uses the lighter graphics settings.
+- **Ramp and drum fixes (compiled, not play-tested):** cars now drive up launch ramps instead of crashing into the front edge (solid wedge collision, slippery surface, suspension that follows slopes). Traffic no longer drives into the explosive drums in the first seconds.

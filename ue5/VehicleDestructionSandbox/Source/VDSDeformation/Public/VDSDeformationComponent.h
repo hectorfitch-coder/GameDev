@@ -37,6 +37,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VDS|Deformation", meta = (ClampMin = "2", ClampMax = "16"))
 	int32 LatticeLength = 11;
 
+	/** Real body size (length, width, height). Zero uses the category's standard size. */
+	FVector BodyDimensionsCm = FVector::ZeroVector;
+
 	UPROPERTY(BlueprintAssignable, Category = "VDS|Events")
 	FOnVDSPanelDetached OnPanelDetached;
 

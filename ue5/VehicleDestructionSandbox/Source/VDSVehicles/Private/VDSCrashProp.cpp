@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Materials/MaterialInterface.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #include "ProceduralMeshComponent.h"
 
 AVDSCrashProp::AVDSCrashProp()
@@ -106,14 +107,22 @@ void AVDSCrashProp::InitialiseProp(EVDSCrashPropType InType)
 
 	if (InType == EVDSCrashPropType::LaunchRamp)
 	{
-		// Ramp uses complex triangle collision on VisualMesh so vehicles drive smoothly up the slope.
+		// Solid wedge: a car body that meets loose triangles can catch on an edge and stop dead. The wheels are traces, so only
+		// scraping bodywork feels the surface; keep that slippery so the nose slides up the slope.
 		CollisionBox->SetSimulatePhysics(false);
 		CollisionBox->SetNotifyRigidBodyCollision(false);
 		CollisionBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		VisualMesh->bUseComplexAsSimpleCollision = true;
+		VisualMesh->bUseComplexAsSimpleCollision = false;
 		VisualMesh->SetCollisionProfileName(TEXT("BlockAll"));
 		VisualMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 		BuildLaunchRampMesh();
+		UPhysicalMaterial* Slippery = NewObject<UPhysicalMaterial>(this);
+		Slippery->Friction = 0.02f;
+		Slippery->StaticFriction = 0.02f;
+		Slippery->Restitution = 0.0f;
+		Slippery->bOverrideFrictionCombineMode = true;
+		Slippery->FrictionCombineMode = EFrictionCombineMode::Min;
+		VisualMesh->SetPhysMaterialOverride(Slippery);
 	}
 	else if (InType == EVDSCrashPropType::ConcreteBlockade)
 	{
@@ -307,8 +316,9 @@ void AVDSCrashProp::BuildLaunchRampMesh()
 	AddQuad(true, LipL, TL + FVector(0.0f, EdgeW, 2.0f), TR + FVector(0.0f, -EdgeW, 2.0f), LipR, MutedAmber);
 
 	VisualMesh->ClearAllMeshSections();
-	VisualMesh->CreateMeshSection_LinearColor(0, V0, T0, N0, UV0, C0, Tan0, true);
-	VisualMesh->CreateMeshSection_LinearColor(1, V1, T1, N1, UV1, C1, Tan1, true);
+	VisualMesh->SetCollisionConvexMeshes({ { FL, FR, BL, BR, TL, TR } });
+	VisualMesh->CreateMeshSection_LinearColor(0, V0, T0, N0, UV0, C0, Tan0, false);
+	VisualMesh->CreateMeshSection_LinearColor(1, V1, T1, N1, UV1, C1, Tan1, false);
 }
 
 void AVDSCrashProp::BuildConcreteBlockadeMesh()

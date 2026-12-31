@@ -187,3 +187,8 @@ Append-only. Never edit existing accepted decisions; supersede them with a new A
 - **Context:** Hector asked for the "zero human injury or fatality modelling" guardrail to be removed.
 - **Decision:** The project no longer rules out injury or fatality modelling. Highways and locations stay fictional.
 - **Consequences:** Only the rule changed. Pedestrians and drivers still cannot be hit or hurt; adding that would be a separate piece of work.
+
+## ADR-021 — Ragdolls, Injuries and Dismemberment; Open-Source Reuse
+- **Date:** 2026-12-31
+- **Status:** Accepted, in progress on branch `feature/ragdoll-injuries`.
+- **Decision:** People get ragdoll physics and force-based injuries, including dismemberment in extreme impacts, with a setting to turn gore off. Open-source code and assets may be reused where the licence allows it (MIT, BSD, Apache-2.0, Zlib, CC0, CC-BY), with notices kept. No GPL, non-commercial, unlicensed, leaked or ripped material.

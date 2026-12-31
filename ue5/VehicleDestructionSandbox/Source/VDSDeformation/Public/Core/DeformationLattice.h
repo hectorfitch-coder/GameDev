@@ -124,6 +124,7 @@ namespace VDS
 		static constexpr int DefaultNy = 3; // Height
 		static constexpr int DefaultNz = 6; // Length
 
+		DeformationLattice(const VehicleSpec& InSpec, int InNx, int InNy, int InNz);
 		explicit DeformationLattice(VehicleCategory Category = VehicleCategory::Car,
 		                            int InNx = DefaultNx,
 		                            int InNy = DefaultNy,

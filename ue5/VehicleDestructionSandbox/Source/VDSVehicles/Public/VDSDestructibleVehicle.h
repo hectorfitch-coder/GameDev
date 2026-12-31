@@ -33,8 +33,14 @@ class VDSVEHICLES_API AVDSDestructibleVehicle : public APawn
 public:
 	AVDSDestructibleVehicle();
 
-	/** Height of the vehicle's centre above the road when it sits at rest on its suspension. */
+	/** Safe height to spawn a vehicle's centre at, before its body is built. Call PlaceOnRoad() once it is configured. */
 	static float GetRideHeightCm(EVDSVehicleCategory Category);
+
+	/** Half length and half width of the body that this category really uses. */
+	static FVector2D GetBodyHalfSizeCm(EVDSVehicleCategory Category);
+
+	/** Sets the vehicle at rest on its suspension, with the road surface at Z = 0. */
+	void PlaceOnRoad();
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Chassis")
 	TObjectPtr<UBoxComponent> ChassisBox;

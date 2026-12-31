@@ -7,7 +7,6 @@
 #include "VDSScenarioSubsystem.h"
 #include "VDSScoringSubsystem.h"
 #include "VDSUrbanPedestrian.h"
-#include "Core/DeformationLattice.h"
 #include "Components/BoxComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -621,7 +620,7 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 	{
 		for (int32 Side = -1; Side <= 1; Side += 2)
 		{
-			const FVector Loc(X, Side * (RoadWidthCm * 0.5f - 105.0f), 58.0f);
+			const FVector Loc(X, Side * (RoadWidthCm * 0.5f - 60.0f), 58.0f);
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			if (AVDSDebrisPiece* Barrel = World->SpawnActor<AVDSDebrisPiece>(Loc, FRotator::ZeroRotator, Params))
@@ -786,8 +785,7 @@ void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset)
 	// The rows above suit cars. Move longer vehicles apart so nothing starts inside anything else.
 	auto HalfSize = [](const FVDSStagedVehicleDef& Def)
 	{
-		const VDS::VehicleSpec Spec = VDS::GetVehicleSpec(static_cast<VDS::VehicleCategory>(static_cast<uint8>(Def.Category)));
-		const FVector2D Half(Spec.DimensionsMeters.z * 50.0f, Spec.DimensionsMeters.x * 50.0f);
+		const FVector2D Half = AVDSDestructibleVehicle::GetBodyHalfSizeCm(Def.Category);
 		const bool bSideways = FMath::Abs(FMath::Sin(FMath::DegreesToRadians(Def.YawDeg))) > 0.7f;
 		return bSideways ? FVector2D(Half.Y, Half.X) : Half;
 	};
@@ -815,22 +813,56 @@ void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset)
 			}
 		}
 	}
-	for (FVDSStagedPropDef& Prop : StagedProps)
+	// Put each prop in the free spot nearest its design position. Drums explode at the first touch.
+	auto PropHalfSize = [](EVDSCrashPropType Type)
 	{
-		// The largest prop reaches about 210 cm from its centre; drums explode at the first touch.
-		const FVector2D PropHalf = (Prop.PropType == EVDSCrashPropType::HazardDrumCluster) ? FVector2D(95.0f, 95.0f) : FVector2D(210.0f, 210.0f);
-		bool bMoved = true;
-		for (int32 Tries = 0; bMoved && Tries < StagedVehicles.Num(); ++Tries)
+		return Type == EVDSCrashPropType::LaunchRamp ? FVector2D(370.0, 220.0)
+			: Type == EVDSCrashPropType::ConcreteBlockade ? FVector2D(60.0, 210.0)
+			: FVector2D(95.0, 95.0);
+	};
+	for (int32 p = 0; p < StagedProps.Num(); ++p)
+	{
+		FVDSStagedPropDef& Prop = StagedProps[p];
+		const FVector2D PropHalf = PropHalfSize(Prop.PropType);
+		const bool bDrums = Prop.PropType == EVDSCrashPropType::HazardDrumCluster;
+		auto IsFree = [&](double X)
 		{
-			bMoved = false;
+			if (bDrums)
+			{
+				// Traffic must not drive into drums by itself and blow up the scene before the player gets there,
+				// and drums must not block the player's run-up to the ramp.
+				if (X < 2400.0 && FMath::Abs(Prop.Location.Y - LaneYs[1]) < 260.0) return false;
+				for (const FVDSStagedVehicleDef& Def : StagedVehicles)
+				{
+					const bool bSameWay = FMath::Abs(Def.YawDeg) < 45.0f && !Def.bIsPlayer && Def.SpeedFactor > 0.0f;
+					if (bSameWay && Def.Location.X < X && FMath::Abs(Prop.Location.Y - Def.Location.Y) < HalfSize(Def).Y + PropHalf.Y + 25.0) return false;
+				}
+			}
+			auto Overlaps = [&](const FVector& Loc, const FVector2D& Half)
+			{
+				return FMath::Abs(X - Loc.X) < Half.X + PropHalf.X + 60.0 && FMath::Abs(Prop.Location.Y - Loc.Y) < Half.Y + PropHalf.Y + 10.0;
+			};
 			for (const FVDSStagedVehicleDef& Def : StagedVehicles)
 			{
-				const FVector2D Half = HalfSize(Def);
-				if (FMath::Abs(Prop.Location.X - Def.Location.X) < Half.X + PropHalf.X + 60.0f
-					&& FMath::Abs(Prop.Location.Y - Def.Location.Y) < Half.Y + PropHalf.Y + 10.0f)
+				if (Overlaps(Def.Location, HalfSize(Def))) return false;
+			}
+			for (int32 q = 0; q < p; ++q)
+			{
+				if (Overlaps(StagedProps[q].Location, PropHalfSize(StagedProps[q].PropType))) return false;
+			}
+			return true;
+		};
+		const double StartX = Prop.Location.X;
+		const double TryYs[] = { Prop.Location.Y, LaneYs[3], LaneYs[2], LaneYs[0] };
+		bool bPlaced = false;
+		for (int32 y = 0; y < (bDrums ? 4 : 1) && !bPlaced; ++y)
+		{
+			Prop.Location.Y = TryYs[y];
+			for (int32 Step = 0; Step < 1200 && !bPlaced; ++Step)
+			{
+				for (const double X : { StartX - 25.0 * Step, StartX + 25.0 * Step })
 				{
-					Prop.Location.X = Def.Location.X + Half.X + PropHalf.X + 61.0f;
-					bMoved = true;
+					if (X > 500.0 && IsFree(X)) { Prop.Location.X = X; bPlaced = true; break; }
 				}
 			}
 		}
@@ -898,6 +930,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 			Veh->LaneCenterYCm = static_cast<float>(Def.Location.Y);
 			Veh->RoadFrictionMultiplier = ActiveRoadFriction;
 			UGameplayStatics::FinishSpawningActor(Veh, SpawnXform);
+			Veh->PlaceOnRoad();
 
 			Veh->SetDesiredHeading(Def.YawDeg, Def.Location);
 			Veh->SetStagingFrozen(bFreezeForStaging);
@@ -973,10 +1006,8 @@ void AVDSHighwayArena::CycleHeroVehicleCategory()
 	}
 	if (PlayerVehicle.IsValid())
 	{
-		FVector HeroLoc = PlayerVehicle->GetActorLocation();
-		HeroLoc.Z = FMath::Max(static_cast<float>(HeroLoc.Z), AVDSDestructibleVehicle::GetRideHeightCm(HeroCategory));
-		PlayerVehicle->SetActorLocation(HeroLoc, false, nullptr, ETeleportType::TeleportPhysics);
 		PlayerVehicle->ConfigureVehicle(HeroCategory, FLinearColor(0.84f, 0.14f, 0.12f), false, 0.0f, static_cast<float>(PlayerVehicle->GetActorLocation().Y));
+		if (bIsStagingFrozen) PlayerVehicle->PlaceOnRoad();
 		PlayerVehicle->SetStagingFrozen(bIsStagingFrozen);
 		UVDSDriverMeshComponent::AttachDriverToVehicle(PlayerVehicle.Get(), PlayerVehicle->ChassisBox, HeroCategory, 1);
 		UpdateVehicleHeadlights();
@@ -1022,6 +1053,7 @@ void AVDSHighwayArena::SpawnRunawayConvoyWave()
 		{
 			V->RoadFrictionMultiplier = ActiveRoadFriction;
 			V->ConfigureVehicle(WaveCats[i], PaintColourForIndex(SpawnedVehicles.Num() + i, WaveCats[i]), true, WaveSpeedMps, LaneYs[i]);
+			V->PlaceOnRoad();
 			V->SetDesiredHeading(0.0f, Loc);
 			V->SetStagingFrozen(false);
 			UVDSDriverMeshComponent::AttachDriverToVehicle(V, V->ChassisBox, WaveCats[i], SpawnedVehicles.Num() + i + 7);
@@ -1058,6 +1090,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& W
 	{
 		Veh->RoadFrictionMultiplier = ActiveRoadFriction;
 		Veh->ConfigureVehicle(Category, Paint, true, StagedTrafficSpeedMps * SpeedFactor, static_cast<float>(SpawnLoc.Y));
+		Veh->PlaceOnRoad();
 		Veh->SetDesiredHeading(YawDeg, SpawnLoc);
 		Veh->SetStagingFrozen(bIsStagingFrozen);
 		UVDSDriverMeshComponent::AttachDriverToVehicle(Veh, Veh->ChassisBox, Category, SpawnedVehicles.Num() + 3);

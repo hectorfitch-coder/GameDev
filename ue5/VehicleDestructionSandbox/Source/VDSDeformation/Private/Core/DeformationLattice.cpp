@@ -120,7 +120,12 @@ namespace VDS
 	}
 
 	DeformationLattice::DeformationLattice(VehicleCategory Category, int InNx, int InNy, int InNz)
-		: Spec(GetVehicleSpec(Category))
+		: DeformationLattice(GetVehicleSpec(Category), InNx, InNy, InNz)
+	{
+	}
+
+	DeformationLattice::DeformationLattice(const VehicleSpec& InSpec, int InNx, int InNy, int InNz)
+		: Spec(InSpec)
 		, Nx(InNx < 2 ? 2 : InNx)
 		, Ny(InNy < 2 ? 2 : InNy)
 		, Nz(InNz < 2 ? 2 : InNz)
