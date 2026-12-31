@@ -514,6 +514,7 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	CameraFovKick = 0.0f;
 	CurrentMaxSlip = 0.0f;
 	bCurrentlyScraping = false;
+	ScrapeHold = 0.0f;
 
 	if (BonnetMesh) BonnetMesh->SetVisibility(true);
 	if (FrontBumperMesh) { FrontBumperMesh->SetVisibility(true); FrontBumperMesh->SetRelativeRotation(FRotator::ZeroRotator); }
@@ -527,8 +528,6 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	ChaseSpringArm->SocketOffset = BaseChaseOffset;
 	FirstPersonCamera->SetRelativeLocation(FVector(ChassisDimensionsCm.X * 0.12f, -ChassisDimensionsCm.Y * 0.22f, BoxHalf.Z * 0.92f));
 	ExteriorSpringArm->TargetArmLength = FMath::Max(440.0f, ChassisDimensionsCm.X * 1.15f);
-
-	InitPlayerAudioComponents();
 
 	DesiredHeadingYawDeg = static_cast<float>(GetActorRotation().Yaw);
 	LaneOriginWorld = GetActorLocation();
@@ -1838,7 +1837,9 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	const bool bScreeching = bLive && MaxSlipRatio > 0.35f && SpeedKmh > 14.0f;
 	const float ScreechVolume = FMath::Clamp((MaxSlipRatio - 0.35f) * 0.9f, 0.0f, 0.65f);
 	const float ScreechPitch = FMath::Lerp(0.92f, 1.15f, FMath::Clamp(SpeedKmh / 140.0f, 0.0f, 1.0f));
-	const bool bGrinding = bLive && bScraping && SpeedKmh > 10.0f;
+	// A bouncing rim touches off and on: hold the loop through the gaps, or it keeps starting again.
+	ScrapeHold = !bLive ? 0.0f : bScraping ? 0.2f : FMath::Max(ScrapeHold - DeltaSeconds, 0.0f);
+	const bool bGrinding = ScrapeHold > 0.0f && SpeedKmh > 10.0f;
 	const float ScrapeVolume = FMath::Clamp(SpeedKmh / 90.0f, 0.2f, 0.72f);
 	const float ScrapePitch = FMath::Lerp(0.88f, 1.18f, FMath::Clamp(SpeedKmh / 120.0f, 0.0f, 1.0f));
 	const bool bBurning = bLive && bEngineOnFire;
@@ -1885,7 +1886,10 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	DriveVDSLoop(RoadAudioComp, bLive && SpeedKmh > 8.0f, 0.5f * SpeedNorm * Dip, FMath::Lerp(0.85f, 1.2f, SpeedNorm));
 
 	// 0.5 is the engine loops' peak volume, below.
-	DriveVDSLoop(WindAudioComp, bLive && SpeedKmh > 60.0f, VDS::WindVolume(SpeedKmh, 0.5f) * Dip, VDS::WindPitch(SpeedKmh));
+	// Not from the free camera, which leaves the car, nor from any other view of it.
+	const AController* Driver = GetController();
+	const bool bRiding = Driver && Driver->IsPlayerController() && Driver->GetViewTarget() == this;
+	DriveVDSLoop(WindAudioComp, bLive && bRiding && SpeedKmh > 60.0f, VDS::WindVolume(SpeedKmh, 0.5f) * Dip, VDS::WindPitch(SpeedKmh));
 
 	const bool bEngineRunning = bLive && EngineHealth > 0.12f;
 	const float Throttle = FMath::Min(FMath::Abs(ThrottleInput), 1.0f);

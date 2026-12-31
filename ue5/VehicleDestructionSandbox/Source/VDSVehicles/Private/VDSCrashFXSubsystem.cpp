@@ -5,6 +5,7 @@
 #include "Components/AudioComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Containers/Ticker.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/WorldSettings.h"
@@ -44,26 +45,29 @@ namespace
 	/** Above zero while an effects test runs, which must measure every effect in full. */
 	int32 GVDSAutoHeld = 0;
 
-	float GetVDSFXScale()
+	float GetVDSUserScale()
 	{
-		return FMath::Clamp(CVarVDSFXScale.GetValueOnGameThread(), 0.25f, 1.0f) * GVDSAutoScale;
+		return FMath::Clamp(CVarVDSFXScale.GetValueOnGameThread(), 0.25f, 1.0f);
 	}
 
+	/** How much of each new effect to make. */
+	float GetVDSFXScale()
+	{
+		return GetVDSUserScale() * GVDSAutoScale;
+	}
+
+	/** A pool's cap. Without the automatic factor, or what is already lying would vanish when it falls. */
 	int32 ScaleVDSCount(int32 Count)
 	{
-		return VDS::ThinnedCount(Count, GetVDSFXScale());
+		return VDS::ThinnedCount(Count, GetVDSUserScale());
 	}
 
 	/** True when the next single puff should be made. */
-	bool TakeVDSPuff(float& Credit, float Share = 1.0f)
+	bool TakeVDSPuff(float Share = 1.0f)
 	{
-		Credit += GetVDSFXScale() * Share;
-		if (Credit < 1.0f)
-		{
-			return false;
-		}
-		Credit -= 1.0f;
-		return true;
+		// By chance, not by a shared count, which burning cars fall into step with.
+		const float Chance = GetVDSFXScale() * Share;
+		return Chance >= 1.0f || FMath::FRand() < Chance;
 	}
 
 	/** Makes room for one more, dropping the oldest, many at once so that a full pool costs little. */
@@ -626,7 +630,7 @@ void AVDSCrashFXActor::AddSpark(const FVector& Pos, const FVector& Vel, const FL
 
 void AVDSCrashFXActor::AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime, float Share)
 {
-	if (!TakeVDSPuff(SmokeCredit, Share))
+	if (!TakeVDSPuff(Share))
 	{
 		return;
 	}
@@ -734,7 +738,7 @@ void AVDSCrashFXActor::AddFluidPuddle(const FVector& WorldPos, const FLinearColo
 
 bool AVDSCrashFXActor::AddFire(const FVector& Pos, const FVector& Vel, float StartSizeCm, float EndSizeCm, float Lifetime)
 {
-	if (!TakeVDSPuff(FireCredit))
+	if (!TakeVDSPuff())
 	{
 		return false;
 	}
@@ -1075,7 +1079,7 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 		}
 		else
 		{
-			Governor.Update(FrameSeconds);
+			Governor.Update(FrameSeconds, GEngine ? GEngine->GetMaxFPS() : 0.0f);
 		}
 		GVDSAutoScale = Governor.Factor();
 		SET_FLOAT_STAT(STAT_VDSAutoFactor, GVDSAutoScale);

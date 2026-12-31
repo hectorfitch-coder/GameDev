@@ -287,10 +287,8 @@ private:
 	int32 BloodQuads = 0;
 	int32 LastSkidIndex = INDEX_NONE;
 	bool bBitsDirty = false;
-	// Shares of a puff owed, so that VDS.FXScale thins them evenly.
+	/** Lowers the automatic effects factor while frames are slow. */
 	VDS::FxGovernor Governor;
-	float SmokeCredit = 0.0f;
-	float FireCredit = 0.0f;
 	uint64 BurstTraceFrame = 0;
 	int32 BurstTraces = 0;
 	bool bSmokeFlipbook = false;

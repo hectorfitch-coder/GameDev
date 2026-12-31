@@ -385,6 +385,8 @@ private:
 	float SmokeAccum = 0.0f;
 	float TyreSmokeAccum = 0.0f;
 	float ScrapeSparkAccum = 0.0f;
+	/** Seconds the scrape loop is still held after the last contact. */
+	float ScrapeHold = 0.0f;
 	float LastColliderShrinkRatio = 0.0f;
 	VDS::ImpactGate ImpactFXGate;
 	/** Since the last heavy blow to the player's car, which dips the engine and road loops. */

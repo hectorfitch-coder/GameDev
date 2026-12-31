@@ -237,28 +237,40 @@ namespace VDS
 		return Scaled > 1 ? Scaled : 1;
 	}
 
-	float FxGovernor::Update(float FrameSeconds)
+	float FxGovernor::Update(float FrameSeconds, float MaxFps)
 	{
 		// A very long frame is something loading, not the effects.
 		if (!(FrameSeconds > 0.0f) || FrameSeconds > 0.25f)
 		{
 			return Factor();
 		}
-		Smoothed = Smoothed > 0.0f ? Smoothed + (FrameSeconds - Smoothed) * (1.0f - std::exp(-FrameSeconds / 0.25f)) : FrameSeconds;
-		if (Smoothed > 0.022f)
+		// A frame limit moves both thresholds up, clear of the frames it makes.
+		const float Limit = MaxFps > 0.0f ? 1.0f / MaxFps : 0.0f;
+		const float SlowAbove = Limit * 1.3f > 0.022f ? Limit * 1.3f : 0.022f;
+		const float QuickBelow = Limit * 1.1f > 0.018f ? Limit * 1.1f : 0.018f;
+		// One hitch must not read as a slow spell.
+		const float Fed = FrameSeconds < 0.05f ? FrameSeconds : 0.05f;
+		Smoothed = Smoothed > 0.0f ? Smoothed + (Fed - Smoothed) * (1.0f - std::exp(-Fed / 0.25f)) : Fed;
+		if (Smoothed > SlowAbove)
 		{
 			QuickFor = 0.0f;
-			SlowFor += FrameSeconds;
+			SteadyFor = 0.0f;
+			// Only frames that are slow themselves count, not the quick ones while a hitch wears off.
+			if (FrameSeconds > SlowAbove)
+			{
+				SlowFor += Fed;
+			}
 			if (SlowFor >= 0.5f)
 			{
 				SlowFor -= 0.5f;
 				Tenths = Tenths > 5 ? Tenths - 1 : 5;
 			}
 		}
-		else if (Smoothed < 0.018f)
+		else if (Smoothed < QuickBelow)
 		{
 			SlowFor = 0.0f;
-			QuickFor += FrameSeconds;
+			SteadyFor = 0.0f;
+			QuickFor += Fed;
 			// The first step after two seconds, then one a second.
 			if (QuickFor >= 2.0f)
 			{
@@ -270,6 +282,13 @@ namespace VDS
 		{
 			SlowFor = 0.0f;
 			QuickFor = 0.0f;
+			// Neither slow nor quick: try a little more, slowly.
+			SteadyFor += Fed;
+			if (SteadyFor >= 5.0f)
+			{
+				SteadyFor -= 5.0f;
+				Tenths = Tenths < 10 ? Tenths + 1 : 10;
+			}
 		}
 		return Factor();
 	}
@@ -279,6 +298,7 @@ namespace VDS
 		Smoothed = 0.0f;
 		SlowFor = 0.0f;
 		QuickFor = 0.0f;
+		SteadyFor = 0.0f;
 		Tenths = 10;
 	}
 

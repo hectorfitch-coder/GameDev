@@ -1,6 +1,7 @@
 // Unit tests for the crash sound and feel core (zero Unreal Engine dependencies).
 #include "Core/CrashFeedback.h"
 
+#include <cstdio>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -273,11 +274,77 @@ namespace
 		}
 	}
 
+	/** Feeds a load whose frame time rises with the factor, held to any frame limit. */
+	void Load(VDS::FxGovernor& Governor, float Base, float PerFactor, float MaxFps, float Seconds, float& Low, float& High, int& Changes)
+	{
+		Low = High = Governor.Factor();
+		Changes = 0;
+		for (float Time = 0.0f; Time < Seconds;)
+		{
+			float Frame = Base + PerFactor * Governor.Factor();
+			if (MaxFps > 0.0f && Frame < 1.0f / MaxFps) Frame = 1.0f / MaxFps;
+			const float Before = Governor.Factor();
+			const float After = Governor.Update(Frame, MaxFps);
+			if (After != Before) ++Changes;
+			if (After < Low) Low = After;
+			if (After > High) High = After;
+			Time += Frame;
+		}
+	}
+
+	void TestGovernorLimitsAndHitches()
+	{
+		VDS::FxGovernor Limited;
+		for (int i = 0; i < 300; ++i) Limited.Update(1.0f / 30.0f, 30.0f);
+		Check(Limited.Factor() == 1.0f, "A 30 fps limit is not slowness");
+		for (int i = 0; i < 300; ++i) Limited.Update(0.060f, 30.0f);
+		Check(Limited.Factor() == 0.5f, "Slow frames under a limit still count");
+		for (int i = 0; i < 300; ++i) Limited.Update(1.0f / 30.0f, 30.0f);
+		Check(Limited.Factor() == 1.0f, "and the factor recovers at the limit");
+
+		VDS::FxGovernor Steady;
+		Run(Steady, 0.030f, 10.0f);
+		Run(Steady, 0.020f, 4.0f);
+		Check(Steady.Factor() == 0.5f, "A steady 50 fps climbs slowly");
+		Run(Steady, 0.020f, 3.0f);
+		Check(Steady.Factor() == 0.6f, "a tenth at a time");
+		Run(Steady, 0.020f, 25.0f);
+		Check(Steady.Factor() == 1.0f, "back to the whole");
+
+		const float Bases[3] = { 0.016f, 0.021f, 0.0218f };
+		for (float Base : Bases)
+		{
+			VDS::FxGovernor Hitch;
+			Run(Hitch, Base, 3.0f);
+			Hitch.Update(0.2f);
+			Run(Hitch, Base, 3.0f);
+			Check(Hitch.Factor() == 1.0f, "One 200 ms frame takes nothing off");
+		}
+		VDS::FxGovernor First;
+		First.Update(0.2f);
+		Run(First, 0.016f, 3.0f);
+		Check(First.Factor() == 1.0f, "not even as the first frame");
+
+		float Low = 0.0f, High = 0.0f;
+		int Changes = 0;
+		VDS::FxGovernor Hunting;
+		Load(Hunting, 0.012f, 0.012f, 0.0f, 20.0f, Low, High, Changes);
+		Load(Hunting, 0.012f, 0.012f, 0.0f, 120.0f, Low, High, Changes);
+		std::printf("Hunting load: factor %.1f to %.1f, %d changes in 120 s\n", static_cast<double>(Low), static_cast<double>(High), Changes);
+		Check(Low >= 0.8f && High <= 0.9f, "Under a load that follows the factor it stays within a tenth");
+		Check(Changes <= 45, "and moves only slowly");
+
+		VDS::FxGovernor Settling;
+		Load(Settling, 0.020f, 0.012f, 30.0f, 20.0f, Low, High, Changes);
+		Load(Settling, 0.020f, 0.012f, 30.0f, 60.0f, Low, High, Changes);
+		Check(Changes == 0 && Low == 1.0f, "A load inside a frame limit leaves it alone");
+	}
+
 	void TestGovernor()
 	{
 		VDS::FxGovernor Governor;
 		Run(Governor, 0.020f, 5.0f);
-		Check(Governor.Factor() == 1.0f, "Between 18 and 22 ms nothing changes");
+		Check(Governor.Factor() == 1.0f, "Between 18 and 22 ms the whole is kept");
 		Run(Governor, 0.030f, 0.4f);
 		Check(Governor.Factor() == 1.0f, "A short slow spell is let pass");
 		Run(Governor, 0.030f, 0.5f);
@@ -519,6 +586,7 @@ int main()
 	TestFarEffects();
 	TestFarCrash();
 	TestGovernor();
+	TestGovernorLimitsAndHitches();
 	TestWind();
 	TestPlan();
 	TestVoiceBudget();

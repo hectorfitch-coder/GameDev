@@ -53,7 +53,8 @@ namespace VDS
 	{
 	public:
 		/** Takes the real time of one frame and returns the factor, 0.5 to 1. */
-		float Update(float FrameSeconds);
+		/** MaxFps is the game's frame limit, 0 for none: frames it holds back are not slow ones. */
+		float Update(float FrameSeconds, float MaxFps = 0.0f);
 		float Factor() const { return static_cast<float>(Tenths) / 10.0f; }
 		void Reset();
 
@@ -61,6 +62,7 @@ namespace VDS
 		float Smoothed = 0.0f;
 		float SlowFor = 0.0f;
 		float QuickFor = 0.0f;
+		float SteadyFor = 0.0f;
 		int Tenths = 10;
 	};
 
