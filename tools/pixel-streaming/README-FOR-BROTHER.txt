@@ -4,11 +4,12 @@
 
 1. HOW TO PLAY (NO INSTALLS NEEDED)
 -----------------------------------
-- Extract the whole zip folder somewhere on your PC.
+- Put every download from the GitHub release in one folder and
+  double-click Join-And-Extract.bat. It makes a Pileup-Lab folder.
 - Double-click:  Play-Pileup-Lab-MAX-RTX.bat
-  (Runs DX12 SM6 + MegaLights + Lumen HWRT Hit Lighting + Nanite
+  (Runs DX12 SM6 + MegaLights + Lumen HWRT + Nanite
    + Virtual Shadow Maps + Volumetric Clouds/Fog + 8K Virtual Textures
-   + Cinematic TSR at max scalability.)
+   + TSR upscaling. Settings are high, not maximum, so it runs smoothly.)
 
 2. TWO-PHASE GAMEPLAY: STAGING TIME -> DRIVING TIME
 ---------------------------------------------------
@@ -59,7 +60,7 @@ DRIVING TIME CONTROLS:
   and tell your Antigravity agent:
     "Read AGENT-DLSS5-HANDOFF.md and add NVIDIA DLSS 5 to Pileup Lab."
 - This build ships with UE 5.9's peak built-in RTX stack (MegaLights,
-  Lumen HWRT Hit Lighting, Volumetric Clouds/Fog, 8K VT LODs, TSR).
+  Lumen HWRT, Volumetric Clouds/Fog, 8K VT LODs, TSR).
 - NVIDIA DLSS 5 cannot be bundled automatically because it is gated
   behind an NVIDIA Developer Portal login & SDK EULA and requires an
   NVIDIA RTX 50-series (Blackwell) GPU.

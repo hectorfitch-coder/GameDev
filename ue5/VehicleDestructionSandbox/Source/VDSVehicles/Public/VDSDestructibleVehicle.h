@@ -33,6 +33,9 @@ class VDSVEHICLES_API AVDSDestructibleVehicle : public APawn
 public:
 	AVDSDestructibleVehicle();
 
+	/** Height of the vehicle's centre above the road when it sits at rest on its suspension. */
+	static float GetRideHeightCm(EVDSVehicleCategory Category);
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Chassis")
 	TObjectPtr<UBoxComponent> ChassisBox;
 

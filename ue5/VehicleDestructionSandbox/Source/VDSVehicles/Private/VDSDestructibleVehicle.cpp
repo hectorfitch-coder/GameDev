@@ -223,6 +223,37 @@ void AVDSDestructibleVehicle::ApplyWheelMaterial(UProceduralMeshComponent* Wheel
 	}
 }
 
+namespace
+{
+	struct FVDSWheelSpec
+	{
+		float RadiusCm;
+		float WidthCm;
+		float SuspensionRestCm;
+	};
+
+	FVDSWheelSpec GetWheelSpec(EVDSVehicleCategory Category)
+	{
+		switch (Category)
+		{
+		case EVDSVehicleCategory::SUV:   return { 40.0f, 26.0f, 52.0f };
+		case EVDSVehicleCategory::Van:   return { 38.0f, 25.0f, 50.0f };
+		case EVDSVehicleCategory::Bus:   return { 52.0f, 32.0f, 58.0f };
+		case EVDSVehicleCategory::Lorry: return { 56.0f, 34.0f, 62.0f };
+		default:                         return { 34.0f, 22.0f, 44.0f };
+		}
+	}
+}
+
+float AVDSDestructibleVehicle::GetRideHeightCm(EVDSVehicleCategory Category)
+{
+	const FVDSWheelSpec Wheel = GetWheelSpec(Category);
+	const VDS::VehicleSpec Spec = VDS::GetVehicleSpec(static_cast<VDS::VehicleCategory>(static_cast<uint8>(Category)));
+	const float AnchorBelowCentre = Spec.DimensionsMeters.y * 100.0f * 0.42f * 0.65f;
+	constexpr float StaticSagCm = 980.0f / (4.0f * 22.0f); // gravity / (4 wheels x spring rate per kg)
+	return AnchorBelowCentre + Wheel.SuspensionRestCm + Wheel.RadiusCm - StaticSagCm;
+}
+
 void AVDSDestructibleVehicle::ConfigureVehicle(
 	EVDSVehicleCategory InCategory,
 	const FLinearColor& InPaintColour,
@@ -262,14 +293,10 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	ChassisDimensionsCm = FVector(Spec.DimensionsMeters.z * 100.0f, Spec.DimensionsMeters.x * 100.0f, Spec.DimensionsMeters.y * 100.0f);
 	ChassisMassKg = Spec.MassKg;
 
-	switch (InCategory)
-	{
-	case EVDSVehicleCategory::Car:   WheelRadiusCm = 34.0f; WheelWidthCm = 22.0f; SuspensionRestLengthCm = 44.0f; break;
-	case EVDSVehicleCategory::SUV:   WheelRadiusCm = 40.0f; WheelWidthCm = 26.0f; SuspensionRestLengthCm = 52.0f; break;
-	case EVDSVehicleCategory::Van:   WheelRadiusCm = 38.0f; WheelWidthCm = 25.0f; SuspensionRestLengthCm = 50.0f; break;
-	case EVDSVehicleCategory::Bus:   WheelRadiusCm = 52.0f; WheelWidthCm = 32.0f; SuspensionRestLengthCm = 58.0f; break;
-	case EVDSVehicleCategory::Lorry: WheelRadiusCm = 56.0f; WheelWidthCm = 34.0f; SuspensionRestLengthCm = 62.0f; break;
-	}
+	const FVDSWheelSpec Wheel = GetWheelSpec(InCategory);
+	WheelRadiusCm = Wheel.RadiusCm;
+	WheelWidthCm = Wheel.WidthCm;
+	SuspensionRestLengthCm = Wheel.SuspensionRestCm;
 
 	const FVector BoxHalf(ChassisDimensionsCm.X * 0.5f, ChassisDimensionsCm.Y * 0.5f, ChassisDimensionsCm.Z * 0.42f);
 	RestChassisHalfCm = BoxHalf;
@@ -1531,7 +1558,8 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 
 	const float Mass = ChassisMassKg;
 	const float SpringK = Mass * 22.0f;
-	const float DamperC = Mass * 4.2f;
+	// These forces are held for the whole frame, so at low frame rates full damping overshoots and flips the car.
+	const float DamperC = Mass * 4.2f * FMath::Min(1.0f, 0.025f / FMath::Max(DeltaSeconds, 0.001f));
 	const float MaxTraceLen = SuspensionRestLengthCm + WheelRadiusCm;
 	const float DriveAccelBase = (VehicleCategory == EVDSVehicleCategory::Bus || VehicleCategory == EVDSVehicleCategory::Lorry) ? 820.0f : 1480.0f;
 	float EffectiveAccel = bBoost ? DriveAccelBase * 2.15f : DriveAccelBase;
@@ -1888,7 +1916,8 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 	const float ImpulseNs = static_cast<float>(NormalImpulse.Size() * 0.01);
 	const float DeltaVMps = ImpulseNs / FMath::Max(ChassisMassKg, 400.0f);
 
-	if (ImpulseNs > 1300.0f)
+	// Scale with mass: a resting lorry pushes more than 1300 Ns into anything it touches, every physics step.
+	if (ImpulseNs > FMath::Max(1300.0f, ChassisMassKg * 0.45f))
 	{
 		bYieldedToPhysics = true;
 		if (DeformationComponent)
