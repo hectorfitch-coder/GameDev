@@ -7,27 +7,137 @@
 #include "VDSScoringSubsystem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
+#include "Engine/Font.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+
+namespace
+{
+	struct FVDSHudRow
+	{
+		FString Text;
+		FLinearColor Color;
+		UFont* Font;
+		float W;
+		float H;
+	};
+	using FVDSHudRows = TArray<FVDSHudRow, TInlineAllocator<16>>;
+
+	// Appends Text, split on spaces into as many rows as it takes to stay within MaxW.
+	void AddRow(const AHUD& HUD, FVDSHudRows& Rows, const FString& Text, const FLinearColor& Color, UFont* Font, float MaxW)
+	{
+		auto Push = [&](FString Line)
+		{
+			// A wrapped line should not start or end with a separator.
+			Line.TrimStartAndEndInline();
+			Line.RemoveFromStart(TEXT("|"));
+			Line.RemoveFromEnd(TEXT("|"));
+			Line.TrimStartAndEndInline();
+			if (Line.IsEmpty()) return;
+			float W = 0.0f, H = 0.0f;
+			HUD.GetTextSize(Line, W, H, Font);
+			Rows.Add({ MoveTemp(Line), Color, Font, W, H });
+		};
+
+		float W = 0.0f, H = 0.0f;
+		HUD.GetTextSize(Text, W, H, Font);
+		if (W <= MaxW)
+		{
+			Push(Text);
+			return;
+		}
+
+		TArray<FString> Words;
+		Text.ParseIntoArray(Words, TEXT(" "), false);
+		FString Line;
+		for (const FString& Word : Words)
+		{
+			FString Longer = Line.IsEmpty() ? Word : Line + TEXT(" ") + Word;
+			HUD.GetTextSize(Longer, W, H, Font);
+			if (W > MaxW && !Line.IsEmpty())
+			{
+				Push(Line);
+				Line = Word;
+			}
+			else
+			{
+				Line = MoveTemp(Longer);
+			}
+		}
+		Push(Line);
+	}
+
+	FVector2f RowsSize(const FVDSHudRows& Rows, float RowGap)
+	{
+		FVector2f Size(0.0f, 0.0f);
+		for (const FVDSHudRow& Row : Rows)
+		{
+			Size.X = FMath::Max(Size.X, Row.W);
+			Size.Y += Row.H + RowGap;
+		}
+		Size.Y = FMath::Max(0.0f, Size.Y - RowGap);
+		return Size;
+	}
+}
 
 void AVDSSandboxHUD::DrawHUD()
 {
 	Super::DrawHUD();
 	if (!Canvas || !GEngine) return;
 
-	UFont* Font = GEngine->GetSmallFont();
-	UFont* MedFont = GEngine->GetMediumFont();
+	// Everything is designed at 1280x720 and scaled by screen height (by width too on narrow screens).
+	const float S = FMath::Max(0.5f, FMath::Min(Canvas->ClipY / 720.0f, Canvas->ClipX / 1280.0f));
+
+	// The fonts are rasterised at the size they are drawn, so they stay sharp at 4K. Rebuilt only on a resize.
+	const int32 BodySize = FMath::RoundToInt(10.0f * S);
+	if (!BodyFont || !TitleFont || BodyFont->LegacyFontSize != BodySize)
+	{
+		auto MakeFont = [this](const TCHAR* Face, int32 Size)
+		{
+			UFont* NewFont = NewObject<UFont>(this, NAME_None, RF_Transient);
+			NewFont->FontCacheType = EFontCacheType::Runtime;
+			NewFont->RuntimeFontSource = ERuntimeFontSource::CoreStyleDefault;
+			NewFont->LegacyFontName = Face;
+			NewFont->LegacyFontSize = Size;
+			return NewFont;
+		};
+		BodyFont = MakeFont(TEXT("Regular"), BodySize);
+		TitleFont = MakeFont(TEXT("Bold"), FMath::RoundToInt(12.0f * S));
+	}
+	UFont* Font = BodyFont;
+
+	const float Margin = 16.0f * S;
+	const float Pad = 10.0f * S;
+	const float RowGap = 2.0f * S;
+	const float SideMaxText = Canvas->ClipX * 0.30f - 2.0f * Pad;
+	const FLinearColor PanelColor(0.04f, 0.05f, 0.08f, 0.86f);
+	const FLinearColor TitleColor(0.98f, 0.62f, 0.14f);
+
+	auto DrawRows = [&](const FVDSHudRows& Rows, float X, float Y, float Width, const FLinearColor& Back, bool bCentre = false)
+	{
+		const float Height = RowsSize(Rows, RowGap).Y + 2.0f * Pad;
+		DrawRect(Back, X, Y, Width, Height);
+		float TextY = Y + Pad;
+		for (const FVDSHudRow& Row : Rows)
+		{
+			DrawText(Row.Text, Row.Color, bCentre ? X + (Width - Row.W) * 0.5f : X + Pad, TextY, Row.Font);
+			TextY += Row.H + RowGap;
+		}
+		return Height;
+	};
+
 	UWorld* World = GetWorld();
 	AVDSSandboxPlayerController* PC = Cast<AVDSSandboxPlayerController>(GetOwningPlayerController());
 	AVDSSandboxGameMode* GM = World ? Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()) : nullptr;
 	AVDSHighwayArena* Arena = GM ? GM->GetArena() : nullptr;
 
-	// --- Top-left status card (widened cleanly to prevent toast overflow at 1280x720) ---
-	const float LeftSideW = 355.0f;
-	const float RightSideW = 295.0f;
-	const float LeftX = 16.0f;
-	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.86f), LeftX, 16.0f, LeftSideW, 186.0f);
-	DrawText(TEXT("PILEUP LAB"), FLinearColor(0.98f, 0.62f, 0.14f), LeftX + 12.0f, 24.0f, MedFont, 1.0f);
+	// --- Top-left status card ---
+	FVDSHudRows Status;
+	auto AddStatus = [&](const FString& Text, const FLinearColor& Color)
+	{
+		AddRow(*this, Status, Text, Color, Font, SideMaxText);
+	};
+	AddRow(*this, Status, TEXT("PILEUP LAB"), TitleColor, TitleFont, SideMaxText);
 
 	FString PhaseStr = TEXT("DRIVING TIME");
 	if (PC)
@@ -36,7 +146,7 @@ void AVDSSandboxHUD::DrawHUD()
 		else if (PC->bInSpectatorMode) PhaseStr = TEXT("SPECTATOR / PHYSICS");
 		else if (UGameplayStatics::IsGamePaused(World)) PhaseStr = TEXT("PAUSED");
 	}
-	DrawText(FString::Printf(TEXT("Phase: %s"), *PhaseStr), FLinearColor::White, LeftX + 12.0f, 52.0f, Font, 1.0f);
+	AddStatus(FString::Printf(TEXT("Phase: %s"), *PhaseStr), FLinearColor::White);
 
 	float SpeedKmh = 0.0f;
 	float DamagePct = 0.0f;
@@ -62,7 +172,7 @@ void AVDSSandboxHUD::DrawHUD()
 		default: CamStr = TEXT("Third Person"); break;
 		}
 	}
-	DrawText(FString::Printf(TEXT("Speed: %.0f km/h | Dmg: %.1f%%"), SpeedKmh, DamagePct), FLinearColor(0.82f, 0.90f, 1.0f), LeftX + 12.0f, 72.0f, Font, 1.0f);
+	AddStatus(FString::Printf(TEXT("Speed: %.0f km/h | Dmg: %.1f%%"), SpeedKmh, DamagePct), FLinearColor(0.82f, 0.90f, 1.0f));
 
 	FString WeatherStr = TEXT("Clear");
 	FString ToDStr = TEXT("Golden Hour");
@@ -89,106 +199,121 @@ void AVDSSandboxHUD::DrawHUD()
 		default: WeatherStr = TEXT("Clear"); break;
 		}
 	}
-	DrawText(FString::Printf(TEXT("Preset: %s"), *PresetStr), FLinearColor(0.95f, 0.86f, 0.56f), LeftX + 12.0f, 92.0f, Font, 1.0f);
-	DrawText(FString::Printf(TEXT("Veh: %d | Props: %d | %s"), VehCount, PropCount, *CamStr), FLinearColor(0.82f, 0.85f, 0.90f), LeftX + 12.0f, 112.0f, Font, 1.0f);
-	DrawText(FString::Printf(TEXT("%s / %s (%.2f) | %.2fx"), *ToDStr, *WeatherStr, Friction, UGameplayStatics::GetGlobalTimeDilation(World)), FLinearColor(0.82f, 0.85f, 0.90f), LeftX + 12.0f, 132.0f, Font, 1.0f);
-	DrawText(FString::Printf(TEXT("%s | Auto Slow-Mo [K]: %s"), *MechStr, (PC && PC->bAutoImpactSlowMo) ? TEXT("ON") : TEXT("OFF")), MechCol, LeftX + 12.0f, 150.0f, Font, 1.0f);
-
+	AddStatus(FString::Printf(TEXT("Preset: %s"), *PresetStr), FLinearColor(0.95f, 0.86f, 0.56f));
+	AddStatus(FString::Printf(TEXT("Veh: %d | Props: %d | %s"), VehCount, PropCount, *CamStr), FLinearColor(0.82f, 0.85f, 0.90f));
+	AddStatus(FString::Printf(TEXT("%s / %s (%.2f) | %.2fx"), *ToDStr, *WeatherStr, Friction, UGameplayStatics::GetGlobalTimeDilation(World)), FLinearColor(0.82f, 0.85f, 0.90f));
+	AddStatus(MechStr, MechCol);
+	AddStatus(FString::Printf(TEXT("Auto Slow-Mo [K]: %s"), (PC && PC->bAutoImpactSlowMo) ? TEXT("ON") : TEXT("OFF")), MechCol);
 	if (PC && !PC->StatusToast.IsEmpty())
 	{
-		DrawText(PC->StatusToast, FLinearColor(0.45f, 0.96f, 0.62f), LeftX + 12.0f, 168.0f, Font, 1.0f);
+		AddStatus(PC->StatusToast, FLinearColor(0.45f, 0.96f, 0.62f));
 	}
+	// The minimum width stops the card twitching as the numbers change.
+	const float LeftW = FMath::Max(300.0f * S, RowsSize(Status, RowGap).X + 2.0f * Pad);
+	DrawRows(Status, Margin, Margin, LeftW, PanelColor);
 
-	// --- Top-centre unmistakable Phase Banner (guaranteed non-overlapping gap on 1280x720) ---
-	const float GapLeft = LeftX + LeftSideW + 24.0f;
-	const float GapRight = Canvas->ClipX - RightSideW - 16.0f - 24.0f;
-	const float BannerW = FMath::Max(320.0f, FMath::Min(500.0f, GapRight - GapLeft));
-	const float BannerX = GapLeft + ((GapRight - GapLeft) - BannerW) * 0.5f;
-	if (PC && PC->bInStagingMode)
+	// --- Top-right fictional property-damage scoreboard, and the injury report under it ---
+	FVDSHudRows Damage;
+	AddRow(*this, Damage, TEXT("PROPERTY DAMAGE"), TitleColor, TitleFont, SideMaxText);
+	auto AddDamage = [&](const FString& Text, const FLinearColor& Color)
 	{
-		const FString BrushName = StaticEnum<EVDSStagingBrush>()->GetDisplayNameTextByValue(static_cast<int64>(PC->SelectedBrush)).ToString();
-		DrawRect(FLinearColor(0.08f, 0.14f, 0.06f, 0.88f), BannerX, 16.0f, BannerW, 56.0f);
-		DrawText(TEXT("STAGING TIME -- ENTER to START DRIVING"), FLinearColor(0.48f, 1.0f, 0.58f), BannerX + 16.0f, 24.0f, Font, 1.0f);
-		DrawText(
-			FString::Printf(TEXT("Brush: [%s] | Yaw: %.0f deg | Hero: %s | AI: %.0f km/h"), *BrushName, PC->PlacementYawDeg, *HeroStr, AISpeedKmh),
-			FLinearColor(0.92f, 0.96f, 0.92f),
-			BannerX + 16.0f,
-			44.0f,
-			Font,
-			1.0f);
-	}
-	else if (PC && PC->bInSpectatorMode)
-	{
-		DrawRect(FLinearColor(0.08f, 0.10f, 0.18f, 0.86f), BannerX, 16.0f, BannerW, 42.0f);
-		DrawText(TEXT("SPECTATOR  |  N: Wave  |  T: Slow-Mo  |  V: Drive  |  Tab: Staging"), FLinearColor(0.68f, 0.86f, 1.0f), BannerX + 16.0f, 30.0f, Font, 1.0f);
-	}
-	else
-	{
-		DrawRect(FLinearColor(0.18f, 0.07f, 0.04f, 0.86f), BannerX, 16.0f, BannerW, 42.0f);
-		DrawText(TEXT("DRIVING  |  Shift: Nitro Ram  |  N: Wave  |  Tab: Staging"), FLinearColor(1.0f, 0.72f, 0.36f), BannerX + 16.0f, 30.0f, Font, 1.0f);
-	}
-
-	// --- Top-right fictional property-damage scoreboard ---
-	const float RightX = Canvas->ClipX - RightSideW - 16.0f;
-	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.86f), RightX, 16.0f, RightSideW, 132.0f);
-	DrawText(TEXT("PROPERTY DAMAGE"), FLinearColor(0.98f, 0.62f, 0.14f), RightX + 12.0f, 24.0f, MedFont, 1.0f);
-
+		AddRow(*this, Damage, Text, Color, Font, SideMaxText);
+	};
 	if (World)
 	{
 		if (UVDSScoringSubsystem* Scoring = World->GetSubsystem<UVDSScoringSubsystem>())
 		{
 			const FVDSDamageTelemetry T = Scoring->GetDamageTelemetry();
-			DrawText(FString::Printf(TEXT("Damage Value: £%.0f"), T.TotalPropertyDamage), FLinearColor::White, RightX + 12.0f, 52.0f, Font, 1.0f);
-			DrawText(FString::Printf(TEXT("Chain Bonus:  £%.0f (Peak x%d)"), T.ChainBonusScore, T.PeakCombo), FLinearColor(0.45f, 0.96f, 0.62f), RightX + 12.0f, 72.0f, Font, 1.0f);
-			DrawText(FString::Printf(TEXT("Vehicles Hit: %d | Parts: %d"), T.VehiclesDamaged, T.DetachedParts), FLinearColor(0.84f, 0.88f, 0.92f), RightX + 12.0f, 92.0f, Font, 1.0f);
-			DrawText(FString::Printf(TEXT("Glass: %d | Combo: x%d"), T.ShatteredGlassPanes, T.CurrentCombo), FLinearColor(0.75f, 0.88f, 1.0f), RightX + 12.0f, 112.0f, Font, 1.0f);
+			AddDamage(FString::Printf(TEXT("Damage Value: £%.0f"), T.TotalPropertyDamage), FLinearColor::White);
+			AddDamage(FString::Printf(TEXT("Chain Bonus:  £%.0f (Peak x%d)"), T.ChainBonusScore, T.PeakCombo), FLinearColor(0.45f, 0.96f, 0.62f));
+			AddDamage(FString::Printf(TEXT("Vehicles Hit: %d | Parts: %d"), T.VehiclesDamaged, T.DetachedParts), FLinearColor(0.84f, 0.88f, 0.92f));
+			AddDamage(FString::Printf(TEXT("Glass: %d | Combo: x%d"), T.ShatteredGlassPanes, T.CurrentCombo), FLinearColor(0.75f, 0.88f, 1.0f));
 		}
 	}
+
+	// Injury report, only once somebody is hurt. The strings are built when the injuries change, not here.
+	FVDSHudRows Injuries;
+	if (const UVDSInjurySubsystem* Injury = World ? World->GetSubsystem<UVDSInjurySubsystem>() : nullptr)
+	{
+		const FVDSInjurySummary& Report = Injury->GetSummary();
+		if (Report.HasAny())
+		{
+			auto AddInjury = [&](const FString& Text, const FLinearColor& Color)
+			{
+				AddRow(*this, Injuries, Text, Color, Font, SideMaxText);
+			};
+			AddRow(*this, Injuries, TEXT("INJURIES"), FLinearColor(0.95f, 0.36f, 0.30f), TitleFont, SideMaxText);
+			AddInjury(FString::Printf(TEXT("Hurt %d | Unconscious %d | Dead %d | Limbs %d"), Report.Hurt, Report.Unconscious, Report.Dead, Report.LimbsLost), FLinearColor::White);
+			AddInjury(Report.LastPersonLine, FLinearColor(0.95f, 0.86f, 0.56f));
+			for (const FString& Line : Report.LastInjuries)
+			{
+				AddInjury(Line, FLinearColor(0.88f, 0.90f, 0.94f));
+			}
+			AddInjury(Report.DriverLine, FLinearColor(1.0f, 0.72f, 0.36f));
+		}
+	}
+
+	const float RightW = FMath::Max3(280.0f * S, RowsSize(Damage, RowGap).X + 2.0f * Pad, RowsSize(Injuries, RowGap).X + 2.0f * Pad);
+	const float RightX = Canvas->ClipX - Margin - RightW;
+	const float DamageH = DrawRows(Damage, RightX, Margin, RightW, PanelColor);
+	if (Injuries.Num() > 0)
+	{
+		DrawRows(Injuries, RightX, Margin + DamageH + Pad, RightW, PanelColor);
+	}
+
+	// --- Top-centre phase banner, kept in the gap between the two cards ---
+	const float GapLeft = Margin + LeftW + Margin;
+	const float GapRight = RightX - Margin;
+	const float BannerMaxText = FMath::Max(100.0f * S, GapRight - GapLeft - 2.0f * Pad);
+	FVDSHudRows Banner;
+	auto AddBanner = [&](const FString& Text, const FLinearColor& Color)
+	{
+		AddRow(*this, Banner, Text, Color, Font, BannerMaxText);
+	};
+	FLinearColor BannerBack;
+	if (PC && PC->bInStagingMode)
+	{
+		const FString BrushName = StaticEnum<EVDSStagingBrush>()->GetDisplayNameTextByValue(static_cast<int64>(PC->SelectedBrush)).ToString();
+		BannerBack = FLinearColor(0.08f, 0.14f, 0.06f, 0.88f);
+		AddBanner(TEXT("STAGING TIME -- ENTER to START DRIVING"), FLinearColor(0.48f, 1.0f, 0.58f));
+		AddBanner(FString::Printf(TEXT("Brush: [%s] | Yaw: %.0f deg | Hero: %s | AI: %.0f km/h"), *BrushName, PC->PlacementYawDeg, *HeroStr, AISpeedKmh), FLinearColor(0.92f, 0.96f, 0.92f));
+	}
+	else if (PC && PC->bInSpectatorMode)
+	{
+		BannerBack = FLinearColor(0.08f, 0.10f, 0.18f, 0.86f);
+		AddBanner(TEXT("SPECTATOR  |  V: Drive  |  Tab: Staging"), FLinearColor(0.68f, 0.86f, 1.0f));
+	}
+	else
+	{
+		BannerBack = FLinearColor(0.18f, 0.07f, 0.04f, 0.86f);
+		AddBanner(TEXT("DRIVING  |  N: Wave  |  Tab: Staging"), FLinearColor(1.0f, 0.72f, 0.36f));
+	}
+	const float BannerW = RowsSize(Banner, RowGap).X + 2.0f * Pad;
+	const float BannerX = FMath::Max(GapLeft, FMath::Min((Canvas->ClipX - BannerW) * 0.5f, GapRight - BannerW));
+	DrawRows(Banner, BannerX, Margin, BannerW, BannerBack, true);
 
 	// --- Staging placement crosshair ---
 	if (PC && PC->bInStagingMode)
 	{
 		const float CX = Canvas->ClipX * 0.5f;
 		const float CY = Canvas->ClipY * 0.5f;
-		DrawLine(CX - 14.0f, CY, CX + 14.0f, CY, FLinearColor(0.48f, 1.0f, 0.58f), 2.0f);
-		DrawLine(CX, CY - 14.0f, CX, CY + 14.0f, FLinearColor(0.48f, 1.0f, 0.58f), 2.0f);
+		DrawLine(CX - 14.0f * S, CY, CX + 14.0f * S, CY, FLinearColor(0.48f, 1.0f, 0.58f), 2.0f * S);
+		DrawLine(CX, CY - 14.0f * S, CX, CY + 14.0f * S, FLinearColor(0.48f, 1.0f, 0.58f), 2.0f * S);
 	}
 
-	// Injury report, only once somebody is hurt. The strings are built when the injuries change, not here.
-	if (const UVDSInjurySubsystem* Injury = World ? World->GetSubsystem<UVDSInjurySubsystem>() : nullptr)
-	{
-		const FVDSInjurySummary& Report = Injury->GetSummary();
-		if (Report.HasAny())
-		{
-			const bool bDriver = !Report.DriverLine.IsEmpty();
-			const float Height = 58.0f + 20.0f * (Report.LastInjuries.Num() + (Report.LastPersonLine.IsEmpty() ? 0 : 1) + (bDriver ? 1 : 0));
-			float Y = 158.0f;
-			DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.86f), RightX, Y, RightSideW, Height);
-			DrawText(TEXT("INJURIES"), FLinearColor(0.95f, 0.36f, 0.30f), RightX + 12.0f, Y + 8.0f, MedFont, 1.0f);
-			Y += 34.0f;
-			DrawText(FString::Printf(TEXT("Hurt %d | Unconscious %d | Dead %d | Limbs %d"), Report.Hurt, Report.Unconscious, Report.Dead, Report.LimbsLost), FLinearColor::White, RightX + 12.0f, Y, Font, 1.0f);
-			if (!Report.LastPersonLine.IsEmpty())
-			{
-				Y += 20.0f;
-				DrawText(Report.LastPersonLine, FLinearColor(0.95f, 0.86f, 0.56f), RightX + 12.0f, Y, Font, 1.0f);
-			}
-			for (const FString& Line : Report.LastInjuries)
-			{
-				Y += 20.0f;
-				DrawText(Line, FLinearColor(0.88f, 0.90f, 0.94f), RightX + 12.0f, Y, Font, 1.0f);
-			}
-			if (bDriver)
-			{
-				Y += 20.0f;
-				DrawText(Report.DriverLine, FLinearColor(1.0f, 0.72f, 0.36f), RightX + 12.0f, Y, Font, 1.0f);
-			}
-		}
-	}
-
-	// --- Context-aware bottom keybind bar ---
-	DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), 20.0f, Canvas->ClipY - 46.0f, Canvas->ClipX - 40.0f, 30.0f);
-	const FString BarText = (PC && PC->bInStagingMode)
-		? TEXT("ENTER/Tab Start Driving  |  WASD/Space/Ctrl Fly  |  1-5 Vehicles  |  6 Ramp  |  7 Blockade  |  8 Hazard Drums  |  LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] AI Speed  |  G Preset  |  L Time  |  E Weather")
-		: TEXT("WASD Drive  |  Shift Nitro Ram  |  Space Handbrake  |  N Runaway Wave  |  C Cam  |  V Spectator  |  Tab/ENTER Staging  |  G Preset  |  L Time  |  E Weather  |  T Slow-Mo  |  P Pause  |  R Reset  |  F5/F9 Save/Load  |  F6/F7 Replay");
-	DrawText(BarText, FLinearColor(0.88f, 0.90f, 0.94f), 32.0f, Canvas->ClipY - 38.0f, Font, 1.0f);
+	// --- Context-aware bottom key bar: two lines, Esc Menu first ---
+	const bool bStaging = PC && PC->bInStagingMode;
+	const float BarW = Canvas->ClipX - 2.0f * Margin;
+	const FLinearColor BarColor(0.88f, 0.90f, 0.94f);
+	FVDSHudRows Bar;
+	AddRow(*this, Bar, bStaging
+		? TEXT("Esc Menu  |  Enter/Tab Start Driving  |  WASD/Space/Ctrl Fly  |  1-5 Vehicles  |  6 Ramp  |  7 Blockade  |  8 Drums")
+		: TEXT("Esc Menu  |  WASD Drive  |  Shift Nitro  |  Space Handbrake  |  C Camera  |  V Spectator  |  Tab Staging"),
+		BarColor, Font, BarW - 2.0f * Pad);
+	AddRow(*this, Bar, bStaging
+		? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] AI Speed  |  G Preset  |  L Time  |  E Weather")
+		: TEXT("N Wave  |  T Slow-Mo  |  R Reset  |  G Preset  |  L Time  |  E Weather  |  F5/F9 Save/Load  |  F6/F7 Replay"),
+		BarColor, Font, BarW - 2.0f * Pad);
+	const float BarH = RowsSize(Bar, RowGap).Y + 2.0f * Pad;
+	DrawRows(Bar, Margin, Canvas->ClipY - Margin - BarH, BarW, FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), true);
 }
