@@ -46,7 +46,7 @@ namespace
 	constexpr int32 FirstMaximumRow = 2;
 
 	const FSpeedTestRow TestRows[] = {
-		{ TEXT("As launched"),                        nullptr },
+		{ TEXT("As launched"),                        TEXT("r.VSync 0; t.MaxFPS 0") },
 		{ TEXT("As launched, no frame generation"),   TEXT("") },
 		{ TEXT("Maximum"),                            TEXT("") },
 		{ TEXT("Global illumination High"),           TEXT("sg.GlobalIlluminationQuality 2") },
@@ -57,8 +57,8 @@ namespace
 		{ TEXT("No clouds"),                          TEXT("r.VolumetricCloud 0") },
 		{ TEXT("No fog volume"),                      TEXT("r.VolumetricFog 0") },
 		{ TEXT("Lumen without ray tracing hardware"), TEXT("r.Lumen.HardwareRayTracing 0") },
-		{ TEXT("No MegaLights"),                      TEXT("r.MegaLights.Enable 0") },
-		{ TEXT("Far objects not ray traced"),         TEXT("r.RayTracing.Culling 3; r.RayTracing.Culling.Radius 15000; r.RayTracing.Culling.Angle 0.5") },
+		{ TEXT("MegaLights on"),                      TEXT("r.MegaLights.Allowed 1; r.MegaLights.EnableForProject 1") },
+		{ TEXT("Far objects not ray traced"),         TEXT("r.RayTracing.Culling.Radius 10000; r.RayTracing.Culling.Angle 2") },
 		{ TEXT("Real-time sky capture off"),          TEXT("r.SkyLight.RealTimeReflectionCapture 0") },
 		{ TEXT("Half resolution before upscaling"),   TEXT("r.ScreenPercentage 50") },
 		{ TEXT("Every car its own mesh, as before"),  TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true },
@@ -66,6 +66,7 @@ namespace
 	};
 
 	constexpr double SettleSeconds = 2.5;
+	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars
 	constexpr double MeasureSeconds = 5.0;
 	constexpr double CrashSeconds = 12.0;
 	constexpr int32 MinSamples = 20;       // for slow PCs, where five seconds hold few frames
@@ -80,9 +81,14 @@ namespace
 	}
 }
 
+bool UVDSSpeedTestSubsystem::IsRequested()
+{
+	return FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTest"));
+}
+
 bool UVDSSpeedTestSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
-	return FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTest")) && Super::ShouldCreateSubsystem(Outer);
+	return IsRequested() && Super::ShouldCreateSubsystem(Outer);
 }
 
 bool UVDSSpeedTestSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
@@ -139,6 +145,7 @@ void UVDSSpeedTestSubsystem::BuildScene(AVDSSandboxPlayerController& Player)
 	if (!Arena) return;
 	Arena->BuildPreset(EVDSCrashPreset::RushHourGridlock30, true);
 	Player.EnterStagingMode(false);
+	Player.SetIgnoreLookInput(true); // possessing a pawn clears it
 	bSceneIsCurrent = true;
 }
 
@@ -156,12 +163,9 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 		Step = EStep::CrashSettle;
 		return;
 	}
-	if (TestRows[Row].Commands)
-	{
-		SetCVars(NoFrameGeneration);
-		if (Row >= FirstMaximumRow && !FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestKeepSettings"))) SetCVars(Maximum);
-		SetCVars(TestRows[Row].Commands);
-	}
+	if (Row > 0) SetCVars(NoFrameGeneration);
+	if (Row >= FirstMaximumRow && !FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestKeepSettings"))) SetCVars(Maximum);
+	SetCVars(TestRows[Row].Commands);
 	if (!bSceneIsCurrent || TestRows[Row].bRebuild)
 	{
 		BuildScene(Player);
@@ -218,7 +222,9 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			RowList.ParseIntoArray(Parts, TEXT(","));
 			for (const FString& Part : Parts) WantedRows.Add(FCString::Atoi(*Part));
 		}
-		Player->SetIgnoreLookInput(true);
+		// The same speed of time for everyone, and no keys: a click would place another car.
+		Player->bAutoImpactSlowMo = false;
+		Player->DisableInput(Player);
 	}
 	const double Elapsed = Now - StepStarted;
 	++StepFrames;
@@ -242,8 +248,9 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		break;
 
 	case EStep::Settle:
-		if (Elapsed > SettleSeconds && StepFrames >= MinSettleFrames)
+		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
 		{
+			bFirstRow = false;
 			Step = EStep::Measure;
 			StepStarted = Now;
 		}
@@ -262,6 +269,11 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		if (Elapsed > SettleSeconds && StepFrames >= MinSettleFrames)
 		{
 			Player->LaunchDrivingMode();
+			Player->SetIgnoreLookInput(true);
+			if (AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn()))
+			{
+				Car->SetCameraMode(EVDSCameraMode::ThirdPerson); // whatever view this player prefers
+			}
 			Step = EStep::Crash;
 			StepStarted = Now;
 		}

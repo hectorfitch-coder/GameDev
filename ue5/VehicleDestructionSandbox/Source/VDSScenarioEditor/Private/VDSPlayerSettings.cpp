@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
 #include "VDSPlayerSettings.h"
+#include "VDSSpeedTest.h"
 #include "ComponentRecreateRenderStateContext.h"
 #include "Engine/Engine.h"
 #include "Engine/GameEngine.h"
@@ -9,23 +10,12 @@
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProperties.h"
-#include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreDelegates.h"
-#include "Misc/Parse.h"
 #include "RenderUtils.h"
 #include "RHIGlobals.h"
 #include "UnrealClient.h"
 #include "UnrealEngine.h"
-
-namespace
-{
-	// -VDSSpeedTest measures what the launcher set, not this player's saved choices (VDSSpeedTest.cpp).
-	bool IsSpeedTest()
-	{
-		return FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTest"));
-	}
-}
 
 UVDSPlayerSettings* UVDSPlayerSettings::Get()
 {
@@ -41,7 +31,8 @@ UVDSPlayerSettings* UVDSPlayerSettings::Get()
 
 void UVDSPlayerSettings::ApplyGameplayCvars() const
 {
-	if (!bGameplayChosen || IsSpeedTest()) return;
+	// The speed test measures what the launcher set, not this player's saved choices.
+	if (!bGameplayChosen || UVDSSpeedTestSubsystem::IsRequested()) return;
 	if (IConsoleVariable* Gore = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.Gore")))
 	{
 		Gore->Set(bGore ? 1 : 0, ECVF_SetByGameSetting);
@@ -347,7 +338,7 @@ namespace VDSGraphics
 		}
 
 		UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
-		if (bShowcase || IsSpeedTest())
+		if (bShowcase || UVDSSpeedTestSubsystem::IsRequested())
 		{
 			Settings->bShowFps = false; // in memory only: a showcase run never saves
 			// Screenshots stay comparable: the engine has already loaded the player's saved levels.

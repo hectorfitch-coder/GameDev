@@ -21,6 +21,8 @@ class UVDSSpeedTestSubsystem : public UTickableWorldSubsystem
 	GENERATED_BODY()
 
 public:
+	static bool IsRequested();
+
 	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
@@ -56,6 +58,7 @@ private:
 	int32 StepFrames = 0;
 	double LastFrame = 0.0;
 	bool bSceneIsCurrent = false;
+	bool bFirstRow = true;
 	TArray<FSample> Samples;
 	TArray<int32> WantedRows;
 	TArray<FString> Lines;
