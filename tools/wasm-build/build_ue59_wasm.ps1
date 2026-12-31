@@ -87,7 +87,7 @@ if ($DryRun) {
     } else {
         Write-Host "  5. [Optional] Pass -IncludeRmc to vendor MIT RealtimeMeshComponent Core"
     }
-    Write-Host "  6. Package Wasm/WebGPU: RunUAT.bat BuildCookRun -project=`"$ProjectFile`" -platform=Wasm -clientconfig=Development -cook -build -stage -pak -archive -archivedirectory=`"$OutputDir`""
+    Write-Host "  6. Package Wasm/WebGPU: RunUAT.bat BuildCookRun -project=`"$ProjectFile`" -platform=Wasm -clientconfig=Shipping -cook -build -stage -package -pak -archive -archivedirectory=`"$OutputDir`""
     Write-Host "  7. Copy static-hosting/_headers into $OutputDir for COOP/COEP SharedArrayBuffer support"
     Write-Host ""
     Write-Host "Dry run complete — zero files modified and zero software installed."
@@ -195,8 +195,8 @@ New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
     -project="$ProjectFile" `
     -noP4 `
     -platform=Wasm `
-    -clientconfig=Development `
-    -cook -build -stage -pak -archive `
+    -clientconfig=Shipping `
+    -cook -build -stage -package -pak -archive `
     -archivedirectory="$OutputDir"
 if ($LASTEXITCODE -ne 0) { throw "BuildCookRun for Wasm failed." }
 
