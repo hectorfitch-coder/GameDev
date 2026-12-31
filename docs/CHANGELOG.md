@@ -278,3 +278,14 @@
 - Undamaged traffic reaching an end goes back to the start of its lane when the player is far away, and otherwise stops.
 - Objects can be placed on either carriageway, and `-VDSLayoutCheck` tries a ramp in all eight lanes.
 - City groups further along the road, and the end towers moved beyond both ends.
+
+## 2026-12-31 (Highway review fixes; not compiled in Unreal yet)
+
+- Old vehicles are collected after about 100 have been destroyed, and `-VDSLayoutCheck` collects between builds, so rebuilds no longer run out of memory.
+- In staging, the traffic keys rebuild once they have been quiet for 0.3 s.
+- Set Piece traffic stands still until your car is involved, so it cannot set off your chain.
+- The runaway wave uses only the lanes driving your way and looks for a clear place in every layout.
+- Traffic stopped at an end of the road goes on once it may go back to the start of its lane.
+- Rebuilds keep clear of turned objects, and placing refuses places taken by roadside posts and barrels.
+- An object placed past the end of the side road faces the road it lands on.
+- Lamp posts and barrels stand next to the barriers, and Stress drums at least 6 m from ramps.

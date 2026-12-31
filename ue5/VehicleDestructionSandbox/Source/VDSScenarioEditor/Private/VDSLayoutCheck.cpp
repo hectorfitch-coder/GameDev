@@ -4,6 +4,8 @@
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxPlayerController.h"
+#include "Engine/Engine.h"
+#include "UObject/UObjectGlobals.h"
 
 namespace
 {
@@ -133,8 +135,18 @@ namespace
 	}
 }
 
+FVDSLayoutCheck::~FVDSLayoutCheck()
+{
+	FCoreUObjectDelegates::GetPostGarbageCollect().Remove(CollectedHandle);
+}
+
 bool FVDSLayoutCheck::Tick(AVDSHighwayArena& Arena)
 {
+	if (bCollecting) return false;
+	if (!CollectedHandle.IsValid())
+	{
+		CollectedHandle = FCoreUObjectDelegates::GetPostGarbageCollect().AddLambda([this]() { bCollecting = false; });
+	}
 	const TConstArrayView<EVDSCrashPreset> Presets = AVDSSandboxPlayerController::PresetOrder();
 	const int32 Layout = Step / CheckNumbersPerLayout;
 	if (Layout >= Presets.Num())
@@ -168,5 +180,7 @@ bool FVDSLayoutCheck::Tick(AVDSHighwayArena& Arena)
 		++Failures;
 		UE_LOG(LogTemp, Display, TEXT("[VDSLayoutCheck] FAIL %s, %d vehicles: %s"), *Name, Settings.Vehicles, *Error);
 	}
+	bCollecting = true;
+	GEngine->ForceGarbageCollection(true);
 	return false;
 }

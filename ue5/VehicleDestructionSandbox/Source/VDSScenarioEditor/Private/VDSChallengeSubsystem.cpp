@@ -107,11 +107,13 @@ void UVDSChallengeSubsystem::BeginRun(AVDSHighwayArena* InArena)
 	bStandardSettings = InArena->IsAtStandardSettings();
 	// Set Piece is all about what the player places.
 	bLayoutAsShipped = Mode == VDS::ChallengeMode::SetPiece || !InArena->IsLayoutEdited();
+	if (Mode == VDS::ChallengeMode::SetPiece) InArena->HoldTraffic();
 }
 
 void UVDSChallengeSubsystem::ClearRun()
 {
 	Run.Reset();
+	if (Arena.IsValid()) Arena->ReleaseHeldTraffic();
 	Facts = VDS::ChallengeFacts();
 	PastLine.Reset();
 	FactsWait = 0.0f;
@@ -141,6 +143,7 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 		Run.Tick(DeltaTime, Facts);
 		if (Run.ConsumeFinalBlast()) FireBlast();
 	}
+	if (Run.IsInvolved() && Arena.IsValid()) Arena->ReleaseHeldTraffic();
 	if (Run.GetState() == VDS::ChallengeState::Finished && !bResultRecorded) RecordResult();
 }
 

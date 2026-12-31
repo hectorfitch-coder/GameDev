@@ -151,6 +151,15 @@ public:
 	/** A new speed takes effect at once; a new number at the next rebuild. Saved unless this is a test run. */
 	void SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings);
 
+	/** Rebuilds once the traffic keys have been quiet for a moment. */
+	void RebuildSoon();
+	/** Does a rebuild that is still waiting now, before anything relies on the layout. */
+	void ApplyWaitingRelayout();
+
+	/** Set Piece: the traffic stands still until the player is involved, so that it cannot set off the chain. */
+	void HoldTraffic();
+	void ReleaseHeldTraffic();
+
 	/** True when a rebuild would set the traffic out differently. */
 	bool NeedsRelayout();
 	bool IsVehicleCountPending();
@@ -293,6 +302,11 @@ private:
 	/** Sets the traffic out afresh. bKeepPlaced keeps the objects the player placed. */
 	void PopulatePresetLayout(EVDSCrashPreset Preset, bool bKeepPlaced);
 
+	/** Old vehicles are only freed by a collection, so ask for one after enough of them. */
+	void CountDestroyedVehicles(int32 Number);
+	/** Where the player's vehicle starts, moved along if something stands there now. */
+	VDS::LayoutBox ClearPlayerBox(const FVDSStagedVehicleDef& Player) const;
+
 	static FLinearColor PaintColourForIndex(int32 Index);
 
 	static constexpr int32 MaxPooledDebris = 300;
@@ -300,6 +314,12 @@ private:
 	/** The preset the road was last built for. */
 	EVDSCrashPreset RoadLayoutPreset = EVDSCrashPreset::JunctionTBone;
 	FTimerHandle TrafficRecycleTimer;
+	FTimerHandle RelayoutTimer;
+	int32 DestroyedSinceCollect = 0;
+	bool bTrafficHeld = false;
+	/** Vehicles stopped at an end of the road, with the speed to go on at. */
+	TMap<TWeakObjectPtr<AVDSDestructibleVehicle>, float> StoppedAtEnd;
+	TArray<TWeakObjectPtr<AVDSDebrisPiece>> RoadsideBarrels;
 
 	TArray<FVDSStagedVehicleDef> StagedVehicles;
 	TArray<FVDSStagedPropDef> StagedProps;

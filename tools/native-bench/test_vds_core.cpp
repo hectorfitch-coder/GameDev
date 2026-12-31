@@ -878,6 +878,77 @@ namespace
 				&& Road::MinX + Road::StretchCount * Road::StretchLength == Road::MaxX, "The stretches cover the whole road");
 		}
 	}
+
+	void TestRandomRebuildsAndPlacements()
+	{
+		using namespace VDS;
+		unsigned State = 12345u;
+		auto Next = [&State]() { State = State * 1103515245u + 12345u; return (State >> 8) & 0xFFFFFFu; };
+		auto Between = [&Next](float Min, float Max) { return Min + (Max - Min) * (Next() / 16777215.0f); };
+		auto RandomHalf = [&Next]()
+		{
+			const Size2 Sizes[8] = { { 225.0f, 95.0f }, { 245.0f, 105.0f }, { 280.0f, 105.0f }, { 620.0f, 130.0f }, { 825.0f, 130.0f },
+				{ 370.0f, 220.0f }, { 60.0f, 210.0f }, { 95.0f, 95.0f } };
+			return Sizes[Next() % 8];
+		};
+
+		int WrongHeadings = 0;
+		for (int i = 0; i < 90000; ++i)
+		{
+			const int Layout = static_cast<int>(Next() % Layouts::Count);
+			const float Turn = 15.0f * (Next() % 24);
+			LayoutBox Box{ Between(-2000.0f, 16000.0f), Between(-6500.0f, 4500.0f), 0.0f, RandomHalf() };
+			FitPlacement(Layout, Turn, Box);
+			const float Off = std::fabs(std::remainder(Box.YawDeg - Turn - TrafficHeadingDeg(Layout, Box.X, Box.Y), 360.0f));
+			WrongHeadings += Off > 1.0f ? 1 : 0;
+		}
+		Check(WrongHeadings == 0, "A placed object faces as the road it ends on", std::to_string(WrongHeadings).c_str());
+
+		LayoutBox PastSideRoad{ 3107.0f, -5376.0f, 0.0f, GetPropHalfSize(LayoutPropType::Ramp) };
+		FitPlacement(Layouts::TBone, 0.0f, PastSideRoad);
+		Check(std::fabs(PastSideRoad.YawDeg - TrafficHeadingDeg(Layouts::TBone, PastSideRoad.X, PastSideRoad.Y)) < 1.0f,
+			"A ramp aimed past the end of the side road faces its road");
+
+		int Overlaps = 0, HeroBlocked = 0;
+		for (int i = 0; i < 30000; ++i)
+		{
+			const int Layout = static_cast<int>(Next() % Layouts::Count);
+			std::vector<LayoutBox> Placed;
+			for (int n = 1 + static_cast<int>(Next() % 5); n > 0; --n)
+			{
+				LayoutBox Box{ Between(-3000.0f, 14000.0f), Between(-3500.0f, 1000.0f), 0.0f, RandomHalf() };
+				FitPlacement(Layout, 15.0f * (Next() % 24), Box);
+				Placed.push_back(Box);
+			}
+			// Mostly the smaller numbers, so that the run stays quick.
+			const int Vehicles = 5 + static_cast<int>(Next() % (i % 20 == 0 ? 146 : 40));
+			std::vector<Size2> Sizes;
+			const TrafficPlan Plan = BuildLayout(Layout, Vehicles, Between(20.0f, 160.0f), Sizes, Placed);
+			auto TouchesPlaced = [&Placed](const LayoutBox& Box)
+			{
+				return std::any_of(Placed.begin(), Placed.end(), [&Box](const LayoutBox& Other) { return BoxesTouch(Box, Other, 0.0f); });
+			};
+			std::vector<LayoutBox> Others = Placed;
+			for (size_t v = 0; v < Plan.Vehicles.size(); ++v)
+			{
+				const LayoutBox Box{ Plan.Vehicles[v].X, Plan.Vehicles[v].Y, Plan.Vehicles[v].YawDeg, Sizes[v] };
+				if (Plan.Vehicles[v].bPlayer) continue;
+				Overlaps += TouchesPlaced(Box) ? 1 : 0;
+				Others.push_back(Box);
+			}
+			for (const LayoutProp& P : Plan.Props)
+			{
+				const LayoutBox Box{ P.X, P.Y, P.YawDeg, GetPropHalfSize(P.Type) };
+				Overlaps += TouchesPlaced(Box) ? 1 : 0;
+				Others.push_back(Box);
+			}
+			LayoutBox Hero{ Plan.Vehicles[0].X, Plan.Vehicles[0].Y, Plan.Vehicles[0].YawDeg, Sizes[0] };
+			MoveClear(Layout, Hero, Others);
+			HeroBlocked += std::any_of(Others.begin(), Others.end(), [&Hero](const LayoutBox& Other) { return BoxesTouch(Hero, Other, 0.0f); }) ? 1 : 0;
+		}
+		Check(Overlaps == 0, "Rebuilt layouts never overlap what the player placed", std::to_string(Overlaps).c_str());
+		Check(HeroBlocked == 0, "The player's start moves clear of what is around it", std::to_string(HeroBlocked).c_str());
+	}
 }
 
 int main()
@@ -897,6 +968,7 @@ int main()
 	TestTrafficLayoutRules();
 	TestTrafficSettingsAndHeadings();
 	TestTrafficValidatorAndPlacing();
+	TestRandomRebuildsAndPlacements();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

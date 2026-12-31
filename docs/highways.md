@@ -20,6 +20,7 @@ and layouts that make sense (no ramp facing the wrong way, ramps on the ground).
   44 m on both outer sides, marker posts every 100 m, dashes, kerbs and railings as now. The ten gantry spotlights become a pool that follows
   the camera and sits at the nearest lamp columns.
 - **City:** the present buildings stay near the start. Buildings that would stand on the longer road move beyond its ends. Two smaller groups stand further along.
+- **Roadside:** the breakable lamp posts and barrels stand next to the barriers, clear of the edge lines and the hard shoulder's traffic.
 - **Cost:** one mesh component for each 600 m stretch, so stretches out of view are not drawn. Small parts (railing posts, kerb seams, marker posts)
   stop drawing at a distance. Road collision is one box per 600 m; barriers and banks may use one long box for each extension.
 
@@ -52,7 +53,7 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
    jackknifed lorries therefore block lanes 0 to 2 and leave the oncoming lane 3 clear. A lorry too long to stand square between
    the barrier and lane 3 is angled.
    Ramps in an oncoming lane are the exception: that traffic is meant to jump.
-6. The player's own lane is clear from the start to the first ramp.
+6. The player's own lane is clear from the start to the first ramp. In Stress, drums stand at least 6 m from any ramp.
 7. At the standard settings every layout looks as it did before, apart from the corrections above. Old and new output are compared.
 
 ## 4. Speed and number of vehicles for each layout
@@ -84,9 +85,9 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
 
 ## 5. Traffic that reaches the end
 
-An undamaged vehicle within 50 m of the end it is driving towards goes back to the start of its lane if that place is clear and neither place
-is within 300 m of the player. If not, it stops. Traffic too fast to stop within 50 m is stopped from further out, and only when
-it cannot be moved. Junction layouts keep their own loop.
+An undamaged vehicle within its stopping distance (at least 50 m) of the end it is driving towards goes back to the start of its lane if that
+place is clear and neither place is within 300 m of the player. If not, it stops, and goes back once that is allowed. Junction layouts keep their
+own loop.
 
 ## 6. Placing objects
 
@@ -94,6 +95,8 @@ it cannot be moved. Junction layouts keep their own loop.
   pointer, not on a car roof. A place off the road moves to the nearest edge where the object fits.
 - Props are created without Unreal's overlap adjustment. It probably lifted ramps by about 60 cm, because the default box overlaps the road before the ramp's own shape exists.
 - The heading starts as that lane's traffic direction. The player's rotation is added to it, so a ramp is right without turning and can still be turned.
+- After a rebuild the layout keeps clear of placed objects. A prop with no free place left is left out, and the player's vehicle moves along its lane
+  if something stands where it starts.
 - A place already taken is refused with a message, and costs nothing in Set Piece.
 - A vehicle placed on a side or slip road stays parked.
 

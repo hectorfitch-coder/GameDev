@@ -26,10 +26,9 @@ namespace VDS
 			return std::fabs(std::sin(YawDeg * LayoutDegToRad)) > 0.7f;
 		}
 
-		/** Half size along world X and Y. Headings near the road's keep their own, as cars in a lane always have. */
+		/** Half size along world X and Y of the turned outline. */
 		Size2 WorldHalf(float YawDeg, const Size2& Half)
 		{
-			if (!IsSideways(YawDeg)) return Half;
 			const float C = std::fabs(std::cos(YawDeg * LayoutDegToRad));
 			const float S = std::fabs(std::sin(YawDeg * LayoutDegToRad));
 			return { Half.X * C + Half.Y * S, Half.X * S + Half.Y * C };
@@ -241,6 +240,58 @@ namespace VDS
 		Box.Y = BestY;
 	}
 
+	void FitPlacement(int Layout, float TurnDeg, LayoutBox& Box)
+	{
+		const float AimX = Box.X;
+		const float AimY = Box.Y;
+		Box.YawDeg = TurnDeg;
+		MoveOntoRoad(Layout, Box);
+		auto HeadingHere = [&]() { return std::remainder(TrafficHeadingDeg(Layout, Box.X, Box.Y) + TurnDeg, 360.0f); };
+		// The heading is that of the road the object ends up on; turning it changes how it fits, so fit it again.
+		for (int Pass = 0; Pass < 2; ++Pass)
+		{
+			Box.YawDeg = HeadingHere();
+			Box.X = AimX;
+			Box.Y = AimY;
+			MoveOntoRoad(Layout, Box);
+		}
+		// Fitting from the aim can still end on another road. Settle from the place reached.
+		for (int Pass = 0; Pass < 4 && AngleBetween(Box.YawDeg, HeadingHere()) > 0.5f; ++Pass)
+		{
+			Box.YawDeg = HeadingHere();
+			MoveOntoRoad(Layout, Box);
+		}
+	}
+
+	void MoveClear(int Layout, LayoutBox& Box, const std::vector<LayoutBox>& Others)
+	{
+		auto IsClear = [&Others](const LayoutBox& At)
+		{
+			return std::none_of(Others.begin(), Others.end(), [&At](const LayoutBox& Other) { return BoxesTouch(At, Other, 10.0f); });
+		};
+		if (IsClear(Box)) return;
+
+		const float C = std::cos(Box.YawDeg * LayoutDegToRad);
+		const float S = std::sin(Box.YawDeg * LayoutDegToRad);
+		for (int Step = 1; Step <= 120; ++Step)
+		{
+			// Backwards first.
+			for (const float Way : { -25.0f, 25.0f })
+			{
+				LayoutBox At = Box;
+				At.X += Way * Step * C;
+				At.Y += Way * Step * S;
+				LayoutBox OnRoad = At;
+				MoveOntoRoad(Layout, OnRoad);
+				if (std::fabs(OnRoad.X - At.X) < 1.0f && std::fabs(OnRoad.Y - At.Y) < 1.0f && IsClear(At))
+				{
+					Box = At;
+					return;
+				}
+			}
+		}
+	}
+
 	TrafficPlan DesignLayout(int Layout, int Vehicles, float SpeedKmh, VehicleCategory Hero)
 	{
 		using C = VehicleCategory;
@@ -432,27 +483,28 @@ namespace VDS
 					V.X = std::max(V.X, X + Half.X + Other.X + LaneClearGapCm);
 				}
 			};
-			for (size_t m = 0; m < n; ++m)
-			{
-				const LayoutVehicle& Behind = Vehicles[Order[m]];
-				// Angled lorries stand side by side without touching, though their outlines along the road overlap.
-				if (Plan.Layout == Layouts::Convoy && !V.bPlayer && V.SpeedShare <= 0.0f && !Behind.bPlayer && Behind.SpeedShare <= 0.0f
-					&& !BoxesTouch({ V.X, V.Y, V.YawDeg, HalfSizes[Order[n]] }, { Behind.X, Behind.Y, Behind.YawDeg, HalfSizes[Order[m]] }, 20.0f)) continue;
-				KeepClear(Behind.X, Behind.Y, WorldHalf(Behind.YawDeg, HalfSizes[Order[m]]));
-			}
-			if (V.bPlayer) continue;
+			// A push past one thing can reach another, so go round until it stays put.
 			for (bool bMoved = true; bMoved;)
 			{
-				bMoved = false;
+				const float Before = V.X;
+				for (size_t m = 0; m < n; ++m)
+				{
+					const LayoutVehicle& Behind = Vehicles[Order[m]];
+					// Angled lorries stand side by side without touching, though their outlines along the road overlap.
+					if (Plan.Layout == Layouts::Convoy && !V.bPlayer && V.SpeedShare <= 0.0f && !Behind.bPlayer && Behind.SpeedShare <= 0.0f
+						&& !BoxesTouch({ V.X, V.Y, V.YawDeg, HalfSizes[Order[n]] }, { Behind.X, Behind.Y, Behind.YawDeg, HalfSizes[Order[m]] }, 20.0f)) continue;
+					KeepClear(Behind.X, Behind.Y, WorldHalf(Behind.YawDeg, HalfSizes[Order[m]]));
+				}
 				for (const LayoutBox& Box : Taken)
 				{
+					if (V.bPlayer) break;
 					const Size2 Other = WorldHalf(Box.YawDeg, Box.Half);
 					if (std::fabs(V.X - Box.X) < Half.X + Other.X + 10.0f && std::fabs(V.Y - Box.Y) < Half.Y + Other.Y + 10.0f)
 					{
 						KeepClear(Box.X, Box.Y, Other);
-						bMoved = true;
 					}
 				}
+				bMoved = V.X > Before;
 			}
 		}
 
@@ -478,6 +530,15 @@ namespace VDS
 					if (V.bPlayer || V.SpeedShare <= 0.0f || bJump) continue;
 					if (IsAhead(V, WorldHalf(V.YawDeg, HalfSizes[i]), X, Prop.Y, PropHalf.Y, bDrums ? 25.0f : 0.0f)) return false;
 				}
+				if (bDrums && Plan.Layout == Layouts::Stress)
+				{
+					for (size_t q = 0; q < p; ++q)
+					{
+						const LayoutProp& Ramp = Plan.Props[q];
+						if (Ramp.Type == LayoutPropType::Ramp && BoxesTouch({ X, Prop.Y, Prop.YawDeg, PropHalf },
+							{ Ramp.X, Ramp.Y, Ramp.YawDeg, GetPropHalfSize(Ramp.Type) }, DrumRampGapCm)) return false;
+					}
+				}
 				auto Overlaps = [&](float OtherX, float OtherY, const Size2& Half)
 				{
 					return std::fabs(X - OtherX) < Half.X + PropHalf.X + 60.0f && std::fabs(Prop.Y - OtherY) < Half.Y + PropHalf.Y + 10.0f;
@@ -502,15 +563,27 @@ namespace VDS
 			// With oncoming traffic, one lane at a time would send drums past the far end of it.
 			const bool bNearestFirst = bDrums && bOncomingTraffic;
 			const int Lanes = bDrums ? 4 : 1;
+			// Far enough to get past the longest line of oncoming traffic, 25 cm at a time.
+			constexpr int SearchSteps = 4000;
 			bool bPlaced = false;
-			for (int Try = 0; Try < Lanes * 1200 && !bPlaced; ++Try)
+			for (int Try = 0; Try < Lanes * SearchSteps && !bPlaced; ++Try)
 			{
-				Prop.Y = TryYs[bNearestFirst ? Try % Lanes : Try / 1200];
-				const int Step = bNearestFirst ? Try / Lanes : Try % 1200;
+				Prop.Y = TryYs[bNearestFirst ? Try % Lanes : Try / SearchSteps];
+				const int Step = bNearestFirst ? Try / Lanes : Try % SearchSteps;
 				for (const float X : { StartX - 25.0f * Step, StartX + 25.0f * Step })
 				{
 					if (X > 500.0f && IsFree(X)) { Prop.X = X; bPlaced = true; break; }
 				}
+			}
+			if (bPlaced) continue;
+
+			// With no free spot, what the player placed there stands instead of the prop.
+			Prop.Y = TryYs[0];
+			const LayoutBox Design{ StartX, Prop.Y, Prop.YawDeg, PropHalf };
+			if (std::any_of(Taken.begin(), Taken.end(), [&Design](const LayoutBox& Box) { return BoxesTouch(Design, Box, 0.0f); }))
+			{
+				Plan.Props.erase(Plan.Props.begin() + p);
+				--p;
 			}
 		}
 	}
@@ -622,6 +695,17 @@ namespace VDS
 				{
 					return Name("vehicle", i, V.X, V.Y) + " would hit a parked vehicle by itself";
 				}
+			}
+		}
+
+		// Stress only: drums stand well away from the ramps.
+		for (const LayoutProp& Drums : Plan.Props)
+		{
+			if (Plan.Layout != Layouts::Stress || Drums.Type != LayoutPropType::Drums) continue;
+			for (const LayoutProp& Ramp : Plan.Props)
+			{
+				if (Ramp.Type == LayoutPropType::Ramp && BoxesTouch({ Drums.X, Drums.Y, Drums.YawDeg, GetPropHalfSize(Drums.Type) },
+					{ Ramp.X, Ramp.Y, Ramp.YawDeg, GetPropHalfSize(Ramp.Type) }, DrumRampGapCm - 1.0f)) return "drums are too near a ramp";
 			}
 		}
 

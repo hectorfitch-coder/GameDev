@@ -48,6 +48,10 @@ namespace VDS
 		constexpr float SlipHalfW = 350.0f;
 		constexpr float SlipRunUp = 2500.0f;
 
+		// Breakable posts and barrels stand on the hard shoulders, against the barriers and clear of the edge lines.
+		constexpr float RoadsidePoleY = 950.0f;
+		constexpr float RoadsideBarrelY = 920.0f;
+
 		// Along the road: one of each is at the X given, and the rest repeat at the spacing.
 		constexpr float GantryX = 4500.0f;
 		constexpr float GantrySpacing = 60000.0f;
@@ -79,6 +83,8 @@ namespace VDS
 	constexpr float MinTrafficSpeedKmh = 20.0f;
 	constexpr float MaxTrafficSpeedKmh = 160.0f;
 	constexpr float TrafficSpeedStepKmh = 5.0f;
+	/** In the stress layout drums stand at least this far from a ramp. */
+	constexpr float DrumRampGapCm = 600.0f;
 
 	/** Speed is that of the fastest traffic; vehicles do not count the player's. */
 	struct LayoutSettings
@@ -157,6 +163,14 @@ namespace VDS
 	VDS_CORE_API bool BoxesTouch(const LayoutBox& A, const LayoutBox& B, float Gap);
 	/** Moves a place off the road to the nearest one where the object fits. */
 	VDS_CORE_API void MoveOntoRoad(int Layout, LayoutBox& Box);
+
+	/**
+	 * Where an aimed object goes: Box holds its size and the place aimed at, and comes back on the road,
+	 * facing as the traffic there does, then turned by TurnDeg.
+	 */
+	VDS_CORE_API void FitPlacement(int Layout, float TurnDeg, LayoutBox& Box);
+	/** Slides a box along its heading to the nearest place on the road touching nothing in Others, if there is one. */
+	VDS_CORE_API void MoveClear(int Layout, LayoutBox& Box, const std::vector<LayoutBox>& Others);
 
 	/** Rows of traffic and props at their design positions, before real sizes are known. */
 	VDS_CORE_API TrafficPlan DesignLayout(int Layout, int Vehicles, float SpeedKmh, VehicleCategory Hero);

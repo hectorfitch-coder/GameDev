@@ -708,7 +708,8 @@ void AVDSSandboxPlayerController::StepTraffic(int32 SpeedSteps, int32 VehicleSte
 	Arena->SetLayoutSettings(Arena->ActivePreset, Settings);
 	if (bInStagingMode && Arena->NeedsRelayout())
 	{
-		Arena->RebuildFromStagedLayout(true);
+		// Holding a key steps many times, so wait for it to stop.
+		Arena->RebuildSoon();
 	}
 	SetToast(FString::Printf(TEXT("Traffic: %.0f km/h, %d vehicles"), Settings.SpeedKmh, Settings.Vehicles));
 }

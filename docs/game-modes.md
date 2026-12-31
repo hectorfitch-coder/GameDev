@@ -44,6 +44,7 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 - **Rush Hour** and **Roadblock** need traffic that keeps coming, which only the two junction layouts have.
 - **Roadblock** score adds `EscapeBonus` for each of the five allowed escapes not used. The line is 60 m past the junction.
 - **Set Piece** starts in staging with 10 credits: car 1, SUV 1, van 2, bus 4, lorry 5, ramp 2, blockade 1, drums 3. Deleting something you placed
+- In Set Piece the layout's traffic and any you placed stand still until your car is involved, then drive off at their usual speed, so that nothing but you starts the chain.
   refunds it; the layout's own vehicles cannot be deleted. Vehicles the player's car touches do not score, only the ones the chain reaches. No blast.
 - In the other modes staging is skipped: choosing the mode, or `R`, puts the player straight in the car.
 

@@ -20,6 +20,7 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
+#include "Engine/Engine.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
@@ -41,7 +42,6 @@
 namespace
 {
 	// All in world cm. The road's own dimensions are shared with the traffic rules in Core/TrafficLayout.h.
-	using VDS::Road::LegacyHalfW;
 	using VDS::Road::MergeX;
 	using VDS::Road::SideRoadCentreX;
 	using VDS::Road::SideRoadEndY;
@@ -56,6 +56,8 @@ namespace
 
 	constexpr float RoadblockPastJunctionCm = 6000.0f;
 	constexpr float MaxAimCm = 22000.0f;
+	constexpr float RelayoutQuietSec = 0.3f;
+	constexpr int32 DestroyedPerCollect = 100;
 
 	// The road itself.
 	constexpr float RoadMidX = (VDS::Road::MinX + VDS::Road::MaxX) * 0.5f;
@@ -525,7 +527,10 @@ void AVDSHighwayArena::WrapTrafficAtRoadEnds()
 {
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
-		if (!V || !V->bAIControlled || V->bYieldedToPhysics || V->TargetCruiseSpeedMps <= 0.1f) continue;
+		if (!V || !V->bAIControlled || V->bYieldedToPhysics) continue;
+		const float* Stopped = StoppedAtEnd.Find(V);
+		const float CruiseMps = Stopped ? *Stopped : V->TargetCruiseSpeedMps;
+		if (CruiseMps <= 0.1f) continue;
 		const float Yaw = static_cast<float>(V->GetActorRotation().Yaw);
 		float Direction = 0.0f;
 		if (FMath::Abs(Yaw) <= 20.0f) Direction = 1.0f;
@@ -535,7 +540,7 @@ void AVDSHighwayArena::WrapTrafficAtRoadEnds()
 		const FVector Loc = V->GetActorLocation();
 		const double ToEnd = Direction > 0.0f ? VDS::Road::MaxX - Loc.X : Loc.X - VDS::Road::MinX;
 		// Fast traffic needs more than 50 m to stop in.
-		const float StopCm = FMath::Max(5000.0f, FMath::Square(V->TargetCruiseSpeedMps) * 100.0f / 14.0f);
+		const float StopCm = FMath::Max(5000.0f, FMath::Square(CruiseMps) * 100.0f / 14.0f);
 		if (ToEnd > StopCm) continue;
 
 		const FVector NewLoc((Direction > 0.0f ? VDS::Road::MinX : VDS::Road::MaxX) + Direction * 2000.0f, V->LaneCenterYCm, Loc.Z);
@@ -563,13 +568,18 @@ void AVDSHighwayArena::WrapTrafficAtRoadEnds()
 
 		if (!bCanMove)
 		{
+			StoppedAtEnd.Add(V, CruiseMps);
 			V->TargetCruiseSpeedMps = 0.0f;
 		}
-		else if (ToEnd <= 5000.0)
+		else
 		{
 			const float Heading = Direction > 0.0f ? 0.0f : 180.0f;
 			V->SetActorLocationAndRotation(NewLoc, FRotator(0.0f, Heading, 0.0f), false, nullptr, ETeleportType::TeleportPhysics);
 			V->SetDesiredHeading(Heading, NewLoc);
+			V->TargetCruiseSpeedMps = CruiseMps;
+			V->ChassisBox->SetPhysicsLinearVelocity(V->GetActorForwardVector() * (CruiseMps * 100.0f));
+			V->ChassisBox->WakeAllRigidBodies();
+			StoppedAtEnd.Remove(V);
 		}
 	}
 }
@@ -1358,6 +1368,7 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 	// The slip road's merge taper runs on past the gap in the barriers, so keep that clear too.
 	const float TaperCm = (ActivePreset == EVDSCrashPreset::SlipRoadMerge) ? MergeTaperCm : 0.0f;
 
+	RoadsideBarrels.Reset();
 	const float BarrelXs[6] = { 2800.0f, 4400.0f, 6200.0f, 8000.0f, 9800.0f, 11800.0f };
 	for (float X : BarrelXs)
 	{
@@ -1366,13 +1377,14 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 			float GapMin = 0.0f, GapMax = 0.0f;
 			if (Side < 0 && GetNearSideGap(ActivePreset, HighwayHalfW, HighwayHalfW + 90.0f, GapMin, GapMax)
 				&& X > GapMin - 300.0f && X < GapMax + TaperCm + 300.0f) continue;
-			const FVector Loc(X, Side * (LegacyHalfW - 60.0f), 58.0f);
+			const FVector Loc(X, Side * VDS::Road::RoadsideBarrelY, 58.0f);
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			if (AVDSDebrisPiece* Barrel = World->SpawnActor<AVDSDebrisPiece>(Loc, FRotator::ZeroRotator, Params))
 			{
 				Barrel->InitialiseCylinderDebris(34.0f, 88.0f, FLinearColor(0.95f, 0.42f, 0.06f), 42.0f, FVector::ZeroVector, FVector::ZeroVector);
 				HandleDebrisSpawned(Barrel);
+				RoadsideBarrels.Add(Barrel);
 			}
 		}
 	}
@@ -1386,7 +1398,7 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 			float GapMin = 0.0f, GapMax = 0.0f;
 			if (Side < 0 && GetNearSideGap(ActivePreset, HighwayHalfW, HighwayHalfW + 90.0f, GapMin, GapMax)
 				&& X > GapMin - 300.0f && X < GapMax + TaperCm + 300.0f) continue;
-			const float PoleY = Side * (LegacyHalfW - 52.0f);
+			const float PoleY = Side * VDS::Road::RoadsidePoleY;
 			const float PoleYaw = (Side < 0) ? 0.0f : 180.0f;
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -1458,13 +1470,61 @@ void AVDSHighwayArena::SetLayoutSettings(EVDSCrashPreset Preset, const VDS::Layo
 	if (Preset != ActivePreset) return;
 
 	StagedTrafficSpeedMps = Clamped.SpeedKmh / 3.6f;
+	// Held traffic takes the new speed when it is released.
+	if (bTrafficHeld) return;
 	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
 	{
 		AVDSDestructibleVehicle* V = Cast<AVDSDestructibleVehicle>(Def.Actor.Get());
-		if (V && V->bAIControlled)
+		if (!V || !V->bAIControlled) continue;
+		const float CruiseMps = StagedTrafficSpeedMps * Def.SpeedFactor;
+		if (float* Stopped = StoppedAtEnd.Find(V))
 		{
-			V->TargetCruiseSpeedMps = StagedTrafficSpeedMps * Def.SpeedFactor;
+			*Stopped = CruiseMps;
 		}
+		else
+		{
+			V->TargetCruiseSpeedMps = CruiseMps;
+		}
+	}
+}
+
+void AVDSHighwayArena::RebuildSoon()
+{
+	GetWorldTimerManager().SetTimer(RelayoutTimer, this, &AVDSHighwayArena::ApplyWaitingRelayout, RelayoutQuietSec, false);
+}
+
+void AVDSHighwayArena::ApplyWaitingRelayout()
+{
+	if (!GetWorldTimerManager().IsTimerActive(RelayoutTimer)) return;
+	GetWorldTimerManager().ClearTimer(RelayoutTimer);
+	if (bIsStagingFrozen && NeedsRelayout())
+	{
+		RebuildFromStagedLayout(true);
+	}
+}
+
+void AVDSHighwayArena::HoldTraffic()
+{
+	bTrafficHeld = true;
+	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
+	{
+		if (!V || !V->bAIControlled) continue;
+		V->TargetCruiseSpeedMps = 0.0f;
+		V->ChassisBox->SetPhysicsLinearVelocity(FVector::ZeroVector);
+		V->ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+	}
+}
+
+void AVDSHighwayArena::ReleaseHeldTraffic()
+{
+	if (!bTrafficHeld) return;
+	bTrafficHeld = false;
+	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
+	{
+		AVDSDestructibleVehicle* V = Cast<AVDSDestructibleVehicle>(Def.Actor.Get());
+		if (!V || !V->bAIControlled) continue;
+		V->TargetCruiseSpeedMps = StagedTrafficSpeedMps * Def.SpeedFactor;
+		V->ChassisBox->WakeAllRigidBodies();
 	}
 }
 
@@ -1623,6 +1683,8 @@ AVDSDestructibleVehicle* AVDSHighwayArena::BuildScenario(int32 VehicleCount)
 AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeForStaging)
 {
 	bIsStagingFrozen = bFreezeForStaging;
+	// This rebuild does whatever was waiting.
+	GetWorldTimerManager().ClearTimer(RelayoutTimer);
 	ClearVehicles();
 	ClearProps();
 	ClearDebris();
@@ -1661,6 +1723,12 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 		// Start at rest height: anything lower puts tall vehicles inside the road, and physics then throws them out.
 		FVector SpawnLoc = Def.Location;
 		SpawnLoc.Z = AVDSDestructibleVehicle::GetRideHeightCm(EffectiveCat);
+		if (Def.bIsPlayer)
+		{
+			const VDS::LayoutBox Start = ClearPlayerBox(Def);
+			SpawnLoc.X = Start.X;
+			SpawnLoc.Y = Start.Y;
+		}
 		const FTransform SpawnXform(FRotator(0.0f, Def.YawDeg, 0.0f), SpawnLoc);
 		if (AVDSDestructibleVehicle* Veh = World->SpawnActorDeferred<AVDSDestructibleVehicle>(
 			AVDSDestructibleVehicle::StaticClass(),
@@ -1724,8 +1792,22 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 	return PlayerVehicle.Get();
 }
 
+VDS::LayoutBox AVDSHighwayArena::ClearPlayerBox(const FVDSStagedVehicleDef& Player) const
+{
+	std::vector<VDS::LayoutBox> Others;
+	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
+	{
+		if (!Def.bIsPlayer) Others.push_back(StagedBox(Def, HeroCategory));
+	}
+	for (const FVDSStagedPropDef& Def : StagedProps) Others.push_back(StagedBox(Def));
+	VDS::LayoutBox Box = StagedBox(Player, HeroCategory);
+	VDS::MoveClear(LayoutOf(ActivePreset), Box, Others);
+	return Box;
+}
+
 void AVDSHighwayArena::StartDrivingPhase()
 {
+	ApplyWaitingRelayout();
 	bIsStagingFrozen = false;
 	for (int32 i = 0; i < SpawnedVehicles.Num(); ++i)
 	{
@@ -1747,6 +1829,7 @@ void AVDSHighwayArena::StartDrivingPhase()
 void AVDSHighwayArena::FreezeAllForStaging()
 {
 	bIsStagingFrozen = true;
+	ReleaseHeldTraffic();
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
 		if (V) V->SetStagingFrozen(true);
@@ -1795,6 +1878,13 @@ void AVDSHighwayArena::CycleHeroVehicleCategory()
 		PlayerVehicle->bDestructibleSUV = bHeroDestructible;
 		PlayerVehicle->ConfigureVehicle(HeroCategory, FLinearColor(0.84f, 0.14f, 0.12f), false, 0.0f, static_cast<float>(PlayerVehicle->GetActorLocation().Y),
 			AVDSDestructibleVehicle::GetPlayerMeshVariant(HeroCategory));
+		// A bigger vehicle may no longer fit where the last one stood.
+		const FVDSStagedVehicleDef* Player = StagedVehicles.FindByPredicate([](const FVDSStagedVehicleDef& Def) { return Def.bIsPlayer; });
+		if (bIsStagingFrozen && Player)
+		{
+			const VDS::LayoutBox Start = ClearPlayerBox(*Player);
+			PlayerVehicle->SetActorLocation(FVector(Start.X, Start.Y, PlayerVehicle->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+		}
 		// The soft SUV's centre is far lower than the others', so changing to or from it on the move needs this too.
 		if (bIsStagingFrozen || bWasSoft || PlayerVehicle->HasSoftBody()) PlayerVehicle->PlaceOnRoad();
 		PlayerVehicle->SetStagingFrozen(bIsStagingFrozen);
@@ -1811,6 +1901,7 @@ void AVDSHighwayArena::SpawnRunawayConvoyWave()
 {
 	UWorld* World = GetWorld();
 	if (!World) return;
+	ApplyWaitingRelayout();
 
 	const float LaneYs[4] = { -540.0f, -180.0f, 180.0f, 540.0f };
 	const EVDSVehicleCategory WaveCats[4] = {
@@ -1827,27 +1918,30 @@ void AVDSHighwayArena::SpawnRunawayConvoyWave()
 
 	for (int32 i = 0; i < 4; ++i)
 	{
+		// Only the lanes that drive the player's way.
+		if (VDS::LaneHeadingDeg(LayoutOf(ActivePreset), i) != 0.0f) continue;
 		FVector Loc(SpawnBaseX - i * 280.0f, LaneYs[i], AVDSDestructibleVehicle::GetRideHeightCm(WaveCats[i]));
-		if (HasSideRoad(ActivePreset))
+		// Move back to a clear place in the lane, stopping while a lorry still fits on the road.
+		constexpr double MinSpawnX = VDS::Road::MinX + 1000.0f;
+		const double HalfLength = AVDSDestructibleVehicle::GetBodyHalfSizeCm(WaveCats[i]).X;
+		auto IsClear = [&](double X)
 		{
-			// The junction presets have traffic behind the player, so move back to a clear place in the lane.
-			// Stop while a lorry still fits on the road.
-			constexpr double MinSpawnX = VDS::Road::MinX + 1000.0f;
-			const double HalfLength = AVDSDestructibleVehicle::GetBodyHalfSizeCm(WaveCats[i]).X;
-			auto IsClear = [&](double X)
+			for (const AVDSDestructibleVehicle* Other : SpawnedVehicles)
 			{
-				for (const AVDSDestructibleVehicle* Other : SpawnedVehicles)
-				{
-					if (Other && FMath::Abs(Other->GetActorLocation().Y - LaneYs[i]) < 300.0
-						&& FMath::Abs(Other->GetActorLocation().X - X)
-							< HalfLength + AVDSDestructibleVehicle::GetBodyHalfSizeCm(Other->VehicleCategory, Other->MeshVariant).X + 50.0) return false;
-				}
-				return true;
-			};
-			Loc.X = FMath::Max(Loc.X, MinSpawnX);
-			while (Loc.X > MinSpawnX && !IsClear(Loc.X)) Loc.X -= 100.0;
-			if (!IsClear(Loc.X)) continue;
-		}
+				if (Other && FMath::Abs(Other->GetActorLocation().Y - LaneYs[i]) < 300.0
+					&& FMath::Abs(Other->GetActorLocation().X - X)
+						< HalfLength + AVDSDestructibleVehicle::GetBodyHalfSizeCm(Other->VehicleCategory, Other->MeshVariant).X + 50.0) return false;
+			}
+			for (const AVDSCrashProp* Prop : SpawnedProps)
+			{
+				if (Prop && FMath::Abs(Prop->GetActorLocation().Y - LaneYs[i]) < 300.0
+					&& FMath::Abs(Prop->GetActorLocation().X - X) < HalfLength + 420.0) return false;
+			}
+			return true;
+		};
+		Loc.X = FMath::Max(Loc.X, MinSpawnX);
+		while (Loc.X > MinSpawnX && !IsClear(Loc.X)) Loc.X -= 100.0;
+		if (!IsClear(Loc.X)) continue;
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
 		if (AVDSDestructibleVehicle* V = World->SpawnActor<AVDSDestructibleVehicle>(Loc, FRotator::ZeroRotator, Params))
@@ -1964,6 +2058,7 @@ bool AVDSHighwayArena::PlaceStagedObject(EVDSStagingBrush Brush, const FVector& 
 	}
 	const FVector Aim = ViewLocation + ViewDirection * Distance;
 
+	ApplyWaitingRelayout();
 	const int32 Layout = LayoutOf(ActivePreset);
 	// Brushes run through the vehicle categories and then the prop types, in order.
 	const bool bVehicle = Brush < EVDSStagingBrush::LaunchRamp;
@@ -1976,25 +2071,40 @@ bool AVDSHighwayArena::PlaceStagedObject(EVDSStagingBrush Brush, const FVector& 
 		: VDS::GetPropHalfSize(static_cast<VDS::LayoutPropType>(PropType));
 	Box.X = static_cast<float>(Aim.X);
 	Box.Y = static_cast<float>(Aim.Y);
-	Box.YawDeg = TurnDeg;
-	VDS::MoveOntoRoad(Layout, Box);
-	// The heading is that of the road the object ends up on; turning it changes how it fits, so fit it again.
-	for (int32 Pass = 0; Pass < 2; ++Pass)
-	{
-		Box.YawDeg = static_cast<float>(FRotator::NormalizeAxis(VDS::TrafficHeadingDeg(Layout, Box.X, Box.Y) + TurnDeg));
-		Box.X = static_cast<float>(Aim.X);
-		Box.Y = static_cast<float>(Aim.Y);
-		VDS::MoveOntoRoad(Layout, Box);
-	}
+	VDS::FitPlacement(Layout, TurnDeg, Box);
 
 	constexpr float GapCm = 10.0f;
 	bool bTaken = StagedVehicles.ContainsByPredicate([this, &Box](const FVDSStagedVehicleDef& Def)
-		{ return VDS::BoxesTouch(Box, StagedBox(Def, HeroCategory), GapCm); })
+		{
+			VDS::LayoutBox Other = StagedBox(Def, HeroCategory);
+			// The player's vehicle may have been moved off its set place.
+			const AActor* Actor = Def.Actor.Get();
+			if (Def.bIsPlayer && Actor)
+			{
+				Other.X = static_cast<float>(Actor->GetActorLocation().X);
+				Other.Y = static_cast<float>(Actor->GetActorLocation().Y);
+			}
+			return VDS::BoxesTouch(Box, Other, GapCm);
+		})
 		|| StagedProps.ContainsByPredicate([&Box](const FVDSStagedPropDef& Def) { return VDS::BoxesTouch(Box, StagedBox(Def), GapCm); });
 	float DividerY = 0.0f;
 	if (VDS::GetContraflowDivider(Layout, DividerY) && VDS::BoxesTouch(Box, WorksBarrierBox(), GapCm))
 	{
 		bTaken = true;
+	}
+	// The roadside lamp posts and barrels.
+	auto Touches = [&Box](const AActor& Actor, float Half)
+	{
+		const FVector At = Actor.GetActorLocation();
+		return VDS::BoxesTouch(Box, { static_cast<float>(At.X), static_cast<float>(At.Y), 0.0f, { Half, Half } }, GapCm);
+	};
+	for (const AVDSCrashProp* Prop : SpawnedProps)
+	{
+		if (Prop && Prop->bIsBreakablePole && Touches(*Prop, 16.0f)) bTaken = true;
+	}
+	for (const TWeakObjectPtr<AVDSDebrisPiece>& Barrel : RoadsideBarrels)
+	{
+		if (Barrel.IsValid() && Touches(*Barrel.Get(), 34.0f)) bTaken = true;
 	}
 	if (bTaken)
 	{
@@ -2023,6 +2133,7 @@ bool AVDSHighwayArena::RemoveNearestVehicle(const FVector& WorldLoc, float MaxDi
 
 bool AVDSHighwayArena::RemoveNearestStagedActor(const FVector& WorldLoc, float MaxDistanceCm, bool bPlacedOnly)
 {
+	ApplyWaitingRelayout();
 	int32 BestVehIdx = INDEX_NONE;
 	int32 BestPropIdx = INDEX_NONE;
 	float BestDistSq = MaxDistanceCm * MaxDistanceCm;
@@ -2064,6 +2175,7 @@ bool AVDSHighwayArena::RemoveNearestStagedActor(const FVector& WorldLoc, float M
 		StagedVehicles.RemoveAll([Removed](const FVDSStagedVehicleDef& Def) { return Def.Actor.Get() == Removed; });
 		Removed->Destroy();
 		SpawnedVehicles.RemoveAt(BestVehIdx);
+		CountDestroyedVehicles(1);
 		ActiveVehicleCount = SpawnedVehicles.Num();
 		bLayoutEdited = true;
 		return true;
@@ -2266,8 +2378,21 @@ void AVDSHighwayArena::ClearVehicles()
 	{
 		if (V) V->Destroy();
 	}
+	CountDestroyedVehicles(SpawnedVehicles.Num());
 	SpawnedVehicles.Reset();
 	PlayerVehicle.Reset();
+	StoppedAtEnd.Reset();
+	bTrafficHeld = false;
+}
+
+void AVDSHighwayArena::CountDestroyedVehicles(int32 Number)
+{
+	DestroyedSinceCollect += Number;
+	if (DestroyedSinceCollect > DestroyedPerCollect && GEngine)
+	{
+		GEngine->ForceGarbageCollection(true);
+		DestroyedSinceCollect = 0;
+	}
 }
 
 void AVDSHighwayArena::ClearProps()
