@@ -11,6 +11,7 @@ $DistDir = Join-Path $RepoRoot 'dist'
 $ZipPath = Join-Path $DistDir 'Pileup-Lab-Win64.zip'
 
 $CandidateDirs = @(
+    (Join-Path $DistDir 'Win64'),
     (Join-Path $DistDir 'Win64\Windows'),
     (Join-Path $DistDir 'Win64\WindowsNoEditor')
 )
@@ -35,10 +36,11 @@ if ($MissingHelpers.Count -gt 0) {
     exit 1
 }
 
-# 2. Auto-locate packaged folder (Windows or WindowsNoEditor).
+# 2. Auto-locate packaged folder containing VehicleDestructionSandbox.exe.
 $PackageDir = $null
 foreach ($Candidate in $CandidateDirs) {
-    if (Test-Path -LiteralPath $Candidate -PathType Container) {
+    $CandidateExe = Join-Path $Candidate 'VehicleDestructionSandbox.exe'
+    if (Test-Path -LiteralPath $CandidateExe -PathType Leaf) {
         $PackageDir = $Candidate
         break
     }

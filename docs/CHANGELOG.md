@@ -65,5 +65,12 @@
 - Enabled **`PixelStreaming2`** in `ue5/VehicleDestructionSandbox/VehicleDestructionSandbox.uproject` and added `dist/` to `.gitignore`.
 - Added root **[`Play-Pileup-Lab-Standalone.bat`](../Play-Pileup-Lab-Standalone.bat)** for Editor-free Snapdragon X play (`-dx11`, `1280×720`, low scalability).
 - Added **`tools/pixel-streaming/` kit**: `Play-Pileup-Lab-MAX-RTX.bat`, `Start-Pixel-Streaming-Host.bat`, `PIXEL-STREAMING-GUIDE.md`, `README-FOR-BROTHER.txt`, and `AGENT-DLSS5-HANDOFF.md` (tailored for RTX 50-series Blackwell; dynamic `IConsoleManager` / `F8` toggle design keeps zero hard C++ link dependency on ARM64).
-- Started background **`BuildCookRun Win64 Development`** packaging with **`-ubtargs="-NoUBA"`** to bypass an ARM64 Prism `rc.exe` hook crash under UBA. Final exe verification and brother zip (`dist\Pileup-Lab-Win64.zip`) are **pending completion** (zip size not yet measured).
+- Started background **`BuildCookRun Win64 Development`** packaging with **`-ubtargs="-NoUBA"`** to bypass an ARM64 Prism `rc.exe` hook crash under UBA.
 - Updated `docs/dependencies-and-licenses.md` with optional unbundled entries for **NVIDIA DLSS 5 / Streamline UE 5.9 plugin** (proprietary Developer Portal licence, gated behind login + EULA) and free **Tailscale** for private Pixel Streaming.
+
+## 2026-12-31 — CDO Cook Fix, Verified Standalone Win64 Build & Brother Distribution Zip
+
+- Fixed the single cook error (`FBodyInstance::GetSimplePhysicalMaterial : GEngine not initialized!`) by removing the redundant `ChassisBox->SetMassOverrideInKg(NAME_None, 1450.0f, true);` call from `AVDSDestructibleVehicle`'s constructor in `Source/VDSVehicles/Private/VDSDestructibleVehicle.cpp` (`ConfigureVehicle()` already applies the real category mass safely inside `BeginPlay()`).
+- Re-ran **`BuildCookRun Win64 Development`** (`-cook -iterativecooking -build -stage -pak -archive -ubtargs="-NoUBA"`) — **`BUILD SUCCESSFUL`**, **`ExitCode=0`**, completed in **3m0s**. Packaged `VehicleDestructionSandbox.exe` directly under `dist\Win64\`.
+- Updated `tools/pixel-streaming/package_brother_zip.ps1`, `Play-Pileup-Lab-Standalone.bat`, and `tools/pixel-streaming/Start-Pixel-Streaming-Host.bat` to match UE 5.9's flat `dist\Win64\` `-archive` layout (retaining `Windows\` and `WindowsNoEditor\` as fallbacks); verified CRLF/ASCII cleanliness (`LF_ONLY=0`, `NON_ASCII=0`).
+- Built and verified **`dist\Pileup-Lab-Win64.zip`**: **`538.62 MB`**, **`56` files** (`56` entries), containing `VehicleDestructionSandbox.exe`, `Play-Pileup-Lab-MAX-RTX.bat`, `Start-Pixel-Streaming-Host.bat`, `README-FOR-BROTHER.txt`, and `AGENT-DLSS5-HANDOFF.md` at the archive root.

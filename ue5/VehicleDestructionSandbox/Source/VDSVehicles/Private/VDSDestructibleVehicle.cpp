@@ -22,7 +22,6 @@ AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 	ChassisBox->SetNotifyRigidBodyCollision(true);
 	ChassisBox->SetLinearDamping(0.08f);
 	ChassisBox->SetAngularDamping(0.55f);
-	ChassisBox->SetMassOverrideInKg(NAME_None, 1450.0f, true);
 	SetRootComponent(ChassisBox);
 
 	BodyMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("BodyMesh"));

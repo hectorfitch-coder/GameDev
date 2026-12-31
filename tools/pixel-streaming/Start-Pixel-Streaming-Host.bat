@@ -5,6 +5,7 @@ set "ROOT=%~dp0..\.."
 set "GAME_EXE=%~1"
 
 if not defined GAME_EXE if exist "%SCRIPT_DIR%VehicleDestructionSandbox.exe" set "GAME_EXE=%SCRIPT_DIR%VehicleDestructionSandbox.exe"
+if not defined GAME_EXE if exist "%ROOT%\dist\Win64\VehicleDestructionSandbox.exe" set "GAME_EXE=%ROOT%\dist\Win64\VehicleDestructionSandbox.exe"
 if not defined GAME_EXE if exist "%ROOT%\dist\Win64\Windows\VehicleDestructionSandbox.exe" set "GAME_EXE=%ROOT%\dist\Win64\Windows\VehicleDestructionSandbox.exe"
 if not defined GAME_EXE if exist "%ROOT%\dist\Win64\WindowsNoEditor\VehicleDestructionSandbox.exe" set "GAME_EXE=%ROOT%\dist\Win64\WindowsNoEditor\VehicleDestructionSandbox.exe"
 

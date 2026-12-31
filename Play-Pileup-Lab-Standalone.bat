@@ -1,15 +1,17 @@
 @echo off
 setlocal
+set "EXE0=%~dp0dist\Win64\VehicleDestructionSandbox.exe"
 set "EXE1=%~dp0dist\Win64\Windows\VehicleDestructionSandbox.exe"
 set "EXE2=%~dp0dist\Win64\WindowsNoEditor\VehicleDestructionSandbox.exe"
 set "TARGET_EXE="
 
-if exist "%EXE1%" set "TARGET_EXE=%EXE1%"
+if exist "%EXE0%" set "TARGET_EXE=%EXE0%"
+if not defined TARGET_EXE if exist "%EXE1%" set "TARGET_EXE=%EXE1%"
 if not defined TARGET_EXE if exist "%EXE2%" set "TARGET_EXE=%EXE2%"
 
 if not defined TARGET_EXE (
     echo [ERROR] Packaged Pileup Lab build not found under dist\Win64\.
-    echo Run BuildCookRun Win64 Development first to create dist\Win64\Windows\VehicleDestructionSandbox.exe.
+    echo Run BuildCookRun Win64 Development first to create dist\Win64\VehicleDestructionSandbox.exe.
     pause
     exit /b 1
 )

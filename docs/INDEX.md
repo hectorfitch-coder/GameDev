@@ -1,7 +1,7 @@
 # Vehicle Destruction Sandbox — Documentation Index
 
 **Target engine:** Unreal Engine 5.9 (locked; no engine substitution).  
-**Last updated:** 30 December 2026.
+**Last updated:** 31 December 2026.
 
 ## Status Snapshot
 
@@ -14,7 +14,7 @@
   - `PixelStreaming2` enabled in `VehicleDestructionSandbox.uproject`; `dist/` added to `.gitignore`.
   - Root [`Play-Pileup-Lab-Standalone.bat`](../Play-Pileup-Lab-Standalone.bat) ready for Editor-free Snapdragon X play (`-dx11`, `1280×720`, low scalability).
   - **`tools/pixel-streaming/` kit ready** for Hector's brother's confirmed **Windows x64 + NVIDIA RTX 50-series (Blackwell) + 32 GB RAM** PC (`Play-Pileup-Lab-MAX-RTX.bat`, `Start-Pixel-Streaming-Host.bat`, `PIXEL-STREAMING-GUIDE.md`, `README-FOR-BROTHER.txt`, `AGENT-DLSS5-HANDOFF.md`).
-  - **Win64 Packaging Status:** `BuildCookRun Win64 Development` is **currently running in the background** with `-ubtargs="-NoUBA"` (bypassing an ARM64 Prism `rc.exe` hook crash under UBA). The standalone exe and brother zip (`dist\Pileup-Lab-Win64.zip`) are **pending final completion** (size TBD).
+  - **Win64 Packaging Status:** **COMPLETE (`BUILD SUCCESSFUL`, `ExitCode=0`, 31 Dec 2026).** Standalone executable verified at `dist\Win64\VehicleDestructionSandbox.exe` (UE 5.9 `-archive` flat layout); brother distribution zip built and verified at **`dist\Pileup-Lab-Win64.zip`** (**`538.62 MB`**, **`56` files**, includes all 4 helper scripts/guides at root).
 - **GitHub Remote:** `https://github.com/hectorfitch-coder/GameDev` (private, `main`).
 - **Primary Browser Target (£0 Static Hosting):** **UE 5.9 Native WebAssembly + WebGPU** (`ADR-006`, `ADR-008`). £0 static hosting with COOP/COEP `_headers`, pinned `emsdk 6.0.10`. Complemented by optional zero-cost private **Pixel Streaming** (`ADR-010`) from the RTX 50-series rig.
 - **One-Time Brother Wasm Build Kit:** Ready at `tools/wasm-build/` (`build_ue59_wasm.ps1` with `-UseInstalledEngine` and `-MakeInstalledBuild`, plus `BORROWED-PC-CHECKLIST.md`).
@@ -41,7 +41,6 @@
 
 ## Recommended Next Steps
 
-1. Wait for the background **`BuildCookRun Win64 Development` (`-ubtargs="-NoUBA"`)** job to complete, then verify `dist\Win64\Windows\VehicleDestructionSandbox.exe` and produce `dist\Pileup-Lab-Win64.zip`.
-2. Smoke-test **[`Play-Pileup-Lab-Standalone.bat`](../Play-Pileup-Lab-Standalone.bat)** (`-dx11`, `1280×720`, zero Editor overhead) on Hector's Snapdragon X laptop and gather driving/crumple feedback.
-3. Share the brother zip with the **Windows x64 + RTX 50-series (Blackwell) + 32 GB RAM** rig for MAX RTX testing, optional free Tailscale Pixel Streaming, and optional Antigravity **`AGENT-DLSS5-HANDOFF.md`** integration.
-4. Keep scenarios runtime JSON-driven so unlimited new highway crashes can be authored without recompiling C++.
+1. Smoke-test **[`Play-Pileup-Lab-Standalone.bat`](../Play-Pileup-Lab-Standalone.bat)** (`-dx11`, `1280×720`, zero Editor overhead) on Hector's Snapdragon X laptop and gather driving/crumple feedback.
+2. Send **`dist\Pileup-Lab-Win64.zip`** (`538.62 MB`, `56` files) to Hector's brother's **Windows x64 + RTX 50-series (Blackwell) + 32 GB RAM** rig for MAX RTX testing, optional free Tailscale Pixel Streaming, and optional Antigravity **`AGENT-DLSS5-HANDOFF.md`** integration.
+3. Keep scenarios runtime JSON-driven so unlimited new highway crashes can be authored without recompiling C++.
