@@ -201,9 +201,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "VDS|Vehicle")
 	float GetDamagePercent() const;
 
+	/** Where an attached wheel meets the road, its size and the weight on it at rest. */
+	bool GetWheelPatch(int32 Index, FVector& OutWorld, float& OutHalfWidthCm, float& OutRadiusCm, float& OutLoadN) const;
+
+	/** Boxes shaped like the body that only ragdolls feel. They carry the car's speed but cannot slow or damage it. */
+	void SetPersonHullActive(bool bActive);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	UFUNCTION()
@@ -234,6 +241,18 @@ private:
 	void ApplyWheelMaterial(UProceduralMeshComponent* WheelComp);
 	void InitPlayerAudioComponents();
 	void UpdateAudioLoops(float DeltaSeconds, float SpeedKmh, float MaxSlipRatio, bool bScraping);
+
+	/** Measures the car's own change of speed in the moment after a heavy hit, for its driver. */
+	void UpdateDriverCrash(float DeltaSeconds);
+
+	UPROPERTY()
+	TArray<TObjectPtr<UBoxComponent>> PersonHullBoxes;
+
+	bool bPersonHullActive = false;
+	FVector LastTickVelocity = FVector::ZeroVector;
+	FVector PreCrashVelocity = FVector::ZeroVector;
+	float CrashWindowLeft = 0.0f;
+	float PeakDeltaVCm = 0.0f;
 
 	FVector ChassisDimensionsCm = FVector(450.0f, 185.0f, 145.0f);
 	FVector RestChassisHalfCm = FVector(225.0f, 92.5f, 60.9f);

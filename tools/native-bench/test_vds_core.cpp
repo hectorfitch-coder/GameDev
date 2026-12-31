@@ -1,6 +1,7 @@
 // Automated unit tests for VDS pure C++17 core (zero Unreal Engine dependencies).
 #include "Core/ChainReactionScorer.h"
 #include "Core/DeformationLattice.h"
+#include "Core/InjuryModel.h"
 #include "Core/ScenarioModel.h"
 #include "Core/TrafficLODSimulator.h"
 
@@ -219,6 +220,154 @@ namespace
 		const float DefLen = DefMax.z - DefMin.z;
 		Check(DefLen < RestLen - 0.02f, "ComputeDeformedBoundsMeters shrinks longitudinal extent after frontal crush");
 	}
+	bool Near(float Value, float Expected, float Tolerance)
+	{
+		return std::fabs(Value - Expected) <= Tolerance;
+	}
+
+	bool NearPct(float Value, float Expected)
+	{
+		return Near(Value, Expected, Expected * 0.01f);
+	}
+
+	VDS::InjuryModel StruckByCar(float Kmh)
+	{
+		VDS::InjuryModel Model;
+		Model.Reset(VDS::BodyProfile{});
+		VDS::StrikeInput In;
+		In.SpeedMps = Kmh / 3.6f;
+		In.bFromLeft = true;
+		const VDS::StrikeResult Res = VDS::MakeVehicleStrike(In);
+		for (int i = 0; i < Res.Count; ++i)
+		{
+			Model.ApplyImpact(Res.Impacts[i]);
+		}
+		return Model;
+	}
+
+	VDS::InjuryModel Belted(float Kmh)
+	{
+		VDS::InjuryModel Model;
+		Model.Reset(VDS::BodyProfile{});
+		Model.ApplyBeltedCrash(Kmh / 3.6f, 0.0f);
+		return Model;
+	}
+
+	bool AnySevered(const VDS::InjuryModel& Model)
+	{
+		for (int r = 0; r < VDS::RegionCount; ++r)
+		{
+			if (Model.Get(static_cast<VDS::BodyRegion>(r)).bSevered)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void TestInjuryModel()
+	{
+		using namespace VDS;
+
+		float Trace[100];
+		for (float& G : Trace)
+		{
+			G = 100.0f;
+		}
+		Check(NearPct(HicFromTrace(Trace, 100, 0.0001f), 1000.0f), "HIC of 100 g for 10 ms is 1000");
+		Check(NearPct(HicHalfSine(5.0f, 0.010f), 237.8f), "HIC half-sine 5 m/s 10 ms");
+		Check(NearPct(HicHalfSine(10.0f, 0.010f), 1345.0f) && NearPct(HicHalfSine(10.0f, 0.015f), 732.0f) && NearPct(HicHalfSine(10.0f, 0.030f), 240.0f),
+			"HIC half-sine 10 m/s at 10, 15 and 30 ms");
+
+		Check(Near(RiskSkullFracture(700.0f), 0.313f, 0.002f), "Skull fracture risk at HIC 700");
+		Check(Near(RiskHeadAis3(700.0f), 0.112f, 0.002f) && Near(RiskHeadAis3(1000.0f), 0.231f, 0.002f), "Head AIS3+ risk at HIC 700 and 1000");
+		Check(Near(RiskChestAis3(63.0f, false), 0.513f, 0.002f) && Near(RiskChestAis3(52.0f, true), 0.526f, 0.002f), "Chest AIS3+ risk male and female");
+		Check(Near(RiskNeckAis3(1.0f), 0.221f, 0.002f), "Neck AIS3+ risk at Nij 1");
+		Check(Near(RiskFemurAis2(10.0f, false), 0.355f, 0.002f) && Near(RiskFemurAis2(10.0f, true), 0.861f, 0.002f), "Femur AIS2+ risk male and female");
+
+		for (const bool bFemale : { false, true })
+		{
+			float Total = 0.0f;
+			for (int r = 0; r < RegionCount; ++r)
+			{
+				Total += SegmentMassFraction(static_cast<BodyRegion>(r), bFemale);
+			}
+			Check(Near(Total, 1.0f, 0.002f), "Segment mass fractions add up to the whole body");
+		}
+
+		Check(StruckByCar(15.0f).MaxAis() == 0, "Car strike 15 km/h does no injury");
+		Check(StruckByCar(30.0f).MaxAis() == 2 && StruckByCar(30.0f).Status() != Consciousness::Dead, "Car strike 30 km/h is moderate");
+		{
+			const InjuryModel M = StruckByCar(37.0f);
+			Check(M.MaxAis() == 2 && M.Status() != Consciousness::Dead && M.Get(BodyRegion::ShinL).bFractured, "Car strike 37 km/h breaks the near shin");
+		}
+		{
+			const InjuryModel M = StruckByCar(50.0f);
+			Check(Near(M.Get(BodyRegion::Head).Metric, 1419.0f, 15.0f) && M.MaxAis() == 4 && M.Status() == Consciousness::Unconscious,
+				"Car strike 50 km/h: HIC about 1419, MAIS 4, unconscious and alive");
+		}
+		Check(StruckByCar(64.0f).Status() == Consciousness::Dead, "Car strike 64 km/h is fatal");
+		Check(StruckByCar(80.0f).Status() == Consciousness::Dead && !AnySevered(StruckByCar(80.0f)), "Car strike 80 km/h severs nothing");
+		{
+			InjuryModel M = StruckByCar(100.0f);
+			LimbCut Cut = LimbCut::Count;
+			const bool bFirst = M.ConsumeSever(Cut);
+			const LimbCut First = Cut;
+			const bool bSecond = M.ConsumeSever(Cut);
+			Check(bFirst && First == LimbCut::KneeL && !bSecond && M.Get(BodyRegion::ShinL).bSevered && !M.Get(BodyRegion::ShinR).bSevered,
+				"Car strike 100 km/h severs the near knee, reported once");
+		}
+
+		for (const float Load : { 3600.0f, 54000.0f })
+		{
+			InjuryModel M;
+			M.Reset(BodyProfile{});
+			RegionImpact Wheel;
+			Wheel.Region = BodyRegion::ShinR;
+			Wheel.Kind = ImpactKind::Crush;
+			Wheel.ForceN = Load;
+			M.ApplyImpact(Wheel);
+			const RegionInjury& Shin = M.Get(BodyRegion::ShinR);
+			LimbCut Cut = LimbCut::Count;
+			Check(Shin.bFractured && Shin.bSevered == (Load > 25000.0f) && M.ConsumeSever(Cut) == Shin.bSevered,
+				"Wheel on shin: a car breaks it, a lorry severs it");
+		}
+
+		Check(Belted(30.0f).MaxAis() <= 1, "Belted 30 km/h is minor");
+		{
+			const InjuryModel M = Belted(70.0f);
+			Check(M.MaxAis() >= 2 && M.MaxAis() <= 3 && M.Status() == Consciousness::Unconscious, "Belted 70 km/h is serious and knocks out");
+		}
+		Check(Belted(100.0f).Status() == Consciousness::Dead, "Belted 100 km/h is fatal");
+
+		float T = -1.0f;
+		Vec3 N;
+		const Vec3 Half(2.5f, 1.2f, 1.6f);
+		Check(SweptBoxHit({ 2.8f, 0.0f, 0.0f }, { -5.5f, 0.0f, 0.0f }, Half, T, N) && T > 0.0f && T < 1.0f && N.x > 0.5f,
+			"Swept box catches a person a fast car passes within one step");
+		Check(!SweptBoxHit({ 2.8f, 1.7f, 0.0f }, { -5.5f, 0.0f, 0.0f }, Half, T, N), "Swept box misses a person beside the car");
+		Check(SweptBoxHit({ 2.4f, 0.0f, 0.0f }, { -0.1f, 0.0f, 0.0f }, Half, T, N) && T == 0.0f && N.x > 0.5f,
+			"Swept box reports a start inside as an immediate hit on the nearest face");
+
+		bool bMonotonic = true;
+		int PrevAis[RegionCount] = {};
+		for (int Kmh = 0; Kmh <= 150; ++Kmh)
+		{
+			const InjuryModel M = StruckByCar(static_cast<float>(Kmh));
+			for (int r = 0; r < RegionCount; ++r)
+			{
+				const int Ais = M.Get(static_cast<BodyRegion>(r)).Ais;
+				bMonotonic = bMonotonic && Ais >= PrevAis[r];
+				PrevAis[r] = Ais;
+			}
+		}
+		Check(bMonotonic, "Injury never falls as impact speed rises");
+
+		InjuryModel M = StruckByCar(150.0f);
+		M.Reset(BodyProfile{});
+		LimbCut Cut = LimbCut::Count;
+		Check(M.MaxAis() == 0 && M.InjurySeverityScore() == 0 && M.Status() == Consciousness::Unhurt && !M.ConsumeSever(Cut), "Reset clears every injury");
+	}
 }
 
 int main()
@@ -230,6 +379,7 @@ int main()
 	TestScenarioJsonRoundTrip();
 	TestChainReactionScoringAndSimulator();
 	TestStrainStressAndDeformedBounds();
+	TestInjuryModel();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

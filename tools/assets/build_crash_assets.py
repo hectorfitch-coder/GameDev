@@ -3,11 +3,14 @@ build_crash_assets.py
 
 UE 5.9 Editor Python script that imports the 8 procedurally synthesized crash WAVs
 from Content/RawAudio/ into /Game/Audio/ as USoundWave assets and builds, compiles,
-and saves 4 VFX/glass materials under /Game/Materials/:
+and saves 7 VFX/glass materials under /Game/Materials/:
   - M_VDS_Spark
   - M_VDS_Smoke
   - M_VDS_SkidMark
   - M_VDS_CrackedGlass
+  - M_VDS_FluidPuddle
+  - M_VDS_Fire
+  - M_VDS_BloodDecal
 """
 
 import os
@@ -317,6 +320,41 @@ def build_fire():
     return finalize_material(mat, mat_name)
 
 
+def build_blood_decal():
+    """Deferred decal for blood on clothing: dark red with a ragged, noise-broken edge."""
+    mat_name = "M_VDS_BloodDecal"
+    mat = create_or_reset_material(mat_name)
+    mat.set_editor_property("material_domain", unreal.MaterialDomain.MD_DEFERRED_DECAL)
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+
+    col = make_expr(mat, unreal.MaterialExpressionConstant3Vector, -400, -200)
+    col.set_editor_property("constant", unreal.LinearColor(0.07, 0.002, 0.002, 1.0))
+    MAT_LIB.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+
+    rough = make_expr(mat, unreal.MaterialExpressionConstant, -400, -60)
+    rough.set_editor_property("r", 0.3)
+    MAT_LIB.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+
+    mask = make_radial_mask(mat, 0.8, -1100, 120)
+    pos = make_expr(mat, unreal.MaterialExpressionWorldPosition, -700, 380)
+    noise = make_expr(mat, unreal.MaterialExpressionNoise, -500, 380)
+    noise.set_editor_property("scale", 0.18)
+    noise.set_editor_property("output_min", 0.2)
+    noise.set_editor_property("output_max", 2.2)
+    MAT_LIB.connect_material_expressions(pos, "", noise, "Position")
+
+    op_mul = make_expr(mat, unreal.MaterialExpressionMultiply, 40, 160)
+    MAT_LIB.connect_material_expressions(mask, "", op_mul, "A")
+    MAT_LIB.connect_material_expressions(noise, "", op_mul, "B")
+    clamp = make_expr(mat, unreal.MaterialExpressionClamp, 200, 160)
+    clamp.set_editor_property("min_default", 0.0)
+    clamp.set_editor_property("max_default", 0.95)
+    MAT_LIB.connect_material_expressions(op_mul, "", clamp, "")
+    MAT_LIB.connect_material_property(clamp, "", unreal.MaterialProperty.MP_OPACITY)
+
+    return finalize_material(mat, mat_name)
+
+
 def main():
     ensure_dir(AUDIO_DEST)
     ensure_dir(MAT_DEST)
@@ -335,11 +373,12 @@ def main():
         build_cracked_glass(),
         build_fluid_puddle(),
         build_fire(),
+        build_blood_decal(),
     ])
     if not ok_mats:
         raise RuntimeError("[VDS] One or more crash VFX materials failed to save!")
 
-    unreal.log("[VDS] Successfully imported 10 crash WAVs and saved 6 VFX materials!")
+    unreal.log("[VDS] Successfully imported 10 crash WAVs and saved 7 VFX materials!")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 #include "VDSSandboxHUD.h"
+#include "VDSInjurySubsystem.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxGameMode.h"
@@ -151,6 +152,37 @@ void AVDSSandboxHUD::DrawHUD()
 		const float CY = Canvas->ClipY * 0.5f;
 		DrawLine(CX - 14.0f, CY, CX + 14.0f, CY, FLinearColor(0.48f, 1.0f, 0.58f), 2.0f);
 		DrawLine(CX, CY - 14.0f, CX, CY + 14.0f, FLinearColor(0.48f, 1.0f, 0.58f), 2.0f);
+	}
+
+	// Injury report, only once somebody is hurt. The strings are built when the injuries change, not here.
+	if (const UVDSInjurySubsystem* Injury = World ? World->GetSubsystem<UVDSInjurySubsystem>() : nullptr)
+	{
+		const FVDSInjurySummary& Report = Injury->GetSummary();
+		if (Report.HasAny())
+		{
+			const bool bDriver = !Report.DriverLine.IsEmpty();
+			const float Height = 58.0f + 20.0f * (Report.LastInjuries.Num() + (Report.LastPersonLine.IsEmpty() ? 0 : 1) + (bDriver ? 1 : 0));
+			float Y = 158.0f;
+			DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.86f), RightX, Y, RightSideW, Height);
+			DrawText(TEXT("INJURIES"), FLinearColor(0.95f, 0.36f, 0.30f), RightX + 12.0f, Y + 8.0f, MedFont, 1.0f);
+			Y += 34.0f;
+			DrawText(FString::Printf(TEXT("Hurt %d | Unconscious %d | Dead %d | Limbs %d"), Report.Hurt, Report.Unconscious, Report.Dead, Report.LimbsLost), FLinearColor::White, RightX + 12.0f, Y, Font, 1.0f);
+			if (!Report.LastPersonLine.IsEmpty())
+			{
+				Y += 20.0f;
+				DrawText(Report.LastPersonLine, FLinearColor(0.95f, 0.86f, 0.56f), RightX + 12.0f, Y, Font, 1.0f);
+			}
+			for (const FString& Line : Report.LastInjuries)
+			{
+				Y += 20.0f;
+				DrawText(Line, FLinearColor(0.88f, 0.90f, 0.94f), RightX + 12.0f, Y, Font, 1.0f);
+			}
+			if (bDriver)
+			{
+				Y += 20.0f;
+				DrawText(Report.DriverLine, FLinearColor(1.0f, 0.72f, 0.36f), RightX + 12.0f, Y, Font, 1.0f);
+			}
+		}
 	}
 
 	// --- Context-aware bottom keybind bar ---

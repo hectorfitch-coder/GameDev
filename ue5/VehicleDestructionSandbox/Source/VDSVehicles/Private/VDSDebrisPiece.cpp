@@ -1,4 +1,6 @@
 #include "VDSDebrisPiece.h"
+#include "VDSInjurySubsystem.h"
+#include "Engine/World.h"
 #include "Components/BoxComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
@@ -22,6 +24,24 @@ AVDSDebrisPiece::AVDSDebrisPiece()
 	VisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	VisualMesh->bUseAsyncCooking = false;
 	ApplyDefaultMaterial();
+}
+
+void AVDSDebrisPiece::BeginPlay()
+{
+	Super::BeginPlay();
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->RegisterMover(CollisionBox, nullptr);
+	}
+}
+
+void AVDSDebrisPiece::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->UnregisterMover(CollisionBox);
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void AVDSDebrisPiece::ApplyDefaultMaterial()

@@ -203,6 +203,9 @@ private:
 	void BuildUrbanSkyline();
 	void BuildStreetFurniture();
 	void SpawnUrbanPedestrians();
+	/** Puts struck pedestrians back where they started; those still standing are left alone. */
+	void RespawnStruckPedestrians();
+	AVDSUrbanPedestrian* SpawnPedestrian(int32 SpawnIndex);
 	void BuildRoadsideBarrels();
 	void EnsureLightingActors();
 	void ApplyEnvironmentLighting();
@@ -240,6 +243,22 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSUrbanPedestrian>> UrbanPedestrians;
+
+	struct FPedestrianSpawn
+	{
+		FVector Start = FVector::ZeroVector;
+		FVector End = FVector::ZeroVector;
+		float YawDeg = 0.0f;
+		int32 Seed = 0;
+		float WalkSpeedCm = 0.0f;
+		bool bWalk = false;
+	};
+	TArray<FPedestrianSpawn> PedestrianSpawns; // same order as UrbanPedestrians
+	int32 RoadPeopleSpawned = 0;
+
+	/** Pavements, footbridge decks and parapets: solid to people only, so cars behave as before. */
+	UPROPERTY()
+	TArray<TObjectPtr<UBoxComponent>> PersonOnlyColliders;
 
 	UPROPERTY()
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> StreetPropISMs;
