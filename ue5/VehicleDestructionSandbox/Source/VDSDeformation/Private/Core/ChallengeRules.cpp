@@ -136,9 +136,13 @@ namespace VDS
 	{
 		const Vec3 Flat(Mover.Velocity.x, Mover.Velocity.y, 0.0f);
 		if (LengthSq(Flat) < 1.0f) return false;
+		const Vec3 To = Target.Centre - Mover.Box.Centre;
+		// Most targets are too far off to be both in range and in line. The half sizes added up are never less than a box's reach.
+		const float Furthest = RangeCm + Mover.Box.Half.x + Mover.Box.Half.y + Mover.Box.Half.z
+			+ Target.Half.x + Target.Half.y + Target.Half.z + PathMarginCm;
+		if (To.x * To.x + To.y * To.y > Furthest * Furthest) return false;
 		const Vec3 Ahead = Normalized(Flat);
 		const Vec3 Side(-Ahead.y, Ahead.x, 0.0f);
-		const Vec3 To = Target.Centre - Mover.Box.Centre;
 		const float Along = Dot(To, Ahead);
 		return Along > 0.0f && Along <= RangeCm
 			&& std::fabs(Dot(To, Side)) <= Reach(Mover.Box, Side) + Reach(Target, Side) + PathMarginCm;
@@ -157,6 +161,8 @@ namespace VDS
 				if (Mover.bPlayer) continue;
 				Facts.bMovingTrafficLeft = true;
 			}
+			// Once a fact is known there is nothing more to look for.
+			if (Mover.bWreck ? Facts.bDamagedMoving : Facts.bTrafficInbound) continue;
 			for (size_t j = 0; j < Count; ++j)
 			{
 				const ChallengeVehicle& Other = Vehicles[j];

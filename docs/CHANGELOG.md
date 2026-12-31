@@ -291,7 +291,6 @@
 - Lamp posts and barrels stand next to the barriers.
 - The drums of the contraflow layouts stand on the hard shoulders, at least 6 m from ramps.
 - Roadblock counts an escape only for a vehicle that was still short of the junction at the first wreck, or has gone round the loop since.
-
 ## 2026-12-31 (Road ends, involvement and scoring; not compiled in Unreal yet)
 
 - Traffic that has to stop at an end of the road queues up instead of running into the one ahead, and the junction loop takes it before it gets there.
@@ -301,3 +300,12 @@
 - Changing the vehicle number, your vehicle or road people while driving in Set Piece goes back to staging.
 - The Set Piece bot places its pieces beyond the traffic by the player's rules, and stops with an error if one is refused.
 - Saved choices no longer affect any test run.
+
+## 2026-12-31 (Cheaper Rendering in the Arena; not compiled or measured in Unreal yet)
+
+- Road seams, posts, marker posts and lane paint cast no shadows and stay out of ray tracing and indirect lighting. Paint has its own meshes.
+- Lamp columns are hierarchical instances, fading from 350 m and gone at 400 m.
+- The two spotlights nearest the camera cast shadows; lights stop drawing at 250 m and move only to a new column.
+- Skyline buildings are Static once placed, with no ticking.
+- The sky light is still captured continuously, which Unreal spreads over frames; `vds.RealTimeSky 0` captures only on a weather or time change.
+- The runaway wave arrives a vehicle every third frame, and distant vehicles are ruled out early in contact and path checks.

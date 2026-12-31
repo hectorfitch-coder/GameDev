@@ -284,12 +284,15 @@ private:
 	void RecycleTraffic();
 	/** Undamaged traffic reaching an end of the road goes back to the start of its lane, or stops. */
 	void WrapTrafficAtRoadEnds();
-	/** Moves the spotlights to the lamp columns nearest the camera. */
+	/** Moves the spotlights to the lamp columns nearest the camera, with shadows from the two closest. */
 	void UpdateRoadLights();
 
 	/** The first call builds the whole road; later ones only what a layout changes. */
 	void BuildHighwayGeometry();
 	void BuildRoadStretch(int32 Stretch);
+	/** Spawns the runaway wave a vehicle at a time, a few frames apart. */
+	void SpawnNextWaveVehicle();
+	void CancelRunawayWave();
 	/** The contraflow's yellow line and works barrier. */
 	void BuildContraflow();
 	void BuildUrbanSkyline();
@@ -347,8 +350,22 @@ private:
 	UPROPERTY()
 	TArray<TObjectPtr<UProceduralMeshComponent>> RoadDetails;
 
+	/** Lane paint of each stretch, apart from the meshes that cast shadows. */
+	UPROPERTY()
+	TArray<TObjectPtr<UProceduralMeshComponent>> RoadPaint;
+
 	UPROPERTY()
 	TObjectPtr<UProceduralMeshComponent> ContraflowMesh;
+
+	struct FWaveVehicle
+	{
+		EVDSVehicleCategory Category = EVDSVehicleCategory::Car;
+		FVector Location = FVector::ZeroVector;
+		int32 Slot = 0; // its place in the wave, which picks paint and driver
+	};
+	TArray<FWaveVehicle> PendingWave;
+	FTimerHandle WaveTimer;
+	int32 WaveFramesLeft = 0;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSDestructibleVehicle>> SpawnedVehicles;

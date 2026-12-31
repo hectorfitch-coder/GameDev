@@ -35,6 +35,19 @@ namespace
 		Box.Half = ToCore(Half);
 		return Box;
 	}
+
+	/** VDS::BoxesWithin, ruling out vehicles too far apart before building the second box. */
+	bool BodyWithin(const VDS::OrientedBox& A, const AVDSDestructibleVehicle& Vehicle, float Gap)
+	{
+		FTransform Transform;
+		FVector Half;
+		Vehicle.GetStrikeBox(Transform, Half);
+		// Spheres round both boxes, with more than enough for the gap.
+		const double Reach = FVector(A.Half.x, A.Half.y, A.Half.z).Size() + Half.Size() + 2.0 * Gap;
+		const FVector Centre(A.Centre.x, A.Centre.y, A.Centre.z);
+		if (FVector::DistSquared(Centre, Transform.GetLocation()) > Reach * Reach) return false;
+		return VDS::BoxesWithin(A, GetBodyBox(Vehicle), Gap);
+	}
 }
 
 void UVDSChallengeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
@@ -162,7 +175,7 @@ void UVDSChallengeSubsystem::HandleScoreEvent(const VDS::CollisionScoreEvent& Ev
 		Damage.VehicleId = Event.VehicleId;
 		Damage.bIsPlayer = Vehicle == Player;
 		Damage.bTouchedByPlayer = !Damage.bIsPlayer && Player
-			&& VDS::BoxesWithin(GetBodyBox(*Player), GetBodyBox(*Vehicle), TouchGapCm);
+			&& BodyWithin(GetBodyBox(*Player), *Vehicle, TouchGapCm);
 		Damage.BaseValue = Event.BasePropertyValue;
 		Damage.AddedRatio = Event.AddedDamageRatio;
 		Damage.Parts = Event.DetachedPartsCount;
@@ -194,7 +207,7 @@ void UVDSChallengeSubsystem::CheckContact(const AVDSHighwayArena& InArena)
 	}
 	for (const AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
 	{
-		if (IsValid(Vehicle) && Vehicle != Player && VDS::BoxesWithin(PlayerBox, GetBodyBox(*Vehicle), ContactGapCm))
+		if (IsValid(Vehicle) && Vehicle != Player && BodyWithin(PlayerBox, *Vehicle, ContactGapCm))
 		{
 			Run.SetInvolved();
 			return;
