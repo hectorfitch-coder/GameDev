@@ -111,6 +111,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
 	TObjectPtr<UProceduralMeshComponent> BitsMesh;
 
+	/** Fragments that have come to rest, in blocks that are rebuilt only when they change. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
+	TArray<TObjectPtr<UProceduralMeshComponent>> LitterMeshes;
+
 	/** The sheet explosion, drawn apart from the flames. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
 	TObjectPtr<UProceduralMeshComponent> BlastMesh;
@@ -143,6 +147,8 @@ public:
 	/** The ground below a burst and at four points round it. Returns how many were filled in, 1 or 5. */
 	int32 TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5], bool bSides);
 	void AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch, bool bDoppler, uint32 Shot);
+	/** Traffic may add smoke only while no more than a third of the puffs are in use. */
+	bool HasRoomForTrafficSmoke() const;
 	void AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime, float Share = 1.0f);
 	void AddSkid(const FVector& StartWorld, const FVector& EndWorld, float WidthCm, float Alpha);
 	void AddFluidPuddle(const FVector& WorldPos, const FLinearColor& Tint, float MaxRadiusCm);
@@ -249,6 +255,8 @@ private:
 		float SizeCm = 2.0f;
 		float GroundZ = 0.0f;
 		float Age = 0.0f;
+		/** Since it came to rest. */
+		float RestAge = 0.0f;
 		int32 Bounces = 0;
 		bool bResting = false;
 		/** Glass that catches the light as it tumbles. */
@@ -292,6 +300,11 @@ private:
 	void RebuildFireMesh();
 	void RebuildBloodMesh();
 	void RebuildBitsMesh();
+	/** Moves what has lain still for half a second to the litter, four times a second at most. */
+	void SettleLitter(float Dt);
+	/** Moves resting fragments, as far as this frame's traces go, and rebuilds the blocks they join. */
+	void MoveRestingToLitter(float MinRestSeconds);
+	void RebuildLitterBlock(int32 Block);
 	void RebuildBlastMesh();
 	/** Overrides the exposure speeds around flashes and explosions only. */
 	void HoldExposure(float DeltaSeconds);
@@ -313,6 +326,9 @@ private:
 	static constexpr int32 MaxPuddles = 180;
 	static constexpr int32 MaxFire = 160;
 	static constexpr int32 MaxBits = 700;
+	static constexpr int32 LitterBlocks = 8;
+	static constexpr int32 LitterBlockPieces = 256;
+	static constexpr int32 LitterTracesPerFrame = 32;
 	static constexpr int32 MaxBlasts = 42;
 	static constexpr int32 BlastsPerExplosion = 7;
 	static constexpr int32 MaxFlamesAFire = 18;
@@ -326,6 +342,14 @@ private:
 	TArray<FFireParticle> Fire;
 	TArray<FBloodMark> BloodMarks;
 	TArray<FBitParticle> Bits;
+	TArray<FBitParticle> Litter[LitterBlocks];
+	int32 LitterQuads[LitterBlocks] = {};
+	/** The block being filled. The next one round is the oldest. */
+	int32 LitterBlock = 0;
+	float LitterAccum = 0.0f;
+	int32 LitterTracesLeft = LitterTracesPerFrame;
+	/** The frame those belong to. */
+	uint64 LitterTraceFrame = 0;
 	TArray<FBlastParticle> Blasts;
 	// Kept between frames, so that sorting far to near allocates nothing.
 	TArray<int32> SortOrder;
@@ -439,6 +463,9 @@ public:
 		float EndSizeCm = 175.0f,
 		float Lifetime = 1.4f);
 
+	/** A puff from a sliding traffic car. All traffic shares 4 every 0.12 s, and none while smoke is plentiful. */
+	void SpawnTrafficSmoke(const FVector& WorldPos);
+
 	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
 	void AddSkidSegment(
 		const FVector& StartWorld,
@@ -500,6 +527,9 @@ public:
 	void SpawnBits(const FVector& Pos, const FVector& BaseVel, const FVector& Normal, int32 Count, const FLinearColor& Colour,
 		float SizeMin, float SizeMax, float SpreadCmS, float ClumpShare = 0.0f);
 
+	/** Sparks where metal meets the ground: OnGround is on it, and they go along with the car. Nothing is traced. */
+	void SpawnScrapeSparks(const FVector& OnGround, const FVector& Normal, const FVector& CarVel, int32 Count);
+
 	/** The fragments of a broken window: small ones, and a few larger clumps that fly further. */
 	void SpawnGlassBurst(const FVector& Pos, const FVector& BaseVel, int32 Count);
 
@@ -557,6 +587,9 @@ private:
 	bool GetView(FVector& OutLocation, FVector& OutForward) const;
 	/** The share of a burst or puff to make here: see VDS::EffectShare. */
 	float ShareAt(const FVector& WorldPos) const;
+	/** The sparks of one burst, already thinned to Spawned, over ground at this height. */
+	void EmitSparks(AVDSCrashFXActor& Actor, const FVector& WorldPos, const FVector& Norm, const FVector& BaseVel, int32 Count,
+		int32 Spawned, float SpeedScale, float GroundZ);
 
 	mutable FVector ViewLocation = FVector::ZeroVector;
 	mutable FVector ViewForward = FVector::ForwardVector;
@@ -564,6 +597,10 @@ private:
 	mutable bool bViewFound = false;
 	/** Set while an explosion is made, which is never thinned by distance. */
 	bool bFullEffects = false;
+
+	/** When the present 0.12 s of traffic smoke began, and the puffs made in it. */
+	double TrafficSmokeStart = 0.0;
+	int32 TrafficSmokePuffs = 0;
 
 	VDS::HornRule Horns;
 	VDS::NearestPair TickingCars;

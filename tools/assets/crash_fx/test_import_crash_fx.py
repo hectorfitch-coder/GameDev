@@ -217,9 +217,9 @@ def check_looks(links, materials):
             assert close(result(links, blast, "MP_EMISSIVE_COLOR", inputs), light), sheet
             found = result(links, blast, "MP_OPACITY", inputs)
             assert close(found, (sheet[3] * 0.5 * smoothstep(metres),)), (metres, found)
-    for alpha in (1.0, 0.4, 0.0):
+    for alpha in (1.0, 0.8, 0.5, 0.4, 0.0):
         found = result(links, bits, "MP_EMISSIVE_COLOR", dict(vertex=(0.85, 0.95, 1.0, alpha)))
-        assert close(found, tuple(c * (1.0 - alpha) * 0.3 for c in (0.85, 0.95, 1.0))), (alpha, found)
+        assert close(found, tuple(c * min(max(1.0 - 2.0 * alpha, 0.0), 1.0) * 0.3 for c in (0.85, 0.95, 1.0))), (alpha, found)
 
 
 def main():

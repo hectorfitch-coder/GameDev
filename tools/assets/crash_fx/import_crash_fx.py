@@ -60,7 +60,7 @@ FOOT_ROUNDNESS = 0.4
 FOOT_SOFTNESS = 0.28
 # An explosion comes in over this height above its ground.
 EXPLOSION_GROUND_METRES = 1.0
-# How much of its own colour a glinting fragment gives off.
+# How much of its own colour a glinting fragment gives off, while its vertex alpha is under a half.
 GLINT_GLOW = 0.3
 
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
@@ -453,10 +453,13 @@ def build_crash_bits(mat):
     vc = node(mat, unreal.MaterialExpressionVertexColor, -400, -100)
     output(vc, RGB, unreal.MaterialProperty.MP_BASE_COLOR)
     # Glass that glints: the C++ lowers vertex alpha, which makes a fragment smoother and shinier, so that it
-    # catches whatever light there is, and gives off a little of its own colour. Vertex alpha 1 is the ordinary
-    # matt fragment.
-    lowered = node(mat, unreal.MaterialExpressionOneMinus, -300, -260)
-    link(vc, ALPHA, lowered, ("", "Input"))
+    # catches whatever light there is. Below a half it also gives off a little of its own colour, as it tumbles;
+    # a settled one sits at a half and gives off none, or it would glow on a dark road. Vertex alpha 1 is the
+    # ordinary matt fragment.
+    twice = multiply(mat, vc, constant(mat, 2.0, -420, -220), -340, -260, a_out=ALPHA)
+    under = binary(mat, unreal.MaterialExpressionSubtract, constant(mat, 1.0, -340, -320), twice, -260, -280)
+    lowered = node(mat, unreal.MaterialExpressionClamp, -200, -280, min_default=0.0, max_default=1.0)
+    link(under, OUT, lowered, ("", "Input"))
     lit = multiply(mat, vc, lowered, -180, -260, a_out=RGB)
     output(multiply(mat, lit, constant(mat, GLINT_GLOW, -180, -160), -60, -220), OUT,
            unreal.MaterialProperty.MP_EMISSIVE_COLOR)

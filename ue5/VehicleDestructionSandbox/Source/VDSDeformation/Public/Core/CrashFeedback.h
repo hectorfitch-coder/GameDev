@@ -216,6 +216,23 @@ namespace VDS
 		Place Places[2];
 	};
 
+	/** Sparks from bodywork or a rim dragging, each time they are thrown: 3 at 15 km/h to 10 at 100. */
+	VDS_CORE_API int ScrapeSparkCount(float SpeedKmh);
+
+	/** What a damaged car's steam or smoke has come to, as shares of what it was at first. */
+	struct WreckSmoke
+	{
+		float Rate = 1.0f;
+		float Size = 1.0f;
+		float Opacity = 1.0f;
+	};
+
+	/** Full for 20 s, then easing until at 60 s the puffs come half as often, at 0.6 of the size and opacity. */
+	VDS_CORE_API WreckSmoke WreckSmokeAt(float Seconds);
+
+	/** How much wider the view is at speed, in degrees: none up to 60 km/h, 6 from 180. */
+	VDS_CORE_API float SpeedFovDegrees(float SpeedKmh);
+
 	/** A loose piece that is being simulated. Sequence is unique and rises with each piece made. */
 	struct DebrisCandidate
 	{

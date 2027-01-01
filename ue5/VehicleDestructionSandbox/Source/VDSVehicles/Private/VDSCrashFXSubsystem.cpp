@@ -133,8 +133,9 @@ namespace
 	constexpr float VDSExposureUpSeconds = 0.5f;
 	constexpr float VDSExposureDownSeconds = 6.0f;
 
+	/** For a fragment that never comes to rest. */
 	constexpr float VDSBitLifeSeconds = 14.0f;
-	constexpr float VDSBitShrinkSeconds = 2.0f;
+	constexpr float VDSLitterDrawCm = 12000.0f;
 
 	/** Quads collected for one pooled mesh section. */
 	struct FVDSQuadBatch
@@ -284,6 +285,27 @@ namespace
 		{
 			Batch.UV3[First + k].Y = k == 1 || k == 2 ? 1.0 : -1.0;
 		}
+	}
+
+	/** One fragment. Alpha below one makes the material smoother and shinier, and below a half gives it light. */
+	template <typename ParticleType>
+	void AddVDSBitQuad(FVDSQuadBatch& Batch, const ParticleType& B, float Alpha)
+	{
+		const FVector Across = B.Rotation.RotateVector(FVector(B.SizeCm, 0.0f, 0.0f));
+		const FVector Side = B.Rotation.RotateVector(FVector(0.0f, B.SizeCm * 0.6f, 0.0f));
+		// Lit from above: halfway between its own face, turned upwards, and straight up.
+		const FVector Face = B.Rotation.RotateVector(FVector::UpVector);
+		const bool bFaceDown = Face.Z < 0.0;
+		const FVector Normal = ((bFaceDown ? -Face : Face) + FVector::UpVector).GetSafeNormal();
+		FLinearColor Colour = B.Color;
+		Colour.A = Alpha;
+		const FVector P0 = B.Pos - Across - Side;
+		const FVector P1 = B.Pos + Across - Side * 0.6f;
+		const FVector P2 = B.Pos + Across * 0.7f + Side;
+		const FVector P3 = B.Pos - Across * 0.8f + Side;
+		// The material is two-sided and turns the normal round on a back face, so the upper side must be the front.
+		Batch.Add(P0, bFaceDown ? P3 : P1, P2, bFaceDown ? P1 : P3, Normal, FProcMeshTangent(1, 0, 0), Colour, Colour);
+		Batch.AddPlainUVs();
 	}
 
 	/**
@@ -765,6 +787,18 @@ AVDSCrashFXActor::AVDSCrashFXActor()
 	BitsMesh->bVisibleInRayTracing = false;
 	BitsMesh->bUseAsyncCooking = false;
 
+	for (int32 Block = 0; Block < LitterBlocks; ++Block)
+	{
+		const FName LitterName(*FString::Printf(TEXT("LitterMesh_%d"), Block));
+		UProceduralMeshComponent* Mesh = CreateDefaultSubobject<UProceduralMeshComponent>(LitterName);
+		Mesh->SetupAttachment(Root);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetCastShadow(false);
+		Mesh->bVisibleInRayTracing = false;
+		Mesh->bUseAsyncCooking = false;
+		LitterMeshes.Add(Mesh);
+	}
+
 	// The three are separate meshes, which would otherwise be drawn in no fixed order.
 	// Marks lie on the ground, so everything else is drawn over them.
 	SkidMesh->TranslucencySortPriority = -1;
@@ -910,6 +944,11 @@ void AVDSCrashFXActor::AddSpark(const FVector& Pos, const FVector& Vel, const FL
 	Sparks.Add(P);
 }
 
+bool AVDSCrashFXActor::HasRoomForTrafficSmoke() const
+{
+	return Smoke.Num() * 3 <= ScaleVDSCount(MaxSmoke);
+}
+
 void AVDSCrashFXActor::AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime, float Share)
 {
 	if (!TakeVDSPuff(Share))
@@ -935,6 +974,11 @@ void AVDSCrashFXActor::AddSmoke(const FVector& Pos, const FVector& Vel, const FL
 void AVDSCrashFXActor::AddBit(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float SizeCm, float GroundZ)
 {
 	ApplyMaterials();
+	// A full pool makes room from what lies still before it drops anything.
+	if (Bits.Num() >= ScaleVDSCount(MaxBits))
+	{
+		MoveRestingToLitter(0.0f);
+	}
 	TrimVDSPool(Bits, MaxBits, MaxBits / 8);
 	FBitParticle B;
 	B.Pos = Pos;
@@ -1285,6 +1329,16 @@ void AVDSCrashFXActor::ClearAll()
 	Puddles.Reset();
 	Fire.Reset();
 	Bits.Reset();
+	for (int32 Block = 0; Block < LitterBlocks; ++Block)
+	{
+		Litter[Block].Reset();
+		LitterQuads[Block] = 0;
+		if (LitterMeshes.IsValidIndex(Block) && LitterMeshes[Block]) LitterMeshes[Block]->ClearAllMeshSections();
+	}
+	LitterBlock = 0;
+	LitterAccum = 0.0f;
+	LitterTracesLeft = LitterTracesPerFrame;
+	LitterTraceFrame = 0;
 	Blasts.Reset();
 	ExposureLeft = 0.0f;
 	if (ExposureSpeeds)
@@ -1366,7 +1420,7 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 		B.Age += Dt;
 		if (B.bResting)
 		{
-			bBitsDirty |= B.Age > VDSBitLifeSeconds - VDSBitShrinkSeconds;
+			B.RestAge += Dt;
 			continue;
 		}
 		bBitsDirty = true;
@@ -1381,7 +1435,11 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 			if (B.Bounces >= 2 || B.Vel.Z > -80.0f)
 			{
 				B.bResting = true;
-				B.Rotation = FRotator(0.0f, B.Rotation.Yaw, 0.0f);
+				// Not quite flat, so that glass sparkles as the camera moves, and lifted so that no corner goes
+				// below the height a flat one lies at.
+				B.Rotation = FRotator(FMath::FRandRange(-12.0f, 12.0f), B.Rotation.Yaw, FMath::FRandRange(-12.0f, 12.0f));
+				B.Pos.Z += FMath::Abs(B.Rotation.RotateVector(FVector(B.SizeCm, 0.0f, 0.0f)).Z)
+					+ FMath::Abs(B.Rotation.RotateVector(FVector(0.0f, B.SizeCm * 0.6f, 0.0f)).Z);
 			}
 			else
 			{
@@ -1392,10 +1450,11 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 			}
 		}
 	}
-	if (Bits.RemoveAll([](const FBitParticle& B) { return B.Age >= VDSBitLifeSeconds; }) > 0)
+	if (Bits.RemoveAll([](const FBitParticle& B) { return !B.bResting && B.Age >= VDSBitLifeSeconds; }) > 0)
 	{
 		bBitsDirty = true;
 	}
+	SettleLitter(Dt); // before the flying ones are rebuilt, so that a piece is never drawn twice or not at all
 
 	// Smoothly spread reflective oil/coolant puddles until settled.
 	for (FFluidPuddle& P : Puddles)
@@ -1641,32 +1700,109 @@ void AVDSCrashFXActor::RebuildBitsMesh()
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	for (const FBitParticle& B : Bits)
 	{
-		const float Shrink = FMath::Clamp((VDSBitLifeSeconds - B.Age) / VDSBitShrinkSeconds, 0.0f, 1.0f);
-		const float Size = B.SizeCm * Shrink;
-		const FVector Across = B.Rotation.RotateVector(FVector(Size, 0.0f, 0.0f));
-		const FVector Side = B.Rotation.RotateVector(FVector(0.0f, Size * 0.6f, 0.0f));
-		// Lit from above: halfway between its own face, turned upwards, and straight up.
-		const FVector Face = B.Rotation.RotateVector(FVector::UpVector);
-		const bool bFaceDown = Face.Z < 0.0;
-		const FVector Normal = ((bFaceDown ? -Face : Face) + FVector::UpVector).GetSafeNormal();
-		FLinearColor Colour = B.Color;
-		Colour.A = 1.0f;
+		float Alpha = 1.0f;
 		if (B.bGlint && bBitsGlint)
 		{
-			// Alpha below one makes the material smoother and shinier.
 			const float Turn = static_cast<float>(FMath::DegreesToRadians(B.Rotation.Pitch + B.Rotation.Roll));
-			Colour.A = 1.0f - FMath::Square(FMath::Square(FMath::Sin(Turn)));
+			Alpha = 1.0f - FMath::Square(FMath::Square(FMath::Sin(Turn)));
 		}
-		const FVector P0 = B.Pos - Across - Side;
-		const FVector P1 = B.Pos + Across - Side * 0.6f;
-		const FVector P2 = B.Pos + Across * 0.7f + Side;
-		const FVector P3 = B.Pos - Across * 0.8f + Side;
-		// The material is two-sided and turns the normal round on a back face, so the upper side must be the front.
-		Batch.Add(P0, bFaceDown ? P3 : P1, P2, bFaceDown ? P1 : P3, Normal, FProcMeshTangent(1, 0, 0), Colour, Colour);
-		Batch.AddPlainUVs();
+		AddVDSBitQuad(Batch, B, Alpha);
 	}
 
 	SubmitVDSQuads(BitsMesh, Batch, BitQuads, BitsMat);
+}
+
+void AVDSCrashFXActor::SettleLitter(float Dt)
+{
+	LitterAccum += Dt;
+	if (LitterAccum >= 0.25f)
+	{
+		LitterAccum = 0.0f;
+		MoveRestingToLitter(0.5f);
+	}
+}
+
+void AVDSCrashFXActor::MoveRestingToLitter(float MinRestSeconds)
+{
+	// The four-times-a-second pass and a full pool share one frame's traces.
+	if (LitterTraceFrame != GFrameCounter)
+	{
+		LitterTraceFrame = GFrameCounter;
+		LitterTracesLeft = LitterTracesPerFrame;
+	}
+	if (LitterTracesLeft <= 0)
+	{
+		return;
+	}
+	uint32 Changed = 0;
+	bool bRemoved = false;
+	// Those that go are closed up over in place, in order.
+	int32 Kept = 0;
+	for (int32 i = 0; i < Bits.Num(); ++i)
+	{
+		FBitParticle& B = Bits[i];
+		if (LitterTracesLeft <= 0 || !B.bResting || B.RestAge < MinRestSeconds)
+		{
+			if (Kept != i)
+			{
+				Bits[Kept] = B;
+			}
+			++Kept;
+			continue;
+		}
+		--LitterTracesLeft;
+		bRemoved = true;
+		// The ground it landed at was sampled near the impact, and it may have flown well past that: look
+		// straight under it. With nothing there it is dropped.
+		float GroundZ = 0.0f;
+		if (!FindGroundZ(B.Pos, FVector::UpVector, GroundZ))
+		{
+			continue;
+		}
+		B.Pos.Z += GroundZ - B.GroundZ;
+		B.GroundZ = GroundZ;
+		if (Litter[LitterBlock].Num() >= LitterBlockPieces)
+		{
+			LitterBlock = (LitterBlock + 1) % LitterBlocks;
+			Litter[LitterBlock].Reset();
+		}
+		Litter[LitterBlock].Add(B);
+		Changed |= 1u << LitterBlock;
+	}
+	if (!bRemoved)
+	{
+		return;
+	}
+	Bits.SetNum(Kept);
+	bBitsDirty = true;
+	for (int32 Block = 0; Block < LitterBlocks; ++Block)
+	{
+		if (Changed & (1u << Block))
+		{
+			RebuildLitterBlock(Block);
+		}
+	}
+}
+
+void AVDSCrashFXActor::RebuildLitterBlock(int32 Block)
+{
+	UProceduralMeshComponent* Mesh = LitterMeshes.IsValidIndex(Block) ? LitterMeshes[Block].Get() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	FVDSQuadBatch& Batch = GetVDSScratchBatch();
+	FBox Spread(ForceInit);
+	for (const FBitParticle& B : Litter[Block])
+	{
+		// A half: a glint that still catches the light, and gives off none. Just over, as the vertex colour
+		// is stored in 255 steps and rounded down.
+		AddVDSBitQuad(Batch, B, B.bGlint && bBitsGlint ? 0.505f : 1.0f);
+		Spread += B.Pos;
+	}
+	SubmitVDSQuads(Mesh, Batch, LitterQuads[Block], BitsMat);
+	// The distance is measured to the middle of the block, whose pieces may lie far apart.
+	Mesh->SetCullDistance(VDSLitterDrawCm + (Spread.IsValid ? static_cast<float>(Spread.GetExtent().Size()) : 0.0f));
 }
 
 void AVDSCrashFXActor::UpdateLights(float DeltaSeconds)
@@ -2604,7 +2740,22 @@ void UVDSCrashFXSubsystem::SpawnSparkBurst(const FVector& WorldPos, const FVecto
 	const int32 Spawned = VDS::ThinnedCount(Count, ShareAt(WorldPos) * GetVDSFXScale());
 	if (Spawned <= 0) return;
 	const FVector Norm = ImpactNormal.IsNearlyZero() ? FVector::UpVector : ImpactNormal.GetSafeNormal();
-	const float GroundZ = Actor->TraceGroundZ(WorldPos, Norm);
+	EmitSparks(*Actor, WorldPos, Norm, BaseVel, Count, Spawned, SpeedScale, Actor->TraceGroundZ(WorldPos, Norm));
+}
+
+void UVDSCrashFXSubsystem::SpawnScrapeSparks(const FVector& OnGround, const FVector& Normal, const FVector& CarVel, int32 Count)
+{
+	AVDSCrashFXActor* Actor = GetOrCreateFXActor();
+	if (!Actor) return;
+	const int32 Spawned = VDS::ThinnedCount(Count, ShareAt(OnGround) * GetVDSFXScale());
+	if (Spawned <= 0) return;
+	const FVector Norm = Normal.IsNearlyZero() ? FVector::UpVector : Normal.GetSafeNormal();
+	EmitSparks(*Actor, OnGround, Norm, CarVel, Count, Spawned, 0.65f, static_cast<float>(OnGround.Z));
+}
+
+void UVDSCrashFXSubsystem::EmitSparks(AVDSCrashFXActor& Actor, const FVector& WorldPos, const FVector& Norm, const FVector& BaseVel,
+	int32 Count, int32 Spawned, float SpeedScale, float GroundZ)
+{
 	for (int32 i = 0; i < Spawned; ++i)
 	{
 		const FVector RandDir = FMath::VRandCone(Norm + FVector(0.0f, 0.0f, 0.35f), FMath::DegreesToRadians(72.0f));
@@ -2616,7 +2767,7 @@ void UVDSCrashFXSubsystem::SpawnSparkBurst(const FVector& WorldPos, const FVecto
 		// A heavy burst leaves a few embers that skitter on.
 		const bool bLong = Count >= 20 && i % 8 == 0;
 		const float Life = bLong ? FMath::FRandRange(1.0f, 1.8f) : FMath::FRandRange(0.22f, 0.62f);
-		Actor->AddSpark(WorldPos + Norm * 6.0f, Vel, Col, Life, GroundZ);
+		Actor.AddSpark(WorldPos + Norm * 6.0f, Vel, Col, Life, GroundZ);
 	}
 }
 
@@ -2731,6 +2882,22 @@ void UVDSCrashFXSubsystem::SpawnSmokePuff(const FVector& WorldPos, const FVector
 			Actor->AddSmoke(WorldPos, InitialVel, Tint, StartSizeCm, EndSizeCm, Lifetime, Share);
 		}
 	}
+}
+
+void UVDSCrashFXSubsystem::SpawnTrafficSmoke(const FVector& WorldPos)
+{
+	const UWorld* World = GetWorld();
+	AVDSCrashFXActor* Actor = GetOrCreateFXActor();
+	if (!World || !Actor || !Actor->HasRoomForTrafficSmoke()) return;
+	const double Now = World->GetTimeSeconds();
+	if (Now - TrafficSmokeStart >= 0.12 || Now < TrafficSmokeStart)
+	{
+		TrafficSmokeStart = Now;
+		TrafficSmokePuffs = 0;
+	}
+	if (TrafficSmokePuffs >= 4) return;
+	++TrafficSmokePuffs;
+	SpawnSmokePuff(WorldPos, FVector(0.0f, 0.0f, 65.0f), FLinearColor(0.84f, 0.84f, 0.86f, 0.42f), 26.0f, 115.0f, 0.95f);
 }
 
 void UVDSCrashFXSubsystem::AddSkidSegment(const FVector& StartWorld, const FVector& EndWorld, float WidthCm, float Alpha)
@@ -2917,6 +3084,8 @@ void UVDSCrashFXSubsystem::ClearAllFX()
 	Horns.Reset();
 	TickingCars.Reset();
 	RecentGlass.Reset();
+	TrafficSmokeStart = 0.0;
+	TrafficSmokePuffs = 0;
 	if (FXActor.IsValid())
 	{
 		FXActor->ClearAll();
