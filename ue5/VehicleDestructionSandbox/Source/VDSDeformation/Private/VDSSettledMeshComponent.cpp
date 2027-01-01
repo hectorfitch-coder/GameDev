@@ -57,9 +57,9 @@ namespace
 			// Or the scene would take the batches out and gather them again at every move of a wheel or a loose part.
 			bStaticElementsAlwaysUseProxyPrimitiveUniformBuffer = true;
 
-			// Sections with one material become one part. Opaque parts come first, one-sided and then two-sided, so that each
-			// of these two groups can cast its shadows in one piece.
-			struct FSource { const FProcMeshSection* Section; UMaterialInterface* Material; int32 Group; int32 MaterialOrder; };
+			// Opaque sections with one material become one part. These come first, one-sided and then two-sided, so that each
+			// of the two groups can cast its shadows in one piece. Windows and the like stay apart and in their own order.
+			struct FSource { const FProcMeshSection* Section; UMaterialInterface* Material; int32 Group; int32 Order; };
 			TArray<FSource> Sources;
 			TArray<UMaterialInterface*> Materials;
 			int32 NumVertices = 0;
@@ -70,13 +70,14 @@ namespace
 				if (!Section) continue;
 				UMaterialInterface* Material = Component.GetMaterial(i);
 				if (!Material) Material = UMaterial::GetDefaultMaterial(MD_Surface);
-				Sources.Add({ Section, Material, GetShadowGroup(*Material), Materials.AddUnique(Material) });
+				const int32 Group = GetShadowGroup(*Material);
+				Sources.Add({ Section, Material, Group, Group < NumShadowGroups ? Materials.AddUnique(Material) : i });
 				NumVertices += Section->ProcVertexBuffer.Num();
 				NumIndices += Section->ProcIndexBuffer.Num();
 			}
 			Sources.StableSort([](const FSource& A, const FSource& B)
 			{
-				return A.Group != B.Group ? A.Group < B.Group : A.MaterialOrder < B.MaterialOrder;
+				return A.Group != B.Group ? A.Group < B.Group : A.Order < B.Order;
 			});
 
 			TArray<FDynamicMeshVertex> Vertices;
@@ -101,7 +102,7 @@ namespace
 				const uint32 FirstVertex = Vertices.Num();
 				const uint32 NumTriangles = Source.Section->ProcIndexBuffer.Num() / 3;
 				const uint32 NumSectionVertices = Source.Section->ProcVertexBuffer.Num();
-				if (Source.Material != LastMaterial)
+				if (Source.Material != LastMaterial || Source.Group == NumShadowGroups)
 				{
 					LastMaterial = Source.Material;
 					Parts.AddDefaulted_GetRef().ShadowGroup = Source.Group;
