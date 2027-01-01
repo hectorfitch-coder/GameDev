@@ -1,6 +1,7 @@
 #include "VDSModeBot.h"
 #include "VDSSandboxPlayerController.h"
 #include "VDSChallengeSubsystem.h"
+#include "VDSCrashProp.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
 #include "Core/TrafficLayout.h"
@@ -25,75 +26,28 @@ namespace
 			&& Arena.PlaceAt(EVDSStagingBrush::Lorry, X + 1400.0f, 0.0f, 90.0f);
 	}
 
-	struct FBotAim
+	/** Everything the aim driver could run into, as the arena has it now. */
+	std::vector<VDS::BotObject> BotObjects(const AVDSHighwayArena& Arena, const AVDSDestructibleVehicle& Own,
+		const AVDSDestructibleVehicle* Marked)
 	{
-		float Yaw;          // to steer for
-		bool bEase = false; // off the throttle: it would get there far too early
-		bool bBrake = false;
-	};
-
-	bool IsJunctionLayout(int32 Layout)
-	{
-		return Layout == VDS::Layouts::TBone || Layout == VDS::Layouts::SlipRoad;
-	}
-
-	/**
-	 * At a junction: the distance along the road in to the marked vehicle's lane, and the seconds until that vehicle
-	 * is there, below zero once it has passed. False when there is no telling.
-	 */
-	bool GetCrossing(const AVDSDestructibleVehicle& Own, const AVDSDestructibleVehicle& Marked, float StartYaw,
-		double& OutToLane, double& OutTheirs)
-	{
-		const FVector From = Own.GetActorLocation();
-		const FVector At = Marked.GetActorLocation();
-		const FVector Velocity = Marked.ChassisBox->GetPhysicsLinearVelocity();
-		const FVector Forward = FRotator(0.0f, StartYaw, 0.0f).Vector();
-		OutToLane = Forward.Y > 0.01 ? (At.Y - From.Y) / Forward.Y : 0.0;
-		if (OutToLane <= 0.0 || FMath::Abs(Velocity.X) <= 100.0) return false;
-		OutTheirs = (From.X + Forward.X * OutToLane - At.X) / Velocity.X;
-		return true;
-	}
-
-	/** How to meet the marked vehicle, for a driver who set off from Own's road heading StartYaw. */
-	FBotAim AimAt(const AVDSDestructibleVehicle& Own, const AVDSDestructibleVehicle& Marked, float StartYaw, int32 Layout)
-	{
-		constexpr double LeastCmPerSec = 1200.0; // what a car still getting away is reckoned to make
-		constexpr float MostTurnDeg = 25.0f;
-		FBotAim Out{ StartYaw };
-		const FVector From = Own.GetActorLocation();
-		const FVector At = Marked.GetActorLocation();
-		const FVector Velocity = Marked.ChassisBox->GetPhysicsLinearVelocity();
-		const FVector Forward = FRotator(0.0f, StartYaw, 0.0f).Vector();
-		const double Speed = Own.ChassisBox->GetPhysicsLinearVelocity().Size2D();
-		const double Reckoned = FMath::Max(Speed, LeastCmPerSec);
-
-		if (IsJunctionLayout(Layout))
+		std::vector<VDS::BotObject> Out;
+		for (const AVDSDestructibleVehicle* Vehicle : Arena.GetVehicles())
 		{
-			// The road in cannot be left, so hold its line and time the arrival at the marked vehicle's lane.
-			double ToLane = 0.0;
-			double Theirs = 0.0;
-			if (GetCrossing(Own, Marked, StartYaw, ToLane, Theirs))
-			{
-				const double Early = Theirs - ToLane / Reckoned;
-				// Only once under way, so that a timed start is not undone, and not for one that is a long way off.
-				Out.bEase = Speed > 800.0 && Theirs < 12.0 && Early > 1.0;
-				Out.bBrake = Out.bEase && Early > 1.5;
-			}
-			return Out;
+			if (!IsValid(Vehicle) || Vehicle == &Own || !Vehicle->ChassisBox) continue;
+			FTransform Transform;
+			FVector Half;
+			Vehicle->GetStrikeBox(Transform, Half);
+			const FVector Velocity = Vehicle->ChassisBox->GetPhysicsLinearVelocity();
+			Out.push_back({ { static_cast<float>(Transform.GetLocation().X), static_cast<float>(Transform.GetLocation().Y),
+				static_cast<float>(Transform.Rotator().Yaw), { static_cast<float>(Half.X), static_cast<float>(Half.Y) } },
+				static_cast<float>(Velocity.X), static_cast<float>(Velocity.Y), Vehicle == Marked });
 		}
-
-		// Aim where it will be when the car gets there.
-		double Seconds = FVector::Dist2D(At, From) / Reckoned;
-		for (int32 i = 0; i < 8; ++i)
+		for (const AVDSCrashProp* Prop : Arena.GetProps())
 		{
-			Seconds = 0.5 * (Seconds + FVector::Dist2D(At + Velocity * Seconds, From) / Reckoned);
-		}
-		const FVector Way = At + Velocity * Seconds - From;
-		// Once it is behind, there is no turning back for it.
-		if (FVector::DotProduct(Way, Forward) > 0.0)
-		{
-			const float Turn = FMath::FindDeltaAngleDegrees(StartYaw, static_cast<float>(Way.Rotation().Yaw));
-			Out.Yaw += FMath::Clamp(Turn, -MostTurnDeg, MostTurnDeg);
+			if (!IsValid(Prop)) continue;
+			const FVector Location = Prop->GetActorLocation();
+			Out.push_back({ { static_cast<float>(Location.X), static_cast<float>(Location.Y), static_cast<float>(Prop->GetActorRotation().Yaw),
+				VDS::GetPropHalfSize(static_cast<VDS::LayoutPropType>(Prop->PropType)) }, 0.0f, 0.0f, false });
 		}
 		return Out;
 	}
@@ -170,7 +124,9 @@ void AVDSSandboxPlayerController::StartModeBotRun()
 	Bot.StartDelay = Bot.Driver == FVDSModeBot::EDriver::Human || Bot.Driver == FVDSModeBot::EDriver::NoBlast
 		? Bot.Driving.FRandRange(0.0f, 3.0f)
 		: Bot.Driver == FVDSModeBot::EDriver::Aim ? Bot.Driving.FRandRange(0.0f, 0.6f) : 0.0f;
-	Bot.bSetOff = false;
+	Bot.SetOffAt = -1.0f;
+	Bot.PlanWait = 0.0f;
+	Bot.Plan = VDS::BotAimCommand();
 	if (UVDSChallengeSubsystem* Challenge = GetChallenge()) Challenge->SetAttempt(RunSeed);
 	Bot.SteerError = 0.0f;
 	Bot.SteerTarget = 0.0f;
@@ -227,6 +183,8 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 		Bot.bAwaitingDrive = false;
 		Bot.RestartSeconds = FPlatformTime::Seconds() - Bot.RestartStarted;
 		Bot.StartYaw = static_cast<float>(Vehicle->GetActorRotation().Yaw);
+		Bot.StartX = static_cast<float>(Vehicle->GetActorLocation().X);
+		Bot.StartY = static_cast<float>(Vehicle->GetActorLocation().Y);
 	}
 
 	if (Run.GetState() == VDS::ChallengeState::Finished)
@@ -259,28 +217,55 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 	const bool bHuman = Bot.Driver == FVDSModeBot::EDriver::Human || Bot.Driver == FVDSModeBot::EDriver::NoBlast
 		|| Bot.Driver == FVDSModeBot::EDriver::Aim;
 	bool bGo = Bot.Driver != FVDSModeBot::EDriver::Idle && Run.GetElapsed() >= Bot.StartDelay;
-	if (Bot.Driver == FVDSModeBot::EDriver::Aim && IsJunctionLayout(Run.GetSpec().Layout))
-	{
-		// Rather than after its delay, it sets off when that will bring it to the marked vehicle, which comes round again
-		// if it has passed. The delay is how far out its timing is, either way.
-		const AVDSDestructibleVehicle* Waited = Challenge->GetMarkedVehicle();
-		if (!Bot.bSetOff)
-		{
-			double ToLane = 0.0;
-			double Theirs = 0.0;
-			const bool bKnown = Waited && Waited->ChassisBox && GetCrossing(*Vehicle, *Waited, Bot.StartYaw, ToLane, Theirs);
-			const double Mine = VDS::PlayerSecondsTo(static_cast<float>(ToLane));
-			// With no mark, or time running out, there is nothing to wait for.
-			Bot.bSetOff = !Waited || Run.GetElapsed() >= Run.GetSpec().CommitSeconds - 10.0f
-				|| (bKnown && Theirs >= Mine - 0.5 && Theirs <= Mine + 0.3 - Bot.StartDelay);
-		}
-		bGo = Bot.bSetOff;
-	}
 	// Outside Rush Hour the driver gives up the car once the crash is under way.
 	const bool bStop = Bot.Mode != VDS::ChallengeMode::RushHour
 		&& Run.GetState() == VDS::ChallengeState::Live && Run.GetLiveElapsed() >= 3.0f;
-	const AVDSDestructibleVehicle* Marked = Bot.Driver == FVDSModeBot::EDriver::Aim && bGo && !bStop && !Run.IsTargetWrecked()
-		? Challenge->GetMarkedVehicle() : nullptr;
+
+	// The aim driver goes after the marked vehicle, for as long as there is one to go after.
+	VDS::BotAimInput AimIn;
+	bool bUsePlan = false;
+	if (Bot.Driver == FVDSModeBot::EDriver::Aim && !bStop && Vehicle->ChassisBox)
+	{
+		const int32 Layout = Run.GetSpec().Layout;
+		const bool bJunction = Layout == VDS::Layouts::TBone || Layout == VDS::Layouts::SlipRoad;
+		// At a junction it leaves when that will meet the mark, not after its delay.
+		if (Bot.SetOffAt < 0.0f && !bJunction) Bot.SetOffAt = Bot.StartDelay;
+
+		const AVDSHighwayArena& Arena = *GetArena();
+		const AVDSDestructibleVehicle* Marked = Run.IsTargetWrecked() ? nullptr : Challenge->GetMarkedVehicle();
+		FTransform Body;
+		FVector Half;
+		Vehicle->GetStrikeBox(Body, Half);
+		AimIn.Car.X = static_cast<float>(Body.GetLocation().X);
+		AimIn.Car.Y = static_cast<float>(Body.GetLocation().Y);
+		AimIn.Car.YawDeg = static_cast<float>(Vehicle->GetActorRotation().Yaw);
+		AimIn.Car.YawRateDeg = static_cast<float>(Vehicle->ChassisBox->GetPhysicsAngularVelocityInDegrees().Z);
+		AimIn.Car.SpeedCm = static_cast<float>(FVector::DotProduct(Vehicle->ChassisBox->GetPhysicsLinearVelocity(), Vehicle->GetActorForwardVector()));
+		AimIn.Half = { static_cast<float>(Half.X), static_cast<float>(Half.Y) };
+		AimIn.StartX = Bot.StartX;
+		AimIn.StartY = Bot.StartY;
+		AimIn.StartYawDeg = Bot.StartYaw;
+		AimIn.Layout = Layout;
+		AimIn.Friction = Arena.ActiveRoadFriction;
+		AimIn.DelaySeconds = Bot.StartDelay;
+		AimIn.bWaiting = Bot.SetOffAt < 0.0f;
+
+		const bool bDriving = !AimIn.bWaiting && Run.GetElapsed() >= Bot.SetOffAt;
+		Bot.PlanWait -= DeltaTime;
+		if ((AimIn.bWaiting || (bDriving && Marked)) && Bot.PlanWait <= 0.0f)
+		{
+			Bot.PlanWait = AimIn.bWaiting ? 0.0f : 0.09f;
+			Bot.Plan = VDS::PlanAim(AimIn, BotObjects(Arena, *Vehicle, Marked), Bot.Plan);
+			// With time running out there is nothing to wait for.
+			if (AimIn.bWaiting && (Bot.Plan.bSetOff || Run.GetElapsed() >= Run.GetSpec().CommitSeconds - 10.0f))
+			{
+				Bot.SetOffAt = Run.GetElapsed() + Bot.StartDelay;
+				Bot.PlanWait = 0.0f;
+			}
+		}
+		bGo = Bot.SetOffAt >= 0.0f && Run.GetElapsed() >= Bot.SetOffAt;
+		bUsePlan = bGo && bDriving && Marked != nullptr;
+	}
 	float Steer = 0.0f;
 	float Throttle = bGo && !bStop ? 1.0f : 0.0f;
 	if (bHuman && bGo)
@@ -292,14 +277,14 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 			Bot.SteerWait = Bot.Driving.FRandRange(0.5f, 1.5f);
 		}
 		Bot.SteerError = FMath::FInterpTo(Bot.SteerError, Bot.SteerTarget, DeltaTime, 2.0f);
-		// Until the first wreck the driver aims to hold the starting heading; the aim driver goes on after the marked vehicle.
+		// Until the first wreck the driver aims to hold the starting heading.
 		const float Yaw = static_cast<float>(Vehicle->GetActorRotation().Yaw);
 		float Aim = Run.GetState() == VDS::ChallengeState::Ready ? FMath::FindDeltaAngleDegrees(Yaw, Bot.StartYaw) * 0.02f : 0.0f;
-		if (Marked && Marked->ChassisBox && Vehicle->ChassisBox)
+		if (bUsePlan)
 		{
-			const FBotAim Meet = AimAt(*Vehicle, *Marked, Bot.StartYaw, Run.GetSpec().Layout);
-			Aim = FMath::FindDeltaAngleDegrees(Yaw, Meet.Yaw) * 0.04f;
-			if (Meet.bEase) Throttle = Meet.bBrake ? -0.6f : 0.0f;
+			Aim = VDS::AimSteer(AimIn, Bot.Plan.Offset);
+			// The brake would back the car up once it had stopped.
+			Throttle = Bot.Plan.Throttle < 0.0f && AimIn.Car.SpeedCm < 300.0f ? 0.0f : Bot.Plan.Throttle;
 		}
 		Steer = FMath::Clamp(Aim + Bot.SteerError, -1.0f, 1.0f);
 	}

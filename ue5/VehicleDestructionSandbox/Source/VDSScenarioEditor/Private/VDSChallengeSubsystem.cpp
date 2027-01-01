@@ -125,7 +125,6 @@ void UVDSChallengeSubsystem::BeginRun(AVDSHighwayArena* InArena)
 	const AVDSDestructibleVehicle* Player = InArena->GetPlayerVehicle();
 	if (Run.GetSpec().TargetBonus > 0.0 && Player)
 	{
-		RunStart = Player->GetActorLocation();
 		RunStartYawDeg = static_cast<float>(Player->GetActorRotation().Yaw);
 		MarkAttempt = FixedAttempt.IsSet() ? FixedAttempt.GetValue() : Attempts[Layout]++;
 		MarkVehicle(*InArena);
@@ -154,8 +153,12 @@ void UVDSChallengeSubsystem::MarkVehicle(const AVDSHighwayArena& InArena)
 		Entry.bDamaged = Vehicle->GetDamagePercent() > 0.0f || Vehicle->bYieldedToPhysics
 			|| Run.IsWreck(Entry.Id, Vehicle->bYieldedToPhysics);
 	}
+	// Ahead means ahead of where the player is now, which matters when marking again.
+	const AVDSDestructibleVehicle* Player = InArena.GetPlayerVehicle();
+	if (!Player) return;
+	const FVector From = Player->GetActorLocation();
 	const uint32 Id = VDS::PickTarget(Candidates.GetData(), static_cast<size_t>(Candidates.Num()),
-		static_cast<float>(RunStart.X), static_cast<float>(RunStart.Y), RunStartYawDeg, Run.GetSpec().Layout, MarkAttempt);
+		static_cast<float>(From.X), static_cast<float>(From.Y), RunStartYawDeg, Run.GetSpec().Layout, MarkAttempt);
 
 	Marked = nullptr;
 	for (AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())

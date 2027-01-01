@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Math/RandomStream.h"
 #include "VDSTypes.h"
+#include "Core/BotAim.h"
 #include "Core/ChallengeRules.h"
 
 /** One <mode>,<layout>,<driver>,<runs>,<seed> of -VDSModeBot. */
@@ -41,8 +42,13 @@ struct FVDSModeBot : FVDSModeBotGroup
 	FRandomStream Driving;
 	FRandomStream Blasting;
 	float StartDelay = 0.0f;
-	bool bSetOff = false; // the aim driver, once it has left a junction's start
+	// The aim driver: when it leaves the start (below zero: still to be settled), and the drive it is on.
+	float SetOffAt = -1.0f;
+	float PlanWait = 0.0f;
+	VDS::BotAimCommand Plan;
 	float StartYaw = 0.0f;
+	float StartX = 0.0f;
+	float StartY = 0.0f;
 	float SteerError = 0.0f;
 	float SteerTarget = 0.0f;
 	float SteerWait = 0.0f;

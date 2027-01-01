@@ -1,4 +1,5 @@
 #include "Core/ChallengeRules.h"
+#include "Core/BotAim.h"
 #include "Core/TrafficLayout.h"
 #include <algorithm>
 #include <cmath>
@@ -462,6 +463,12 @@ namespace VDS
 				bAhead = PlayerCm > 0.0f && ToCrossCm > 0.0f;
 				const float Share = bAhead && V.SpeedMps > 0.1f ? (ToCrossCm / (V.SpeedMps * 100.0f)) / PlayerSecondsTo(PlayerCm) : 0.0f;
 				bInReach = Share >= 0.6f && Share <= 1.6f;
+			}
+			else if (!bJunction)
+			{
+				// Along the road: one that takes over 10 s to catch is marked only when none is nearer.
+				const float Along = std::cos((V.HeadingDeg - PlayerHeadingDeg) * DegToRad);
+				bInReach = SecondsToCatch(Dx * ForwardX + Dy * ForwardY, V.SpeedMps * 100.0f * Along, 0.92f) <= 10.0f;
 			}
 			if (!bAhead) continue;
 

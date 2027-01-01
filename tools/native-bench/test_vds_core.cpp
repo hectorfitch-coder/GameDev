@@ -1,4 +1,5 @@
 // Automated unit tests for VDS pure C++17 core (zero Unreal Engine dependencies).
+#include "Core/BotAim.h"
 #include "Core/ChainReactionScorer.h"
 #include "Core/ChallengeRules.h"
 #include "Core/CityDetail.h"
@@ -1818,6 +1819,119 @@ namespace
 		Check(Other.GetSpec().TargetBonus == 0.0 && !Other.IsTargetWrecked(), "Only Pile-Up marks a vehicle");
 	}
 
+	// A drive at a layout's traffic until the first thing touched: a plain car, everything else carrying on as it started.
+	// `aim` steers with the same random errors as the test bot; `flat` is full throttle and straight. True for the mark.
+	bool TouchesMarkFirst(int Layout, int Seed, bool bAim)
+	{
+		using namespace VDS;
+		constexpr float Tick = 1.0f / 30.0f;
+		const LayoutSettings Standard = GetStandardSettings(Layout);
+		std::vector<Size2> Sizes;
+		const TrafficPlan Plan = BuildLayout(Layout, Standard.Vehicles, Standard.SpeedKmh, Sizes);
+		const LayoutVehicle& Player = Plan.Vehicles[0];
+		std::vector<TargetCandidate> Candidates;
+		std::vector<BotObject> Objects;
+		for (size_t i = 1; i < Plan.Vehicles.size(); ++i)
+		{
+			const LayoutVehicle& V = Plan.Vehicles[i];
+			const float Speed = V.SpeedShare * Standard.SpeedKmh / 3.6f;
+			Candidates.push_back({ static_cast<uint32_t>(i), V.X, V.Y, V.YawDeg, Speed, false, V.SpeedShare <= 0.0f, Sizes[i].X, Sizes[i].Y });
+			const float Angle = V.YawDeg * 3.14159265f / 180.0f;
+			const float Along = Speed * 100.0f;
+			Objects.push_back({ { V.X, V.Y, V.YawDeg, Sizes[i] }, std::cos(Angle) * Along, std::sin(Angle) * Along, false });
+		}
+		for (const LayoutProp& P : Plan.Props) Objects.push_back({ { P.X, P.Y, P.YawDeg, GetPropHalfSize(P.Type) }, 0.0f, 0.0f, false });
+		const uint32_t Mark = PickTarget(Candidates.data(), Candidates.size(), Player.X, Player.Y, Player.YawDeg, Layout, Seed);
+		if (Mark == 0) return false;
+		Objects[Mark - 1].bMark = true;
+
+		const bool bJunction = Layout == Layouts::TBone || Layout == Layouts::SlipRoad;
+		std::mt19937 Random(static_cast<unsigned>(Seed) * 77u + 5u);
+		auto Between = [&Random](float A, float B) { return A + (B - A) * static_cast<float>(Random() % 10000) / 10000.0f; };
+		BotAimInput In;
+		In.Car = { Player.X, Player.Y, Player.YawDeg, 0.0f, 0.0f };
+		In.Half = Sizes[0];
+		In.StartX = Player.X;
+		In.StartY = Player.Y;
+		In.StartYawDeg = Player.YawDeg;
+		In.Layout = Layout;
+		In.DelaySeconds = bAim ? Between(0.0f, 0.6f) : 0.0f;
+
+		BotAimCommand Command;
+		float SetOffAt = bJunction && bAim ? -1.0f : In.DelaySeconds;
+		float Error = 0.0f, Wanted = 0.0f, ErrorWait = 0.0f, PlanWait = 0.0f;
+		for (int Frame = 0; Frame < 900; ++Frame)
+		{
+			const float Time = static_cast<float>(Frame) * Tick;
+			In.bWaiting = SetOffAt < 0.0f;
+			const bool bGo = SetOffAt >= 0.0f && Time >= SetOffAt;
+			PlanWait -= Tick;
+			if (bAim && PlanWait <= 0.0f && (bGo || In.bWaiting))
+			{
+				PlanWait = In.bWaiting ? 0.0f : 0.09f;
+				Command = PlanAim(In, Objects, Command);
+				if (In.bWaiting && (Command.bSetOff || Time >= 20.0f))
+				{
+					SetOffAt = Time + In.DelaySeconds;
+					PlanWait = 0.0f;
+				}
+			}
+			if (bGo)
+			{
+				float Steer = 0.0f;
+				if (bAim)
+				{
+					ErrorWait -= Tick;
+					if (ErrorWait <= 0.0f)
+					{
+						Wanted = Between(-0.2f, 0.2f);
+						ErrorWait = Between(0.5f, 1.5f);
+					}
+					Error += (Wanted - Error) * std::min(1.0f, Tick * 2.0f);
+					Steer = AimSteer(In, Command.Offset) + Error;
+				}
+				StepBotCar(In.Car, Steer, bAim ? Command.Throttle : 1.0f, In.Friction, Tick);
+			}
+
+			const LayoutBox Own{ In.Car.X, In.Car.Y, In.Car.YawDeg, In.Half };
+			for (BotObject& Object : Objects)
+			{
+				Object.Box.X += Object.VelX * Tick;
+				Object.Box.Y += Object.VelY * Tick;
+				// Junction traffic comes round again.
+				if (bJunction && Object.VelX > 0.0f && Object.Box.X > Plan.LoopMinX + Plan.LoopLength
+					&& std::fabs(Object.Box.X - In.Car.X) >= 10000.0f)
+				{
+					Object.Box.X -= Plan.LoopLength;
+				}
+			}
+			for (const BotObject& Object : Objects)
+			{
+				if (BoxesTouch(Own, Object.Box, 0.0f)) return Object.bMark;
+			}
+			if (!bJunction && std::fabs(In.Car.Y) + In.Half.Y > Road::HalfW) return false;
+		}
+		return false;
+	}
+
+	void TestBotAim()
+	{
+		const char* Names[VDS::Layouts::Count] = { "T-Bone", "Slip-Road", "Pile-up", "Gridlock", "Head-On", "Convoy", "Stress" };
+		constexpr int Seeds = 50;
+		for (int Layout = 0; Layout < VDS::Layouts::Count; ++Layout)
+		{
+			int Aimed = 0, Flat = 0;
+			for (int Seed = 0; Seed < Seeds; ++Seed)
+			{
+				Aimed += TouchesMarkFirst(Layout, Seed, true) ? 1 : 0;
+				Flat += TouchesMarkFirst(Layout, Seed, false) ? 1 : 0;
+			}
+			std::cout << "  " << Names[Layout] << ": aim touches the mark first in " << Aimed << " of " << Seeds << ", flat in " << Flat << "\n";
+			Check(Aimed * 10 >= Seeds * 4 && Aimed >= Flat * 3 / 2 + 5,
+				(std::string(Names[Layout]) + ": the aim driver mostly meets the marked vehicle, and flat out seldom does").c_str());
+		}
+	}
+
 	void TestFarTraffic()
 	{
 		const std::vector<VDS::FarLook> Lengths = { { 420.0f, 95.0f }, { 480.0f, 100.0f }, { 1650.0f, 135.0f }, { 450.0f, 90.0f }, { 700.0f, 120.0f } };
@@ -2143,6 +2257,7 @@ int main()
 	TestTrees();
 	TestFarTraffic();
 	TestMarkedVehicle();
+	TestBotAim();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

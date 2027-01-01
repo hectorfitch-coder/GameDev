@@ -362,5 +362,5 @@
 
 - **Marked vehicle:** one vehicle in each Pile-Up run is marked, and wrecking it adds 40% of the layout's bronze score to the nearest £5,000. It is out of the player's own lane where it can be, and each restart marks another.
 - **HUD:** a pointer and distance over the marked vehicle, an arrow at the screen's edge when it is out of view, and lines in the mode panel and results.
-- **Test drives:** new `aim` driver that steers for the marked vehicle, and a `target` field at the end of each result line. `fit_medals.py` fits to `aim` runs where there are any and adds the check "Aiming pays".
+- **Test drives:** new `aim` driver that goes after the marked vehicle, through gaps and round what is in the way (`Core/BotAim`), and a `target` field at the end of each result line. `fit_medals.py` fits to `aim` runs where there are any and adds the check "Aiming pays".
 - Medal limits are unchanged.

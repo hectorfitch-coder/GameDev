@@ -75,7 +75,6 @@ private:
 	int32 Attempts[VDS::ChallengeLayoutCount] = {};
 	int32 MarkAttempt = 0;
 	TOptional<int32> FixedAttempt;
-	FVector RunStart = FVector::ZeroVector;
 	float RunStartYawDeg = 0.0f;
 	float FactsWait = 0.0f;
 	bool bStandardSettings = true;

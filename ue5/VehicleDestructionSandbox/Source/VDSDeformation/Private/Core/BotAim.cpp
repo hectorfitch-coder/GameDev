@@ -1,0 +1,194 @@
+#include "Core/BotAim.h"
+#include <algorithm>
+#include <cmath>
+
+namespace VDS
+{
+	namespace
+	{
+		constexpr float BotDegToRad = 3.14159265f / 180.0f;
+		constexpr float BotAccelCm = 1480.0f;
+		constexpr float BotDamping = 0.08f;
+		constexpr float BotTurnDegPerSec = 200.0f; // at full steering
+		constexpr float BotTurnLagSeconds = 0.135f;
+		constexpr float StepSeconds = 0.05f;
+		constexpr float HorizonSeconds = 6.0f;
+		// A knock further ahead than this may well be steered clear of later.
+		constexpr float WorrySeconds = 2.0f;
+		constexpr float ClearanceCm = 15.0f; // kept round everything but the mark
+
+		struct BotDrive
+		{
+			float Offset1 = 0.0f;
+			float Throttle1 = 1.0f;
+			float SwitchAt = 0.0f; // then Offset2 at full throttle
+			float Offset2 = 0.0f;
+			float Wait = 0.0f;     // standing before it starts
+		};
+
+		float OffsetOf(const BotAimInput& In, float X, float Y)
+		{
+			return (Y - In.StartY) * std::cos(In.StartYawDeg * BotDegToRad) - (X - In.StartX) * std::sin(In.StartYawDeg * BotDegToRad);
+		}
+
+		float SteerFor(const BotAimInput& In, const BotCar& Car, float Offset)
+		{
+			const float Look = std::max(900.0f, Car.SpeedCm * 0.6f);
+			const float Turn = std::clamp(std::atan2(Offset - OffsetOf(In, Car.X, Car.Y), Look) / BotDegToRad, -25.0f, 25.0f);
+			const float Error = std::remainder(In.StartYawDeg + Turn - Car.YawDeg, 360.0f);
+			return std::clamp(Error * 0.07f, -1.0f, 1.0f);
+		}
+
+		bool BotMeets(const LayoutBox& Own, const BotObject& Object, float Time, float Gap)
+		{
+			LayoutBox Box = Object.Box;
+			Box.X += Object.VelX * Time;
+			Box.Y += Object.VelY * Time;
+			const float Reach = Own.Half.X + Own.Half.Y + Box.Half.X + Box.Half.Y + Gap;
+			if (std::fabs(Box.X - Own.X) > Reach || std::fabs(Box.Y - Own.Y) > Reach) return false;
+			return BoxesTouch(Own, Box, Gap);
+		}
+
+		/** What a drive is worth. OutMarkFirst says that the mark is the first thing it touches. */
+		float TryDrive(const BotAimInput& In, const std::vector<const BotObject*>& Near, const BotObject& Mark, const BotDrive& Plan,
+			bool& OutMarkFirst)
+		{
+			const bool bJunction = In.Layout == Layouts::TBone || In.Layout == Layouts::SlipRoad;
+			BotCar Car = In.Car;
+			float Closest = 1.0e9f;
+			OutMarkFirst = false;
+			for (float Time = StepSeconds; Time <= HorizonSeconds; Time += StepSeconds)
+			{
+				if (Time > Plan.Wait)
+				{
+					const bool bFirst = Time - Plan.Wait < Plan.SwitchAt;
+					const float Throttle = bFirst ? Plan.Throttle1 : 1.0f;
+					StepBotCar(Car, SteerFor(In, Car, bFirst ? Plan.Offset1 : Plan.Offset2), Throttle, In.Friction, StepSeconds);
+				}
+				const LayoutBox Own{ Car.X, Car.Y, Car.YawDeg, In.Half };
+				if (BotMeets(Own, Mark, Time, 0.0f))
+				{
+					OutMarkFirst = true;
+					return 10000.0f - Time * 100.0f;
+				}
+				bool bKnock = !bJunction && std::fabs(Car.Y) + In.Half.Y > Road::HalfW - ClearanceCm;
+				for (const BotObject* Object : Near)
+				{
+					if (bKnock) break;
+					bKnock = BotMeets(Own, *Object, Time, ClearanceCm);
+				}
+				const float Dx = Mark.Box.X + Mark.VelX * Time - Car.X;
+				const float Dy = Mark.Box.Y + Mark.VelY * Time - Car.Y;
+				if (bKnock)
+				{
+					if (Time < WorrySeconds) return -10000.0f + Time * 1000.0f;
+					break;
+				}
+				// Only what is still in front can be closed on.
+				if (Dx * std::cos(In.StartYawDeg * BotDegToRad) + Dy * std::sin(In.StartYawDeg * BotDegToRad) > 0.0f)
+				{
+					Closest = std::min(Closest, std::hypot(Dx, Dy * 3.0f));
+				}
+			}
+			const float Nearness = Closest < 1.0e9f ? Closest / 100.0f : 0.0f;
+			return -Nearness - (1.0f - Plan.Throttle1) * 5.0f;
+		}
+	}
+
+	void StepBotCar(BotCar& Car, float Steer, float Throttle, float Friction, float Seconds)
+	{
+		const float Accel = Throttle * BotAccelCm * Friction - Car.SpeedCm * BotDamping;
+		Car.SpeedCm = std::max(0.0f, Car.SpeedCm + Accel * Seconds);
+		// Turning needs some speed.
+		const float Bite = Car.SpeedCm > 40.0f ? std::clamp(Car.SpeedCm / 900.0f, 0.25f, 1.0f) : 0.0f;
+		const float Wanted = std::clamp(Steer, -1.0f, 1.0f) * Bite * BotTurnDegPerSec;
+		Car.YawRateDeg += (Wanted - Car.YawRateDeg) * std::min(1.0f, Seconds / BotTurnLagSeconds);
+		Car.YawDeg += Car.YawRateDeg * Seconds;
+		Car.X += std::cos(Car.YawDeg * BotDegToRad) * Car.SpeedCm * Seconds;
+		Car.Y += std::sin(Car.YawDeg * BotDegToRad) * Car.SpeedCm * Seconds;
+	}
+
+	float SecondsToCatch(float GapCm, float SpeedCm, float Friction)
+	{
+		const float Accel = BotAccelCm * Friction;
+		return (SpeedCm + std::sqrt(SpeedCm * SpeedCm + 2.0f * Accel * std::max(0.0f, GapCm))) / Accel;
+	}
+
+	float AimSteer(const BotAimInput& In, float Offset)
+	{
+		return SteerFor(In, In.Car, Offset);
+	}
+
+	BotAimCommand PlanAim(const BotAimInput& In, const std::vector<BotObject>& Objects, const BotAimCommand& Last)
+	{
+		const bool bJunction = In.Layout == Layouts::TBone || In.Layout == Layouts::SlipRoad;
+		BotAimCommand Out;
+		const BotObject* Mark = nullptr;
+		std::vector<const BotObject*> Near;
+		for (const BotObject& Object : Objects)
+		{
+			if (Object.bMark) Mark = &Object;
+			else if (std::fabs(Object.Box.X - In.Car.X) < 20000.0f) Near.push_back(&Object);
+		}
+		if (!Mark)
+		{
+			Out.bSetOff = true;
+			return Out;
+		}
+
+		bool bHit = false;
+		if (In.bWaiting)
+		{
+			// Only when leaving on time, or a little late, both meet it.
+			BotDrive Plan;
+			Plan.Wait = In.DelaySeconds;
+			TryDrive(In, Near, *Mark, Plan, bHit);
+			if (bHit)
+			{
+				Plan.Wait += 0.06f;
+				TryDrive(In, Near, *Mark, Plan, bHit);
+			}
+			Out.bSetOff = bHit;
+			Out.Throttle = 0.0f;
+			return Out;
+		}
+
+		// Across the road: the lanes, between them and the hard shoulders. A road in to a junction cannot be left.
+		const float Places[] = { -810.0f, -540.0f, -360.0f, -180.0f, 0.0f, 180.0f, 360.0f, 540.0f, 810.0f };
+		std::vector<float> Offsets;
+		if (bJunction) Offsets.push_back(0.0f);
+		else for (const float Y : Places) Offsets.push_back(Y - In.StartY);
+		const float MarkOffset = bJunction ? 0.0f : OffsetOf(In, Mark->Box.X, Mark->Box.Y);
+
+		float Best = -1.0e9f;
+		const float Throttles[] = { 1.0f, 0.0f, -1.0f };
+		const float Switches[] = { 0.5f, 1.2f, 2.5f };
+		for (const float Offset : Offsets)
+		{
+			for (const float Throttle : Throttles)
+			{
+				// Too slow to brake: the car would back up.
+				if (Throttle < 0.0f && In.Car.SpeedCm < 500.0f) continue;
+				for (const float SwitchAt : Switches)
+				{
+					// Hold the first line, or swing on to the mark's.
+					for (int Swing = 0; Swing < (bJunction ? 1 : 2); ++Swing)
+					{
+						const BotDrive Plan{ Offset, Throttle, SwitchAt, Swing ? MarkOffset : Offset, 0.0f };
+						float Score = TryDrive(In, Near, *Mark, Plan, bHit);
+						// No dithering between drives that are as good as each other.
+						if (Offset == Last.Offset && Throttle == Last.Throttle) Score += 2.0f;
+						if (Score > Best)
+						{
+							Best = Score;
+							Out.Offset = Offset;
+							Out.Throttle = Throttle;
+						}
+					}
+				}
+			}
+		}
+		Out.bSetOff = true;
+		return Out;
+	}
+}
