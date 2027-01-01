@@ -565,17 +565,25 @@ namespace
 		for (const VDS::VehicleCategory Category : { VDS::VehicleCategory::Bus, VDS::VehicleCategory::Lorry })
 		{
 			const VDS::Vec3 Size = VDS::GetVehicleSpec(Category).DimensionsMeters;
-			const VDS::Vec3 Nose = { 0.0f, -Size.y * 0.1f, Size.z * 0.5f };
-			VDS::DeformationLattice Bumped(Category, 7, 4, 11), Slow(Category, 7, 4, 11), Fast(Category, 7, 4, 11);
-			for (int i = 0; i < 50; ++i)
+			const VDS::Vec3 Points[] = { { 0.0f, -Size.y * 0.1f, Size.z * 0.5f }, { 0.0f, -Size.y * 0.1f, -Size.z * 0.5f }, { Size.x * 0.5f, 0.0f, Size.z * 0.11f } };
+			const VDS::Vec3 Pushes[] = { { 0.0f, 0.0f, -1.0f }, { 0.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 0.0f } };
+			for (int Face = 0; Face < 3; ++Face)
 			{
-				Crash(Bumped, Nose, { 0.0f, 0.0f, -1.0f }, 8.0f, 1, 1.0f + 2.0f * static_cast<float>(i));
+				VDS::DeformationLattice Bumped(Category, 7, 4, 11), Fast(Category, 7, 4, 11);
+				for (int i = 0; i < 50; ++i)
+				{
+					Crash(Bumped, Points[Face], Pushes[Face], 8.0f, 1, 1.0f + 2.0f * static_cast<float>(i));
+				}
+				Check(PartsOff(Bumped) == 0, "Fifty slow bumps to the nose, tail or door take nothing off a bus or lorry");
+				for (const int Contacts : { 1, 3, 10, 24 })
+				{
+					VDS::DeformationLattice Slow(Category, 7, 4, 11);
+					Crash(Slow, Points[Face], Pushes[Face], 20.0f, Contacts, 1.0f);
+					Check(PartsOff(Slow) == 0, "A bus or lorry keeps its parts in a 20 km/h crash, however many contacts it arrives in");
+				}
+				Crash(Fast, Points[Face], Pushes[Face], 60.0f, 5, 1.0f);
+				Check(PartsOff(Fast) > 0, "A bus or lorry loses parts in a 60 km/h crash");
 			}
-			Check(PartsOff(Bumped) == 0, "Fifty slow bumps take nothing off a bus or lorry");
-			Crash(Slow, Nose, { 0.0f, 0.0f, -1.0f }, 20.0f, 5, 1.0f);
-			Check(PartsOff(Slow) == 0, "A bus or lorry keeps its parts in a 20 km/h crash");
-			Crash(Fast, Nose, { 0.0f, 0.0f, -1.0f }, 60.0f, 5, 1.0f);
-			Check(PartsOff(Fast) > 0, "A bus or lorry loses parts in a 60 km/h crash");
 		}
 	}
 

@@ -112,7 +112,7 @@ namespace VDS
 			S.SafetyCellStiffness = 2.60f;
 			S.ChassisRailStiffness = 3.80f;
 			S.MaxCrushFraction = 0.22f;
-			S.DetachImpulseScale = 3.30f;
+			S.DetachImpulseScale = 5.50f;
 			break;
 		case VehicleCategory::Lorry:
 			S.DimensionsMeters = { 2.55f, 3.70f, 16.50f };
@@ -123,7 +123,7 @@ namespace VDS
 			S.SafetyCellStiffness = 2.85f;
 			S.ChassisRailStiffness = 4.60f;
 			S.MaxCrushFraction = 0.20f;
-			S.DetachImpulseScale = 4.00f;
+			S.DetachImpulseScale = 9.70f;
 			break;
 		}
 		return S;
@@ -389,10 +389,6 @@ namespace VDS
 		const float YieldBefore = std::max(0.0f, CrashDeltaV - Yield);
 		CrashDeltaV += DeltaV;
 		const float YieldDeltaV = std::max(0.0f, CrashDeltaV - Yield) - YieldBefore;
-		if (YieldDeltaV <= 0.0f)
-		{
-			return Result;
-		}
 		const Vec3 MaxDispAxis = {
 			Spec.DimensionsMeters.x * Spec.MaxCrushFraction,
 			Spec.DimensionsMeters.y * Spec.MaxCrushFraction,
@@ -404,6 +400,7 @@ namespace VDS
 
 		for (LatticeNode& Node : Nodes)
 		{
+			if (YieldDeltaV <= 0.0f) break; // no dent, but the fixings and glass below still feel it
 			const Vec3 Offset = Node.RestLocalPos - Event.LocalPoint;
 			const float DistSq = LengthSq(Offset);
 			if (DistSq > RadiusSq)
