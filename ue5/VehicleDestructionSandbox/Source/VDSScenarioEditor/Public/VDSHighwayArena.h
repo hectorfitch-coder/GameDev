@@ -400,16 +400,17 @@ private:
 	struct FFlowState
 	{
 		float WantedMps = 0.0f;
-		float TrackY = 0.0f;
 		float SinceChangeSec = 1000.0f;
 		bool bLate = false;
-		bool bRunaway = false; // stops for nothing
+		bool bPlans = true; // false for runaways, and for what the player placed against the traffic or across the barrier: those stop for nothing
 	};
 	bool bFlowing = false;
 	int32 FlowDrivers = 0; // this run, to spread the late ones evenly
 	int32 FlowTicks = 0;
 	TMap<TWeakObjectPtr<AVDSDestructibleVehicle>, FFlowState> FlowStates;
-	FFlowState& AddFlowState(AVDSDestructibleVehicle* Vehicle, float WantedMps, float LaneY);
+	FFlowState& AddFlowState(AVDSDestructibleVehicle* Vehicle, float WantedMps);
+	/** How one drives that looks where it is going, or null. */
+	FFlowState* FindFlowState(const AVDSDestructibleVehicle* Vehicle);
 	TArray<TWeakObjectPtr<AVDSDebrisPiece>> RoadsideBarrels;
 
 	TArray<FVDSStagedVehicleDef> StagedVehicles;

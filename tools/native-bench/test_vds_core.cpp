@@ -2317,6 +2317,7 @@ namespace
 		int Passed = 0;      // the player
 		int Changes = 0;
 		int MostQueued = 0;
+		int Stuck = 0;       // stood between two lanes for ten seconds
 		float LongestQuiet = 0.0f; // with nothing sent
 		bool bPlacedWell = true;
 		bool bKeptSeen = true;     // no wreck in view and near was taken away
@@ -2331,7 +2332,19 @@ namespace
 		FlowResult Out;
 		int Maximum = 0;
 		const VDS::FeedRules Rules = VDS::GetHighwayFeedRules(Count, Maximum);
+		struct Motion
+		{
+			float Yaw = 0.0f; // radians
+			float YawRate = 0.0f;
+			float Still = 0.0f;
+		};
 		std::vector<VDS::FlowVehicle> Cars; // the player first
+		std::vector<Motion> Moves;          // as Cars
+		const auto Remove = [&](int Index)
+		{
+			Cars.erase(Cars.begin() + Index);
+			Moves.erase(Moves.begin() + Index);
+		};
 		VDS::FlowVehicle Player;
 		Player.X = PlayerX;
 		Player.Y = PlayerY;
@@ -2343,7 +2356,7 @@ namespace
 		{
 			VDS::FlowVehicle V;
 			V.X = X;
-			V.Y = V.LaneY = V.TrackY = Y;
+			V.Y = V.LaneY = Y;
 			V.HalfAlongCm = HalfAlong;
 			V.HalfAcrossCm = HalfAlong > 400.0f ? 125.0f : 95.0f;
 			V.SpeedMps = V.WantedMps = Speed;
@@ -2362,6 +2375,7 @@ namespace
 		}
 		for (const VDS::FlowVehicle& W : Lying) Cars.push_back(W);
 		std::vector<VDS::FlowOrder> Orders;
+		Moves.resize(Cars.size());
 		float Since = 0.0f;
 		int Turn = 0;
 		const int Steps = static_cast<int>(Seconds / Dt);
@@ -2401,11 +2415,11 @@ namespace
 				{
 					const VDS::FlowVehicle& Old = Cars[Step.Index + 1];
 					Out.bKeptSeen &= !Old.bDrives && std::abs(Old.X - Cars[0].X) > (Old.X > Cars[0].X ? VDS::FeedWreckFarCm : 2999.0f);
-					Cars.erase(Cars.begin() + Step.Index + 1);
+					Remove(Step.Index + 1);
 				}
 				else if (Step.What == VDS::FeedStep::Kind::Move)
 				{
-					Cars.erase(Cars.begin() + Step.Index + 1);
+					Remove(Step.Index + 1);
 				}
 				if (Step.What == VDS::FeedStep::Kind::Pace) Cars[Step.Index + 1].WantedMps = Step.SpeedMps;
 				if (Step.What == VDS::FeedStep::Kind::Move || Step.What == VDS::FeedStep::Kind::Add || Step.What == VDS::FeedStep::Kind::Replace)
@@ -2413,6 +2427,7 @@ namespace
 					for (const VDS::FlowVehicle& V : Cars) Out.bPlacedWell &= std::abs(V.Y - Step.LaneY) > 200.0f || std::abs(V.X - Step.X) >= VDS::FeedClearCm;
 					Out.bPlacedWell &= Step.X > VDS::Road::MinX && Step.X < VDS::Road::MaxX - VDS::EndZoneCm;
 					AddCar(Step.X, Step.LaneY, Step.SpeedMps, Turn % 7 == 0 ? 600.0f : 230.0f);
+					Moves.emplace_back();
 				}
 				Since += VDS::FlowStepSec;
 				Orders = VDS::PlanTrafficFlow(Cars, Grip);
@@ -2422,7 +2437,6 @@ namespace
 					Cars[i].SinceChangeSec = Orders[i].bChangesLane ? 0.0f : Cars[i].SinceChangeSec + VDS::FlowStepSec;
 					Out.Changes += Orders[i].bChangesLane ? 1 : 0;
 					Cars[i].LaneY = Orders[i].LaneY;
-					Cars[i].TrackY = Orders[i].TrackY;
 				}
 			}
 			Cars[0].X += PlayerSpeed * 100.0f * Dt;
@@ -2438,14 +2452,37 @@ namespace
 				else V.SpeedMps += (Throttle * 14.8f * Grip - 0.17f * V.SpeedMps) * Dt;
 				V.SpeedMps = V.SpeedMps < 0.05f ? 0.0f : V.SpeedMps;
 				const float Before = V.X;
-				V.X += V.SpeedMps * 100.0f * Dt;
-				const float Sideways = std::clamp(3.0f * (V.TrackY - V.Y), -45.0f * V.SpeedMps, 45.0f * V.SpeedMps);
-				V.Y += Sideways * Dt;
+				// Its steering and the torque that turns it, against the tyres. The steering holds for the frame.
+				Motion& M = Moves[i];
+				const float Heading = Orders[i].HeadingDeg / 57.29578f;
+				const float Lateral = (Orders[i].TrackY - V.Y) * std::cos(Heading);
+				const float Steer = Target <= 0.1f ? 0.0f : std::clamp(0.002f * Lateral + 0.025f * (Heading - M.Yaw) * 57.29578f, -0.6f, 0.6f);
+				const float Inertia = (V.HalfAlongCm * V.HalfAlongCm + V.HalfAcrossCm * V.HalfAcrossCm) / 3.0f;
+				const float Arm = 0.62f * V.HalfAlongCm;
+				const float Turning = std::abs(Steer) > 0.01f && V.SpeedMps > 0.4f
+					? Steer * std::clamp(V.SpeedMps / 9.0f, 0.25f, 1.0f) * (V.HalfAlongCm > 400.0f ? 1.7f : 2.9f) * 180000.0f / Inertia : 0.0f;
+				const float Damping = (Target <= 0.1f ? 2.1f : 8.2f) * Grip * Arm * Arm / Inertia + 0.55f;
+				for (int Sub = 0; Sub < 5; ++Sub)
+				{
+					M.YawRate += (Turning - Damping * M.YawRate) * Dt / 5.0f;
+					M.Yaw += M.YawRate * Dt / 5.0f;
+				}
+				V.X += V.SpeedMps * 100.0f * Dt * std::cos(M.Yaw);
+				V.Y += V.SpeedMps * 100.0f * Dt * std::sin(M.Yaw);
+				const float StillBefore = M.Still;
+				M.Still = V.SpeedMps < 0.3f && std::abs(V.Y - V.LaneY) > 60.0f ? M.Still + Dt : 0.0f;
+				if (StillBefore < 10.0f && M.Still >= 10.0f)
+				{
+					++Out.Stuck;
+					if (bPrint) std::cout << "    stuck at " << Tick * Dt << " s: " << V.X << "," << V.Y << " for lane " << V.LaneY << ", half length " << V.HalfAlongCm << "\n";
+				}
 				if (Before < Cars[0].X && V.X >= Cars[0].X) ++Out.Passed;
 				for (size_t k = 0; k < Cars.size(); ++k)
 				{
 					VDS::FlowVehicle& W = Cars[k];
-					if (k == i || std::abs(W.X - V.X) > W.HalfAlongCm + V.HalfAlongCm || std::abs(W.Y - V.Y) > W.HalfAcrossCm + V.HalfAcrossCm) continue;
+					if (k == i || std::abs(W.X - V.X) > W.HalfAlongCm + V.HalfAlongCm + 200.0f
+						|| !VDS::BoxesTouch({ V.X, V.Y, M.Yaw * 57.29578f, { V.HalfAlongCm, V.HalfAcrossCm } },
+							{ W.X, W.Y, Moves[k].Yaw * 57.29578f, { W.HalfAlongCm, W.HalfAcrossCm } }, 0.0f)) continue;
 					if (k == 0 && PlayerSpeed > V.SpeedMps) continue; // the player's own doing
 					const VDS::FlowVehicle* Cause = W.X > V.X || !W.bDrives ? &V : &W;
 					if (k == 0) ++Out.HitPlayer;
@@ -2477,7 +2514,7 @@ namespace
 	void PrintFlow(const char* Name, const FlowResult& R)
 	{
 		std::cout << "  " << Name << ": " << R.Sent << " sent, longest quiet " << R.LongestQuiet << " s, " << R.Passed << " past the player, " << R.Changes << " lane changes, at most "
-			<< R.MostQueued << " queued and " << R.Most << " vehicles; " << R.Hits << " attentive and " << R.LateHits << " late crashes, " << R.HitPlayer << " into the player\n";
+			<< R.MostQueued << " queued and " << R.Most << " vehicles; " << R.Hits << " attentive and " << R.LateHits << " late crashes, " << R.HitPlayer << " into the player, " << R.Stuck << " stuck\n";
 	}
 
 	VDS::FlowVehicle LyingAt(float X, float Y, float HalfAlong = 230.0f, float HalfAcross = 150.0f)
@@ -2512,6 +2549,9 @@ namespace
 			const FlowResult Round = RunFlow(Layout, Standard.Vehicles, Standard.SpeedKmh, 0.0f, -180.0f, 0.0f, One, 0.0f, 120.0f, 1.0f, true);
 			PrintFlow((Name + ", crash in one lane").c_str(), Round);
 			Check(Round.Hits == 0 && Round.Passed >= 15 && Round.Changes > 0 && Round.LongestQuiet < 20.0f, (Name + ": traffic changes lane to get past a crash").c_str());
+			const FlowResult Two = RunFlow(Layout, Standard.Vehicles, Standard.SpeedKmh, 0.0f, -180.0f, 0.0f, { LyingAt(600.0f, -180.0f), LyingAt(700.0f, 180.0f) }, 0.0f, 120.0f, 1.0f, true);
+			PrintFlow((Name + ", crash in two lanes").c_str(), Two);
+			Check(Two.Hits == 0 && Two.Passed >= 12 && Two.Stuck == 0, (Name + ": traffic gets past a crash in two lanes without getting stuck").c_str());
 			std::vector<VDS::FlowVehicle> All;
 			for (const float LaneY : VDS::Road::LaneY) All.push_back(LyingAt(600.0f, LaneY));
 			const FlowResult Queue = RunFlow(Layout, Standard.Vehicles, Standard.SpeedKmh, 0.0f, -180.0f, 0.0f, All, 0.0f, 120.0f, 1.0f, true);
@@ -2525,7 +2565,7 @@ namespace
 		// Crashes of any shape, any speed of traffic, number and grip, with the player standing by or driving through.
 		std::mt19937 Random(20270102);
 		const auto Between = [&Random](float Low, float High) { return std::uniform_real_distribution<float>(Low, High)(Random); };
-		int Cars = 0, Hits = 0, Bad = 0;
+		int Cars = 0, Hits = 0, Stuck = 0, Bad = 0;
 		for (int Case = 0; Case < 300; ++Case)
 		{
 			std::vector<VDS::FlowVehicle> Lying;
@@ -2538,12 +2578,13 @@ namespace
 			const FlowResult R = RunFlow(Case % 4 < 2 ? 2 : 3, Count, SpeedKmh, 0.0f, VDS::Road::LaneY[Case % 4], Speed, Lying, 0.0f, 60.0f, Grip);
 			Cars += R.Sent;
 			Hits += R.Hits;
+			Stuck += R.Stuck;
 			if (R.bPlacedWell && R.bKeptSeen && R.Hits <= 1) continue;
 			if (++Bad <= 12) std::cout << "  case " << Case << ": " << Number << " lying, " << Count << " at " << SpeedKmh << " km/h, grip " << Grip << ", player " << Speed
 				<< " m/s: " << R.Hits << " hits" << (R.bPlacedWell ? "" : ", placed badly") << (R.bKeptSeen ? "" : ", took a seen wreck") << "\n";
 		}
-		std::cout << "  " << Hits << " attentive crashes among " << Cars << " vehicles sent in 300 runs\n";
-		Check(Bad == 0 && Hits * 100 <= Cars, "Attentive traffic hardly ever runs into anything, whatever lies on the road");
+		std::cout << "  " << Hits << " attentive crashes and " << Stuck << " stuck among " << Cars << " vehicles sent in 300 runs\n";
+		Check(Bad == 0 && Hits * 100 <= Cars && Stuck * 100 <= Cars, "Attentive traffic hardly ever runs into anything or gets stuck, whatever lies on the road");
 	}
 
 	void TestTrafficFeed()

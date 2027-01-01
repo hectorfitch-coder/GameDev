@@ -101,10 +101,11 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
 - **Free play on the motorway** (Highway Pile-up and Rush-Hour Gridlock, where all four lanes go one way) has traffic that keeps coming too, and that looks where it is going:
   - **Sending:** as in Rush Hour, but from 400 m when it comes from ahead, every 1.25 s at most, with up to eight on the way. No more than six are added to the layout's own, and up to 40 in all once wrecks can't go.
     Traffic left more than 150 m behind and out of view is used again first. A wreck goes only out of view and 80 m off (30 m when there is no other way), or 200 m off.
-  - **Distance:** each keeps a speed from which it can still stop behind what is ahead of it: 4 m short of a vehicle, 10 m short of a wreck or object. In the wet it allows for less grip.
+  - **Distance:** each keeps a speed from which it can still stop behind what is ahead of it: 4 m short of a vehicle, 14 m short of a wreck or object. In the wet it allows for less grip.
   - **Lanes:** one held up changes to a lane that lets it go faster, if nobody there has to brake hard for it. If every lane is blocked they queue, and go on when there is room.
+    Buses and lorries turn slowly, so they change lane only on the move and with 45 m in hand.
   - **Late drivers:** one in four (`vds.LateDrivers`) sees a wreck or the queue behind it only at a third of its braking distance, and joins the crash. None does that to a player whose car is undamaged.
-  - **Runaway lorries** stop for nothing. At the end of the road traffic queues instead of going round.
+  - **Runaway lorries**, and vehicles the player placed facing the traffic or on the far side, stop for nothing, as before. At the end of the road the rest queue instead of going round.
   - `vds.HighwayTraffic 0` switches it off. Test runs leave it off unless it is 2. Modes with a goal don't use it. The contraflow layouts don't have it yet.
   - The rules are in `Core/TrafficFlow` and `GetHighwayFeedRules`.
 - **Kept for each layout** in the player settings, and used whenever that layout is loaded.

@@ -12,7 +12,7 @@ namespace VDS
 	constexpr float FlowBrakeMps2 = 4.0f;         // braking planned for: less than a vehicle can do on a dry road
 	constexpr float FlowReactionSec = 0.6f;
 	constexpr float FlowQueueGapCm = 400.0f;      // left to a vehicle ahead when standing
-	constexpr float FlowObstacleGapCm = 1000.0f;  // and to a wreck or object, with room to pull out round it
+	constexpr float FlowObstacleGapCm = 1400.0f;  // and to a wreck or object, with room to pull out round it
 	constexpr float FlowPassingGapCm = 200.0f;    // and to what is being pulled out round
 	constexpr float FlowSideGapCm = 30.0f;
 	constexpr float FlowLookCm = 15000.0f;        // how far ahead a reason to change lane is looked for
@@ -20,17 +20,21 @@ namespace VDS
 	constexpr float FlowStandingMps = 2.0f;
 	constexpr float FlowChangeWaitSec = 3.0f;     // between two lane changes
 	constexpr float FlowSidewaysMps = 1.8f;       // across the road, at most
+	constexpr float FlowMostTurnDeg = 30.0f;      // off the road's direction, when slow
+	constexpr float FlowLongCm = 350.0f;          // half length from which a vehicle turns too slowly to pull out from a stand
+	constexpr float FlowLongRoomCm = 4500.0f;     // and wants this much road to change lane in,
+	constexpr float FlowLongMps = 8.0f;           // at this speed or more
+	constexpr float FlowStuckSec = 4.0f;          // standing between lanes for this long, it looks for another way
 
 	struct FlowVehicle
 	{
 		float X = 0.0f;
 		float Y = 0.0f;
-		float HalfAlongCm = 220.0f;  // half of what it covers along and across the road, as it lies now
+		float HalfAlongCm = 220.0f;  // half of what it covers along and across the road, as it lies now; for one that drives, as if straight
 		float HalfAcrossCm = 95.0f;
 		float SpeedMps = 0.0f;       // along the road, now
 		float WantedMps = 0.0f;      // what it drives at with nothing in its way
 		float LaneY = 0.0f;          // the lane it is in or moving to
-		float TrackY = 0.0f;         // where across the road it is steering for now
 		float SinceChangeSec = 1000.0f;
 		bool bDrives = false;        // traffic to plan for; anything else is only in the way
 		bool bObstacle = false;      // a wreck or an object, which is not going to move on
@@ -42,7 +46,8 @@ namespace VDS
 	{
 		float TargetMps = 0.0f;      // what to hand to the cruise control: 0 is brakes on
 		float LaneY = 0.0f;
-		float TrackY = 0.0f;
+		float TrackY = 0.0f;         // where across the road to steer for now, and which way to face: 0 is along it
+		float HeadingDeg = 0.0f;
 		bool bChangesLane = false;   // from this step on
 	};
 

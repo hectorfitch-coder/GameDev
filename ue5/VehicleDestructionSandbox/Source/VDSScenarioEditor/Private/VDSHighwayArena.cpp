@@ -708,9 +708,8 @@ void AVDSHighwayArena::UpdateRoad()
 	{
 		FeedTraffic();
 		FlowTraffic();
-		return; // which also stops them at the end of the road
 	}
-	if (IsFeedingTraffic())
+	else if (IsFeedingTraffic())
 	{
 		FeedTraffic();
 	}
@@ -1025,7 +1024,7 @@ void AVDSHighwayArena::WrapTrafficAtRoadEnds()
 	TArray<FNearEnd> Traffic;
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
-		if (!V || !V->bAIControlled || V->bYieldedToPhysics) continue;
+		if (!V || !V->bAIControlled || V->bYieldedToPhysics || FindFlowState(V)) continue; // flowing traffic stops at the end by itself
 		const float* Stopped = StoppedAtEnd.Find(V);
 		const float CruiseMps = Stopped ? *Stopped : V->TargetCruiseSpeedMps;
 		if (CruiseMps <= 0.1f) continue;
@@ -1199,7 +1198,7 @@ void AVDSHighwayArena::FeedTraffic()
 		Entry.X = static_cast<float>(Location.X);
 		Entry.Y = static_cast<float>(Location.Y);
 		Entry.SpeedMps = static_cast<float>(V->ChassisBox->GetPhysicsLinearVelocity().Size()) * 0.01f;
-		const FFlowState* Flow = bFlowing ? FlowStates.Find(V) : nullptr;
+		const FFlowState* Flow = FindFlowState(V);
 		const float CruiseMps = Flow ? Flow->WantedMps : V->TargetCruiseSpeedMps;
 		// Traffic that changes lane slowly turns further.
 		const bool bDriving = V->bAIControlled && !V->bYieldedToPhysics && CruiseMps > 0.1f
@@ -1278,7 +1277,7 @@ void AVDSHighwayArena::FeedTraffic()
 		V->SetDesiredHeading(0.0f, Location);
 		V->ChassisBox->SetPhysicsLinearVelocity(FVector(V->TargetCruiseSpeedMps * 100.0f, 0.0f, 0.0f));
 		StoppedAtEnd.Remove(V);
-		if (bFlowing) AddFlowState(V, Step.SpeedMps, Step.LaneY);
+		if (bFlowing) AddFlowState(V, Step.SpeedMps);
 		Challenge->ForgetVehicle(V->GetUniqueID()); // as new to the player as one just made
 	}
 	else
@@ -1292,7 +1291,7 @@ void AVDSHighwayArena::FeedTraffic()
 		if (UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>()) Scoring->ForgetVehicle(V->GetUniqueID());
 		V->TargetCruiseSpeedMps = Step.SpeedMps;
 		V->ChassisBox->SetPhysicsLinearVelocity(FVector(Step.SpeedMps * 100.0f, 0.0f, 0.0f));
-		if (bFlowing) AddFlowState(V, Step.SpeedMps, Step.LaneY);
+		if (bFlowing) AddFlowState(V, Step.SpeedMps);
 		ActiveVehicleCount = SpawnedVehicles.Num();
 	}
 	UpdateVehicleHeadlights();
@@ -1328,7 +1327,7 @@ bool AVDSHighwayArena::IsTrafficFlowing()
 	for (const auto& Flow : FlowStates)
 	{
 		AVDSDestructibleVehicle* V = Flow.Key.Get();
-		if (!V || V->bYieldedToPhysics || bTrafficHeld) continue;
+		if (!V || V->bYieldedToPhysics || bTrafficHeld || !Flow.Value.bPlans) continue;
 		V->TargetCruiseSpeedMps = Flow.Value.WantedMps;
 		V->SetDesiredHeading(0.0f, FVector(V->GetActorLocation().X, V->LaneCenterYCm, 0.0));
 		V->ChassisBox->WakeAllRigidBodies();
@@ -1337,18 +1336,24 @@ bool AVDSHighwayArena::IsTrafficFlowing()
 	return false;
 }
 
-AVDSHighwayArena::FFlowState& AVDSHighwayArena::AddFlowState(AVDSDestructibleVehicle* Vehicle, float WantedMps, float LaneY)
+AVDSHighwayArena::FFlowState& AVDSHighwayArena::AddFlowState(AVDSDestructibleVehicle* Vehicle, float WantedMps)
 {
 	FFlowState State;
 	State.WantedMps = WantedMps;
-	State.TrackY = LaneY;
 	State.bLate = FMath::Frac(0.618034 * ++FlowDrivers) < CVarVDSLateDrivers.GetValueOnGameThread();
+	State.bPlans = FMath::Abs(Vehicle->GetActorRotation().Yaw) <= 35.0 && FMath::Abs(Vehicle->GetActorLocation().Y) <= HighwayHalfW;
 	return FlowStates.Add(Vehicle, State);
+}
+
+AVDSHighwayArena::FFlowState* AVDSHighwayArena::FindFlowState(const AVDSDestructibleVehicle* Vehicle)
+{
+	FFlowState* Flow = bFlowing ? FlowStates.Find(Vehicle) : nullptr;
+	return Flow && Flow->bPlans ? Flow : nullptr;
 }
 
 void AVDSHighwayArena::SetCruiseSpeed(AVDSDestructibleVehicle* Vehicle, float CruiseMps)
 {
-	if (FFlowState* Flow = bFlowing ? FlowStates.Find(Vehicle) : nullptr) Flow->WantedMps = CruiseMps;
+	if (FFlowState* Flow = FindFlowState(Vehicle)) Flow->WantedMps = CruiseMps;
 	else if (float* Stopped = StoppedAtEnd.Find(Vehicle)) *Stopped = CruiseMps;
 	else Vehicle->TargetCruiseSpeedMps = CruiseMps;
 }
@@ -1384,17 +1389,21 @@ void AVDSHighwayArena::FlowTraffic()
 		else
 		{
 			FFlowState* Flow = FlowStates.Find(V);
-			if (!Flow && !V->bYieldedToPhysics) Flow = &AddFlowState(V, V->TargetCruiseSpeedMps, V->LaneCenterYCm);
-			if (Flow && !V->bYieldedToPhysics)
+			if (!Flow && !V->bYieldedToPhysics) Flow = &AddFlowState(V, V->TargetCruiseSpeedMps);
+			if (Flow && Flow->bPlans && !V->bYieldedToPhysics)
 			{
-				Entry.bDrives = Flow->WantedMps > 0.1f && !Flow->bRunaway && FMath::Abs(V->GetActorRotation().Yaw) <= 60.0f;
+				Entry.bDrives = Flow->WantedMps > 0.1f && FMath::Abs(V->GetActorRotation().Yaw) <= 60.0f;
 				Entry.WantedMps = Flow->WantedMps;
 				Entry.LaneY = V->LaneCenterYCm;
-				Entry.TrackY = Flow->TrackY;
 				Entry.SinceChangeSec = Flow->SinceChangeSec;
 				Entry.bLate = Flow->bLate;
-				if (Entry.bDrives) Entry.SpeedMps = FMath::Max(Entry.SpeedMps, 0.0f);
-				else if (!Flow->bRunaway) V->TargetCruiseSpeedMps = 0.0f; // parked, or turned across the road
+				if (Entry.bDrives)
+				{
+					Entry.SpeedMps = FMath::Max(Entry.SpeedMps, 0.0f);
+					Entry.HalfAlongCm = static_cast<float>(Half.X);
+					Entry.HalfAcrossCm = static_cast<float>(Half.Y);
+				}
+				else V->TargetCruiseSpeedMps = 0.0f; // parked, or turned across the road
 			}
 			Entry.bObstacle = !Entry.bDrives && FMath::Abs(Entry.SpeedMps) < VDS::FlowStandingMps;
 			Driving += Entry.bDrives ? 1 : 0;
@@ -1426,10 +1435,9 @@ void AVDSHighwayArena::FlowTraffic()
 		AVDSDestructibleVehicle* V = Traffic[i];
 		const VDS::FlowOrder& Order = Orders[i];
 		FFlowState& Flow = FlowStates[V];
-		Flow.TrackY = Order.TrackY;
 		Flow.SinceChangeSec = Order.bChangesLane ? 0.0f : Flow.SinceChangeSec + VDS::FlowStepSec;
 		V->LaneCenterYCm = Order.LaneY;
-		V->SetDesiredHeading(0.0f, FVector(V->GetActorLocation().X, Order.TrackY, 0.0));
+		V->SetDesiredHeading(Order.HeadingDeg, FVector(V->GetActorLocation().X, Order.TrackY, 0.0));
 		// One that waits is let go to sleep, so it has to be woken.
 		if (V->TargetCruiseSpeedMps <= 0.1f && Order.TargetMps > 0.1f) V->ChassisBox->WakeAllRigidBodies();
 		V->TargetCruiseSpeedMps = Order.TargetMps;
@@ -3338,7 +3346,7 @@ void AVDSHighwayArena::SpawnNextWaveVehicle()
 		UVDSDriverMeshComponent::AttachDriverToVehicle(V, V->ChassisBox, Next.Category, SpawnedVehicles.Num() + Next.Slot + 7);
 		V->ChassisBox->SetPhysicsLinearVelocity(FVector(WaveSpeedMps * 100.0f, 0.0f, 0.0f));
 		V->SetHeadlightsEnabled(true, 32000.0f);
-		AddFlowState(V, WaveSpeedMps, LaneY).bRunaway = true;
+		AddFlowState(V, WaveSpeedMps).bPlans = false;
 		V->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
 		SpawnedVehicles.Add(V);
 		ActiveVehicleCount = SpawnedVehicles.Num();

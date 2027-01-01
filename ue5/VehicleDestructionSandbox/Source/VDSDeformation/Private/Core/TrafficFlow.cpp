@@ -30,7 +30,7 @@ namespace VDS
 	{
 		bool IsChanging(const FlowVehicle& V)
 		{
-			return std::fabs(V.TrackY - V.LaneY) > 1.0f || std::fabs(V.Y - V.LaneY) > 60.0f;
+			return std::fabs(V.Y - V.LaneY) > 60.0f;
 		}
 
 		/** What a vehicle covers across the road, now and until it is in its lane. */
@@ -64,7 +64,7 @@ namespace VDS
 				if (Gap < 0.0f && Other.X - Me.X < 0.5f * Me.HalfAlongCm) continue;
 				const bool bLeaving = bMoving && !IsInWay(InLane, LaneY, Other);
 				float Stop = Other.bObstacle ? FlowObstacleGapCm : FlowQueueGapCm;
-				if (bLeaving) Stop = FlowPassingGapCm;
+				if (bLeaving) Stop = Me.SinceChangeSec > FlowStuckSec ? 0.5f * FlowPassingGapCm : FlowPassingGapCm;
 				const bool bStanding = Other.SpeedMps < FlowStandingMps;
 				if (Me.bLate && !Other.bPlayer && (Other.bObstacle || bStanding)
 					&& Gap > FlowLateShare * 100.0f * Me.SpeedMps * Me.SpeedMps / (2.0f * Brake)) continue;
@@ -106,14 +106,17 @@ namespace VDS
 		{
 			FlowVehicle& Me = Vehicles[i];
 			FlowOrder& Order = Orders[i];
-			Order = { Me.WantedMps, Me.LaneY, Me.TrackY, false };
+			Order = { Me.WantedMps, Me.LaneY, Me.LaneY, 0.0f, false };
 			if (!Me.bDrives) continue;
 
 			bool bChanging = IsChanging(Me);
 			float Gap = 1.0e9f;
 			float Safe = LaneSpeed(Vehicles, i, Me.LaneY, Brake, bChanging, &Gap);
-			if (!bChanging && !Me.bLate && Me.SinceChangeSec >= FlowChangeWaitSec && Safe < 0.75f * Me.WantedMps
-				&& Gap < FlowLookCm && Gap > 0.75f * FlowObstacleGapCm)
+			const bool bLong = Me.HalfAlongCm > FlowLongCm;
+			const bool bStuck = bChanging && Me.SpeedMps < 0.5f && Me.SinceChangeSec >= FlowStuckSec && Safe < 1.0f;
+			const bool bHeldUp = !bChanging && Me.SinceChangeSec >= FlowChangeWaitSec && Safe < 0.75f * Me.WantedMps && Gap < FlowLookCm
+				&& (bLong ? Gap > FlowLongRoomCm && Me.SpeedMps >= FlowLongMps : Gap > 0.8f * FlowObstacleGapCm);
+			if (bStuck || (bHeldUp && !Me.bLate))
 			{
 				const int Lane = NearLaneIndex(Me.LaneY);
 				float Best = std::max(Safe + 2.0f, 1.3f * Safe);
@@ -139,9 +142,11 @@ namespace VDS
 				}
 			}
 
-			// Across the road no faster than it can steer: at most about 25 degrees off the lane when slow.
-			const float Step = 100.0f * FlowStepSec * std::min(FlowSidewaysMps, 0.45f * std::max(Me.SpeedMps, 0.0f));
-			Order.TrackY = Me.TrackY + std::clamp(Me.LaneY - Me.TrackY, -Step, Step);
+			// Across the road at a steady pace, straightening up over the last of the way.
+			const float Across = Me.LaneY - Me.Y;
+			const float Turn = std::min(FlowMostTurnDeg, std::asin(std::min(1.0f, FlowSidewaysMps / std::max(Me.SpeedMps, FlowSidewaysMps))) * 57.29578f);
+			Order.HeadingDeg = bChanging || std::fabs(Across) > 30.0f ? Turn * std::clamp(Across / 120.0f, -1.0f, 1.0f) : 0.0f;
+			Order.TrackY = Me.Y + std::clamp(Across, -60.0f, 60.0f);
 
 			if (Safe >= Me.SpeedMps)
 			{
