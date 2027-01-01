@@ -132,7 +132,7 @@ public:
 	/** A ball of flame that slows as it spreads. */
 	void AddFireball(const FVector& Pos, const FVector& Vel, float StartSizeCm, float EndSizeCm, float Lifetime);
 	/** The billboards of one explosion. False if the explosion sheet is not installed. */
-	bool AddBlast(const FVector& Pos, float RadiusCm);
+	bool AddBlast(const FVector& Pos, float RadiusCm, double GroundZ);
 	/** False once a fire burning here already has all the flames it may. */
 	bool HasRoomForFlame(const FVector& Pos) const;
 	void Flash(const FVector& Pos, float Scale, float Seconds = 0.12f);
@@ -230,6 +230,8 @@ private:
 		/** Which way it is thrown. Zero for the middle one. */
 		FVector Dir = FVector::ZeroVector;
 		float RadiusCm = 700.0f;
+		/** The height of the ground under it, where the material hides it. */
+		double GroundZ = 0.0;
 		float SizeScale = 1.0f;
 		float Age = 0.0f;
 		float Lifetime = 1.5f;
@@ -272,6 +274,8 @@ private:
 		TWeakObjectPtr<const UObject> Owner;
 		EVDSSound Kind = EVDSSound::TyreScreech;
 		float Volume = 0.0f;
+		/** Volume lost a second while fading out. */
+		float FadeRate = 0.0f;
 		bool bInUse = false;
 		/** Still chosen at the last update, not fading out. */
 		bool bKept = false;

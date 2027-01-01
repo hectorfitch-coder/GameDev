@@ -48,9 +48,20 @@ UI_CUES = ("CountdownTick", "BlastReady", "TargetHit", "ResultNone", "ResultBron
            "ResultSilver", "ResultGold", "ResultPlatinum")
 
 IMAGE_EXTS = (".tga", ".png", ".tif", ".tiff", ".exr")
-# How much brighter than its own colour the hottest part is.
-FLAME_GLOW = 0.8
-EXPLOSION_GLOW = 1.5
+# A flame's light is its sheet's brightness at this strength, tinted orange, with the sheet's colour deepened by the
+# power: the hottest parts of the sheets are nearly white, which the low sun's exposure burns out.
+FLAME_BRIGHTNESS = 0.8
+FLAME_SATURATION = 1.5
+FLAME_TINT = (1.0, 0.7, 0.35)
+# A flame's rounded foot: how far up the quad the middle starts, how much higher the sides, and over what height it
+# comes in.
+FOOT_START = 0.02
+FOOT_ROUNDNESS = 0.4
+FOOT_SOFTNESS = 0.28
+# An explosion comes in over this height above its ground.
+EXPLOSION_GROUND_METRES = 1.0
+# How much of its own colour a glinting fragment gives off.
+GLINT_GLOW = 0.3
 
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 MAT_LIB = unreal.MaterialEditingLibrary
@@ -318,24 +329,45 @@ def smoke_look(mat, texture):
     return base, multiply(mat, firmed, vc, -250, 100, b_out=ALPHA)
 
 
-def flame_look(mat, texture, glow, base_fade):
-    """A flame's own light, brighter where hotter, and its opacity before the depth fade."""
+def smooth(mat, value, x, y):
+    """Smoothstep from 0 to 1 of a value."""
+    t = node(mat, unreal.MaterialExpressionClamp, x, y, min_default=0.0, max_default=1.0)
+    link(value, OUT, t, ("", "Input"))
+    slope = binary(mat, unreal.MaterialExpressionSubtract, constant(mat, 3.0, x, y + 80),
+                   multiply(mat, t, constant(mat, 2.0, x, y + 140), x + 80, y + 110), x + 160, y + 80)
+    return multiply(mat, multiply(mat, t, t, x + 160, y), slope, x + 240, y)
+
+
+def flame_look(mat, texture, rounded_foot):
+    """A flame's own orange light, and its opacity before the depth fade."""
     colour, alpha = flipbook(mat, texture)
     red, green, blue = (channel(mat, colour, name, -450, -550 + i * 80) for i, name in enumerate("rgb"))
     hottest = binary(mat, unreal.MaterialExpressionMax,
                      binary(mat, unreal.MaterialExpressionMax, red, green, -320, -550), blue, -220, -500)
-    gain = binary(mat, unreal.MaterialExpressionAdd, multiply(mat, hottest, constant(mat, glow, -220, -380), -120, -450),
-                  constant(mat, 1.0, -120, -340), -40, -400)
-    emissive = multiply(mat, colour, gain, -50, -150)
+    floored = binary(mat, unreal.MaterialExpressionMax, hottest, constant(mat, 0.0001, -220, -420), -150, -460)
+    # The colour with its strongest channel at 1, deepened, then at the strength of that channel again.
+    hue = binary(mat, unreal.MaterialExpressionDivide, colour, floored, -80, -460)
+    deep = node(mat, unreal.MaterialExpressionPower, 0, -460, const_exponent=FLAME_SATURATION)
+    link(hue, OUT, deep, ("Base",))
+    tint = node(mat, unreal.MaterialExpressionConstant3Vector, -80, -320,
+                constant=unreal.LinearColor(*FLAME_TINT, 1.0))
+    strength = multiply(mat, hottest, constant(mat, FLAME_BRIGHTNESS, -220, -340), -120, -380)
+    emissive = multiply(mat, multiply(mat, deep, tint, 80, -400), strength, 160, -300)
     # The particle comes and goes by vertex alpha. The vertex colour is not used.
     vc = node(mat, unreal.MaterialExpressionVertexColor, -600, -350)
     opacity = multiply(mat, alpha, vc, -350, 100, b_out=ALPHA)
-    if base_fade:
-        # The sheet's flames end in a flat foot: fade it in over the lowest fifth of the quad (UV2.y), squared.
-        height = channel(mat, uv(mat, 2, -600, 600), "g", -450, 600)
-        rise = node(mat, unreal.MaterialExpressionClamp, -250, 600, min_default=0.0, max_default=1.0)
-        link(multiply(mat, height, constant(mat, 5.0, -450, 680), -350, 600), OUT, rise, ("", "Input"))
-        opacity = multiply(mat, opacity, multiply(mat, rise, rise, -150, 600), -50, 200)
+    if rounded_foot:
+        # The sheet's flames end in a flat foot: fade it in from low in the middle (UV2.y is the height in the
+        # quad) and higher at the sides (UV3.y is across, -1 to 1).
+        height = channel(mat, uv(mat, 2, -900, 600), "g", -750, 600)
+        across = channel(mat, uv(mat, 3, -900, 720), "g", -750, 720)
+        bulge = multiply(mat, multiply(mat, across, across, -600, 720), constant(mat, FOOT_ROUNDNESS, -600, 800),
+                         -480, 720)
+        raised = binary(mat, unreal.MaterialExpressionSubtract, height, constant(mat, FOOT_START, -600, 660),
+                        -480, 600)
+        above = binary(mat, unreal.MaterialExpressionSubtract, raised, bulge, -360, 640)
+        rise = binary(mat, unreal.MaterialExpressionDivide, above, constant(mat, FOOT_SOFTNESS, -360, 740), -260, 640)
+        opacity = multiply(mat, opacity, smooth(mat, rise, -160, 600), 150, 200)
     return emissive, opacity
 
 
@@ -357,21 +389,29 @@ def build_smoke_flip(mat, texture):
     faded_opacity(mat, opacity)
 
 
-def unlit_flames(mat, texture, glow, base_fade, fade_cm):
-    """Fire and explosions: their own colours, covering what is behind them."""
+def unlit_flames(mat):
+    """Fire and explosions: their own light, covering what is behind them."""
     setup(mat, unreal.MaterialShadingModel.MSM_UNLIT, unreal.BlendMode.BLEND_TRANSLUCENT)
-    emissive, opacity = flame_look(mat, texture, glow, base_fade)
-    output(emissive, OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-    faded_opacity(mat, opacity, fade_cm)
 
 
 def build_flame_flip(mat, texture):
-    unlit_flames(mat, texture, FLAME_GLOW, True, 60.0)
+    unlit_flames(mat)
+    emissive, opacity = flame_look(mat, texture, True)
+    output(emissive, OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    faded_opacity(mat, opacity)
 
 
 def build_explosion_flip(mat, texture):
-    # Wider and softer where it meets the ground, which it sits on. Its sheet has no flat foot.
-    unlit_flames(mat, texture, EXPLOSION_GLOW, False, 150.0)
+    unlit_flames(mat)
+    emissive, opacity = flame_look(mat, texture, False)  # its sheet has no flat foot
+    output(emissive, OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    # The depth fade runs along the view, so a low camera still sees a line where the ground cuts the billboard.
+    # UV2.y is each corner's height above that ground in metres: fade over the lowest of it as well.
+    metres = channel(mat, uv(mat, 2, -900, 600), "g", -750, 600)
+    share = binary(mat, unreal.MaterialExpressionDivide, metres, constant(mat, EXPLOSION_GROUND_METRES, -750, 680),
+                   -600, 600)
+    # Wide and soft against walls and cars too.
+    faded_opacity(mat, multiply(mat, opacity, smooth(mat, share, -460, 600), -160, 200), 150.0)
 
 
 def build_spark_streak(mat):
@@ -395,7 +435,7 @@ def build_smoke_flame_flip(mat, smoke_texture, flame_texture):
     and 1 for a flame. Smoke looks as in M_VDS_SmokeFlip; a flame is black to the lights and glows."""
     lit_translucent(mat)
     base, smoke_opacity = smoke_look(mat, smoke_texture)
-    emissive, flame_opacity = flame_look(mat, flame_texture, FLAME_GLOW, True)
+    emissive, flame_opacity = flame_look(mat, flame_texture, True)
     kind = channel(mat, uv(mat, 3, -500, 500), "r", -350, 500)
     smoke = node(mat, unreal.MaterialExpressionOneMinus, -250, 450)
     link(kind, OUT, smoke, ("", "Input"))
@@ -413,7 +453,13 @@ def build_crash_bits(mat):
     vc = node(mat, unreal.MaterialExpressionVertexColor, -400, -100)
     output(vc, RGB, unreal.MaterialProperty.MP_BASE_COLOR)
     # Glass that glints: the C++ lowers vertex alpha, which makes a fragment smoother and shinier, so that it
-    # catches whatever light there is. Vertex alpha 1 is the ordinary matt fragment.
+    # catches whatever light there is, and gives off a little of its own colour. Vertex alpha 1 is the ordinary
+    # matt fragment.
+    lowered = node(mat, unreal.MaterialExpressionOneMinus, -300, -260)
+    link(vc, ALPHA, lowered, ("", "Input"))
+    lit = multiply(mat, vc, lowered, -180, -260, a_out=RGB)
+    output(multiply(mat, lit, constant(mat, GLINT_GLOW, -180, -160), -60, -220), OUT,
+           unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     for i, (glinting, matt, prop) in enumerate(((0.08, 0.45, unreal.MaterialProperty.MP_ROUGHNESS),
                                                 (1.0, 0.5, unreal.MaterialProperty.MP_SPECULAR))):
         lerp = node(mat, unreal.MaterialExpressionLinearInterpolate, -200, 60 + i * 200)

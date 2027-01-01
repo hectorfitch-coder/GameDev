@@ -126,6 +126,9 @@ namespace
 	constexpr float VDSFlashSeconds = 0.12f;
 	constexpr float VDSFlashLiftCm = 80.0f;
 
+	/** How long a lent voice takes to fade out. */
+	constexpr float VDSLoopFadeSeconds = 0.25f;
+
 	/** How long the slow adaptation to brightness outlasts a flash or explosion, and the quick return after that. */
 	constexpr float VDSExposureUpSeconds = 0.5f;
 	constexpr float VDSExposureDownSeconds = 6.0f;
@@ -262,8 +265,8 @@ namespace
 		const float HalfWidth = Size * (bBall ? 0.5f : 0.375f);
 		const FVector Along = View.Upright * Cos + View.Sideways * Sin;
 		const FVector Across = (View.Sideways * Cos - View.Upright * Sin) * HalfWidth;
-		// A flame's foot is below its place by more than shows, as the material fades its lowest fifth.
-		const FVector Bottom = F.Pos - Along * (bBall ? HalfWidth * 2.0f : Size * 0.4f);
+		// A flame's foot is below its place by more than shows, as the material rounds its lowest part away.
+		const FVector Bottom = F.Pos - Along * (bBall ? HalfWidth * 2.0f : Size * 0.45f);
 		const FVector Top = Bottom + Along * (HalfWidth * 4.0f);
 		// Only alpha is used: the sheet has its own colours.
 		const float Alpha = FMath::Clamp(T * 6.0f, 0.0f, 1.0f) * FMath::Pow(FMath::Max(1.0f - T, 0.0f), 0.8f)
@@ -275,6 +278,12 @@ namespace
 		FVector2D UVsB[4];
 		const float Blend = GetVDSFlipBlend(F.StartFrame, F.Age, VDSFireFlipColumns, VDSFireFlipRows, F.bMirror, UVsA, UVsB);
 		Batch.AddUVs(UVsA, UVsB, Blend, Kind);
+		// UV3.y is across the quad, -1 on its left corners and 1 on its right, for the rounded foot.
+		const int32 First = Batch.UV3.Num() - 4;
+		for (int32 k = 0; k < 4; ++k)
+		{
+			Batch.UV3[First + k].Y = k == 1 || k == 2 ? 1.0 : -1.0;
+		}
 	}
 
 	/**
@@ -1072,7 +1081,7 @@ bool AVDSCrashFXActor::HasRoomForFlame(const FVector& Pos) const
 	return Near < MaxFlamesAFire;
 }
 
-bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm)
+bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm, double GroundZ)
 {
 	ApplyMaterials();
 	if (!bBlastFlipbook)
@@ -1086,8 +1095,9 @@ bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm)
 		TrimVDSPool(Blasts, MaxBlasts, 1);
 		const bool bMiddle = i == 0;
 		FBlastParticle P;
-		// Low, so that it sits on the ground. The depth fade hides where the ground cuts it.
-		P.Origin = Pos + FVector(0.0f, 0.0f, 20.0f + RadiusCm * 0.12f);
+		// Low, so that it sits on the ground, and not all at one height. The material hides where the ground cuts it.
+		P.Origin = Pos + FVector(0.0f, 0.0f, 20.0f + RadiusCm * (0.12f + FMath::FRandRange(0.0f, 0.12f)));
+		P.GroundZ = GroundZ;
 		if (i == 1 || i == 2)
 		{
 			// The first two thrown run along the ground, roughly opposite ways.
@@ -1801,24 +1811,48 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 			}
 		}
 	}
-	// New noises take free voices. A voice that is still fading out is free a moment later.
+	// New noises take free voices or, with none free, the quietest of those fading out.
 	for (int32 r = 0; r < LoopReports.Num(); ++r)
 	{
-		for (int32 v = 0; !bReportTaken[r] && v < MaxLoopVoices; ++v)
+		if (bReportTaken[r])
 		{
-			if (!Voices[v].bInUse && LoopComps[v])
+			continue;
+		}
+		int32 Best = INDEX_NONE;
+		for (int32 v = 0; v < MaxLoopVoices; ++v)
+		{
+			if (ReportOfVoice[v] != INDEX_NONE || !LoopComps[v])
 			{
-				Voices[v].bInUse = true;
-				Voices[v].Owner = LoopReports[r].Owner;
-				Voices[v].Kind = LoopReports[r].Kind;
-				Voices[v].Volume = 0.0f;
-				Voices[v].bKept = false;
-				Voices[v].Shot = 0;
-				LoopComps[v]->SetSound(FX->GetSound(LoopReports[r].Kind));
-				ReportOfVoice[v] = r;
-				bReportTaken[r] = true;
+				continue;
+			}
+			if (!Voices[v].bInUse)
+			{
+				Best = v;
+				break;
+			}
+			if (Best == INDEX_NONE || Voices[v].Volume < Voices[Best].Volume)
+			{
+				Best = v;
 			}
 		}
+		if (Best == INDEX_NONE)
+		{
+			break;
+		}
+		FLoopVoice& Voice = Voices[Best];
+		if (Voice.bInUse)
+		{
+			LoopComps[Best]->Stop();
+		}
+		Voice.bInUse = true;
+		Voice.Owner = LoopReports[r].Owner;
+		Voice.Kind = LoopReports[r].Kind;
+		Voice.Volume = 0.0f;
+		Voice.bKept = false;
+		Voice.Shot = 0;
+		LoopComps[Best]->SetSound(FX->GetSound(LoopReports[r].Kind));
+		ReportOfVoice[Best] = r;
+		bReportTaken[r] = true;
 	}
 
 	for (int32 v = 0; v < MaxLoopVoices; ++v)
@@ -1870,7 +1904,12 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 		}
 		else
 		{
-			Voice.Volume -= RealDeltaSeconds / 0.15f;
+			// The same time from any volume. A fixed step would end a quiet voice in a frame or two.
+			if (bWasKept)
+			{
+				Voice.FadeRate = Voice.Volume / VDSLoopFadeSeconds;
+			}
+			Voice.Volume -= Voice.FadeRate * RealDeltaSeconds;
 			if (Voice.Volume <= 0.001f)
 			{
 				Comp->Stop();
@@ -2188,6 +2227,13 @@ void AVDSCrashFXActor::RebuildBlastMesh()
 		GetVDSFlipUVs(Whole, VDSBlastFlipColumns, VDSBlastFlipRows, P.bMirror, UVsA);
 		GetVDSFlipUVs(FMath::Min(Whole + 1, LastFrame), VDSBlastFlipColumns, VDSBlastFlipRows, P.bMirror, UVsB);
 		Batch.AddUVs(UVsA, UVsB, FMath::Clamp(Frame - static_cast<float>(Whole), 0.0f, 1.0f));
+		// UV2.y is each corner's height above the ground in metres here. Kept small, as UVs are stored in half
+		// precision: anything well above the fade is the same to the material.
+		const int32 First = Batch.UV2.Num() - 4;
+		for (int32 k = 0; k < 4; ++k)
+		{
+			Batch.UV2[First + k].Y = FMath::Clamp((Batch.Verts[Batch.Verts.Num() - 4 + k].Z - P.GroundZ) * 0.01, -100.0, 100.0);
+		}
 	}
 
 	SubmitVDSQuads(BlastMesh, Batch, BlastQuads, BlastMat);
@@ -2632,10 +2678,11 @@ void UVDSCrashFXSubsystem::SpawnExplosion(const FVector& Pos, float RadiusCm)
 	const TGuardValue<bool> Full(bFullEffects, true);
 	const float Radius = FMath::Max(100.0f, RadiusCm);
 	float GroundZ = static_cast<float>(Pos.Z);
-	Actor->FindGroundZ(Pos, FVector::UpVector, GroundZ);
+	const bool bFound = Actor->FindGroundZ(Pos, FVector::UpVector, GroundZ);
 	// One that goes off at drum or bonnet height still burns from the ground up.
-	const float BaseZ = Pos.Z - GroundZ < 200.0 ? GroundZ : static_cast<float>(Pos.Z);
-	if (!Actor->AddBlast(FVector(Pos.X, Pos.Y, BaseZ), Radius))
+	const bool bOnGround = bFound && Pos.Z - GroundZ < 200.0;
+	const float BaseZ = bOnGround ? GroundZ : static_cast<float>(Pos.Z);
+	if (!Actor->AddBlast(FVector(Pos.X, Pos.Y, BaseZ), Radius, bFound ? GroundZ : -1.0e6))
 	{
 		for (int32 i = 0; i < 16; ++i)
 		{
