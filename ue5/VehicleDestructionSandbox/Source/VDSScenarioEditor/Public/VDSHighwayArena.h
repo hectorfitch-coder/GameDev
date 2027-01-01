@@ -299,6 +299,12 @@ private:
 	/** True once Rush Hour's player is on the main road or in the crash: then traffic is sent after them instead. */
 	bool IsFeedingTraffic();
 	void FeedTraffic();
+	/** True in free play on a one-way road: traffic keeps coming past the player, and drives with an eye on what is ahead. */
+	bool IsTrafficFlowing();
+	/** Tells each vehicle how fast to go and where across the road. */
+	void FlowTraffic();
+	/** What a vehicle drives at with nothing in its way, even while it is held up. */
+	void SetCruiseSpeed(AVDSDestructibleVehicle* Vehicle, float CruiseMps);
 	/** Spawns a vehicle of the layout, at rest height and at its cruising speed unless frozen. */
 	AVDSDestructibleVehicle* SpawnStagedVehicle(const FVDSStagedVehicleDef& Def, const FVector& Location, bool bFrozen, int32 DriverSeed);
 	/** Undamaged traffic reaching an end of the road goes back to the start of its lane, or stops. */
@@ -391,6 +397,19 @@ private:
 	int32 FedCount = 0;  // this run
 	/** Vehicles stopped at an end of the road, with the speed to go on at. */
 	TMap<TWeakObjectPtr<AVDSDestructibleVehicle>, float> StoppedAtEnd;
+	struct FFlowState
+	{
+		float WantedMps = 0.0f;
+		float TrackY = 0.0f;
+		float SinceChangeSec = 1000.0f;
+		bool bLate = false;
+		bool bRunaway = false; // stops for nothing
+	};
+	bool bFlowing = false;
+	int32 FlowDrivers = 0; // this run, to spread the late ones evenly
+	int32 FlowTicks = 0;
+	TMap<TWeakObjectPtr<AVDSDestructibleVehicle>, FFlowState> FlowStates;
+	FFlowState& AddFlowState(AVDSDestructibleVehicle* Vehicle, float WantedMps, float LaneY);
 	TArray<TWeakObjectPtr<AVDSDebrisPiece>> RoadsideBarrels;
 
 	TArray<FVDSStagedVehicleDef> StagedVehicles;

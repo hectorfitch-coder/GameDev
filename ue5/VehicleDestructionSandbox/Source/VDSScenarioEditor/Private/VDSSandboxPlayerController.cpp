@@ -24,6 +24,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "VDSLayoutCheck.h"
+#include "VDSTrafficTest.h"
 #include "UnrealClient.h"
 
 AVDSSandboxPlayerController::AVDSSandboxPlayerController()
@@ -47,11 +48,23 @@ void AVDSSandboxPlayerController::BeginPlay()
 	{
 		LayoutCheck = MakeShared<FVDSLayoutCheck>();
 	}
+	else if (FString Args; FParse::Value(FCommandLine::Get(), TEXT("VDSTrafficTest="), Args, false))
+	{
+		TArray<FVDSTrafficTest::FRun> Runs;
+		if (!FVDSTrafficTest::Parse(Args, Runs))
+		{
+			UE_LOG(LogTemp, Error, TEXT("[VDSTrafficTest] Bad arguments '%s'. Expected <pileup or gridlock>,<stop, cruise or crash>,<seconds>, several separated by ';'."), *Args);
+			FPlatformMisc::RequestExitWithStatus(false, 1);
+			return;
+		}
+		TrafficTest = MakeShared<FVDSTrafficTest>();
+		TrafficTest->Runs = MoveTemp(Runs);
+	}
 	else
 	{
 		InitModeBot();
 	}
-	if (ModeBot || LayoutCheck)
+	if (ModeBot || LayoutCheck || TrafficTest)
 	{
 		bAutoImpactSlowMo = false;
 	}
@@ -279,7 +292,7 @@ void AVDSSandboxPlayerController::PlayerTick(float DeltaTime)
 	// -ExecCmds runs at the end of the first frame, so wait for the second.
 	if (StartupTicks < 2 && ++StartupTicks == 2 && !(GetWorld() && GetWorld()->IsPlayingReplay()))
 	{
-		VDSGraphics::StartUp(bAutoShowcaseMode || ModeBot.IsValid() || LayoutCheck.IsValid());
+		VDSGraphics::StartUp(bAutoShowcaseMode || ModeBot.IsValid() || LayoutCheck.IsValid() || TrafficTest.IsValid());
 	}
 	if (LayoutCheck && StartupTicks >= 2)
 	{
@@ -331,6 +344,11 @@ void AVDSSandboxPlayerController::PlayerTick(float DeltaTime)
 	if (ModeBot)
 	{
 		TickModeBot(DeltaTime);
+		return;
+	}
+	if (TrafficTest)
+	{
+		TickTrafficTest(DeltaTime);
 		return;
 	}
 
@@ -1022,7 +1040,7 @@ void AVDSSandboxPlayerController::OpenPauseMenu()
 {
 	UWorld* World = GetWorld();
 	// StartupTicks: the menu reads the launch values, which are noted on the second tick.
-	if (bAutoShowcaseMode || ModeBot.IsValid() || PauseMenu.IsValid() || StartupTicks < 2 || !IsLocalController() || !World) return;
+	if (bAutoShowcaseMode || ModeBot.IsValid() || TrafficTest.IsValid() || PauseMenu.IsValid() || StartupTicks < 2 || !IsLocalController() || !World) return;
 	UGameViewportClient* Viewport = World->GetGameViewport();
 	if (!Viewport) return;
 

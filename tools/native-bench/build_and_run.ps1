@@ -22,6 +22,7 @@ $Sources = @(
     "$CoreSrc\ScenarioModel.cpp",
     "$CoreSrc\FarTraffic.cpp",
     "$CoreSrc\TrafficFeed.cpp",
+    "$CoreSrc\TrafficFlow.cpp",
     "$CoreSrc\TrafficLODSimulator.cpp",
     "$CoreSrc\VehicleParts.cpp"
     "$CoreSrc\InjuryModel.cpp"

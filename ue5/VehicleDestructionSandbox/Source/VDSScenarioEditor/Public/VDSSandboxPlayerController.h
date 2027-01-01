@@ -14,6 +14,7 @@ class SVDSPauseMenu;
 class UVDSChallengeSubsystem;
 struct FVDSLayoutCheck;
 struct FVDSModeBot;
+struct FVDSTrafficTest;
 
 /** What the pause menu asks for as it closes. */
 enum class EVDSMenuExit : uint8 { Resume, Restart, Staging, Quit };
@@ -103,6 +104,7 @@ private:
 	void InitModeBot();
 	void StartModeBotRun();
 	void TickModeBot(float DeltaTime);
+	void TickTrafficTest(float DeltaTime);
 	void OpenPauseMenu();
 	void ClosePauseMenu(EVDSMenuExit Action);
 	void RemovePauseMenuWidget();
@@ -174,6 +176,8 @@ private:
 	TSharedPtr<FVDSModeBot> ModeBot;
 	/** Set only when the game was launched with -VDSLayoutCheck. */
 	TSharedPtr<FVDSLayoutCheck> LayoutCheck;
+	/** Set only when the game was launched with -VDSTrafficTest. */
+	TSharedPtr<FVDSTrafficTest> TrafficTest;
 	FVDSPendingSetup PendingSetup;
 	bool bMenuWasPaused = false;
 	bool bMenuSavedCursor = false;

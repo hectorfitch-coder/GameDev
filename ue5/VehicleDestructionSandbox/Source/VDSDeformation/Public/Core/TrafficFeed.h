@@ -1,4 +1,4 @@
-// Keeps traffic coming at the player in Rush Hour on the junction layouts. See docs/highways.md section 4.
+// Keeps traffic coming at the player, in Rush Hour on the junction layouts and in free play on the motorway. See docs/highways.md section 4.
 #pragma once
 
 #include "TrafficLayout.h"
@@ -36,7 +36,28 @@ namespace VDS
 		bool bInView = false;
 		float HalfAcrossCm = 100.0f; // half of what it covers across the road, as it lies now
 		bool bFixed = false; // a prop, or a vehicle the player placed: only in the way
+		bool bQueued = false; // undamaged traffic that is standing because it must: it will move on, so it is no wreck
 	};
+
+	/** How the motorway differs from Rush Hour, whose values these are. */
+	struct FeedRules
+	{
+		int OnTheWay = FeedOnTheWay;
+		int LastVehicles = FeedLastVehicles;
+		float AheadCm = FeedDistanceCm;              // where they come in when they come from ahead
+		float SlowestShare = 0.5f;                   // of the usual speed, for one from ahead
+		float ClearUnseenCm = FeedPileCm;            // a wreck in the way and out of view goes when this far off
+		float IdleUnseenCm = FeedWreckUnseenCm;      // one out of view that keeps its distance can be used again when this far off
+		float WreckUnseenCm = FeedWreckUnseenCm;     // a wreck out of view can be replaced when this far off,
+		float WreckLastUnseenCm = FeedWreckUnseenCm; // or this far when there is no other way to send more
+		float WreckLastSeenCm = FeedWreckLastCm;     // and one in view this far
+		bool bBrakes = false;                        // traffic brakes and queues (TrafficFlow), so it needs room to
+	};
+
+	/** For a one-way layout with this many vehicles of its own. OutMaxVehicles is for PlanTrafficFeed. */
+	VDS_CORE_API FeedRules GetHighwayFeedRules(int LayoutVehicles, int& OutMaxVehicles);
+	constexpr float HighwayFeedIntervalSec = 1.25f;
+	constexpr int HighwayMostVehicles = 40;      // that may drive at once without costing too much, unless the layout has more
 
 	struct FeedStep
 	{
@@ -58,5 +79,6 @@ namespace VDS
 	 * from the player's. Ask often, to have the way cleared; one is sent only with bMaySend. Turn goes up by one for each sent.
 	 */
 	VDS_CORE_API FeedStep PlanTrafficFeed(const std::vector<FeedVehicle>& Vehicles, float PlayerX, float PlayerSpeedXMps,
-		float TrafficSpeedMps, int MaxVehicles, int Turn, float CameraX, bool bMaySend = true);
+		float TrafficSpeedMps, int MaxVehicles, int Turn, float CameraX, bool bMaySend = true,
+		const FeedRules& Rules = FeedRules());
 }

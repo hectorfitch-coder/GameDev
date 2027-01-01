@@ -426,3 +426,10 @@
 - A test driver for Rush Hour that goes after traffic and takes a fresh car when it can.
 - `vds.CityTrim` (default 3), on DirectX 11 only, leaves out tower walls that face away from the road and draws the second row of towers as plain boxes. Parked at the T-Bone start on a laptop, shadows off: 32.1 ms without, 30.7 with the first part, 26 to 27 with both. `vds.CityTrim 1` brings the second row back.
 - Compiled, and all 21 layouts passed, at `60e5d93`; the last change to the towers compiled and passed them again at `566a65b`, with the second row still in full by default. Not tried on an RTX card.
+
+## 2027-01-01 (Motorway traffic that keeps coming; not compiled in Unreal yet)
+
+- In free play on Highway Pile-up and Rush-Hour Gridlock, traffic keeps coming past the player. It keeps its distance, changes lane round a crash, and queues when the road is blocked. One in four brakes too late and joins the crash.
+- Vehicles far behind are used again, so the number on the road hardly grows. `vds.HighwayTraffic 0` switches it off.
+- `-VDSTrafficTest=<layout>,<driver>,<seconds>` measures it, without and with, in turn.
+- Rush Hour's own traffic is unchanged: old and new planner agree on 300,000 random situations.

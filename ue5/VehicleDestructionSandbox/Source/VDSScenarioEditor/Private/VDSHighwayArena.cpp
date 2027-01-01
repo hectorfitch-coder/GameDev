@@ -3,6 +3,7 @@
 #include "Core/CityDetail.h"
 #include "Core/Scenery.h"
 #include "Core/TrafficFeed.h"
+#include "Core/TrafficFlow.h"
 #include "VDSCrashFXSubsystem.h"
 #include "VDSCrashProp.h"
 #include "VDSDebrisPiece.h"
@@ -418,6 +419,13 @@ namespace
 	}
 }
 
+static TAutoConsoleVariable<int32> CVarVDSHighwayTraffic(
+	TEXT("vds.HighwayTraffic"), 1,
+	TEXT("Traffic that keeps coming, brakes and queues, in free play on the one-way motorway layouts. 0: off. 1: on, except in test runs. 2: always."));
+static TAutoConsoleVariable<float> CVarVDSLateDrivers(
+	TEXT("vds.LateDrivers"), 0.25f,
+	TEXT("The share of that traffic that brakes too late for a crash, 0 to 1. Applies to vehicles sent from then on."));
+
 static TAutoConsoleVariable<int32> CVarVDSRoadPeople(
 	TEXT("vds.RoadPeople"), 1,
 	TEXT("0: people only on pavements and bridges. 1: also on the hard shoulders. 2: also crossing the carriageway. Applies on the next rebuild."));
@@ -696,6 +704,12 @@ void AVDSHighwayArena::UpdateRoad()
 	}
 	if (bIsStagingFrozen) return;
 
+	if (IsTrafficFlowing())
+	{
+		FeedTraffic();
+		FlowTraffic();
+		return; // which also stops them at the end of the road
+	}
 	if (IsFeedingTraffic())
 	{
 		FeedTraffic();
@@ -1162,10 +1176,10 @@ bool AVDSHighwayArena::IsFeedingTraffic()
 
 void AVDSHighwayArena::FeedTraffic()
 {
-	// None after time is up.
 	UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>();
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (!Challenge || !Challenge->GetRun().IsRunning() || Challenge->GetRun().IsFinalSettle()) return;
+	// In Rush Hour, none after time is up.
+	if (!Challenge || (!bFlowing && (!Challenge->GetRun().IsRunning() || Challenge->GetRun().IsFinalSettle()))) return;
 
 	FVector ViewLocation = PlayerVehicle->GetActorLocation();
 	FRotator ViewRotation = PlayerVehicle->GetActorRotation();
@@ -1185,11 +1199,15 @@ void AVDSHighwayArena::FeedTraffic()
 		Entry.X = static_cast<float>(Location.X);
 		Entry.Y = static_cast<float>(Location.Y);
 		Entry.SpeedMps = static_cast<float>(V->ChassisBox->GetPhysicsLinearVelocity().Size()) * 0.01f;
-		// One that is held up counts as standing in the way, not as on its way.
-		Entry.bCruising = V->bAIControlled && !V->bYieldedToPhysics && V->TargetCruiseSpeedMps > 0.1f
-			&& Entry.SpeedMps > FMath::Min(3.0f, 0.5f * V->TargetCruiseSpeedMps)
-			&& V->GetDamagePercent() <= 0.0f && FMath::Abs(V->GetActorRotation().Yaw) <= 20.0f;
-		if (Entry.bCruising) Entry.SpeedMps = V->TargetCruiseSpeedMps;
+		const FFlowState* Flow = bFlowing ? FlowStates.Find(V) : nullptr;
+		const float CruiseMps = Flow ? Flow->WantedMps : V->TargetCruiseSpeedMps;
+		// Traffic that changes lane slowly turns further.
+		const bool bDriving = V->bAIControlled && !V->bYieldedToPhysics && CruiseMps > 0.1f
+			&& V->GetDamagePercent() <= 0.0f && FMath::Abs(V->GetActorRotation().Yaw) <= (Flow ? 45.0f : 20.0f);
+		// In Rush Hour one that is held up counts as standing in the way, not as on its way.
+		Entry.bCruising = bDriving && Entry.SpeedMps > FMath::Min(3.0f, 0.5f * CruiseMps);
+		Entry.bQueued = bDriving && !Entry.bCruising && Flow;
+		if (Entry.bCruising) Entry.SpeedMps = CruiseMps;
 		Entry.bFixed = StagedVehicles.ContainsByPredicate([V](const FVDSStagedVehicleDef& Def) { return Def.bPlaced && Def.Actor.Get() == V; });
 		FTransform Body;
 		FVector Half;
@@ -1226,9 +1244,12 @@ void AVDSHighwayArena::FeedTraffic()
 	}
 	if (Kinds.Num() == 0) return;
 
+	int MaxVehicles = Kinds.Num() + VDS::FeedExtraVehicles;
+	VDS::FeedRules Rules;
+	if (bFlowing) Rules = VDS::GetHighwayFeedRules(Kinds.Num(), MaxVehicles);
 	const VDS::FeedStep Step = VDS::PlanTrafficFeed(Vehicles, static_cast<float>(PlayerVehicle->GetActorLocation().X),
 		static_cast<float>(PlayerVehicle->ChassisBox->GetPhysicsLinearVelocity().X) * 0.01f, StagedTrafficSpeedMps,
-		Kinds.Num() + VDS::FeedExtraVehicles, FedCount, static_cast<float>(ViewLocation.X), Now - FedAt >= VDS::FeedIntervalSec);
+		MaxVehicles, FedCount, static_cast<float>(ViewLocation.X), Now - FedAt >= (bFlowing ? VDS::HighwayFeedIntervalSec : VDS::FeedIntervalSec), Rules);
 	if (Step.What == VDS::FeedStep::Kind::None) return;
 
 	if (Step.What == VDS::FeedStep::Kind::Clear || Step.What == VDS::FeedStep::Kind::Replace)
@@ -1236,6 +1257,7 @@ void AVDSHighwayArena::FeedTraffic()
 		AVDSDestructibleVehicle* Old = Traffic[Step.Index];
 		SpawnedVehicles.Remove(Old);
 		StoppedAtEnd.Remove(Old);
+		FlowStates.Remove(Old);
 		Old->Destroy();
 		++DestroyedSinceCollect; // the next rebuild collects, not the run
 		ActiveVehicleCount = SpawnedVehicles.Num();
@@ -1244,7 +1266,7 @@ void AVDSHighwayArena::FeedTraffic()
 
 	if (Step.What == VDS::FeedStep::Kind::Pace)
 	{
-		Traffic[Step.Index]->TargetCruiseSpeedMps = Step.SpeedMps;
+		SetCruiseSpeed(Traffic[Step.Index], Step.SpeedMps);
 	}
 	else if (Step.What == VDS::FeedStep::Kind::Move)
 	{
@@ -1256,6 +1278,7 @@ void AVDSHighwayArena::FeedTraffic()
 		V->SetDesiredHeading(0.0f, Location);
 		V->ChassisBox->SetPhysicsLinearVelocity(FVector(V->TargetCruiseSpeedMps * 100.0f, 0.0f, 0.0f));
 		StoppedAtEnd.Remove(V);
+		if (bFlowing) AddFlowState(V, Step.SpeedMps, Step.LaneY);
 		Challenge->ForgetVehicle(V->GetUniqueID()); // as new to the player as one just made
 	}
 	else
@@ -1269,6 +1292,7 @@ void AVDSHighwayArena::FeedTraffic()
 		if (UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>()) Scoring->ForgetVehicle(V->GetUniqueID());
 		V->TargetCruiseSpeedMps = Step.SpeedMps;
 		V->ChassisBox->SetPhysicsLinearVelocity(FVector(Step.SpeedMps * 100.0f, 0.0f, 0.0f));
+		if (bFlowing) AddFlowState(V, Step.SpeedMps, Step.LaneY);
 		ActiveVehicleCount = SpawnedVehicles.Num();
 	}
 	UpdateVehicleHeadlights();
@@ -1276,8 +1300,146 @@ void AVDSHighwayArena::FeedTraffic()
 	++FedCount;
 	if (IsTestRun())
 	{
-		UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Rush Hour traffic %d at %.1f s: kind %d, %.0f m from the player, %.1f m/s, %d vehicles"), FedCount,
-			Challenge->GetRun().GetElapsed(), static_cast<int32>(Step.What), (Step.X - PlayerVehicle->GetActorLocation().X) / 100.0, Step.SpeedMps, SpawnedVehicles.Num());
+		UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] %s traffic %d at %.1f s: kind %d, %.0f m from the player, %.1f m/s, %d vehicles"),
+			bFlowing ? TEXT("Motorway") : TEXT("Rush Hour"), FedCount, bFlowing ? Now : Challenge->GetRun().GetElapsed(), static_cast<int32>(Step.What), (Step.X - PlayerVehicle->GetActorLocation().X) / 100.0, Step.SpeedMps, SpawnedVehicles.Num());
+	}
+}
+
+bool AVDSHighwayArena::IsTrafficFlowing()
+{
+	const UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>();
+	const int32 Wanted = CVarVDSHighwayTraffic.GetValueOnGameThread();
+	const bool bFlow = Wanted > (IsTestRun() ? 1 : 0) && !bTrafficHeld && PlayerVehicle.IsValid()
+		&& Challenge && Challenge->GetMode() == VDS::ChallengeMode::FreePlay && VDS::IsOpenHighway(LayoutOf(ActivePreset));
+	if (bFlow == bFlowing) return bFlow;
+	bFlowing = bFlow;
+	if (bFlow)
+	{
+		FedAt = GetWorld()->GetTimeSeconds();
+		FedCount = 0;
+		for (const auto& Stopped : StoppedAtEnd)
+		{
+			if (Stopped.Key.IsValid()) Stopped.Key->TargetCruiseSpeedMps = Stopped.Value;
+		}
+		StoppedAtEnd.Reset();
+		return true;
+	}
+	// Back to driving without looking.
+	for (const auto& Flow : FlowStates)
+	{
+		AVDSDestructibleVehicle* V = Flow.Key.Get();
+		if (!V || V->bYieldedToPhysics || bTrafficHeld) continue;
+		V->TargetCruiseSpeedMps = Flow.Value.WantedMps;
+		V->SetDesiredHeading(0.0f, FVector(V->GetActorLocation().X, V->LaneCenterYCm, 0.0));
+		V->ChassisBox->WakeAllRigidBodies();
+	}
+	FlowStates.Reset();
+	return false;
+}
+
+AVDSHighwayArena::FFlowState& AVDSHighwayArena::AddFlowState(AVDSDestructibleVehicle* Vehicle, float WantedMps, float LaneY)
+{
+	FFlowState State;
+	State.WantedMps = WantedMps;
+	State.TrackY = LaneY;
+	State.bLate = FMath::Frac(0.618034 * ++FlowDrivers) < CVarVDSLateDrivers.GetValueOnGameThread();
+	return FlowStates.Add(Vehicle, State);
+}
+
+void AVDSHighwayArena::SetCruiseSpeed(AVDSDestructibleVehicle* Vehicle, float CruiseMps)
+{
+	if (FFlowState* Flow = bFlowing ? FlowStates.Find(Vehicle) : nullptr) Flow->WantedMps = CruiseMps;
+	else if (float* Stopped = StoppedAtEnd.Find(Vehicle)) *Stopped = CruiseMps;
+	else Vehicle->TargetCruiseSpeedMps = CruiseMps;
+}
+
+void AVDSHighwayArena::FlowTraffic()
+{
+	TArray<AVDSDestructibleVehicle*> Traffic;
+	std::vector<VDS::FlowVehicle> Vehicles;
+	int32 Driving = 0;
+	int32 Standing = 0;
+	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
+	{
+		if (!V) continue;
+		const FVector Location = V->GetActorLocation();
+		if (Location.Z > 400.0) continue; // in the air, so it can be driven under
+		VDS::FlowVehicle Entry;
+		FTransform Body;
+		FVector Half;
+		V->GetStrikeBox(Body, Half);
+		const double BodyYaw = FMath::DegreesToRadians(Body.Rotator().Yaw);
+		const double Sin = FMath::Abs(FMath::Sin(BodyYaw));
+		const double Cos = FMath::Abs(FMath::Cos(BodyYaw));
+		Entry.HalfAlongCm = static_cast<float>(Cos * Half.X + Sin * Half.Y);
+		Entry.HalfAcrossCm = static_cast<float>(Sin * Half.X + Cos * Half.Y);
+		Entry.X = static_cast<float>(Location.X);
+		Entry.Y = static_cast<float>(Location.Y);
+		Entry.SpeedMps = static_cast<float>(V->ChassisBox->GetPhysicsLinearVelocity().X) * 0.01f;
+		if (!V->bAIControlled)
+		{
+			Entry.bObstacle = V->GetDamagePercent() > 0.0f && FMath::Abs(Entry.SpeedMps) < VDS::FlowStandingMps;
+			Entry.bPlayer = !Entry.bObstacle;
+		}
+		else
+		{
+			FFlowState* Flow = FlowStates.Find(V);
+			if (!Flow && !V->bYieldedToPhysics) Flow = &AddFlowState(V, V->TargetCruiseSpeedMps, V->LaneCenterYCm);
+			if (Flow && !V->bYieldedToPhysics)
+			{
+				Entry.bDrives = Flow->WantedMps > 0.1f && !Flow->bRunaway && FMath::Abs(V->GetActorRotation().Yaw) <= 60.0f;
+				Entry.WantedMps = Flow->WantedMps;
+				Entry.LaneY = V->LaneCenterYCm;
+				Entry.TrackY = Flow->TrackY;
+				Entry.SinceChangeSec = Flow->SinceChangeSec;
+				Entry.bLate = Flow->bLate;
+				if (Entry.bDrives) Entry.SpeedMps = FMath::Max(Entry.SpeedMps, 0.0f);
+				else if (!Flow->bRunaway) V->TargetCruiseSpeedMps = 0.0f; // parked, or turned across the road
+			}
+			Entry.bObstacle = !Entry.bDrives && FMath::Abs(Entry.SpeedMps) < VDS::FlowStandingMps;
+			Driving += Entry.bDrives ? 1 : 0;
+			Standing += Entry.bDrives && Entry.SpeedMps < VDS::FlowStandingMps ? 1 : 0;
+		}
+		Traffic.Add(V);
+		Vehicles.push_back(Entry);
+	}
+	for (const AVDSCrashProp* Prop : SpawnedProps)
+	{
+		if (!Prop) continue;
+		const VDS::Size2 Half = VDS::GetPropHalfSize(static_cast<VDS::LayoutPropType>(Prop->PropType));
+		const double Yaw = FMath::DegreesToRadians(Prop->GetActorRotation().Yaw);
+		const double Sin = FMath::Abs(FMath::Sin(Yaw));
+		const double Cos = FMath::Abs(FMath::Cos(Yaw));
+		VDS::FlowVehicle Entry;
+		Entry.X = static_cast<float>(Prop->GetActorLocation().X);
+		Entry.Y = static_cast<float>(Prop->GetActorLocation().Y);
+		Entry.HalfAlongCm = static_cast<float>(Cos * Half.X + Sin * Half.Y);
+		Entry.HalfAcrossCm = static_cast<float>(Sin * Half.X + Cos * Half.Y);
+		Entry.bObstacle = true;
+		Vehicles.push_back(Entry);
+	}
+
+	const std::vector<VDS::FlowOrder> Orders = VDS::PlanTrafficFlow(Vehicles, ActiveRoadFriction);
+	for (int32 i = 0; i < Traffic.Num(); ++i)
+	{
+		if (!Vehicles[i].bDrives) continue;
+		AVDSDestructibleVehicle* V = Traffic[i];
+		const VDS::FlowOrder& Order = Orders[i];
+		FFlowState& Flow = FlowStates[V];
+		Flow.TrackY = Order.TrackY;
+		Flow.SinceChangeSec = Order.bChangesLane ? 0.0f : Flow.SinceChangeSec + VDS::FlowStepSec;
+		V->LaneCenterYCm = Order.LaneY;
+		V->SetDesiredHeading(0.0f, FVector(V->GetActorLocation().X, Order.TrackY, 0.0));
+		// One that waits is let go to sleep, so it has to be woken.
+		if (V->TargetCruiseSpeedMps <= 0.1f && Order.TargetMps > 0.1f) V->ChassisBox->WakeAllRigidBodies();
+		V->TargetCruiseSpeedMps = Order.TargetMps;
+	}
+
+	// About every five seconds.
+	static constexpr int32 TicksPerReport = 20;
+	if (IsTestRun() && ++FlowTicks % TicksPerReport == 0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Motorway traffic: %d driving, %d of them standing, %d vehicles"), Driving, Standing, SpawnedVehicles.Num());
 	}
 }
 
@@ -2536,11 +2698,12 @@ bool AVDSHighwayArena::IsTestRun()
 {
 	float Speed = 0.0f;
 	int32 Number = 0;
-	FString BotArgs;
+	FString Args;
 	return FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase"))
 		|| FParse::Param(FCommandLine::Get(), TEXT("VDSLayoutCheck"))
 		|| FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTest"))
-		|| FParse::Value(FCommandLine::Get(), TEXT("VDSModeBot="), BotArgs, false)
+		|| FParse::Value(FCommandLine::Get(), TEXT("VDSModeBot="), Args, false)
+		|| FParse::Value(FCommandLine::Get(), TEXT("VDSTrafficTest="), Args, false)
 		|| FParse::Value(FCommandLine::Get(), TEXT("VDSLayoutSpeed="), Speed)
 		|| FParse::Value(FCommandLine::Get(), TEXT("VDSLayoutVehicles="), Number);
 }
@@ -2592,23 +2755,15 @@ void AVDSHighwayArena::SetLayoutSettings(EVDSCrashPreset Preset, const VDS::Layo
 		AVDSDestructibleVehicle* V = Cast<AVDSDestructibleVehicle>(Def.Actor.Get());
 		if (!V || !V->bAIControlled) continue;
 		const float CruiseMps = StagedTrafficSpeedMps * Def.SpeedFactor;
-		if (float* Stopped = StoppedAtEnd.Find(V))
-		{
-			*Stopped = CruiseMps;
-		}
-		else
-		{
-			V->TargetCruiseSpeedMps = CruiseMps;
-		}
+		SetCruiseSpeed(V, CruiseMps);
 	}
-	// Vehicles sent in Rush Hour are not in the staged list.
-	if (!bFeeding) return;
+	// Vehicles sent after the player are not in the staged list.
+	if (!bFeeding && !bFlowing) return;
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
 		if (!V || !V->bAIControlled
 			|| StagedVehicles.ContainsByPredicate([V](const FVDSStagedVehicleDef& Def) { return Def.Actor.Get() == V; })) continue;
-		if (float* Stopped = StoppedAtEnd.Find(V)) *Stopped = StagedTrafficSpeedMps;
-		else V->TargetCruiseSpeedMps = StagedTrafficSpeedMps;
+		SetCruiseSpeed(V, StagedTrafficSpeedMps);
 	}
 }
 
@@ -3183,6 +3338,7 @@ void AVDSHighwayArena::SpawnNextWaveVehicle()
 		UVDSDriverMeshComponent::AttachDriverToVehicle(V, V->ChassisBox, Next.Category, SpawnedVehicles.Num() + Next.Slot + 7);
 		V->ChassisBox->SetPhysicsLinearVelocity(FVector(WaveSpeedMps * 100.0f, 0.0f, 0.0f));
 		V->SetHeadlightsEnabled(true, 32000.0f);
+		AddFlowState(V, WaveSpeedMps, LaneY).bRunaway = true;
 		V->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
 		SpawnedVehicles.Add(V);
 		ActiveVehicleCount = SpawnedVehicles.Num();
@@ -3629,8 +3785,8 @@ void AVDSHighwayArena::UpdateVehicleHeadlights()
 	{
 		if (V) Vehicles.Add(V);
 	}
-	// Vehicles sent in Rush Hour come last in the list, so there the lights go to the nearest that still drive.
-	if (bFeeding && PlayerVehicle.IsValid())
+	// Vehicles sent after the player come last in the list, so then the lights go to the nearest that still drive.
+	if ((bFeeding || bFlowing) && PlayerVehicle.IsValid())
 	{
 		const FVector Player = PlayerVehicle->GetActorLocation();
 		Vehicles.StableSort([&Player](const AVDSDestructibleVehicle& A, const AVDSDestructibleVehicle& B)
@@ -3746,6 +3902,9 @@ void AVDSHighwayArena::ClearVehicles()
 	StoppedAtEnd.Reset();
 	bTrafficHeld = false;
 	bFeeding = false;
+	bFlowing = false;
+	FlowDrivers = 0;
+	FlowStates.Reset();
 }
 
 void AVDSHighwayArena::CountDestroyedVehicles(int32 Number)
