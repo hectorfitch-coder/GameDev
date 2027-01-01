@@ -1422,6 +1422,8 @@ namespace
 		Check(CityComponentDrawDistanceCm(CityMaxDrawDistanceCm, Radius) < 75000.0f, "A large part of a very tall tower is off at 750 m");
 		Check(CityIsWall(9.0f, 50.0f, 100.0f) && !CityIsWall(8.0f, 50.0f, 100.0f) && CityIsWall(5.0f, 5.0f, 100.0f)
 			&& !CityIsWall(0.0f, 0.0f, 0.0f), "Walls are the components with much of the surface, and always the largest");
+		Check(CityUsesTower(5342) && CityUsesTower(CityMaxTowerInstances) && !CityUsesTower(23669),
+			"The cheap city leaves out towers of very many pieces");
 		TestCityWallsMeetBoxes();
 	}
 

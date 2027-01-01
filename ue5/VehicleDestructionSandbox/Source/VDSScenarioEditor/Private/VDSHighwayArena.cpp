@@ -1292,6 +1292,51 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		return;
 	}
 
+	// The second row takes the tall ones.
+	const int32 TallIndices[5] = { 0, 1, 2, 7, 9 };
+	TArray<UClass*> TallClasses;
+	for (const int32 Index : TallIndices)
+	{
+		TallClasses.Add(LoadedClasses[Index % LoadedClasses.Num()]);
+	}
+
+	// The cheap city leaves out the towers made of very many pieces.
+	if (bCheap)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		TArray<UClass*> Light;
+		for (UClass* Cls : LoadedClasses)
+		{
+			// Built only to be counted, and taken away at once.
+			AActor* Probe = World->SpawnActor<AActor>(Cls, FVector::ZeroVector, FRotator::ZeroRotator, Params);
+			if (!Probe) continue;
+			TArray<UStaticMeshComponent*> Meshes;
+			Probe->GetComponents<UStaticMeshComponent>(Meshes);
+			int32 Instances = 0;
+			for (UStaticMeshComponent* Mesh : Meshes)
+			{
+				const UInstancedStaticMeshComponent* Instanced = Cast<UInstancedStaticMeshComponent>(Mesh);
+				Instances += Instanced ? Instanced->GetInstanceCount() : 1;
+			}
+			Probe->Destroy();
+			if (VDS::CityUsesTower(Instances))
+			{
+				Light.Add(Cls);
+			}
+			else
+			{
+				UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Tower %s left out: %d instances."), *Cls->GetName(), Instances);
+			}
+		}
+		if (Light.Num() > 0)
+		{
+			LoadedClasses = Light;
+			TallClasses.RemoveAll([&Light](UClass* Cls) { return !Light.Contains(Cls); });
+			if (TallClasses.Num() == 0) TallClasses = Light;
+		}
+	}
+
 	const float SidewalkOuterY = HighwayHalfW + 8000.0f; // Well back beyond the embankments, so the city reads as a distant skyline
 
 	UStaticMesh* BoxMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
@@ -1505,16 +1550,15 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 	}
 
 	// Second-row tall skyscraper backdrop (gives authentic dense metropolitan skyline depth).
-	const int32 TallIndices[5] = { 0, 1, 2, 7, 9 };
 	for (int32 Side = -1; Side <= 1; Side += 2)
 	{
 		for (int32 k = 0; k < 6; ++k)
 		{
-			const int32 ClsIdx = TallIndices[(k + (Side > 0 ? 2 : 0)) % 5] % LoadedClasses.Num();
+			UClass* TallClass = TallClasses[(k + (Side > 0 ? 2 : 0)) % TallClasses.Num()];
 			const float X = -5500.0f + k * 5400.0f + ((Side > 0) ? 1800.0f : 0.0f);
 			const float NearEdgeY = Side * (SidewalkOuterY + 4600.0f + (k % 2) * 1200.0f);
 			const float Yaw = ((k & 1) ? 90.0f : 0.0f) + ((Side > 0) ? 180.0f : 0.0f);
-			SpawnAlignedBuilding(LoadedClasses[ClsIdx], X, NearEdgeY, Side, Yaw, false, Side > 0);
+			SpawnAlignedBuilding(TallClass, X, NearEdgeY, Side, Yaw, false, Side > 0);
 		}
 	}
 
@@ -1547,8 +1591,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 				const float NearEdgeY = Side * (SidewalkOuterY + 240.0f + ((Bay % 3) * 260.0f));
 				AddDistantTower(LoadedClasses[PickIdx++ % LoadedClasses.Num()], GroupX + Bay * 3450.0f, NearEdgeY, Side, Yaw);
 			}
-			const int32 ClsIdx = TallIndices[(Side > 0 ? 3 : 1)] % LoadedClasses.Num();
-			AddDistantTower(LoadedClasses[ClsIdx], GroupX + 5200.0f, Side * (SidewalkOuterY + 4600.0f), Side, Yaw);
+			AddDistantTower(TallClasses[(Side > 0 ? 3 : 1) % TallClasses.Num()], GroupX + 5200.0f, Side * (SidewalkOuterY + 4600.0f), Side, Yaw);
 		}
 	}
 
@@ -1556,14 +1599,12 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 	const float EndCapYs[5] = { -9300.0f, -4600.0f, 0.0f, 4600.0f, 9300.0f };
 	for (int32 i = 0; i < 5; ++i)
 	{
-		const int32 ClsIdx = TallIndices[i % 5] % LoadedClasses.Num();
-		AddDistantTower(LoadedClasses[ClsIdx], VDS::Road::MaxX + 5000.0f + ((i & 1) ? 1800.0f : 0.0f), EndCapYs[i], 1, 90.0f * (i % 4), true);
+		AddDistantTower(TallClasses[i % TallClasses.Num()], VDS::Road::MaxX + 5000.0f + ((i & 1) ? 1800.0f : 0.0f), EndCapYs[i], 1, 90.0f * (i % 4), true);
 	}
 	const float RearCapYs[3] = { -4200.0f, 0.0f, 4200.0f };
 	for (int32 i = 0; i < 3; ++i)
 	{
-		const int32 ClsIdx = TallIndices[(i + 1) % 5] % LoadedClasses.Num();
-		AddDistantTower(LoadedClasses[ClsIdx], VDS::Road::MinX - 7500.0f, RearCapYs[i], -1, 90.0f * (i % 4), true);
+		AddDistantTower(TallClasses[(i + 1) % TallClasses.Num()], VDS::Road::MinX - 7500.0f, RearCapYs[i], -1, 90.0f * (i % 4), true);
 	}
 
 	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Spawned %d CitySampleBuildings BPP_* skyline actors (%d unique lightweight classes)."),

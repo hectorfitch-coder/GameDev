@@ -11,6 +11,14 @@ namespace VDS
 	/** Where the walls stop, whatever the size of their parts. */
 	constexpr float CityMaxDrawDistanceCm = 50000.0f;
 
+	/** A tower of more pieces than this is left out of the cheap city. */
+	constexpr int CityMaxTowerInstances = 6000;
+
+	constexpr bool CityUsesTower(int Instances)
+	{
+		return Instances <= CityMaxTowerInstances;
+	}
+
 	/** The distance past which a part is not drawn, from the radius of its bounding sphere as scaled. */
 	constexpr float CityDrawDistanceCm(float RadiusCm)
 	{
