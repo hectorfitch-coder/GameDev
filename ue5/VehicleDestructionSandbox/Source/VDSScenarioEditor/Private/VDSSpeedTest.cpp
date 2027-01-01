@@ -32,6 +32,7 @@
 #include "RenderUtils.h"
 #include "RHIGlobals.h"
 #include "RHIStats.h"
+#include "ShaderPipelineCache.h"
 #include "UnrealClient.h"
 #include "UnrealEngine.h"
 #include "UObject/UObjectIterator.h"
@@ -72,9 +73,20 @@ namespace
 		{ TEXT("Far objects not ray traced"),         TEXT("r.RayTracing.Culling.Radius 10000; r.RayTracing.Culling.Angle 2") },
 		{ TEXT("Real-time sky capture off"),          TEXT("r.SkyLight.RealTimeReflectionCapture 0") },
 		{ TEXT("Half resolution before upscaling"),   TEXT("r.ScreenPercentage 50") },
-		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true, true },
+		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0; vds.SettledMeshes 0"), true, true },
 		{ TEXT("Maximum again"),                      TEXT(""), true },
 		{ TEXT("View distance Medium"),               TEXT("sg.ViewDistanceQuality 1"), true },
+		// The next two show what settled meshes save: on the road alone, and with every car like a wreck at rest.
+		{ TEXT("Road and parts drawn the old way"),   TEXT("vds.SettledMeshes 0") },
+		{ TEXT("Every car its own mesh, settled"),    TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true, true },
+		{ TEXT("Cinematic in everything"),            TEXT("sg.ViewDistanceQuality 4; sg.GlobalIlluminationQuality 4; sg.ReflectionQuality 4; sg.ShadowQuality 4; sg.EffectsQuality 4; sg.PostProcessQuality 4"), true },
+		{ TEXT("Cinematic view distance"),            TEXT("sg.ViewDistanceQuality 4") },
+		{ TEXT("Cinematic global illumination"),      TEXT("sg.GlobalIlluminationQuality 4") },
+		{ TEXT("Cinematic reflections"),              TEXT("sg.ReflectionQuality 4") },
+		{ TEXT("Cinematic shadows"),                  TEXT("sg.ShadowQuality 4") },
+		{ TEXT("Cinematic effects"),                  TEXT("sg.EffectsQuality 4") },
+		{ TEXT("Cinematic post-processing"),          TEXT("sg.PostProcessQuality 4") },
+		{ TEXT("Epic to compare with Cinematic"),     TEXT("") },
 		{ TEXT("No DLSS (TSR instead)"),              TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 4") },
 		{ TEXT("No DLSS, and TAA instead of TSR"),    TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 2") },
 		// Not settings for players: each hides one kind of object, to show what it costs. 2 is "not forced".
@@ -87,6 +99,8 @@ namespace
 
 	constexpr double SettleSeconds = 2.5;
 	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars
+	constexpr double OwnMeshSettleSeconds = 7.0; // the 30 cars settle one at a time
+	constexpr double ShaderWaitSeconds = 180.0;
 	constexpr double MeasureSeconds = 5.0;
 	constexpr double CrashSeconds = 12.0;
 	constexpr double MaxTestSeconds = 1200.0; // about four minutes is normal
@@ -414,8 +428,16 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	case EStep::Load: // the first seconds go on loading and shaders
 		if (Elapsed > 6.0)
 		{
-			BuildScene(*Player);
-			BeginRow(*Player);
+			if (!bSceneIsCurrent) BuildScene(*Player);
+			// On a PC that is new to the game, shaders compile in the background for a minute or more and slow every frame.
+			const int32 Left = static_cast<int32>(FShaderPipelineCache::NumPrecompilesRemaining());
+			ShadersAtStart = FMath::Max(ShadersAtStart, Left);
+			ShadersReadySince = Left > 0 ? 0.0 : (ShadersReadySince > 0.0 ? ShadersReadySince : Now);
+			if ((ShadersReadySince > 0.0 && Now - ShadersReadySince > 3.0) || Elapsed > ShaderWaitSeconds)
+			{
+				Lines.Add(FString::Printf(TEXT("Shaders: up to %d were still to be prepared, %d are left after %.0f seconds"), ShadersAtStart, Left, Elapsed));
+				BeginRow(*Player);
+			}
 		}
 		break;
 
@@ -428,7 +450,8 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		{
 			SetCloseView(*Player, ShotsTaken > 0 && ShotsTaken < WantedShots);
 		}
-		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
+		const bool bOwnMeshes = ShotsTaken == 0 && FCString::Strstr(TestRows[Row].Commands, TEXT("vds.IntactMeshes 0")) != nullptr;
+		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && (!bOwnMeshes || Elapsed > OwnMeshSettleSeconds) && StepFrames >= MinSettleFrames)
 		{
 			bFirstRow = false;
 			StepStarted = Now;

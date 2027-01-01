@@ -83,6 +83,8 @@ private:
 	TWeakObjectPtr<ACameraActor> CloseCamera;
 	TArray<FSample> Samples;
 	TArray<int32> WantedRows;
+	int32 ShadersAtStart = 0;
+	double ShadersReadySince = 0.0;
 	TArray<int32> CrashSkips; // empty: one crash with nothing left out
 	int32 CrashIndex = 0;
 	int32 HitSample = INDEX_NONE;

@@ -121,6 +121,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "VDS|Deformation")
 	float GetPartStressRatioByName(FName PartName) const;
 
+	/** How long the mesh has kept its shape. A hit that has not reached the mesh yet counts as a change. */
+	double GetSecondsSinceMeshChange() const;
+
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 protected:

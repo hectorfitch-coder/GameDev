@@ -317,6 +317,9 @@ private:
 
 	/** Builds the car's own copy, still hidden, when the player is about to reach it. */
 	void PrepareForCrash();
+	bool IsPlayerAboutToReach() const;
+	/** Draws the car's own body as cheaply as a shared one once it has stopped changing shape. */
+	void SettleBody();
 
 	/** Shows the shared wheel. Wheels do not bend, so only one that loses its tyre or comes off needs its own copy. */
 	bool ShowIntactWheel(int32 WheelIndex);

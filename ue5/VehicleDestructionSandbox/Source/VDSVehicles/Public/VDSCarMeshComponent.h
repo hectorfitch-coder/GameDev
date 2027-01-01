@@ -2,7 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "ProceduralMeshComponent.h"
+#include "VDSSettledMeshComponent.h"
 #include "VDSCarMeshComponent.generated.h"
 
 /**
@@ -10,7 +10,7 @@
  * a plain procedural mesh compiles them in the frame that first draws it, which for a car's own body is its first hit.
  */
 UCLASS()
-class VDSVEHICLES_API UVDSCarMeshComponent : public UProceduralMeshComponent
+class VDSVEHICLES_API UVDSCarMeshComponent : public UVDSSettledMeshComponent
 {
 	GENERATED_BODY()
 

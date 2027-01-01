@@ -1,4 +1,5 @@
 #include "VDSHighwayArena.h"
+#include "VDSSettledMeshComponent.h"
 #include "VDSChallengeSubsystem.h"
 #include "Core/CityDetail.h"
 #include "Core/Scenery.h"
@@ -531,7 +532,8 @@ AVDSHighwayArena::AVDSHighwayArena()
 	// Every road mesh sits at road height above the root, so that they share local coordinates.
 	auto MakeMesh = [this](const FName& Name)
 	{
-		UProceduralMeshComponent* Mesh = CreateDefaultSubobject<UProceduralMeshComponent>(Name);
+		UVDSSettledMeshComponent* Mesh = CreateDefaultSubobject<UVDSSettledMeshComponent>(Name);
+		Mesh->SetSettled(true);
 		Mesh->SetupAttachment(RoadCollision);
 		Mesh->SetRelativeLocation(FVector(0.0f, 0.0f, 50.0f));
 		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);

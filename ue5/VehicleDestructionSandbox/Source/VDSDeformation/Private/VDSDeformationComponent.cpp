@@ -1,4 +1,5 @@
 #include "VDSDeformationComponent.h"
+#include "VDSSettledMeshComponent.h"
 #include "VDSCrashSkip.h"
 #include "Async/ParallelFor.h"
 #include "Core/VehicleParts.h"
@@ -495,6 +496,7 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 		const FSectionResult& Res = Results[SecIdx];
 		if (Res.bChanged)
 		{
+			UVDSSettledMeshComponent::PrepareToChange(MeshComp);
 			bMeshDeformed = true;
 			VDSCrashSkip::VerticesSent += BoundSections[SecIdx].DeformedVerticesCm.Num();
 			MeshComp->UpdateMeshSection_LinearColor(
@@ -526,6 +528,7 @@ void UVDSDeformationComponent::ResetDeformation()
 		if (BoundProcMesh.IsValid())
 		{
 			UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
+			UVDSSettledMeshComponent::PrepareToChange(MeshComp);
 			for (FVDSBoundMeshSection& Sec : BoundSections)
 			{
 				if (Sec.bCut)
@@ -632,6 +635,11 @@ void UVDSDeformationComponent::ApplyWorldImpact(const FVector& WorldPoint, const
 	{
 		OnDamageUpdated.Broadcast(Result.TotalDamageRatio, Result.PeakDisplacementMeters);
 	}
+}
+
+double UVDSDeformationComponent::GetSecondsSinceMeshChange() const
+{
+	return Lattice.IsValid() && Lattice->IsDirty() ? 0.0 : FPlatformTime::Seconds() - LastMeshUpdateSeconds;
 }
 
 float UVDSDeformationComponent::GetTotalDamageRatio() const

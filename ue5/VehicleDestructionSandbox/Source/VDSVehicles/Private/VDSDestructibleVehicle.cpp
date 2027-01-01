@@ -104,7 +104,9 @@ AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 	for (int32 i = 0; i < 4; ++i)
 	{
 		const FName WheelName(*FString::Printf(TEXT("WheelMesh_%d"), i));
-		WheelMeshes[i] = CreateDefaultSubobject<UProceduralMeshComponent>(WheelName);
+		UVDSSettledMeshComponent* Wheel = CreateDefaultSubobject<UVDSSettledMeshComponent>(WheelName);
+		Wheel->SetSettled(true); // a damaged wheel tilts or loses its tyre, but keeps its shape
+		WheelMeshes[i] = Wheel;
 		WheelMeshes[i]->SetupAttachment(ChassisBox);
 		WheelMeshes[i]->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		WheelMeshes[i]->bUseAsyncCooking = false;
@@ -522,7 +524,7 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 		if (WheelMeshes[i])
 		{
 			WheelMeshes[i]->SetVisibility(true);
-			WheelMeshes[i]->SetMeshSectionVisible(0, true);
+			UVDSSettledMeshComponent::SetSectionShown(WheelMeshes[i], 0, true);
 		}
 	}
 
@@ -1479,15 +1481,33 @@ bool AVDSDestructibleVehicle::BuildAndBindDeformableBody()
 void AVDSDestructibleVehicle::PrepareForCrash()
 {
 	static uint64 LastPreparedFrame = 0;
-	if (!bIntactBodyShown || bDeformableBodyBuilt || LastPreparedFrame == GFrameCounter || CVarVDSPrepareCars.GetValueOnGameThread() == 0)
+	const bool bCopyMissing = bIntactBodyShown && !bDeformableBodyBuilt;
+	const bool bBodySettled = CastChecked<UVDSSettledMeshComponent>(BodyMesh)->IsSettled();
+	if ((!bCopyMissing && !bBodySettled) || LastPreparedFrame == GFrameCounter || CVarVDSPrepareCars.GetValueOnGameThread() == 0)
 	{
 		return;
 	}
+	if (IsPlayerAboutToReach())
+	{
+		LastPreparedFrame = GFrameCounter;
+		if (bCopyMissing)
+		{
+			BuildAndBindDeformableBody(); // stays hidden until the first hit
+		}
+		else
+		{
+			UVDSSettledMeshComponent::PrepareToChange(BodyMesh);
+		}
+	}
+}
+
+bool AVDSDestructibleVehicle::IsPlayerAboutToReach() const
+{
 	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
 	const APawn* Player = PC ? PC->GetPawn() : nullptr;
 	if (!Player)
 	{
-		return;
+		return false;
 	}
 	constexpr float SecondsAhead = 1.5f;
 	constexpr float MinClosingCmS = 500.0f;
@@ -1497,11 +1517,24 @@ void AVDSDestructibleVehicle::PrepareForCrash()
 	const FVector Relative = GetVelocity() - Player->GetVelocity();
 	const float ClosingCmS = static_cast<float>(FVector::DotProduct(Relative, ToPlayer.GetSafeNormal()));
 	const double MissCm = FVector::CrossProduct(ToPlayer, Relative.GetSafeNormal()).Size(); // as both go straight on
-	if (ClosingCmS > MinClosingCmS && DistanceCm < ClosingCmS * SecondsAhead && MissCm < MaxMissCm)
+	return ClosingCmS > MinClosingCmS && DistanceCm < ClosingCmS * SecondsAhead && MissCm < MaxMissCm;
+}
+
+void AVDSDestructibleVehicle::SettleBody()
+{
+	// Making a body's buffers again takes a few milliseconds, so the cars of a pile-up take turns.
+	constexpr double UnchangedSeconds = 2.0;
+	constexpr double SecondsBetweenCars = 0.1;
+	static double LastSettledSeconds = 0.0;
+	UVDSSettledMeshComponent* Body = CastChecked<UVDSSettledMeshComponent>(BodyMesh);
+	const double Now = FPlatformTime::Seconds();
+	if (bIntactBodyShown || Body->IsSettled() || FMath::Abs(Now - LastSettledSeconds) < SecondsBetweenCars
+		|| DeformationComponent->GetSecondsSinceMeshChange() < UnchangedSeconds || IsPlayerAboutToReach())
 	{
-		LastPreparedFrame = GFrameCounter;
-		BuildAndBindDeformableBody(); // stays hidden until the first hit
+		return;
 	}
+	LastSettledSeconds = Now;
+	Body->SetSettled(true);
 }
 
 bool AVDSDestructibleVehicle::ShowIntactWheel(int32 WheelIndex)
@@ -1747,7 +1780,7 @@ void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 			WheelMeshes[i]->SetRelativeLocation(WheelLocalOffsets[i] - FVector(0.0f, 0.0f, SuspensionRestLengthCm - EqComp));
 			for (int32 TyreSec : WheelTyreSections[i])
 			{
-				WheelMeshes[i]->SetMeshSectionVisible(TyreSec, !bTyreBlown[i]);
+				UVDSSettledMeshComponent::SetSectionShown(WheelMeshes[i], TyreSec, !bTyreBlown[i]);
 			}
 		}
 	}
@@ -2402,6 +2435,10 @@ void AVDSDestructibleVehicle::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
+	if (bAIControlled)
+	{
+		SettleBody();
+	}
 	if (bStagingFrozen)
 	{
 		UpdateAudioLoops(DeltaSeconds, 0.0f, 0.0f, false);
@@ -3196,7 +3233,7 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 						{
 							for (int32 TyreSec : WheelTyreSections[i])
 							{
-								WheelMeshes[i]->SetMeshSectionVisible(TyreSec, false); // Strip rubber tyre -> bare alloy rim!
+								UVDSSettledMeshComponent::SetSectionShown(WheelMeshes[i], TyreSec, false); // Strip rubber tyre -> bare alloy rim!
 							}
 						}
 						if (UWorld* W = GetWorld())
