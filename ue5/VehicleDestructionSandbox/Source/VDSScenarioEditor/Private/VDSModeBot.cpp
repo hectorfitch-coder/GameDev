@@ -60,7 +60,7 @@ void AVDSSandboxPlayerController::InitModeBot()
 
 	static const TCHAR* const Modes[] = { TEXT("pileup"), TEXT("rushhour"), TEXT("roadblock"), TEXT("setpiece") };
 	static const TCHAR* const Layouts[] = { TEXT("tbone"), TEXT("sliproad"), TEXT("pileup15"), TEXT("gridlock30"), TEXT("headon40"), TEXT("convoy55"), TEXT("stress100") };
-	static const TCHAR* const Drivers[] = { TEXT("idle"), TEXT("flat"), TEXT("human"), TEXT("noblast"), TEXT("aim") };
+	static const TCHAR* const Drivers[] = { TEXT("idle"), TEXT("flat"), TEXT("human"), TEXT("noblast"), TEXT("aim"), TEXT("stop") };
 	auto IndexOf = [](TConstArrayView<const TCHAR*> Names, const FString& Name)
 	{
 		for (int32 i = 0; i < Names.Num(); ++i)
@@ -218,8 +218,9 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 		|| Bot.Driver == FVDSModeBot::EDriver::Aim;
 	bool bGo = Bot.Driver != FVDSModeBot::EDriver::Idle && Run.GetElapsed() >= Bot.StartDelay;
 	// Outside Rush Hour the driver gives up the car once the crash is under way.
-	const bool bStop = Bot.Mode != VDS::ChallengeMode::RushHour
-		&& Run.GetState() == VDS::ChallengeState::Live && Run.GetLiveElapsed() >= 3.0f;
+	// The stop driver does so at the first wreck, in any mode, and stays there.
+	const bool bStop = Run.GetState() == VDS::ChallengeState::Live && (Bot.Driver == FVDSModeBot::EDriver::Stop
+		|| (Bot.Mode != VDS::ChallengeMode::RushHour && Run.GetLiveElapsed() >= 3.0f));
 
 	// The aim driver goes after the marked vehicle, for as long as there is one to go after.
 	VDS::BotAimInput AimIn;

@@ -9,7 +9,7 @@
 /** One <mode>,<layout>,<driver>,<runs>,<seed> of -VDSModeBot. */
 struct FVDSModeBotGroup
 {
-	enum class EDriver : uint8 { Idle, Flat, Human, NoBlast, Aim };
+	enum class EDriver : uint8 { Idle, Flat, Human, NoBlast, Aim, Stop };
 
 	VDS::ChallengeMode Mode = VDS::ChallengeMode::PileUp;
 	EVDSCrashPreset Preset = EVDSCrashPreset::JunctionTBone;
