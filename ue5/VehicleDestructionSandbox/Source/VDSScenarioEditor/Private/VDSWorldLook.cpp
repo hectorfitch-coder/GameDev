@@ -35,21 +35,21 @@ static TAutoConsoleVariable<float> CVarVDSSkyBrightness(
 	TEXT("vds.SkyBrightness"), 1.0f,
 	TEXT("Multiplies the brightness of the photographed sky and the light it gives. Applies within a quarter of a second."));
 
-static TAutoConsoleVariable<int32> CVarVDSColourGrade(
-	TEXT("vds.ColourGrade"), 1,
-	TEXT("1: a colour grade for each time of day and weather. 0: none. Applies within a quarter of a second."));
+static TAutoConsoleVariable<float> CVarVDSColourGrade(
+	TEXT("vds.ColourGrade"), 1.0f,
+	TEXT("Strength of the colour grade for each time of day and weather, 0 (none) to 1. Applies within a quarter of a second."));
 
 static TAutoConsoleVariable<float> CVarVDSMotionBlur(
 	TEXT("vds.MotionBlur"), 0.35f,
 	TEXT("Strength of motion blur, 0 (off) to 1. Applies within a quarter of a second."));
 
 static TAutoConsoleVariable<int32> CVarVDSPlanarReflections(
-	TEXT("vds.PlanarReflections"), 1,
-	TEXT("1: puddles on a wet road mirror the scene, which is drawn a second time for it. 0: puddles use the engine's own reflections."));
+	TEXT("vds.PlanarReflections"), 0,
+	TEXT("Puddles on a wet road mirror the scene, which is drawn a second time for it. 0: off, puddles use the engine's own reflections. 1 to 3: low to high."));
 
 static TAutoConsoleVariable<float> CVarVDSPlanarScale(
-	TEXT("vds.PlanarReflectionScale"), 0.5f,
-	TEXT("Size of the puddles' mirror picture against the window, 0.1 to 1."));
+	TEXT("vds.PlanarReflectionScale"), 0.0f,
+	TEXT("Size of the puddles' mirror picture against the window, 0.1 to 1. 0: as vds.PlanarReflections chooses."));
 
 namespace
 {
@@ -57,13 +57,29 @@ namespace
 	constexpr double MirrorMaxHeightCm = 2500.0; // from higher up, puddles reflect too little to see
 	const FVector RainBoxCm(2400.0, 2400.0, 1200.0);
 	const FVector RainFallCmS(140.0, 60.0, -900.0);
-	constexpr int32 RainDrops = 2600;
-	constexpr int32 RainSplashes = 700;
+	// Rain is built in parts of equal size, and a lower Effects setting shows fewer of them.
+	constexpr int32 RainParts = 4;
+	constexpr int32 RainDrops = 3600;
+	constexpr int32 RainSplashes = 960;
 	// At most about 25 puffs at a time, as they share 200 places with the smoke of crashes and fires.
 	constexpr float SprayEverySeconds = 0.12f;
 	constexpr int32 SprayVehicles = 4;
 	constexpr double SprayRangeCm = 6000.0;
 	constexpr float SprayMinKmh = 35.0f;
+
+	/** One of the engine's quality settings, 0 (Low) to 4 (Cinematic). */
+	int32 QualityOf(const TCHAR* Group)
+	{
+		const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(Group);
+		return Quality ? FMath::Clamp(Quality->GetInt(), 0, 4) : 3;
+	}
+
+	struct FMirrorLevel
+	{
+		float Scale;      // size of the picture against the window
+		float DistanceCm; // nothing farther off is drawn, apart from the sky
+	};
+	const FMirrorLevel MirrorLevels[] = { { 0.25f, 6000.0f }, { 0.35f, 12000.0f }, { 0.5f, 30000.0f } };
 
 	/** Everything that Apply reads from the console, in one number. */
 	uint32 ReadSettings()
@@ -72,8 +88,8 @@ namespace
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSHDRISky.GetValueOnGameThread()));
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSSkyBrightness.GetValueOnGameThread()));
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSColourGrade.GetValueOnGameThread()));
-		static const IConsoleVariable* ShadowQuality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.ShadowQuality"));
-		Hash = HashCombine(Hash, GetTypeHash(ShadowQuality ? ShadowQuality->GetInt() : 0));
+		Hash = HashCombine(Hash, GetTypeHash(QualityOf(TEXT("sg.ShadowQuality"))));
+		Hash = HashCombine(Hash, GetTypeHash(QualityOf(TEXT("sg.EffectsQuality"))));
 		return HashCombine(Hash, GetTypeHash(CVarVDSMotionBlur.GetValueOnGameThread()));
 	}
 
@@ -240,10 +256,10 @@ void UVDSWorldLook::ApplyLights(const FVDSLookInput& Input)
 		Input.Sun->SetBloomThreshold(0.0f);
 	}
 	// Virtual shadow maps soften by the width above on their own. The older kind, which DX11 uses, needs a filter that does.
-	static const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.ShadowQuality"));
+	const bool bSoft = bOn && QualityOf(TEXT("sg.ShadowQuality")) >= 2;
 	if (IConsoleVariable* Filter = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.FilterMethod")))
 	{
-		Filter->Set(bOn && Quality && Quality->GetInt() >= 2 ? 1 : 0, ECVF_SetByGameSetting);
+		Filter->Set(bSoft ? 1 : 0, ECVF_SetByGameSetting);
 	}
 	for (USpotLightComponent* Lamp : Input.RoadLamps)
 	{
@@ -270,7 +286,8 @@ void UVDSWorldLook::ApplyPicture(FPostProcessSettings& Settings) const
 	FVector4 Contrast(1.0, 1.0, 1.0, 1.0);
 	FVector4 ShadowGain(1.0, 1.0, 1.0, 1.0);
 	FVector4 HighlightGain(1.0, 1.0, 1.0, 1.0);
-	if (IsLookOn() && CVarVDSColourGrade.GetValueOnGameThread() != 0)
+	const float Strength = IsLookOn() ? FMath::Clamp(CVarVDSColourGrade.GetValueOnGameThread(), 0.0f, 1.0f) : 0.0f;
+	if (Strength > 0.0f)
 	{
 		switch (Time)
 		{
@@ -294,6 +311,14 @@ void UVDSWorldLook::ApplyPicture(FPostProcessSettings& Settings) const
 			// Flat light: less colour, and no warm highlights.
 			Saturation.W *= 0.90; WhiteTemp -= 200.0f; HighlightGain = FVector4(1.0, 1.0, 1.0, 1.0);
 		}
+		// From no grade towards the full one.
+		auto Ease = [Strength](const FVector4& None, const FVector4& Full) { return None + (Full - None) * Strength; };
+		const FVector4 One(1.0, 1.0, 1.0, 1.0);
+		WhiteTemp = FMath::Lerp(6500.0f, WhiteTemp, Strength);
+		Saturation = Ease(FVector4(1.04, 1.04, 1.05, 1.0), Saturation);
+		Contrast = Ease(One, Contrast);
+		ShadowGain = Ease(One, ShadowGain);
+		HighlightGain = Ease(One, HighlightGain);
 	}
 	Settings.bOverride_WhiteTemp = true;
 	Settings.WhiteTemp = WhiteTemp;
@@ -323,9 +348,10 @@ void UVDSWorldLook::BuildRain()
 
 	FRandomStream Random(1871);
 	const FVector2D Corners[4] = { { -1.0, 0.0 }, { 1.0, 0.0 }, { 1.0, 1.0 }, { -1.0, 1.0 } };
-	for (int32 Section = 0; Section < 2; ++Section)
+	// Even sections are drops, odd ones splashes.
+	for (int32 Section = 0; Section < 2 * RainParts; ++Section)
 	{
-		const int32 Count = Section == 0 ? RainDrops : RainSplashes;
+		const int32 Count = ((Section & 1) == 0 ? RainDrops : RainSplashes) / RainParts;
 		TArray<FVector> Places;
 		TArray<int32> Triangles;
 		TArray<FVector> Normals;
@@ -352,8 +378,10 @@ void UVDSWorldLook::BuildRain()
 	}
 	DropMaterial = UMaterialInstanceDynamic::Create(Drop, this);
 	SplashMaterial = UMaterialInstanceDynamic::Create(Splash, this);
-	Rain->SetMaterial(0, DropMaterial);
-	Rain->SetMaterial(1, SplashMaterial);
+	for (int32 Section = 0; Section < 2 * RainParts; ++Section)
+	{
+		Rain->SetMaterial(Section, (Section & 1) == 0 ? DropMaterial : SplashMaterial);
+	}
 }
 
 void UVDSWorldLook::ApplyRain()
@@ -362,6 +390,11 @@ void UVDSWorldLook::ApplyRain()
 	if (bRaining && !Rain) BuildRain();
 	if (!Rain) return;
 	Rain->SetVisibility(bRaining);
+	const int32 Shown = FMath::Min(QualityOf(TEXT("sg.EffectsQuality")) + 1, RainParts);
+	for (int32 Section = 0; Section < 2 * RainParts; ++Section)
+	{
+		Rain->SetMeshSectionVisible(Section, Section / 2 < Shown);
+	}
 	// Drops show the light of the sky behind and around them.
 	const float Light = 1.6f * ChooseSky(Time, Weather).Luminance + (Time == EVDSTimeOfDay::Dusk || Time == EVDSTimeOfDay::Midnight ? 0.02f : 0.0f);
 	const FLinearColor Colour(Light * 0.92f, Light * 0.97f, Light);
@@ -414,7 +447,8 @@ void UVDSWorldLook::SpawnTyreSpray(float DeltaTime, const FVector& Eye)
 
 	const AVDSHighwayArena* Arena = Cast<AVDSHighwayArena>(GetOwner());
 	UVDSCrashFXSubsystem* Effects = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>();
-	if (!Arena || !Effects) return;
+	// None at Low. The effects thin out the puffs of Medium by themselves.
+	if (!Arena || !Effects || QualityOf(TEXT("sg.EffectsQuality")) == 0) return;
 	TArray<TPair<double, AVDSDestructibleVehicle*>, TInlineAllocator<64>> Near;
 	for (AVDSDestructibleVehicle* Vehicle : Arena->GetVehicles())
 	{
@@ -459,10 +493,10 @@ void UVDSWorldLook::SetMirrorActive(bool bActive)
 void UVDSWorldLook::UpdateMirror(const FVector& Eye, const FRotator& Turn)
 {
 	const ULocalPlayer* Player = GetWorld()->GetFirstLocalPlayerFromController();
-	static const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.ReflectionQuality"));
-	// The road's surface is at height 0. Low and Medium reflections are for PCs that can't draw the scene twice.
-	const bool bWanted = IsLookOn() && CVarVDSPlanarReflections.GetValueOnGameThread() != 0 && Wetness > WetEnoughForMirror
-		&& (!Quality || Quality->GetInt() >= 2) && Eye.Z > 5.0 && Eye.Z < MirrorMaxHeightCm && Player && Player->ViewportClient;
+	const int32 Level = FMath::Clamp(CVarVDSPlanarReflections.GetValueOnGameThread(), 0, 3);
+	// The road's surface is at height 0. It has no puddles at Low effects: see build_asphalt_with_wetness.
+	const bool bWanted = IsLookOn() && Level > 0 && Wetness > WetEnoughForMirror
+		&& QualityOf(TEXT("sg.EffectsQuality")) > 0 && Eye.Z > 5.0 && Eye.Z < MirrorMaxHeightCm && Player && Player->ViewportClient;
 	FSceneViewProjectionData View;
 	if (!bWanted || !Player->GetProjectionData(Player->ViewportClient->Viewport, View))
 	{
@@ -470,7 +504,9 @@ void UVDSWorldLook::UpdateMirror(const FVector& Eye, const FRotator& Turn)
 		return;
 	}
 	const FIntRect Window = View.GetConstrainedViewRect();
-	const float Scale = FMath::Clamp(CVarVDSPlanarScale.GetValueOnGameThread(), 0.1f, 1.0f);
+	const FMirrorLevel& Detail = MirrorLevels[Level - 1];
+	const float AskedScale = CVarVDSPlanarScale.GetValueOnGameThread();
+	const float Scale = AskedScale > 0.0f ? FMath::Clamp(AskedScale, 0.1f, 1.0f) : Detail.Scale;
 	const FIntPoint Size(FMath::Max(64, FMath::RoundToInt32(Window.Width() * Scale)), FMath::Max(64, FMath::RoundToInt32(Window.Height() * Scale)));
 
 	if (!Mirror)
@@ -511,6 +547,7 @@ void UVDSWorldLook::UpdateMirror(const FVector& Eye, const FRotator& Turn)
 	{
 		MirrorPicture->ResizeTarget(Size.X, Size.Y);
 	}
+	Mirror->MaxViewDistanceOverride = Detail.DistanceCm;
 	if (Rain) Mirror->HiddenComponents.AddUnique(Rain.Get());
 
 	// The camera's reflection in the road. Its up is turned over, as a picture can't be left-handed: the road's material

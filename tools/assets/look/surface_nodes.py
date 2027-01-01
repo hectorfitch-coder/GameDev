@@ -47,8 +47,23 @@ def custom(mat, description, kind, code, inputs, x=0, y=0):
     return node
 
 
+def by_quality(mat, full, medium, low, x=0, y=0):
+    """Chooses by the game's Effects setting: low at Low, medium at Medium, full above. What isn't chosen costs nothing."""
+    node = expr(mat, "QualitySwitch", x, y)
+    for pin, source in (("Default", full), ("Medium", medium), ("Low", low)):
+        link(source, node, pin)
+    return node
+
+
+def number(mat, value, x=0, y=0):
+    return expr(mat, "Constant", x, y, r=value)
+
+
 def world_noise(mat, size_cm, x=0, y=0, stretch=(1.0, 1.0, 1.0), local=False):
-    """Procedural noise from -1 to 1, with lumps of about size_cm. local keeps it still on things that move."""
+    """Procedural noise from -1 to 1, with lumps of about size_cm. local keeps it still on things that move.
+
+    Coarser at Medium effects and none at Low.
+    """
     place = expr(mat, "LocalPosition" if local else "WorldPosition", x - 500, y)
     if stretch != (1.0, 1.0, 1.0):
         scale = expr(mat, "Constant3Vector", x - 500, y + 100, constant=unreal.LinearColor(*stretch, 1.0))
@@ -56,10 +71,13 @@ def world_noise(mat, size_cm, x=0, y=0, stretch=(1.0, 1.0, 1.0), local=False):
         link(place, scaled, "A")
         link(scale, scaled, "B")
         place = scaled
-    node = expr(mat, "Noise", x, y, noise_function=unreal.NoiseFunction.NOISEFUNCTION_GRADIENT_TEX3D,
-                scale=1.0 / size_cm, levels=2, turbulence=False, output_min=-1.0, output_max=1.0)
-    link(place, node, "")  # its first input, Position, whose name follows the node's own settings
-    return node
+    noises = []
+    for levels in (2, 1):
+        node = expr(mat, "Noise", x, y + 60 * levels, noise_function=unreal.NoiseFunction.NOISEFUNCTION_GRADIENT_TEX3D,
+                    scale=1.0 / size_cm, levels=levels, turbulence=False, output_min=-1.0, output_max=1.0)
+        link(place, node, "")  # its first input, Position, whose name follows the node's own settings
+        noises.append(node)
+    return by_quality(mat, *noises, number(mat, 0.0, x, y + 200), x + 200, y)
 
 
 def texture(mat, tex, sampler, uv, x=0, y=0):

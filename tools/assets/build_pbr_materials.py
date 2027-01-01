@@ -16,7 +16,7 @@ import sys
 import unreal
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "look"))
-from surface_nodes import OUTPUT, SAMPLER, compile_material, custom, expr, link, output, texture, world_noise
+from surface_nodes import OUTPUT, SAMPLER, by_quality, compile_material, custom, expr, link, number, output, texture, world_noise
 
 PROJECT_DIR = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
 RAW_TEX_ROOT = os.path.join(PROJECT_DIR, "Content", "RawTextures")
@@ -178,7 +178,8 @@ def build_textured_pbr_material(mat_name: str, diff_tex, norm_tex, rough_tex, me
             MAT_LIB.connect_material_property(rough, "R", unreal.MaterialProperty.MP_ROUGHNESS)
 
     if ao_tex:
-        output((texture(mat, ao_tex, SAMPLER.SAMPLERTYPE_MASKS, uv, -550, 600), "R"), unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
+        hollows = (texture(mat, ao_tex, SAMPLER.SAMPLERTYPE_MASKS, uv, -550, 600), "R")
+        output(by_quality(mat, hollows, hollows, number(mat, 1.0, -550, 700), -250, 600), unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
 
     if metal_tex:
         metal = add_tex_sample(mat, metal_tex, uv, unreal.MaterialSamplerType.SAMPLERTYPE_MASKS, -550, 400)
@@ -224,9 +225,7 @@ def build_car_paint():
     MAT_LIB.connect_material_property(metallic, "", unreal.MaterialProperty.MP_METALLIC)
 
     # A film of road dirt in patches that stay with the car, as they are placed from its own centre.
-    dirt = expr(mat, "Noise", -700, 80, noise_function=unreal.NoiseFunction.NOISEFUNCTION_GRADIENT_TEX3D,
-                scale=1.0 / 60.0, levels=2, turbulence=False, output_min=-1.0, output_max=1.0)
-    link(expr(mat, "LocalPosition", -900, 80), dirt, "")
+    dirt = world_noise(mat, 60.0, -700, 80, local=True)
     output(custom(mat, "Dirt", OUTPUT.CMOT_FLOAT1, "return 0.24 + 0.16 * smoothstep(-0.1, 0.5, Dirt);", {"Dirt": dirt}, -400, 80),
            unreal.MaterialProperty.MP_ROUGHNESS)
 
