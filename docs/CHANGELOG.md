@@ -399,5 +399,5 @@
 - The Game setup page shows the mode's goal, your best score, the next medal and the medals you have won. The goal also shows on screen before a run.
 - Roadside drums stand upright; they lay on their sides before. Footways and bridge decks are concrete.
 - A test driver for Rush Hour that goes after traffic and takes a fresh car when it can.
-- `vds.CityTrim` leaves out tower walls that face away from the road, on DirectX 11 only: about 4% faster on a laptop.
-- Compiled, and all 21 layouts passed, at `60e5d93`; the last change to the towers compiled at `566a65b`. Not tried on an RTX card.
+- `vds.CityTrim` (default 3), on DirectX 11 only, leaves out tower walls that face away from the road and draws the second row of towers as plain boxes. Parked at the T-Bone start on a laptop, shadows off: 32.1 ms without, 30.7 with the first part, 26 to 27 with both. `vds.CityTrim 1` brings the second row back.
+- Compiled, and all 21 layouts passed, at `60e5d93`; the last change to the towers compiled and passed them again at `566a65b`, with the second row still in full by default. Not tried on an RTX card.

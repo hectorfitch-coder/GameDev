@@ -439,7 +439,7 @@ static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 	TEXT("City towers. 2: in full. 1: small parts stop drawing at a distance, plain boxes stand in beyond, and the further groups are boxes only. ")
 	TEXT("0: none. Applies on the next layout build or restart."));
 static TAutoConsoleVariable<int32> CVarVDSCityTrim(
-	TEXT("vds.CityTrim"), 1,
+	TEXT("vds.CityTrim"), 3,
 	TEXT("Savings in the cheap city, added together. 1: leave out the towers' back walls, which the road never sees. 2: the second row is boxes only. ")
 	TEXT("Only on DirectX 11. Applies on the next layout build or restart."));
 namespace
