@@ -19,6 +19,9 @@
       {"name": "T_UK_Oil", "zip": "large_oil_stain_seqlq3d_2k.zip", "files": "Large_Oil_Stain_seqlq3d_2K", "maps": ["BaseColor", "Opacity"]},
       {"name": "T_UK_Crack", "zip": "road_crack_sfisjpg_2k.zip", "files": "Road_Crack_sfisjpg_2K", "maps": ["Cavity"]}
     ],
+    "grass": {"name": "WildGrass", "zip": "wild_grass_vlkhcbxia_ue_mid.zip", "gltf": "vlkhcbxia_tier_2.gltf", "scale": 1.7, "cutout": true,
+              "models": ["SM_vlkhcbxia_VarA", "SM_vlkhcbxia_VarD", "SM_vlkhcbxia_VarE"],
+              "maps": {"Colour": "Textures/T_vlkhcbxia_2K_B-O.png", "Normal": "Textures/T_vlkhcbxia_2K_N.png", "ARM": "Textures/T_vlkhcbxia_2K_ORT.png"}},
     "rail": {"name": "T_UK_Rail", "zip": "modular_metal_guardrail_kit_uh5gcflfa_gltf_high.zip", "gltf": "Modular_Metal_Guardrail_Kit_uh5gcflfa_High.gltf",
              "model": "uh5gcflfa_LOD0_TIER1_000_MatID_1_0", "scale": 0.01,
              "maps": {"BaseColor": "textures/Modular_Metal_Guardrail_Kit_uh5gcflfa_High_4K_albedo.jpeg",

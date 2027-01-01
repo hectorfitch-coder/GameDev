@@ -46,4 +46,5 @@ All by Quixel Megascans, price Free, Fab Standard License, AI use allowed, downl
 | [Asphalt Road](https://www.fab.com/listings/fc52e5d3-8c95-4e0e-af45-0763cbd3ffd9) | Road surface | `asphalt_road_tiggcjdo_2k.zip` (textures, 2K) |
 | [Large Oil Stain](https://www.fab.com/listings/8845f17c-0a46-4d74-9474-099956172ebb) | Stains in the lanes | `large_oil_stain_seqlq3d_2k.zip` (textures, 2K) |
 | [Road Crack](https://www.fab.com/listings/58ea4b71-bb82-447c-a873-8ff962d114c9) | Cracks in the lanes | `road_crack_sfisjpg_2k.zip` (textures, 2K) |
+| [Wild Grass](https://www.fab.com/listings/50d9a417-73ed-4132-9421-6be3d4f7432e) | Long grass on the verges, among Poly Haven's | `wild_grass_vlkhcbxia_ue_mid.zip` (glTF, medium) |
 | [Modular Metal Guardrail Kit](https://www.fab.com/listings/e9c477ce-b9e7-47c0-946a-d6a9b9b7ac4f) | Steel barriers beside the hard shoulders, made 1.2 times taller | `modular_metal_guardrail_kit_uh5gcflfa_gltf_high.zip` (glTF, high) |

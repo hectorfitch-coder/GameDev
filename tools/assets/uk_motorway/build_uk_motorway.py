@@ -82,6 +82,12 @@ def import_model(source, model, name, work, scale, material, levels):
     return mesh
 
 
+def import_plants(plant, source, work, material):
+    # Plants are drawn by the hundred, so they lose detail early.
+    for letter, model in zip("ABC", plant["models"]):
+        import_model(source, model, f"SM_UK_{plant['name']}_{letter}", work, plant["scale"], material, ((1.0, 1.0), (0.4, 0.12), (0.12, 0.04)))
+
+
 def unpack(zips, each, work):
     """A Fab zip in a folder of its own. Returns that folder."""
     folder = os.path.join(work, "fab", each["name"])
@@ -91,6 +97,11 @@ def unpack(zips, each, work):
 
 
 def import_fab(fab, zips, work):
+    grass = fab["grass"]
+    folder = unpack(zips, grass, work)
+    for kind, file in grass["maps"].items():
+        import_map(os.path.join(folder, file), f"T_UK_{grass['name']}", kind, opengl=True)
+    import_plants(grass, os.path.join(folder, grass["gltf"]), work, build_plant_material(grass))
     for each in fab["textures"]:
         folder = unpack(zips, each, work)
         for kind in each["maps"]:
@@ -122,7 +133,8 @@ def build_plant_material(plant):
             raise RuntimeError(f"[UKMotorway] Missing T_UK_{name}_{kind}")
         return texture(mat, tex, sampler, None, -900, y)
 
-    green = (read("Colour", SAMPLER.SAMPLERTYPE_COLOR, -400), "RGB")
+    picture = read("Colour", SAMPLER.SAMPLERTYPE_COLOR, -400)
+    green = (picture, "RGB")
     dry = (read("Dry", SAMPLER.SAMPLERTYPE_COLOR, -200), "RGB") if plant.get("dry") else green
     arm = read("ARM", SAMPLER.SAMPLERTYPE_MASKS, 200)
     colour = custom(mat, "Colour", OUTPUT.CMOT_FLOAT3, """
@@ -136,7 +148,8 @@ return lerp(Green, Dry, smoothstep(0.45, 0.95, Own)) * lerp(0.75, 1.1, Other);""
     output((arm, "R"), PROPERTY.MP_AMBIENT_OCCLUSION)
     output((arm, "G"), PROPERTY.MP_ROUGHNESS)
     output(number(mat, 0.3, -400, 300), PROPERTY.MP_SPECULAR)
-    output((read("Alpha", SAMPLER.SAMPLERTYPE_MASKS, 400), "R"), PROPERTY.MP_OPACITY_MASK)
+    # Fab's pictures hold their own cut-out.
+    output((picture, "A") if plant.get("cutout") else (read("Alpha", SAMPLER.SAMPLERTYPE_MASKS, 400), "R"), PROPERTY.MP_OPACITY_MASK)
     return finish(mat)
 
 
@@ -275,13 +288,13 @@ def main():
             import_fab(sources["fab"], arguments[1], source)
     for plant in sources["plants"]:
         material = build_plant_material(plant)
-        for index in range(len(plant["models"]) if importing else 0):
-            # Plants are drawn by the hundred, so they lose detail early.
-            import_model(os.path.join(source, plant["id"], f"{plant['id']}.gltf"), plant["models"][index],
-                         f"SM_UK_{plant['name']}_{'ABC'[index]}", source, plant["scale"], material, ((1.0, 1.0), (0.4, 0.12), (0.12, 0.04)))
+        if importing:
+            import_plants(plant, os.path.join(source, plant["id"], f"{plant['id']}.gltf"), source, material)
     build_paint()
     if not importing and has("T_UK_Rail_BaseColor"):
         build_rail_material()
+    if not importing and has("T_UK_WildGrass_Colour"):
+        build_plant_material(sources["fab"]["grass"])
     # Worn British asphalt is about 0.11 bright (an estimate, to be judged in the game). Fab's picture is about 0.09 and
     # brownish, and covers 2 m. Poly Haven's is about 0.22 and covers 4 m.
     fab = has("T_UK_FabAsphalt_BaseColor")

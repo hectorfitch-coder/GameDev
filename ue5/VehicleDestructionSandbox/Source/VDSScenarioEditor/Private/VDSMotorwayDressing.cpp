@@ -181,12 +181,13 @@ namespace
 
 	struct FPlantMesh
 	{
-		const TCHAR* Names[3];
+		const TCHAR* Names[6];
 		int32 CullCm;
 	};
 	// By VDS::UK::PlantKind. Whichever of these have been imported are used.
 	const FPlantMesh PlantMeshes[VDS::UK::PlantKinds] = {
-		{ { TEXT("SM_UK_Grass_A"), TEXT("SM_UK_Grass_B"), TEXT("SM_UK_Grass_C") }, 9000 },
+		{ { TEXT("SM_UK_Grass_A"), TEXT("SM_UK_Grass_B"), TEXT("SM_UK_Grass_C"),
+			TEXT("SM_UK_WildGrass_A"), TEXT("SM_UK_WildGrass_B"), TEXT("SM_UK_WildGrass_C") }, 9000 },
 		{ { TEXT("SM_UK_Weed_A"), TEXT("SM_UK_Weed_B"), TEXT("SM_UK_Weed_C") }, 6000 },
 		{ { TEXT("SM_UK_Nettle_A"), TEXT("SM_UK_Nettle_B"), TEXT("SM_UK_Nettle_C") }, 7000 },
 		{ { TEXT("SM_UK_Shrub_A"), TEXT("SM_UK_Shrub_B"), TEXT("SM_UK_Shrub_C") }, 30000 },
@@ -457,6 +458,7 @@ void UVDSMotorwayDressing::BuildPlants(int32 Stretch, int32 Layout)
 	{
 		for (const TCHAR* Name : PlantMeshes[Kind].Names)
 		{
+			if (!Name) break;
 			if (UStaticMesh* Mesh = FindOwnAsset<UStaticMesh>(Name)) Meshes[Kind].Add(Mesh);
 		}
 		Places[Kind].SetNum(Meshes[Kind].Num());

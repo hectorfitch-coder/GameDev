@@ -6,10 +6,11 @@ import struct
 
 SIZES = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
 PARTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+STANDING = (0.7071068, 0.0, 0.0, 0.7071068)  # a quarter turn about X, for models stored lying down
 
 
 def split(source, model, target, scale=1.0):
-    """Writes target (.gltf) and its .bin: that model alone, standing at the origin, scaled, with no materials.
+    """Writes target (.gltf) and its .bin: that model alone, standing at the origin, scaled, with no materials or colours.
 
     Returns its height in metres.
     """
@@ -18,14 +19,17 @@ def split(source, model, target, scale=1.0):
     nodes = [n for n in doc["nodes"] if n.get("name") == model and "mesh" in n]
     if len(nodes) != 1:
         raise RuntimeError(f"{source} has {len(nodes)} models called {model}")
-    if any(key in nodes[0] for key in ("rotation", "scale", "matrix")):
-        raise RuntimeError(f"{model} in {source} is turned or scaled, which this script does not handle")
+    turn, sizes = nodes[0].get("rotation", [0.0, 0.0, 0.0, 1.0]), nodes[0].get("scale", [1.0, 1.0, 1.0])
+    lying = all(abs(a - b) < 1e-4 for a, b in zip(turn, STANDING))
+    if "matrix" in nodes[0] or max(sizes) - min(sizes) > 1e-6 or not (lying or abs(turn[3]) > 0.99999):
+        raise RuntimeError(f"{model} in {source} is turned or stretched in a way this script does not handle")
+    scale *= sizes[0]
     with open(os.path.join(os.path.dirname(source), doc["buffers"][0]["uri"]), "rb") as file:
         data = file.read()
 
     out, views, accessors, done = bytearray(), [], [], {}
 
-    def copy(index, is_place=False):
+    def copy(index, name=""):
         if index in done:
             return done[index]
         accessor = doc["accessors"][index]
@@ -35,9 +39,15 @@ def split(source, model, target, scale=1.0):
         start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
         raw = b"".join(data[start + i * stride:start + i * stride + size] for i in range(accessor["count"]))
         new = {key: accessor[key] for key in ("componentType", "count", "type", "normalized") if key in accessor}
-        if is_place:
-            values = [v * scale for v in struct.unpack(f"<{len(raw) // 4}f", raw)]
+        if name in ("POSITION", "NORMAL", "TANGENT"):
+            values = list(struct.unpack(f"<{len(raw) // 4}f", raw))
+            if lying:
+                step = PARTS[accessor["type"]]
+                values[1::step], values[2::step] = [-v for v in values[2::step]], values[1::step]
+            if name == "POSITION":
+                values = [v * scale for v in values]
             raw = struct.pack(f"<{len(values)}f", *values)
+        if name == "POSITION":
             stored = struct.unpack(f"<{len(values)}f", raw)
             new["min"] = [min(stored[i::3]) for i in range(3)]
             new["max"] = [max(stored[i::3]) for i in range(3)]
@@ -51,7 +61,7 @@ def split(source, model, target, scale=1.0):
 
     primitives = []
     for old in doc["meshes"][nodes[0]["mesh"]]["primitives"]:
-        primitives.append({"attributes": {key: copy(index, key == "POSITION") for key, index in old["attributes"].items()},
+        primitives.append({"attributes": {key: copy(index, key) for key, index in old["attributes"].items() if not key.startswith("COLOR")},
                            "indices": copy(old["indices"]), "mode": old.get("mode", 4)})
     name = os.path.splitext(os.path.basename(target))[0]
     os.makedirs(os.path.dirname(target), exist_ok=True)
