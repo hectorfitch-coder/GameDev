@@ -97,11 +97,12 @@ namespace VDS
 		float MinX = 0.0f, MaxX = 0.0f;
 		float MinY = 0.0f, MaxY = 0.0f;
 		float MinZ = 0.0f, MaxZ = 0.0f;
+		bool bSquare = true; // not turned from the line of the road
 	};
 
 	/**
 	 * Which pieces make up a tower's back wall: nobody on the road can see those. A back wall piece is flat to the
-	 * road, has nothing of the kind behind it, and everywhere has another at least 4 m in front of it.
+	 * road and under 1 m deep, so no slanting wall or corner, has nothing of the kind behind it, and everywhere has another at least 4 m in front of it.
 	 */
 	inline std::vector<bool> FindCityBackWall(const std::vector<CityPiece>& Pieces)
 	{
@@ -114,7 +115,7 @@ namespace VDS
 		const auto IsFlat = [](const CityPiece& P)
 		{
 			const float Deep = P.MaxY - P.MinY;
-			return P.MaxX - P.MinX >= Deep * 1.5f && P.MaxZ - P.MinZ >= Deep / 1.5f;
+			return P.bSquare && Deep <= 100.0f && P.MaxX - P.MinX >= Deep * 2.0f && P.MaxZ - P.MinZ >= Deep / 1.5f;
 		};
 		// Calls Each for the columns a piece covers, until it returns false.
 		const auto ForColumns = [](const CityPiece& P, auto&& Each)
@@ -155,6 +156,44 @@ namespace VDS
 				const Column& At = Columns.find(Key)->second;
 				return Y >= At.Farthest - SameWallCm && At.Nearest <= Y - DepthCm;
 			});
+		}
+		return Out;
+	}
+
+	/** Boxes to cast a tower's shadow: one for each of a few layers of its height, as wide and deep as the tower is there. */
+	inline std::vector<CityPiece> MakeCityShadowBoxes(const std::vector<CityPiece>& Pieces)
+	{
+		static constexpr int Layers = 6;
+		std::vector<CityPiece> Out;
+		float Bottom = 0.0f;
+		float Top = 0.0f;
+		bool bAny = false;
+		for (const CityPiece& P : Pieces)
+		{
+			if (P.MaxZ <= P.MinZ) continue;
+			Bottom = bAny ? std::min(Bottom, P.MinZ) : P.MinZ;
+			Top = bAny ? std::max(Top, P.MaxZ) : P.MaxZ;
+			bAny = true;
+		}
+		const float Step = (Top - Bottom) / Layers;
+		for (int Layer = 0; bAny && Layer < Layers; ++Layer)
+		{
+			CityPiece Box;
+			Box.MinZ = Bottom + Step * Layer;
+			Box.MaxZ = Box.MinZ + Step;
+			// The middle of the layer, so that a ledge reaching a little way into it does not widen it all.
+			const float Middle = Box.MinZ + Step * 0.5f;
+			bool bFound = false;
+			for (const CityPiece& P : Pieces)
+			{
+				if (P.MaxZ <= P.MinZ || P.MinZ > Middle || P.MaxZ < Middle) continue;
+				Box.MinX = bFound ? std::min(Box.MinX, P.MinX) : P.MinX;
+				Box.MaxX = bFound ? std::max(Box.MaxX, P.MaxX) : P.MaxX;
+				Box.MinY = bFound ? std::min(Box.MinY, P.MinY) : P.MinY;
+				Box.MaxY = bFound ? std::max(Box.MaxY, P.MaxY) : P.MaxY;
+				bFound = true;
+			}
+			if (bFound) Out.push_back(Box);
 		}
 		return Out;
 	}

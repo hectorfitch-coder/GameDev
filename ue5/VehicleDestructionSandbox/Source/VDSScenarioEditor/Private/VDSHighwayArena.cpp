@@ -116,6 +116,46 @@ namespace
 	constexpr float WaveSpeedMps = 36.0f; // ~130 km/h runaway convoy
 	constexpr int32 WaveFrameGap = 3;
 
+	/** The space each piece of a tower takes up: every instance, mesh by mesh, and then the meshes that have none. */
+	std::vector<VDS::CityPiece> MeasureTower(const AActor& Tower, int32 SideSign)
+	{
+		std::vector<VDS::CityPiece> Pieces;
+		const auto Add = [&Pieces, SideSign](const FBox& Box, bool bSquare)
+		{
+			VDS::CityPiece Piece; // without a size if there is no box
+			if (Box.IsValid)
+			{
+				const double Near = SideSign > 0 ? Box.Min.Y : -Box.Max.Y;
+				const double Far = SideSign > 0 ? Box.Max.Y : -Box.Min.Y;
+				Piece = { static_cast<float>(Box.Min.X), static_cast<float>(Box.Max.X), static_cast<float>(Near), static_cast<float>(Far),
+					static_cast<float>(Box.Min.Z), static_cast<float>(Box.Max.Z), bSquare };
+			}
+			Pieces.push_back(Piece);
+		};
+		TArray<UInstancedStaticMeshComponent*> Instanced;
+		Tower.GetComponents<UInstancedStaticMeshComponent>(Instanced);
+		for (const UInstancedStaticMeshComponent* Mesh : Instanced)
+		{
+			const FBox Shape = Mesh->GetStaticMesh() ? Mesh->GetStaticMesh()->GetBoundingBox() : FBox(ForceInit);
+			for (int32 i = 0; i < Mesh->GetInstanceCount(); ++i)
+			{
+				FTransform Instance;
+				const bool bPlaced = Shape.IsValid && Mesh->GetInstanceTransform(i, Instance, true);
+				// How far its own X axis is from lying along or across the road.
+				const FVector Along = Instance.GetUnitAxis(EAxis::X);
+				const double Turn = FMath::Min(FMath::Abs(Along.X), FMath::Abs(Along.Y));
+				Add(bPlaced ? Shape.TransformBy(Instance) : FBox(ForceInit), Turn < 0.05);
+			}
+		}
+		TArray<UStaticMeshComponent*> Meshes;
+		Tower.GetComponents<UStaticMeshComponent>(Meshes);
+		for (const UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (!Mesh->IsA<UInstancedStaticMeshComponent>() && Mesh->GetStaticMesh()) Add(Mesh->Bounds.GetBox(), true);
+		}
+		return Pieces;
+	}
+
 	/** For meshes too small or flat to be missed from shadows, ray tracing and indirect light. */
 	void MakeCheapToDraw(UPrimitiveComponent& Mesh)
 	{
@@ -406,7 +446,7 @@ static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 	TEXT("0: none. Applies on the next layout build or restart."));
 static TAutoConsoleVariable<int32> CVarVDSCityTrim(
 	TEXT("vds.CityTrim"), 3,
-	TEXT("Savings in the cheap city, added together. 1: leave out the towers' back walls, which the road never sees. 2: a plain box casts each tower's shadow. ")
+	TEXT("Savings in the cheap city, added together. 1: leave out the towers' back walls, which the road never sees. 2: plain boxes cast each tower's shadow. ")
 	TEXT("Applies on the next layout build or restart."));
 #if !UE_BUILD_SHIPPING
 static TAutoConsoleVariable<int32> CVarVDSSceneryReport(
@@ -709,29 +749,10 @@ void AVDSHighwayArena::ApplyTowerDrawDistance(const FTowerPart& Part) const
 	Mesh->SetCullDistance(VDS::CityUnscaledCm(Part.ComponentCm, SkylineViewScale));
 }
 
-void AVDSHighwayArena::RemoveBackWall(AActor& Tower, int32 SideSign)
+void AVDSHighwayArena::RemoveBackWall(AActor& Tower, const std::vector<VDS::CityPiece>& Pieces)
 {
 	TArray<UInstancedStaticMeshComponent*> Meshes;
 	Tower.GetComponents<UInstancedStaticMeshComponent>(Meshes);
-	std::vector<VDS::CityPiece> Pieces;
-	for (const UInstancedStaticMeshComponent* Mesh : Meshes)
-	{
-		const FBox Shape = Mesh->GetStaticMesh() ? Mesh->GetStaticMesh()->GetBoundingBox() : FBox(ForceInit);
-		for (int32 i = 0; i < Mesh->GetInstanceCount(); ++i)
-		{
-			FTransform Instance;
-			VDS::CityPiece Piece;
-			if (Shape.IsValid && Mesh->GetInstanceTransform(i, Instance, true))
-			{
-				const FBox Box = Shape.TransformBy(Instance);
-				const double Near = SideSign > 0 ? Box.Min.Y : -Box.Max.Y;
-				const double Far = SideSign > 0 ? Box.Max.Y : -Box.Min.Y;
-				Piece = { static_cast<float>(Box.Min.X), static_cast<float>(Box.Max.X), static_cast<float>(Near), static_cast<float>(Far),
-					static_cast<float>(Box.Min.Z), static_cast<float>(Box.Max.Z) };
-			}
-			Pieces.push_back(Piece); // one for every instance, to keep them in step
-		}
-	}
 	const std::vector<bool> Back = VDS::FindCityBackWall(Pieces);
 	size_t Next = 0;
 	int32 Removed = 0;
@@ -743,10 +764,13 @@ void AVDSHighwayArena::RemoveBackWall(AActor& Tower, int32 SideSign)
 		{
 			if (Back[Next++]) Gone.Add(i);
 		}
-		if (Gone.Num() > 0) Mesh->RemoveInstances(Gone);
+		if (Gone.Num() > 0)
+		{
+			Mesh->RemoveInstances(Gone);
+			Mesh->UpdateBounds();
+		}
 		Removed += Gone.Num();
 	}
-	UE_LOG(LogTemp, Verbose, TEXT("[VDSHighwayArena] %s: %d of %d pieces were back wall."), *Tower.GetName(), Removed, static_cast<int32>(Pieces.size()));
 	TrimmedPieces += Removed;
 }
 
@@ -756,7 +780,10 @@ void AVDSHighwayArena::ReportScenery() const
 	TArray<FString> Hide;
 	CVarVDSHideScenery.GetValueOnGameThread().ParseIntoArray(Hide, TEXT(","));
 	const bool bReport = CVarVDSSceneryReport.GetValueOnGameThread() != 0;
-	if (!bReport && Hide.Num() == 0) return;
+	// Once something has been hidden it may have to be shown again.
+	static bool bHidden = false;
+	if (!bReport && !bHidden && Hide.Num() == 0) return;
+	bHidden = Hide.Num() > 0;
 
 	struct FTotal
 	{
@@ -775,7 +802,14 @@ void AVDSHighwayArena::ReportScenery() const
 			const UStaticMesh* Shape = Mesh->GetStaticMesh();
 			if (!Shape) continue;
 			const FString Name = Shape->GetName();
-			if (Hide.ContainsByPredicate([&Name](const FString& Part) { return Name.Contains(Part); })) Mesh->SetVisibility(false);
+			static const FName HiddenTag(TEXT("VDSHideScenery")); // so that only what this hid is shown again
+			const bool bHide = Hide.ContainsByPredicate([&Name](const FString& Part) { return Name.Contains(Part); });
+			if (bHide && Mesh->IsVisible())
+			{
+				Mesh->SetVisibility(false);
+				Mesh->ComponentTags.Add(HiddenTag);
+			}
+			else if (!bHide && Mesh->ComponentTags.Remove(HiddenTag) > 0) Mesh->SetVisibility(true);
 			FTotal& Total = Totals.FindOrAdd(Name);
 			const int64 Triangles = static_cast<int64>(Shape->GetNumTriangles(0)) * Mesh->GetInstanceCount();
 			Total.Instances += Mesh->GetInstanceCount();
@@ -1850,8 +1884,10 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		Bldg.GetComponents<UStaticMeshComponent>(Meshes);
 		int32 Instances = 0;
 		const FBox Bounds = TowerBounds(Bldg);
-		if (bCheap && (CityTrimBuilt & 1) != 0) RemoveBackWall(Bldg, SideSign);
-		const bool bBoxShadow = bKeepShadow && bCheap && BoxMesh && Bounds.IsValid && (CityTrimBuilt & 2) != 0;
+		const std::vector<VDS::CityPiece> Pieces = bCheap && CityTrimBuilt > 0 ? MeasureTower(Bldg, SideSign) : std::vector<VDS::CityPiece>();
+		const bool bBoxShadow = bKeepShadow && bCheap && BoxMesh && (CityTrimBuilt & 2) != 0;
+		// A tower that casts its own shadow needs its back wall for that.
+		if (bCheap && (CityTrimBuilt & 1) != 0 && (!bKeepShadow || bBoxShadow)) RemoveBackWall(Bldg, Pieces);
 		// Each part's surface, to tell the walls from the rest.
 		const int32 FirstPart = SkylineParts.Num();
 		TArray<float> Surfaces;
@@ -1918,14 +1954,17 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			TowerShapes.Add(BldgClass, { Offset.RotateAngleAxis(-Bldg.GetActorRotation().Yaw, FVector::UpVector), Bounds.GetSize() });
 		}
 		AddBox(Bounds.GetCenter(), Bounds.GetSize(), VDS::CityBoxStartCm(VDS::CityMaxDrawDistanceCm));
-		if (bBoxShadow)
+		if (!bBoxShadow) return;
+		for (const VDS::CityPiece& Layer : VDS::MakeCityShadowBoxes(Pieces))
 		{
+			const FVector Min(Layer.MinX, SideSign > 0 ? Layer.MinY : -Layer.MaxY, Layer.MinZ);
+			const FVector Max(Layer.MaxX, SideSign > 0 ? Layer.MaxY : -Layer.MinY, Layer.MaxZ);
 			UStaticMeshComponent* Shade = NewObject<UStaticMeshComponent>(this);
 			Shade->SetMobility(EComponentMobility::Static);
 			Shade->SetStaticMesh(BoxMesh);
-			Shade->SetRelativeLocation(Bounds.GetCenter());
+			Shade->SetRelativeLocation((Min + Max) * 0.5);
 			// A little inside the walls, so that it does not darken them.
-			Shade->SetRelativeScale3D(FVector(Bounds.GetSize().X * 0.9, Bounds.GetSize().Y * 0.9, Bounds.GetSize().Z * 0.98) / 100.0);
+			Shade->SetRelativeScale3D((Max - Min) * FVector(0.9, 0.9, 1.0) / 100.0);
 			Shade->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			MakeCheapToDraw(*Shade);
 			Shade->SetCastShadow(true);

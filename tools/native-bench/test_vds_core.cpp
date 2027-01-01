@@ -1632,6 +1632,29 @@ namespace
 		FlatWall(6000.0f, 9000.0f, 200.0f, 0.0f, 3000.0f, false);
 		Check(FindCityBackWall(Pieces) == Expected, "Of two slabs only the last wall goes, and a thin screen stays whole");
 		Check(FindCityBackWall({}).empty(), "A tower of no pieces is no trouble");
+
+		// At the back a slanting panel, one turned a little, and a corner block take part of a side with them.
+		Pieces.clear();
+		Expected.clear();
+		FlatWall(0.0f, 3000.0f, 0.0f, 0.0f, 3000.0f, false);
+		Pieces.push_back({ 0.0f, 290.0f, 2900.0f, 3050.0f, 0.0f, 300.0f });
+		Pieces.back().bSquare = false;
+		Pieces.push_back({ 300.0f, 580.0f, 2850.0f, 2980.0f, 300.0f, 600.0f });
+		Pieces.push_back({ 2600.0f, 3000.0f, 2800.0f, 3000.0f, 600.0f, 900.0f });
+		const std::vector<bool> Cut = FindCityBackWall(Pieces);
+		const std::size_t First = Expected.size();
+		Check(!Cut[First] && !Cut[First + 2], "Turned panels and corner blocks at the back are kept");
+
+		// A wide podium with a narrow tower on it.
+		Pieces.clear();
+		Expected.clear();
+		FlatWall(0.0f, 6000.0f, 0.0f, 0.0f, 3000.0f, false);
+		FlatWall(0.0f, 6000.0f, 6000.0f, 0.0f, 3000.0f, true);
+		FlatWall(1500.0f, 3000.0f, 1500.0f, 3000.0f, 18000.0f, false);
+		FlatWall(1500.0f, 3000.0f, 3000.0f, 3000.0f, 18000.0f, true);
+		const std::vector<CityPiece> Shade = MakeCityShadowBoxes(Pieces);
+		Check(Shade.size() == 6 && Shade[0].MaxX - Shade[0].MinX >= 6000.0f && Shade[1].MaxX - Shade[1].MinX < 1600.0f
+			&& Shade[5].MaxZ > 17990.0f && MakeCityShadowBoxes({}).empty(), "The shadow boxes follow a tower that steps in");
 	}
 
 	void TestCityDetail()

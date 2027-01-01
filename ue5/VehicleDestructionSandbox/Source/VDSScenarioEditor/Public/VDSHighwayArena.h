@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "VDSTypes.h"
+#include "Core/CityDetail.h"
 #include "Core/TrafficLayout.h"
 #include "Core/ScenarioModel.h"
 #include "MaterialTypes.h"
@@ -331,8 +332,8 @@ private:
 	/** Sets the towers' draw distances again when the view distance setting changes. */
 	void UpdateSkylineDrawDistances();
 	void ApplyTowerDrawDistance(const FTowerPart& Part) const;
-	/** Takes away the pieces of a tower that only someone behind it could see. SideSign is its side of the road. */
-	void RemoveBackWall(AActor& Tower, int32 SideSign);
+	/** Takes away the pieces of a tower that only someone behind it could see. Pieces are as MeasureTower gives them. */
+	void RemoveBackWall(AActor& Tower, const std::vector<VDS::CityPiece>& Pieces);
 #if !UE_BUILD_SHIPPING
 	/** What vds.SceneryReport and vds.HideScenery ask for. */
 	void ReportScenery() const;
