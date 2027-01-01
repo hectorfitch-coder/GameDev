@@ -14,6 +14,8 @@ class UProceduralMeshComponent;
 class USoundBase;
 class USpotLightComponent;
 class USpringArmComponent;
+class UStaticMesh;
+class UStaticMeshComponent;
 class UVDSDeformationComponent;
 class UVDSSoftBodyComponent;
 class AVDSDebrisPiece;
@@ -297,6 +299,34 @@ private:
 	void SpawnLoosePart(const TArray<FVDSCutSection>& Sections, const FTransform& MeshTransform, bool bSheetMetal, float MassKg, const FVector& LocalVelCm);
 	void RebuildBodyAndWheelMeshes();
 	bool TryBuildBodyFromStaticMesh();
+
+	/** Fills BodyMesh with this car's own copy of the shared body, which can then crumple and lose parts. */
+	bool BuildDeformableBody();
+	/** The same for every car of one model. */
+	int32 GetBodyPatternKey() const;
+	void BindBodyToDeformation();
+
+	/** Shows the shared body and glass on an undamaged car. The car has no copy of its own until ShowDeformableBody. */
+	void ShowIntactBody();
+
+	/** Swaps the shared body for the car's own copy. Called before the first damage is drawn. */
+	void ShowDeformableBody();
+	bool BuildAndBindDeformableBody();
+
+	/** Builds the car's own copy, still hidden, when the player is about to reach it. */
+	void PrepareForCrash();
+
+	/** Shows the shared wheel. Wheels do not bend, so only one that loses its tyre or comes off needs its own copy. */
+	bool ShowIntactWheel(int32 WheelIndex);
+	void ShowDeformableWheel(int32 WheelIndex);
+	void HideIntactMeshes();
+
+	/** Nobody looks through a traffic car's cameras or hears its own sounds, so these leave the scene. */
+	void SetPlayerPartsActive(bool bActive);
+
+	/** The separate bonnet, bumpers and doors of the built-in body, which an imported body does without. */
+	void SetOverlayPanelsActive(bool bActive);
+
 	bool TryBuildWheelFromStaticMesh(int32 WheelIndex, UProceduralMeshComponent* WheelComp);
 	void BuildSubdividedBoxSections(const FVector& DimensionsCm);
 	void BuildHingedBonnetAndBumpers(const FVector& DimensionsCm);
@@ -319,6 +349,33 @@ private:
 	/** Set only while this is the soft-body SUV. */
 	UPROPERTY()
 	TObjectPtr<UVDSSoftBodyComponent> SoftBody;
+
+	/**
+	 * The undamaged car: meshes shared by every car of this kind, which Unreal draws with Nanite and with one
+	 * ray tracing structure between them. The deformable meshes above are a full copy for each car.
+	 */
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> IntactBody;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> IntactGlass;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> IntactWheels;
+
+	bool bIntactBodyShown = false;
+	bool bIntactWheelShown[4] = { false, false, false, false };
+	bool bDeformableBodyBuilt = false;
+
+	/** How the imported body is placed in the chassis box. */
+	struct FBodyFit
+	{
+		FVector RawCentre = FVector::ZeroVector;
+		float RawGroundZ = 0.0f;
+		float GroundRestZ = 0.0f;
+		bool bRotateYToX = false;
+	};
+	FBodyFit BodyFit;
 
 	bool bHeavyImpactSent = false;
 	bool bPersonHullActive = false;

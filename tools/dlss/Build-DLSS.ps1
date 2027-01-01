@@ -69,8 +69,8 @@ New-Item -ItemType Directory -Force $LogoDir | Out-Null
 Copy-Item -LiteralPath $Logo $LogoDir -Force
 if (-not (Test-Path -LiteralPath (Join-Path $LogoDir 'nvidia_logo.png'))) { throw "NVIDIA logo was not staged into $LogoDir." }
 
-# The launcher goes next to the exe, so a copy of that folder starts on another PC.
-Copy-Item (Join-Path $Root 'Play-Pileup-Lab-DLSS.bat') $Exe.DirectoryName -Force
+# The launchers and the speed test go next to the exe, so a copy of that folder starts on another PC.
+Copy-Item (Join-Path $Root 'Play-Pileup-Lab-DLSS.bat'), (Join-Path $Root 'Play-Pileup-Lab-DLSS-Safe.bat'), (Join-Path $Root 'Speed-Test.bat') $Exe.DirectoryName -Force
 
 $Forbidden = Get-ChildItem -LiteralPath $Archive -Recurse -Filter 'nvngx_dlssnr.dll'
 if ($Forbidden) { throw "nvngx_dlssnr.dll must not be in the build: $($Forbidden.FullName -join ', ')" }

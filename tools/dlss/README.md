@@ -10,6 +10,11 @@ The normal game does not use any of this.
 To play on another PC, copy the whole folder that holds the packaged `VehicleDestructionSandbox.exe` and the
 copy of `Play-Pileup-Lab-DLSS.bat` next to it, then run that copy. Starting the exe directly leaves DLSS off.
 
+`Speed-Test.bat`, in the same folder, measures the game on that PC in about four minutes with nobody at the controls:
+the cost of each graphics setting, then a crash into 30 cars. It opens the folder with the results and pictures to send back.
+
+If cars are missing or look wrong, start `Play-Pileup-Lab-DLSS-Safe.bat` instead: it draws every car the older, slower way.
+
 In game: **F8** switches DLSS, frame generation and Reflex together; **F10** asks for Neural Rendering.
 The top-left card says what is really on, or why not. `-slno` on the command line turns Streamline off.
 
