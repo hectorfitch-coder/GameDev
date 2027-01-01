@@ -16,9 +16,10 @@ namespace
 {
 	const FVector PlateCentre(0.0, 1000000.0, 0.0);
 	constexpr float SettleSeconds = 0.4f; // for the springs, before the test begins
+	constexpr float RollSeconds = 0.7f;   // at speed, for the same reason
 	constexpr float KeyHold = 0.6f;
 
-	const TCHAR* TestNames[] = { TEXT("0-100"), TEXT("turn at 80"), TEXT("lane change at 100"), TEXT("stop from 100"), TEXT("handbrake turn at 80") };
+	const TCHAR* TestNames[] = { TEXT("0-100"), TEXT("turn at 80"), TEXT("lane change at 100"), TEXT("lane change to the left at 100"), TEXT("stop from 100"), TEXT("handbrake turn at 80") };
 
 	void SetConsole(const TCHAR* Name, float Value)
 	{
@@ -65,6 +66,11 @@ void UVDSHandlingTestSubsystem::PlanRuns()
 			Run.bSoft = true;
 			AddAll(Run);
 		}
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("VDSHandlingLanes")))
+	{
+		Runs.RemoveAll([](const FRun& Each) { return Each.Fps != 60.0f || (Each.Test != ETest::LaneChange && Each.Test != ETest::LaneChangeLeft); });
+		return;
 	}
 	Run = FRun();
 	for (const EVDSVehicleCategory Category : { EVDSVehicleCategory::SUV, EVDSVehicleCategory::Van, EVDSVehicleCategory::Bus, EVDSVehicleCategory::Lorry })
@@ -143,7 +149,7 @@ void UVDSHandlingTestSubsystem::Begin(const FRun& Run)
 	Elapsed = -SettleSeconds;
 	Frames = 0;
 	PeakDrift = PeakLean = CourseSum = SpeedSum = SumSeconds = Settled = 0.0f;
-	bBegun = false;
+	bMoving = bBegun = false;
 }
 
 bool UVDSHandlingTestSubsystem::Drive(const FRun& Run, float DeltaTime)
@@ -152,17 +158,23 @@ bool UVDSHandlingTestSubsystem::Drive(const FRun& Run, float DeltaTime)
 	if (Elapsed < 0.0f) return false;
 
 	UBoxComponent* Box = Car->ChassisBox;
+	if (!bMoving)
+	{
+		bMoving = true;
+		Elapsed = Run.Test == ETest::Launch ? 0.0f : -RollSeconds;
+		const float Kmh = Run.Test == ETest::Launch ? 0.0f : (Run.Test == ETest::Turn || Run.Test == ETest::Handbrake ? 80.0f : 100.0f);
+		// ResetVehicle tells the destructible SUV about the sudden speed, or it would take it for a crash.
+		const float Road = Car->RoadFrictionMultiplier;
+		Car->ResetVehicle(Car->GetActorTransform(), Kmh / 3.6f, Run.Category, false);
+		Car->RoadFrictionMultiplier = Road;
+		return false;
+	}
 	if (!bBegun)
 	{
 		bBegun = true;
 		Elapsed = 0.0f;
 		StartAt = Car->GetActorLocation();
 		StartYaw = static_cast<float>(Car->GetActorRotation().Yaw);
-		const float Kmh = Run.Test == ETest::Launch ? 0.0f : (Run.Test == ETest::Turn || Run.Test == ETest::Handbrake ? 80.0f : 100.0f);
-		// ResetVehicle tells the destructible SUV about the sudden speed, or it would take it for a crash.
-		const float Road = Car->RoadFrictionMultiplier;
-		Car->ResetVehicle(Car->GetActorTransform(), Kmh / 3.6f, Run.Category, false);
-		Car->RoadFrictionMultiplier = Road;
 		LastCourse = StartYaw;
 		return false;
 	}
@@ -197,8 +209,9 @@ bool UVDSHandlingTestSubsystem::Drive(const FRun& Run, float DeltaTime)
 		return Elapsed >= 4.0f;
 
 	case ETest::LaneChange:
+	case ETest::LaneChangeLeft:
 		Car->ThrottleInput = 0.2f;
-		Car->SteerInput = Elapsed < KeyHold ? 1.0f : (Elapsed < 2.0f * KeyHold ? -1.0f : 0.0f);
+		Car->SteerInput = (Run.Test == ETest::LaneChange ? 1.0f : -1.0f) * (Elapsed < KeyHold ? 1.0f : (Elapsed < 2.0f * KeyHold ? -1.0f : 0.0f));
 		return Elapsed >= 2.0f * KeyHold + 2.0f;
 
 	case ETest::Brake:
@@ -238,8 +251,9 @@ void UVDSHandlingTestSubsystem::Report(const FRun& Run)
 		break;
 	}
 	case ETest::LaneChange:
+	case ETest::LaneChangeLeft:
 		Result = FString::Printf(TEXT("moved %.1f m, drift %.1f deg, ends %.1f deg off"), Moved.Y * 0.01, PeakDrift, Turned);
-		bOk &= PeakDrift < 9.0f && FMath::Abs(Turned) < 6.0f && (bHeavy || Moved.Y > 200.0);
+		bOk &= PeakDrift < 9.0f && FMath::Abs(Turned) < 6.0f && (bHeavy || (Run.Test == ETest::LaneChange ? Moved.Y : -Moved.Y) > 200.0);
 		break;
 	case ETest::Brake:
 		Result = FString::Printf(TEXT("%.1f m, drift %.1f deg"), Moved.Size2D() * 0.01, PeakDrift);

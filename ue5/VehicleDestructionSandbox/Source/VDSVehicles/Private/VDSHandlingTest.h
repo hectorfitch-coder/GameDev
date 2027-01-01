@@ -10,6 +10,7 @@ class AVDSDestructibleVehicle;
 /**
  * -VDSHandlingTest: puts the player's vehicles through road tests on an empty plate 10 km from the road, writes each
  * result to the log as [VDSHandling], and closes the game. Needs no graphics: add -nullrhi to run it fast.
+ * -VDSHandlingLanes runs only the lane changes, for the car and the destructible SUV.
  * The same tests, without Unreal, are in tools/native-bench/test_car_handling.cpp.
  */
 UCLASS()
@@ -26,7 +27,7 @@ protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 
 private:
-	enum class ETest : uint8 { Launch, Turn, LaneChange, Brake, Handbrake, Count };
+	enum class ETest : uint8 { Launch, Turn, LaneChange, LaneChangeLeft, Brake, Handbrake, Count };
 
 	struct FRun
 	{
@@ -63,6 +64,7 @@ private:
 	float SpeedSum = 0.0f;
 	float SumSeconds = 0.0f;
 	float Settled = 0.0f;
+	bool bMoving = false; // given its speed
 	bool bBegun = false;
 	FVector StartAt = FVector::ZeroVector;
 };
