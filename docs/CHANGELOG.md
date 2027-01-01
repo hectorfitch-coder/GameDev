@@ -380,3 +380,10 @@
 - All 21 layouts, one run of each mode, effects, sound, and saving and loading passed. The three launchers start. Not tried on an RTX card, and the full speed test has not been run.
 - On DX12 this laptop draws no scenery and logs 46 pipeline errors, the same ones as test 2.
 - `Test-Scene.ps1` saves and loads a scene with the real keys. `Test-Launchers.ps1` starts each launcher and times parked traffic. `Test-Extras.ps1` takes pictures of each mode.
+
+## 2027-01-01 (Crash Sounds and Effects)
+
+- **Sound:** 65 new sounds from CC0 Freesound recordings and synthesis, built by `tools/assets/crash_fx`. Crashes are layered, fall off with distance and share a limited number of voices. Concrete, bending metal, wind, traffic and far crashes have their own sounds. A limiter keeps the whole mix from distorting.
+- **Effects:** smoke, flames and explosions use CC0 Unity Labs flipbooks. Sparks, fragments and marks use fixed buffers, and at most 150 loose pieces move at once. Far effects are thinned.
+- **Feel:** hits shake every camera and rumble the gamepad by their force.
+- **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit]` shows, pictures and times every effect, and `VDS.RecordAudio <seconds> <name>` records the sound.

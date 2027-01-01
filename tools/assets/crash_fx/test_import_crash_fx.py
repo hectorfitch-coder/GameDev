@@ -143,7 +143,7 @@ def script_names():
 def main():
     s = script_names()
     loops, shots, cues = s["LOOP_BANKS"], s["ONE_SHOT_BANKS"], s["UI_CUES"]
-    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip")]
+    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip", "SmokeFlameFlip")]
 
     with tempfile.TemporaryDirectory() as root:
         wavs, tex = os.path.join(root, "wavs"), os.path.join(root, "tex")
@@ -177,8 +177,11 @@ def main():
             assert props["never_stream"] is True
             assert props["srgb"] and props["max_texture_size"] == 2048
             assert props["address_x"] == props["address_y"] == "TextureAddress.TA_CLAMP"
-        smoke = good.assets[materials[0]].props
-        assert smoke["translucency_lighting_mode"].endswith("PER_VERTEX_NON_DIRECTIONAL")
+        for path in (materials[0], materials[5]):
+            props = good.assets[path].props
+            assert props["translucency_lighting_mode"].endswith("PER_VERTEX_NON_DIRECTIONAL")
+            assert props["shading_model"] == "MaterialShadingModel.MSM_DEFAULT_LIT"
+            assert props["blend_mode"] == "BlendMode.BLEND_TRANSLUCENT"
         for path in (materials[1], materials[4]):
             assert good.assets[path].props["blend_mode"] == "BlendMode.BLEND_TRANSLUCENT"
             assert good.assets[path].props["shading_model"] == "MaterialShadingModel.MSM_UNLIT"
@@ -188,9 +191,19 @@ def main():
             if source.kind == "TextureCoordinate":
                 coords[target.path].add(source.props["coordinate_index"])
         assert coords[materials[0]] == coords[materials[1]] == coords[materials[4]] == {0, 1, 2}
+        assert coords[materials[5]] == {0, 1, 2, 3}
+        sheets = {source.props["texture"].path for source, _, target, _ in good.links
+                  if source.kind == "TextureSample" and target.path == materials[5]}
+        assert sheets == {textures[0], textures[1]}, sheets
+        # All the work of the two separate materials is in the combined one, up to the depth fade.
+        def graph(path):
+            return {(a.kind, t.kind, p) for a, _, t, p in good.links
+                    if t and t.path == path and t.kind != "DepthFade"}
+        assert graph(materials[0]) <= graph(materials[5]), graph(materials[0]) - graph(materials[5])
+        assert graph(materials[1]) <= graph(materials[5]), graph(materials[1]) - graph(materials[5])
         emissive = {t for t in materials for source, _, target, pin in good.links
                     if target is None and source.path == t and pin.endswith("MP_EMISSIVE_COLOR")}
-        assert emissive == {materials[1], materials[4]}
+        assert emissive == {materials[1], materials[4], materials[5]}
         # A glint is a smoother, shinier fragment, not a light of its own.
         bits = {pin.split(".")[-1]: source for source, _, target, pin in good.links
                 if target is None and source.path == materials[2]}
@@ -217,7 +230,7 @@ def main():
         for path in ("/Game/Audio/SFX_Crunch_01", "/Game/Textures/T_VDS_FlameFlip"):
             bad = Fake(no_import=[path], existing=[path])
             assert bad.run() is not None and path not in bad.saved
-        assert materials[1] not in bad.saved and materials[0] in bad.saved
+        assert materials[1] not in bad.saved and materials[5] not in bad.saved and materials[0] in bad.saved
 
         for path in ("/Game/Audio/UI_TargetHit", "/Game/Textures/T_VDS_SmokeFlip", materials[3]):
             assert Fake(no_save=[path]).run() is not None, path
@@ -232,13 +245,30 @@ def main():
         os.environ["VDS_FX_WAVS"] = os.path.join(root, "nowhere")
         books = Fake(existing=materials)
         assert books.run() is None
-        flip_materials = [materials[0], materials[1], materials[2], materials[4]]
+        flip_materials = [materials[0], materials[1], materials[2], materials[4], materials[5]]
         assert sorted(books.saved) == sorted(textures + flip_materials), books.saved
         assert sorted(books.reset) == sorted(flip_materials)
         os.environ["VDS_FX_WAVS"] = wavs
         os.environ["VDS_FX_ONLY"] = "Flipbooks,WindLoop"
         both = Fake()
         assert both.run() is None and set(both.saved) == set(textures + flip_materials) | {"/Game/Audio/SFX_WindLoop_01"}
+        # One material or texture, named, and nothing else. No sounds are needed.
+        os.environ["VDS_FX_WAVS"] = os.path.join(root, "nowhere")
+        for path in materials + textures:
+            os.environ["VDS_FX_ONLY"] = path.rsplit("/", 1)[1]
+            one = Fake(existing=materials + textures)
+            assert one.run() is None and one.saved == [path], (path, one.saved)
+        os.environ["VDS_FX_ONLY"] = "M_VDS_SmokeFlameFlip"
+        one = Fake(existing=textures)
+        assert one.run() is None
+        assert {s.props["texture"] for s, _, _, _ in one.links if s.kind == "TextureSample"} \
+            == {one.assets[textures[0]], one.assets[textures[1]]}
+        bare = Fake(existing=textures[:1])
+        assert textures[1] in str(bare.run()) and not bare.saved
+        os.environ["VDS_FX_ONLY"] = "M_VDS_SmokeFlameFlip,T_VDS_FlameFlip"
+        pair = Fake(existing=textures[:1])
+        assert pair.run() is None and sorted(pair.saved) == sorted([materials[5], textures[1]]), pair.saved
+        os.environ["VDS_FX_WAVS"] = wavs
         os.environ["VDS_FX_ONLY"] = "Wind"
         assert Fake(existing=materials).run() is not None
         del os.environ["VDS_FX_ONLY"]
