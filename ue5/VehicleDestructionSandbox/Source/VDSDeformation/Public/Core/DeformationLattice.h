@@ -122,6 +122,11 @@ namespace VDS
 		float PastSpeedSq = 0.0f;   // the same, squared and added up over earlier crashes
 	};
 
+	// A latch gives before the hinges do, so a panel swings open before it comes off. As a share of the limit at which it comes
+	// off: above what the real crash tests reach, because their doors and bonnets stayed shut.
+	inline constexpr float DoorLatchRatio = 0.75f;
+	inline constexpr float BonnetLatchRatio = 0.90f;
+
 	class VDS_CORE_API DeformationLattice
 	{
 	public:

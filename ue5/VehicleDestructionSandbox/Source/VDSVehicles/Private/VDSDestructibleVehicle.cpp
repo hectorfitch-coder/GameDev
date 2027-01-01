@@ -2717,7 +2717,7 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 	if (!bUsingImportedStaticMesh && BonnetMesh && bBonnetAttached && DeformationComponent)
 	{
 		const float BonnetStress = DeformationComponent->GetBonnetStressRatio();
-		if (BonnetStress >= 0.45f)
+		if (BonnetStress >= VDS::BonnetLatchRatio)
 		{
 			const float TargetAngle = FMath::Clamp(14.0f + BonnetStress * 28.0f + FMath::Max(0.0f, SpeedMps * 1.15f), 12.0f, 72.0f);
 			const float SpringForce = (TargetAngle - BonnetFlapAngleDeg) * 26.0f + DecelCmS * 0.008f;
@@ -2758,7 +2758,7 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 		if (LeftDoorMesh && bLeftDoorAttached)
 		{
 			const float DStress = DeformationComponent->GetPartStressRatioByName(TEXT("DoorFrontLeft"));
-			if (DStress >= 0.40f)
+			if (DStress >= VDS::DoorLatchRatio)
 			{
 				const float TargetDeg = FMath::Clamp(12.0f + DStress * 30.0f - YawRate * 0.16f, 4.0f, 68.0f);
 				LeftDoorSwingVel += (TargetDeg - LeftDoorSwingDeg) * 18.0f * DeltaSeconds;
@@ -2770,7 +2770,7 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 		if (RightDoorMesh && bRightDoorAttached)
 		{
 			const float DStress = DeformationComponent->GetPartStressRatioByName(TEXT("DoorFrontRight"));
-			if (DStress >= 0.40f)
+			if (DStress >= VDS::DoorLatchRatio)
 			{
 				const float TargetDeg = FMath::Clamp(12.0f + DStress * 30.0f + YawRate * 0.16f, 4.0f, 68.0f);
 				RightDoorSwingVel += (TargetDeg - RightDoorSwingDeg) * 18.0f * DeltaSeconds;

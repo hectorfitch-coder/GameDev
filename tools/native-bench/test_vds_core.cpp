@@ -464,6 +464,13 @@ namespace
 		return Off;
 	}
 
+	bool LatchesHold(const VDS::DeformationLattice& Car)
+	{
+		return Car.GetPartStressRatio(VDS::DetachablePartId::DoorFrontLeft) < VDS::DoorLatchRatio
+			&& Car.GetPartStressRatio(VDS::DetachablePartId::DoorFrontRight) < VDS::DoorLatchRatio
+			&& Car.GetPartStressRatio(VDS::DetachablePartId::Bonnet) < VDS::BonnetLatchRatio;
+	}
+
 	// US government crash tests (NHTSA): see the figures beside CrushPerSpeed. No door, wheel, bonnet or bumper came off in them.
 	void TestRealCrashFigures()
 	{
@@ -484,20 +491,20 @@ namespace
 				Crash(Wall, Nose, Back, 56.0f, Contacts, 1.0f);
 				Shallow = std::min(Shallow, Wall.GetMaxDisplacementMeters());
 				Deep = std::max(Deep, Wall.GetMaxDisplacementMeters());
-				Check(PartsOff(Wall) == 0, "A 56 km/h wall crash leaves every part on, as in the real tests");
+				Check(PartsOff(Wall) == 0 && LatchesHold(Wall), "A 56 km/h wall crash leaves every part on, as in the real tests");
 			}
 			Check(Shallow > 0.43f && Deep < 0.79f, "A 56 km/h wall crushes the nose about 0.61 m, within 30%");
 			Check(Deep < Shallow * 1.15f, "Crush hardly depends on how many contacts the crash arrives in");
 
 			VDS::DeformationLattice Rear(Category, 7, 4, 11), Fast(Category, 7, 4, 11), Bumped(Category, 7, 4, 11), Once(Category, 7, 4, 11), Twice(Category, 7, 4, 11);
 			Crash(Rear, Tail, Forward, 36.0f, 5, 1.0f);
-			Check(PartsOff(Rear) == 0 && Rear.GetMaxDisplacementMeters() > 0.20f && Rear.GetMaxDisplacementMeters() < 0.45f,
+			Check(PartsOff(Rear) == 0 && LatchesHold(Rear) && Rear.GetMaxDisplacementMeters() > 0.20f && Rear.GetMaxDisplacementMeters() < 0.45f,
 				"Being hit from behind at 80 km/h crushes the tail 0.26 to 0.40 m and leaves every part on");
 			for (const float Along : { -0.7f, -0.4f, 0.0f, 0.4f, 0.7f })
 			{
 				VDS::DeformationLattice Door(Category, 7, 4, 11);
 				Crash(Door, { Side.x, Side.y, Along * Size.z * 0.5f }, Across, 28.0f, 5, 1.0f);
-				Check(PartsOff(Door) == 0 && Door.GetMaxDisplacementMeters() > 0.15f && Door.GetMaxDisplacementMeters() < 0.35f,
+				Check(PartsOff(Door) == 0 && LatchesHold(Door) && Door.GetMaxDisplacementMeters() > 0.15f && Door.GetMaxDisplacementMeters() < 0.35f,
 					"A 62 km/h side test crushes the side about 0.23 m wherever it lands and leaves every part on");
 			}
 			for (const float Degrees : { 15.0f, 30.0f, 45.0f, 60.0f })
@@ -505,7 +512,7 @@ namespace
 				const float Angle = Degrees * 0.0174533f;
 				VDS::DeformationLattice Angled(Category, 7, 4, 11);
 				Crash(Angled, Nose, { -std::sin(Angle), 0.0f, -std::cos(Angle) }, 56.0f, 5, 1.0f);
-				Check(PartsOff(Angled) == 0 && Angled.GetMaxDisplacementMeters() < Deep * 1.1f, "An angled hit on the nose goes no deeper than a square one");
+				Check(PartsOff(Angled) == 0 && LatchesHold(Angled) && Angled.GetMaxDisplacementMeters() < Deep * 1.1f, "An angled hit on the nose goes no deeper than a square one");
 			}
 			{
 				// A light scrape just before the wall must not hide part of the crash.
