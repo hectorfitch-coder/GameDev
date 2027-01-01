@@ -1337,9 +1337,14 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 	const FLinearColor DashCol = bUK ? VDSUKMotorway::PaintWhite : FLinearColor(0.92f, 0.92f, 0.94f);
 	const FLinearColor ShoulderCol = bUK ? DashCol : FLinearColor(0.92f, 0.72f, 0.12f);
 	const float EdgeHalf = bUK ? VDS::UK::EdgeLineHalfWidth : 13.0f;
+	auto AddEdgeLine = [&](float From, float To, float Y, const FLinearColor& Col)
+	{
+		if (bUK) Mesh.AddMark(From, To, Y, 1.7f, EdgeHalf, Col);
+		else Mesh.AddRun(2, From, To, Y, 1.0f, EdgeHalf, 0.7f, Col);
+	};
 	for (const float Y : { 725.0f, VDS::Road::FarCentreY - 725.0f, VDS::Road::FarCentreY + 725.0f })
 	{
-		AddRun(2, Y, 1.0f, EdgeHalf, 0.7f, ShoulderCol);
+		AddEdgeLine(X0, X1, Y, ShoulderCol);
 	}
 	{
 		// The near-side line becomes a broken one across the mouth of a joining road.
@@ -1347,16 +1352,16 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 		if (bCentre && GetNearSideGap(Layout, HalfW, HalfW, GapMin, GapMax))
 		{
 			const float BrokenMax = (Layout == EVDSCrashPreset::SlipRoadMerge) ? GapMax + 2600.0f : GapMax;
-			Mesh.AddRun(2, X0, GapMin, -725.0f, 1.0f, EdgeHalf, 0.7f, ShoulderCol);
-			Mesh.AddRun(2, BrokenMax, X1, -725.0f, 1.0f, EdgeHalf, 0.7f, ShoulderCol);
+			AddEdgeLine(X0, GapMin, -725.0f, ShoulderCol);
+			AddEdgeLine(BrokenMax, X1, -725.0f, ShoulderCol);
 			for (float X = GapMin; X < BrokenMax - 100.0f; X += 300.0f)
 			{
-				Mesh.AddRun(2, X, X + 150.0f, -725.0f, 1.0f, EdgeHalf, 0.7f, DashCol);
+				AddEdgeLine(X, X + 150.0f, -725.0f, DashCol);
 			}
 		}
 		else
 		{
-			AddRun(2, -725.0f, 1.0f, EdgeHalf, 0.7f, ShoulderCol);
+			AddEdgeLine(X0, X1, -725.0f, ShoulderCol);
 		}
 	}
 	for (float X = X0 + 400.0f; !bUK && X < X1 - 400.0f; X += 1200.0f)
@@ -2305,6 +2310,7 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 		Nearest.Sort([](float A, float B) { return FMath::Abs(A) < FMath::Abs(B); });
 		for (int32 i = 0; i < 3; ++i) OverpassWorldXs[i] = Nearest[i];
 	}
+	const float ParapetX = bUKBuilt ? VDS::UK::BridgeHalfWidth - 60.0f : 135.0f;
 	for (int32 b = 0; b < 3; ++b)
 	{
 		const float BX = OverpassWorldXs[b];
@@ -2312,10 +2318,10 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 		SpawnPed(FVector(BX - 55.0f, -HalfW - 220.0f, 720.0f), 90.0f, true, FVector(BX - 55.0f, FarHalfW + 220.0f, 720.0f));
 		SpawnPed(FVector(BX + 55.0f, FarHalfW + 220.0f, 720.0f), -90.0f, true, FVector(BX + 55.0f, -HalfW - 220.0f, 720.0f));
 		// Spectators looking down over the motorway from behind the bridge parapet
-		SpawnPed(FVector(BX - 135.0f, -260.0f + b * 140.0f, 720.0f), 180.0f, false, FVector::ZeroVector);
+		SpawnPed(FVector(BX - ParapetX, -260.0f + b * 140.0f, 720.0f), 180.0f, false, FVector::ZeroVector);
 		if (b < 2)
 		{
-			SpawnPed(FVector(BX + 135.0f, 280.0f - b * 120.0f, 720.0f), 0.0f, false, FVector::ZeroVector);
+			SpawnPed(FVector(BX + ParapetX, 280.0f - b * 120.0f, 720.0f), 0.0f, false, FVector::ZeroVector);
 		}
 	}
 

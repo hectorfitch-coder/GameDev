@@ -61,12 +61,17 @@ def import_plant(source, plant, index, material):
     for slot in range(len(mesh.static_materials)):
         mesh.set_material(slot, material)
 
+    # Nanite, on by default for imports, would thin the leaves where it isn't supported.
+    meshes = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+    nanite = meshes.get_nanite_settings(mesh)
+    nanite.set_editor_property("enabled", False)
+    meshes.set_nanite_settings(mesh, nanite, True)
     # Plants are drawn by the hundred, so they lose detail early.
-    options = unreal.EditorScriptingMeshReductionOptions()
+    options = unreal.StaticMeshReductionOptions()
     options.set_editor_property("auto_compute_lod_screen_size", False)
     options.set_editor_property("reduction_settings", [
-        unreal.EditorScriptingMeshReductionSettings(percent, size) for percent, size in ((1.0, 1.0), (0.4, 0.12), (0.12, 0.04))])
-    levels = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem).set_lods(mesh, options)
+        unreal.StaticMeshReductionSettings(percent, size) for percent, size in ((1.0, 1.0), (0.4, 0.12), (0.12, 0.04))])
+    levels = meshes.set_lods(mesh, options)
     if levels != 3:
         raise RuntimeError(f"[UKMotorway] {name} got {levels} levels of detail, not 3")
     save(mesh, path)

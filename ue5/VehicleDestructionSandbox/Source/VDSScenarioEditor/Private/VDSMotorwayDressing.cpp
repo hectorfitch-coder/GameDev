@@ -20,8 +20,6 @@ static TAutoConsoleVariable<float> CVarVDSVergePlants(
 
 namespace
 {
-	using namespace VDS;
-
 	const FLinearColor ConcreteCol(0.40f, 0.40f, 0.38f);
 	const FLinearColor SteelCol(0.42f, 0.44f, 0.46f);
 	const FLinearColor TimberCol(0.16f, 0.13f, 0.10f);
@@ -29,8 +27,8 @@ namespace
 	const FLinearColor SignalBlack(0.012f, 0.012f, 0.013f);
 	const FLinearColor DeckCol(0.20f, 0.20f, 0.19f);
 
-	constexpr float NearFace = -Road::HalfW;
-	constexpr float FarFace = Road::FarMaxY;
+	constexpr float NearFace = -VDS::Road::HalfW;
+	constexpr float FarFace = VDS::Road::FarMaxY;
 	constexpr float GantryTop = 1060.0f;
 	constexpr float GantryBeamZ = 860.0f;
 	constexpr float SignalZ = 700.0f;
@@ -38,22 +36,23 @@ namespace
 	constexpr float BoardHalfY = 240.0f;
 	constexpr float BoardHalfZ = 130.0f;
 	constexpr float BarrierPostSpacing = 320.0f;
-	constexpr float FenceY = EmbankmentTopMaxY - 100.0f;
+	constexpr float FenceY = VDS::EmbankmentTopMaxY - 100.0f;
 	constexpr float FenceSpacing = 300.0f;
 
 	/** One flat face along the road between two points across it, facing away from Inside. */
 	void AddStrip(FRoadMeshBuilder& Mesh, int32 Section, float X0, float X1, const FVector2D& From, const FVector2D& To,
 		const FVector2D& Inside, const FLinearColor& Colour)
 	{
-		const FVector A(X0 - CentreStretchX, From.X, From.Y);
+		FVector A(X0 - CentreStretchX, From.X, From.Y);
 		FVector B(X1 - CentreStretchX, From.X, From.Y);
-		const FVector C(X1 - CentreStretchX, To.X, To.Y);
+		FVector C(X1 - CentreStretchX, To.X, To.Y);
 		FVector D(X0 - CentreStretchX, To.X, To.Y);
 		FVector Normal = FVector::CrossProduct(B - A, C - A).GetSafeNormal();
 		const FVector2D Outwards = (From + To) * 0.5 - Inside;
 		if (Normal.Y * Outwards.X + Normal.Z * Outwards.Y < 0.0)
 		{
-			Swap(B, D);
+			Swap(A, B); // keeps the first edge along the road, as the texture is
+			Swap(C, D);
 			Normal = -Normal;
 		}
 		Mesh.AddFace(Section, A, B, C, D, Normal, Colour, 0.006f);
@@ -72,9 +71,7 @@ namespace
 			const FVector2D From(Face + Back * Wave[i].X, Wave[i].Y);
 			const FVector2D To(Face + Back * Wave[i + 1].X, Wave[i + 1].Y);
 			const FVector2D Behind((From.X + To.X) * 0.5 + Back * 50.0, (From.Y + To.Y) * 0.5);
-			const FVector2D InFront((From.X + To.X) * 0.5 - Back * 50.0, (From.Y + To.Y) * 0.5);
-			AddStrip(Mesh, 4, X0, X1, From, To, Behind, SteelCol);
-			AddStrip(Mesh, 4, X0, X1, From, To, InFront, SteelCol * 0.8f);
+			AddStrip(Mesh, 4, X0, X1, From, To, Behind, SteelCol); // the steel material shows its back too
 		}
 	}
 
@@ -94,9 +91,9 @@ namespace
 	/** Every X at the spacing from the road's start that falls from X0 up to X1. */
 	void ForEachAlong(float X0, float X1, float Spacing, TFunctionRef<void(float)> Each)
 	{
-		for (int32 i = FMath::CeilToInt32((X0 - Road::MinX) / Spacing); Road::MinX + i * Spacing < X1; ++i)
+		for (int32 i = FMath::CeilToInt32((X0 - VDS::Road::MinX) / Spacing); VDS::Road::MinX + i * Spacing < X1; ++i)
 		{
-			Each(Road::MinX + i * Spacing);
+			Each(VDS::Road::MinX + i * Spacing);
 		}
 	}
 
@@ -106,13 +103,13 @@ namespace
 		float CentreY;   // of its carriageway
 		float Face;      // which way along X its signs look: towards the traffic
 	};
-	FGantrySpan SpanOf(const UK::Gantry& Gantry)
+	FGantrySpan SpanOf(const VDS::UK::Gantry& Gantry)
 	{
-		return Gantry.bNear ? FGantrySpan{ NearFace - 120.0f, 0.0f, -1.0f } : FGantrySpan{ FarFace + 120.0f, Road::FarCentreY, 1.0f };
+		return Gantry.bNear ? FGantrySpan{ NearFace - 120.0f, 0.0f, -1.0f } : FGantrySpan{ FarFace + 120.0f, VDS::Road::FarCentreY, 1.0f };
 	}
 
 	/** The middle of a blue board: the exit's over the left-hand lanes, the way ahead over the others. */
-	FVector BoardPlace(const UK::Gantry& Gantry, bool bExit)
+	FVector BoardPlace(const VDS::UK::Gantry& Gantry, bool bExit)
 	{
 		const FGantrySpan Span = SpanOf(Gantry);
 		return FVector(Gantry.X + Span.Face * 62.0f, Span.CentreY + Span.Face * (bExit ? 1.0f : -1.0f) * 270.0f, BoardZ);
@@ -120,8 +117,8 @@ namespace
 
 	void AddBridge(FRoadMeshBuilder& Mesh, float X)
 	{
-		const float HalfX = UK::BridgeHalfWidth;
-		const float HalfY = EmbankmentTopMaxY;
+		const float HalfX = VDS::UK::BridgeHalfWidth;
+		const float HalfY = VDS::EmbankmentTopMaxY;
 		// Piers beside both hard shoulders and in the central reserve, inside the solid barrier there.
 		for (const float Y : { NearFace - 175.0f, FarFace + 175.0f })
 		{
@@ -133,31 +130,31 @@ namespace
 		}
 		for (const float Along : { -300.0f, 0.0f, 300.0f })
 		{
-			Mesh.AddBox(3, FVector(X + Along, Road::CentralBarrierY, 340.0f), FVector(45.0f, 40.0f, 340.0f), ConcreteCol, 0.003f);
+			Mesh.AddBox(3, FVector(X + Along, VDS::Road::CentralBarrierY, 342.0f), FVector(45.0f, 40.0f, 342.0f), ConcreteCol, 0.003f);
 		}
 		// The deck runs from bank to bank, with walls under its ends.
 		Mesh.AddBox(6, FVector(X, 0.0f, 702.0f), FVector(HalfX, HalfY, 18.0f), DeckCol, 0.003f);
 		for (const float Side : { -1.0f, 1.0f })
 		{
-			Mesh.AddBox(3, FVector(X, Side * (EmbankmentTopMinY + HalfY) * 0.5f, 342.0f),
-				FVector(HalfX, (HalfY - EmbankmentTopMinY) * 0.5f, 342.0f), ConcreteCol, 0.003f);
+			Mesh.AddBox(3, FVector(X, Side * (VDS::EmbankmentTopMinY + HalfY) * 0.5f, 342.0f),
+				FVector(HalfX, (HalfY - VDS::EmbankmentTopMinY) * 0.5f, 342.0f), ConcreteCol, 0.003f);
 		}
 		for (const float Edge : { -HalfX + 14.0f, HalfX - 14.0f })
 		{
-			Mesh.AddBox(3, FVector(X + Edge, 0.0f, 738.0f), FVector(14.0f, HalfY, 54.0f), ConcreteCol, 0.004f);
+			Mesh.AddBox(3, FVector(X + Edge, 0.0f, 756.0f), FVector(14.0f, HalfY, 36.0f), ConcreteCol, 0.004f);
 			Mesh.AddBox(4, FVector(X + Edge, 0.0f, 822.0f), FVector(5.0f, HalfY, 4.0f), SteelCol, 0.006f);
 			Mesh.AddBox(4, FVector(X + Edge, 0.0f, 806.0f), FVector(3.0f, HalfY, 2.5f), SteelCol, 0.006f);
 		}
 	}
 
-	void AddGantry(FRoadMeshBuilder& Mesh, const UK::Gantry& Gantry)
+	void AddGantry(FRoadMeshBuilder& Mesh, const VDS::UK::Gantry& Gantry)
 	{
 		const FGantrySpan Span = SpanOf(Gantry);
-		const float HalfSpan = FMath::Abs(Road::CentralBarrierY - Span.VergeY) * 0.5f;
-		const float MidY = (Road::CentralBarrierY + Span.VergeY) * 0.5f;
+		const float HalfSpan = FMath::Abs(VDS::Road::CentralBarrierY - Span.VergeY) * 0.5f;
+		const float MidY = (VDS::Road::CentralBarrierY + Span.VergeY) * 0.5f;
 		for (const float Along : { -32.0f, 32.0f })
 		{
-			for (const float Y : { Span.VergeY, Road::CentralBarrierY })
+			for (const float Y : { Span.VergeY, VDS::Road::CentralBarrierY })
 			{
 				Mesh.AddBox(4, FVector(Gantry.X + Along, Y, GantryTop * 0.5f), FVector(10.0f, 14.0f, GantryTop * 0.5f), SteelCol, 0.004f);
 			}
@@ -167,7 +164,7 @@ namespace
 			}
 		}
 		// A signal over each lane.
-		for (const float LaneY : Road::LaneY)
+		for (const float LaneY : VDS::Road::LaneY)
 		{
 			const FVector Place(Gantry.X + Span.Face * 48.0f, Span.CentreY + LaneY, SignalZ);
 			Mesh.AddBox(5, Place, FVector(14.0f, 84.0f, 78.0f), SteelCol);
@@ -187,8 +184,8 @@ namespace
 		const TCHAR* Names[3];
 		int32 CullCm;
 	};
-	// By UK::PlantKind. Whichever of these have been imported are used.
-	const FPlantMesh PlantMeshes[UK::PlantKinds] = {
+	// By VDS::UK::PlantKind. Whichever of these have been imported are used.
+	const FPlantMesh PlantMeshes[VDS::UK::PlantKinds] = {
 		{ { TEXT("SM_UK_Grass_A"), TEXT("SM_UK_Grass_B"), TEXT("SM_UK_Grass_C") }, 9000 },
 		{ { TEXT("SM_UK_Weed_A"), TEXT("SM_UK_Weed_B"), TEXT("SM_UK_Weed_C") }, 6000 },
 		{ { TEXT("SM_UK_Nettle_A"), TEXT("SM_UK_Nettle_B"), TEXT("SM_UK_Nettle_C") }, 7000 },
@@ -232,21 +229,21 @@ UMaterialInterface* VDSUKMotorway::FindMaterial(int32 Section)
 void VDSUKMotorway::BuildStretch(FRoadMeshBuilder& Mesh, float X0, float X1, FNearGap NearGap)
 {
 	// Lane lines. Only their tops are ever seen.
-	for (const float X : UK::LaneLineXs(X0, X1))
+	for (const float X : VDS::UK::LaneLineXs(X0, X1))
 	{
-		for (const float CentreY : { 0.0f, Road::FarCentreY })
+		for (const float CentreY : { 0.0f, VDS::Road::FarCentreY })
 		{
-			for (const float Y : { -Road::LaneWidth, 0.0f, Road::LaneWidth })
+			for (const float Y : { -VDS::Road::LaneWidth, 0.0f, VDS::Road::LaneWidth })
 			{
-				AddStrip(Mesh, 2, X, X + UK::LaneLineLength, FVector2D(CentreY + Y - UK::LaneLineHalfWidth, 1.7),
-					FVector2D(CentreY + Y + UK::LaneLineHalfWidth, 1.7), FVector2D(CentreY + Y, -50.0), PaintWhite);
+				AddStrip(Mesh, 2, X, X + VDS::UK::LaneLineLength, FVector2D(CentreY + Y - VDS::UK::LaneLineHalfWidth, 1.7),
+					FVector2D(CentreY + Y + VDS::UK::LaneLineHalfWidth, 1.7), FVector2D(CentreY + Y, -50.0), PaintWhite);
 			}
 		}
 	}
 
 	// A concrete barrier down the middle: a low step, sloping sides and a flat top.
 	const FVector2D Side[] = { { 45.0, 0.0 }, { 45.0, 8.0 }, { 42.0, 14.0 }, { 38.0, 98.0 }, { 33.0, 105.0 } };
-	const FVector2D Middle(Road::CentralBarrierY, 50.0);
+	const FVector2D Middle(VDS::Road::CentralBarrierY, 50.0);
 	for (const double Left : { -1.0, 1.0 })
 	{
 		for (int32 i = 0; i + 1 < UE_ARRAY_COUNT(Side); ++i)
@@ -258,7 +255,7 @@ void VDSUKMotorway::BuildStretch(FRoadMeshBuilder& Mesh, float X0, float X1, FNe
 	AddStrip(Mesh, 3, X0, X1, FVector2D(Middle.X - 33.0, 105.0), FVector2D(Middle.X + 33.0, 105.0), Middle, ConcreteCol);
 
 	// Steel barriers beside the hard shoulders.
-	OutsideGap(X0, X1, Road::HalfW, Road::HalfW + 2.0f * Road::BarrierHalfW, NearGap, [&](float From, float To) { AddSteelBeam(Mesh, From, To, true); });
+	OutsideGap(X0, X1, VDS::Road::HalfW, VDS::Road::HalfW + 2.0f * VDS::Road::BarrierHalfW, NearGap, [&](float From, float To) { AddSteelBeam(Mesh, From, To, true); });
 	AddSteelBeam(Mesh, X0, X1, false);
 
 	// Timber rails along the top of both banks.
@@ -266,28 +263,28 @@ void VDSUKMotorway::BuildStretch(FRoadMeshBuilder& Mesh, float X0, float X1, FNe
 	{
 		for (const float Z : { 45.0f, 80.0f, 115.0f })
 		{
-			Mesh.AddRun(5, X0, X1, Y, EmbankmentTopZ + Z, 2.0f, 5.0f, TimberCol, 0.006f);
+			Mesh.AddRun(5, X0, X1, Y, VDS::EmbankmentTopZ + Z, 2.0f, 5.0f, TimberCol, 0.006f);
 		}
 	}
 
 	// Twin-armed lamps in the central reserve, on the game's own spacing.
-	for (int32 i = FMath::CeilToInt32((X0 - Road::LampX) / Road::LampSpacing); Road::LampX + i * Road::LampSpacing < X1; ++i)
+	for (int32 i = FMath::CeilToInt32((X0 - VDS::Road::LampX) / VDS::Road::LampSpacing); VDS::Road::LampX + i * VDS::Road::LampSpacing < X1; ++i)
 	{
-		const float X = Road::LampX + i * Road::LampSpacing;
-		if (!UK::HasLamp(X)) continue;
-		Mesh.AddBox(4, FVector(X, Road::CentralBarrierY, UK::LampZ * 0.5f), FVector(9.0f, 9.0f, UK::LampZ * 0.5f), SteelCol, 0.006f);
-		Mesh.AddBox(4, FVector(X, Road::CentralBarrierY, UK::LampZ), FVector(4.0f, UK::LampReach - 30.0f, 4.0f), SteelCol, 0.006f);
+		const float X = VDS::Road::LampX + i * VDS::Road::LampSpacing;
+		if (!VDS::UK::HasLamp(X)) continue;
+		Mesh.AddBox(4, FVector(X, VDS::Road::CentralBarrierY, VDS::UK::LampZ * 0.5f), FVector(9.0f, 9.0f, VDS::UK::LampZ * 0.5f), SteelCol, 0.006f);
+		Mesh.AddBox(4, FVector(X, VDS::Road::CentralBarrierY, VDS::UK::LampZ), FVector(4.0f, VDS::UK::LampReach - 30.0f, 4.0f), SteelCol, 0.006f);
 		for (const float Arm : { -1.0f, 1.0f })
 		{
-			Mesh.AddBox(4, FVector(X, Road::CentralBarrierY + Arm * UK::LampReach, UK::LampZ - 3.0f), FVector(16.0f, 38.0f, 6.0f), SteelCol, 0.006f);
+			Mesh.AddBox(4, FVector(X, VDS::Road::CentralBarrierY + Arm * VDS::UK::LampReach, VDS::UK::LampZ - 3.0f), FVector(16.0f, 38.0f, 6.0f), SteelCol, 0.006f);
 		}
 	}
 
-	for (const float X : UK::BridgeXs())
+	for (const float X : VDS::UK::BridgeXs())
 	{
 		if (X >= X0 && X < X1) AddBridge(Mesh, X);
 	}
-	for (const UK::Gantry& Gantry : UK::Gantries())
+	for (const VDS::UK::Gantry& Gantry : VDS::UK::Gantries())
 	{
 		if (Gantry.X >= X0 && Gantry.X < X1) AddGantry(Mesh, Gantry);
 	}
@@ -301,23 +298,23 @@ void VDSUKMotorway::BuildDetails(FRoadMeshBuilder& Mesh, float X0, float X1, int
 		return NearGap(InnerY, OuterY, GapMin, GapMax) && X > GapMin - 20.0f && X < GapMax + 20.0f;
 	};
 
-	for (const UK::Stud& Stud : UK::PlanStuds(Layout, X0, X1))
+	for (const VDS::UK::Stud& Stud : VDS::UK::PlanStuds(Layout, X0, X1))
 	{
 		FLinearColor Colour = PaintWhite;
 		switch (Stud.Colour)
 		{
-		case UK::StudColour::Red: Colour = FLinearColor(0.55f, 0.02f, 0.02f); break;
-		case UK::StudColour::Amber: Colour = FLinearColor(0.75f, 0.28f, 0.01f); break;
-		case UK::StudColour::Green: Colour = FLinearColor(0.02f, 0.40f, 0.10f); break;
+		case VDS::UK::StudColour::Red: Colour = FLinearColor(0.55f, 0.02f, 0.02f); break;
+		case VDS::UK::StudColour::Amber: Colour = FLinearColor(0.75f, 0.28f, 0.01f); break;
+		case VDS::UK::StudColour::Green: Colour = FLinearColor(0.02f, 0.40f, 0.10f); break;
 		default: break;
 		}
-		Mesh.AddBox(2, FVector(Stud.X, Stud.Y, 0.9f), FVector(5.0f, 5.0f, 0.9f), Colour);
+		Mesh.AddMark(Stud.X - 5.0f, Stud.X + 5.0f, Stud.Y, 1.8f, 5.0f, Colour);
 	}
 
 	// Posts under the steel beams, and under the timber rails.
 	ForEachAlong(X0, X1, BarrierPostSpacing, [&](float X)
 	{
-		if (!InGap(X, Road::HalfW, Road::HalfW + 2.0f * Road::BarrierHalfW))
+		if (!InGap(X, VDS::Road::HalfW, VDS::Road::HalfW + 2.0f * VDS::Road::BarrierHalfW))
 		{
 			Mesh.AddBox(4, FVector(X, NearFace - 14.0f, 36.0f), FVector(3.0f, 5.5f, 38.0f), SteelCol, 0.006f);
 		}
@@ -327,29 +324,29 @@ void VDSUKMotorway::BuildDetails(FRoadMeshBuilder& Mesh, float X0, float X1, int
 	{
 		for (const float Y : { -FenceY, FenceY })
 		{
-			Mesh.AddBox(5, FVector(X, Y, EmbankmentTopZ + 62.0f), FVector(6.0f, 6.0f, 66.0f), TimberCol, 0.006f);
+			Mesh.AddBox(5, FVector(X, Y, VDS::EmbankmentTopZ + 62.0f), FVector(6.0f, 6.0f, 66.0f), TimberCol, 0.006f);
 		}
 	});
 
 	// A white post with a red band every 100 m, behind each hard shoulder.
-	ForEachAlong(X0, X1, Road::MarkerSpacing, [&](float X)
+	ForEachAlong(X0, X1, VDS::Road::MarkerSpacing, [&](float X)
 	{
 		for (const float Y : { NearFace - 130.0f, FarFace + 130.0f })
 		{
-			if (Y < 0.0f && InGap(X, Road::HalfW + 120.0f, Road::HalfW + 140.0f)) continue;
+			if (Y < 0.0f && InGap(X, VDS::Road::HalfW + 120.0f, VDS::Road::HalfW + 140.0f)) continue;
 			Mesh.AddBox(2, FVector(X, Y, 50.0f), FVector(2.5f, 6.0f, 54.0f), PaintWhite);
 			Mesh.AddBox(2, FVector(X, Y, 88.0f), FVector(3.0f, 6.5f, 7.0f), FLinearColor(0.5f, 0.02f, 0.02f));
 		}
 	});
 
 	// The gantries' lattice.
-	for (const UK::Gantry& Gantry : UK::Gantries())
+	for (const VDS::UK::Gantry& Gantry : VDS::UK::Gantries())
 	{
 		if (Gantry.X < X0 || Gantry.X >= X1) continue;
 		const float Verge = SpanOf(Gantry).VergeY;
 		for (float Share = 0.0f; Share <= 1.001f; Share += 0.1f)
 		{
-			const float Y = FMath::Lerp(Verge, Road::CentralBarrierY, Share);
+			const float Y = FMath::Lerp(Verge, VDS::Road::CentralBarrierY, Share);
 			for (const float Along : { -32.0f, 32.0f })
 			{
 				Mesh.AddBox(4, FVector(Gantry.X + Along, Y, GantryBeamZ), FVector(3.5f, 3.5f, 65.0f), SteelCol, 0.004f);
@@ -365,9 +362,9 @@ void VDSUKMotorway::BuildDetails(FRoadMeshBuilder& Mesh, float X0, float X1, int
 TArray<VDSUKMotorway::FSignText> VDSUKMotorway::SignTexts()
 {
 	TArray<FSignText> Result;
-	for (const UK::Gantry& Gantry : UK::Gantries())
+	for (const VDS::UK::Gantry& Gantry : VDS::UK::Gantries())
 	{
-		const UK::Exit& Sign = Gantry.Sign;
+		const VDS::UK::Exit& Sign = Gantry.Sign;
 		if (Sign.Junction == 0) continue;
 		const float Face = SpanOf(Gantry).Face;
 		// Text reads from the side its X axis points to, which is towards the oncoming driver.
@@ -399,9 +396,9 @@ void UVDSMotorwayDressing::BuildPlants(int32 Stretch, int32 Layout)
 	if (Share <= 0.0f || !Owner) return;
 
 	// The meshes there are for each kind, and a set of instances for each.
-	TArray<UStaticMesh*> Meshes[UK::PlantKinds];
-	TArray<TArray<FTransform>> Places[UK::PlantKinds];
-	for (int32 Kind = 0; Kind < UK::PlantKinds; ++Kind)
+	TArray<UStaticMesh*> Meshes[VDS::UK::PlantKinds];
+	TArray<TArray<FTransform>> Places[VDS::UK::PlantKinds];
+	for (int32 Kind = 0; Kind < VDS::UK::PlantKinds; ++Kind)
 	{
 		for (const TCHAR* Name : PlantMeshes[Kind].Names)
 		{
@@ -411,7 +408,7 @@ void UVDSMotorwayDressing::BuildPlants(int32 Stretch, int32 Layout)
 	}
 
 	int32 Index = 0;
-	for (const UK::Plant& Plant : UK::PlanVerge(Layout, Stretch))
+	for (const VDS::UK::Plant& Plant : VDS::UK::PlanVerge(Layout, Stretch))
 	{
 		++Index;
 		const int32 Kind = static_cast<int32>(Plant.Kind);
@@ -420,7 +417,7 @@ void UVDSMotorwayDressing::BuildPlants(int32 Stretch, int32 Layout)
 			FTransform(FRotator(0.0f, Plant.YawDeg, 0.0f), FVector(Plant.X, Plant.Y, Plant.Z), FVector(Plant.Scale)));
 	}
 
-	for (int32 Kind = 0; Kind < UK::PlantKinds; ++Kind)
+	for (int32 Kind = 0; Kind < VDS::UK::PlantKinds; ++Kind)
 	{
 		for (int32 i = 0; i < Meshes[Kind].Num(); ++i)
 		{
@@ -430,7 +427,7 @@ void UVDSMotorwayDressing::BuildPlants(int32 Stretch, int32 Layout)
 			Set->SetStaticMesh(Meshes[Kind][i]);
 			Set->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			// Only bushes are big enough for their shadows to be missed.
-			const bool bBush = Kind == static_cast<int32>(UK::PlantKind::Shrub);
+			const bool bBush = Kind == static_cast<int32>(VDS::UK::PlantKind::Shrub);
 			Set->SetCastShadow(bBush);
 			Set->bVisibleInRayTracing = bBush;
 			Set->bAffectDistanceFieldLighting = false;

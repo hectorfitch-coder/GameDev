@@ -83,6 +83,16 @@ struct FRoadMeshBuilder
 		}
 	}
 
+	/** Paint or a stud: only its top, so that the puddles' mirror sees past it from below. */
+	void AddMark(float X0, float X1, float Y, float TopZ, float HalfY, const FLinearColor& Col)
+	{
+		if (X1 - X0 < 1.0f) return;
+		const float A = X0 - CentreStretchX;
+		const float B = X1 - CentreStretchX;
+		AddFace(2, FVector(A, Y - HalfY, TopZ), FVector(B, Y - HalfY, TopZ), FVector(B, Y + HalfY, TopZ), FVector(A, Y + HalfY, TopZ),
+			FVector::UpVector, Col, 0.004f);
+	}
+
 	/** A solid with a sloping or angled top: four corners in world XY (Z = top), with sides down to BottomZ. */
 	void AddSlab(int32 SecIdx, FVector A, FVector B, FVector C, FVector D, float BottomZ, const FLinearColor& Col, float UVScale = 0.004f)
 	{
