@@ -213,9 +213,9 @@ def main():
                  if target is None and source.kind == "DepthFade"}
         assert fades == {materials[0]: 60.0, materials[1]: 60.0, materials[4]: 150.0, materials[5]: 60.0}, fades
         glows = {path: sorted(source.props["r"] for source, _, target, _ in good.links
-                              if target and target.path == path and source.kind == "Constant" and source.props["r"] in (1.5, 3.0))
+                              if target and target.path == path and source.kind == "Constant" and source.props["r"] in (0.8, 1.5))
                  for path in (materials[1], materials[4], materials[5])}
-        assert glows == {materials[1]: [1.5], materials[4]: [3.0], materials[5]: [1.5]}, glows
+        assert glows == {materials[1]: [0.8], materials[4]: [1.5], materials[5]: [0.8]}, glows
         spark = good.assets[materials[6]].props
         assert spark["shading_model"] == "MaterialShadingModel.MSM_UNLIT" and spark["blend_mode"] == "BlendMode.BLEND_ADDITIVE"
         assert spark["two_sided"] is True and spark["enable_responsive_aa"] is True

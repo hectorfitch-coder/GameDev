@@ -49,8 +49,8 @@ UI_CUES = ("CountdownTick", "BlastReady", "TargetHit", "ResultNone", "ResultBron
 
 IMAGE_EXTS = (".tga", ".png", ".tif", ".tiff", ".exr")
 # How much brighter than its own colour the hottest part is.
-FLAME_GLOW = 1.5
-EXPLOSION_GLOW = 3.0
+FLAME_GLOW = 0.8
+EXPLOSION_GLOW = 1.5
 
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 MAT_LIB = unreal.MaterialEditingLibrary

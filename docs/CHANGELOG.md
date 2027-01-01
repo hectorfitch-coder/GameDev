@@ -409,3 +409,5 @@
 - Shade by day is less blue.
 - During a run the left panel shows only speed, damage, the engine and DLSS, and the key bar goes after 12 seconds. The menu lists the keys.
 - Rush Hour no longer runs out of traffic: more keeps coming after the player, and old wrecks out of view make room for it.
+
+- **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit] [record]` shows, pictures and times every effect and can record its sound, and `VDS.RecordAudio <seconds> <name>` records the sound.

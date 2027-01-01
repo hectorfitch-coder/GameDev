@@ -16,6 +16,10 @@
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/App.h"
+#include "Misc/CommandLine.h"
+#include "Misc/CoreMisc.h"
+#include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
 #include "ProceduralMeshComponent.h"
 #include "Sound/SoundAttenuation.h"
@@ -362,6 +366,16 @@ namespace
 		GVDSRecordingName.Reset();
 	}
 
+	/** Starts recording the final mix, finishing any recording already running. Returns its number. */
+	uint32 StartVDSRecording(UWorld* World, const FString& Name, float ExpectedSeconds)
+	{
+		FinishVDSRecording(World); // one at a time
+		GVDSRecordingWorld = World;
+		GVDSRecordingName = Name;
+		UAudioMixerBlueprintLibrary::StartRecordingOutput(World, ExpectedSeconds);
+		return ++GVDSRecordingNumber;
+	}
+
 	/** VDS.RecordAudio <seconds> <name>: the final mix, as a WAV file under Saved/, so that a test can hear the game. */
 	void RecordVDSAudio(const TArray<FString>& Args, UWorld* World)
 	{
@@ -371,11 +385,7 @@ namespace
 			return;
 		}
 		const float Seconds = FMath::Clamp(FCString::Atof(*Args[0]), 0.5f, 600.0f);
-		FinishVDSRecording(World); // one at a time
-		GVDSRecordingWorld = World;
-		GVDSRecordingName = Args[1];
-		const uint32 Number = ++GVDSRecordingNumber;
-		UAudioMixerBlueprintLibrary::StartRecordingOutput(World, Seconds);
+		const uint32 Number = StartVDSRecording(World, Args[1], Seconds);
 		// The core ticker runs in real time, which slow motion does not stretch.
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Number](float)
 		{
@@ -388,8 +398,9 @@ namespace
 	}
 
 	/**
-	 * VDS.FXTest [quit]: every effect and most sounds in turn on empty road by the camera, one every two seconds, with a
+	 * VDS.FXTest [quit] [record]: every effect and most sounds in turn on empty road by the camera, one every two seconds, with a
 	 * picture of each and its frame times in the log. The first step does nothing, to compare the others with.
+	 * It starts once the frames are steady, and with record saves the sound of the whole test.
 	 */
 	struct FVDSFXTest
 	{
@@ -407,6 +418,15 @@ namespace
 		int32 Frames = 0;
 		bool bPictured = false;
 		bool bQuit = false;
+		bool bRecord = false;
+		bool bReady = false;
+		/** Frames in a row under a quarter of a second, before the first step. */
+		int32 SteadyFrames = 0;
+		double WaitStart = 0.0;
+		double RecordStart = 0.0;
+		/** Set when the last step is over and the recording still has to reach the disk. */
+		double QuitAt = 0.0;
+		uint32 RecordingNumber = 0;
 
 		FVDSFXTest() { ++GVDSAutoHeld; }
 		~FVDSFXTest() { --GVDSAutoHeld; }
@@ -512,13 +532,47 @@ namespace
 		{
 			UWorld* Current = World.Get();
 			UVDSCrashFXSubsystem* FX = Current && !Current->bIsTearingDown ? Current->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
-			if (!FX)
+			const double Now = FPlatformTime::Seconds();
+			if (QuitAt > 0.0)
 			{
+				if (Now < QuitAt)
+				{
+					return true;
+				}
+				FPlatformMisc::RequestExit(false);
 				return false;
 			}
-			const double Now = FPlatformTime::Seconds();
+			if (!FX)
+			{
+				// The level has changed. A run that was to close the game still does.
+				QuitAt = bQuit ? Now + 5.0 : 0.0;
+				return bQuit;
+			}
 			const float Delta = static_cast<float>(Now - LastTime);
 			LastTime = Now;
+			// A first load freezes frames for seconds, which would eat the early steps.
+			if (!bReady)
+			{
+				SteadyFrames = Delta < 0.25f ? SteadyFrames + 1 : 0;
+				const bool bTimedOut = Now - WaitStart >= 60.0;
+				if (SteadyFrames < 10 && !bTimedOut)
+				{
+					return true;
+				}
+				bReady = true;
+				if (SteadyFrames < 10)
+				{
+					UE_LOG(LogTemp, Warning, TEXT("[VDSFXTest] The frames were not steady after 60 s. Starting anyway."));
+				}
+				if (bRecord)
+				{
+					int32 Steps = 0;
+					while (Name(Steps)) ++Steps;
+					// The length is only what room to set aside: the end of the test stops it.
+					RecordingNumber = StartVDSRecording(Current, TEXT("FXTest"), Steps * StepSeconds + 30.0f);
+					RecordStart = Now;
+				}
+			}
 			if (Step >= 0)
 			{
 				++Frames;
@@ -540,6 +594,15 @@ namespace
 					APlayerController* PC = Current->GetFirstPlayerController();
 					if (PC && OldView.IsValid()) PC->SetViewTarget(OldView.Get());
 					if (Camera.IsValid()) Camera->Destroy();
+					// Only the test's own recording: another may have been started since.
+					const bool bRecorded = bRecord && RecordingNumber == GVDSRecordingNumber;
+					if (bRecorded) FinishVDSRecording(Current);
+					if (bQuit && bRecorded)
+					{
+						// The file is written in the background, which closing at once would cut short.
+						QuitAt = Now + 5.0;
+						return true;
+					}
 					if (bQuit) FPlatformMisc::RequestExit(false);
 					return false;
 				}
@@ -548,6 +611,10 @@ namespace
 				WorstMs = 0.0;
 				TickSecondsBefore = GVDSTickSeconds;
 				bPictured = false;
+				if (bRecord)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[VDSFXTest] %s starts %.2f s into the recording"), Name(Step), Now - RecordStart);
+				}
 				Begin(FX);
 				return true;
 			}
@@ -569,10 +636,18 @@ namespace
 			UE_LOG(LogTemp, Warning, TEXT("VDS.FXTest needs a running game with a player."));
 			return;
 		}
+		// Only a running test holds the automatic thinning.
+		if (GVDSAutoHeld > 0)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("VDS.FXTest is already running."));
+			return;
+		}
 		TSharedRef<FVDSFXTest> Test = MakeShared<FVDSFXTest>();
 		Test->World = World;
-		Test->bQuit = Args.Num() > 0 && Args[0] == TEXT("quit");
+		Test->bQuit = Args.Contains(TEXT("quit"));
+		Test->bRecord = Args.Contains(TEXT("record"));
 		Test->LastTime = FPlatformTime::Seconds();
+		Test->WaitStart = Test->LastTime;
 		FVector Eye;
 		FRotator Look;
 		PC->GetPlayerViewPoint(Eye, Look);
@@ -613,7 +688,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSFXTestCommand(
 		TEXT("VDS.FXTest"),
-		TEXT("VDS.FXTest [quit] shows and plays each crash effect in turn, with pictures and frame times, and can then close the game."),
+		TEXT("VDS.FXTest [quit] [record] shows and plays each crash effect in turn, with pictures and frame times. It can record the sound and then close the game."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunVDSFXTest));
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSRecordAudioCommand(
@@ -781,6 +856,10 @@ void AVDSCrashFXActor::ApplyMaterials()
 		? LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SmokeFlameFlip.M_VDS_SmokeFlameFlip"), nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr;
 	if (Both)
 	{
+		if (bSmokeFlipbook)
+		{
+			SmokeApartMat = SmokeMat;
+		}
 		SmokeMat = Both;
 		bSmokeFlipbook = true;
 		bSmokeWithFlames = true;
@@ -1242,6 +1321,7 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 	const double TickStart = FPlatformTime::Seconds();
 	ON_SCOPE_EXIT { GVDSTickSeconds += FPlatformTime::Seconds() - TickStart; };
 	const float Dt = FMath::Clamp(DeltaSeconds, 0.0f, 0.05f);
+	UpdateWarmup(); // this tick group runs after the camera has moved
 
 	// Update sparks with gravity, drag and a bounce off the ground.
 	for (FSparkParticle& P : Sparks)
@@ -1816,6 +1896,90 @@ void AVDSCrashFXActor::StopLoopVoices()
 	{
 		Voice = FLoopVoice();
 	}
+}
+
+void AVDSCrashFXActor::UpdateWarmup()
+{
+	constexpr int32 DrawnFrames = 10;
+	if (bWarmedUp)
+	{
+		return;
+	}
+	UWorld* World = GetWorld();
+	UVDSCrashFXSubsystem* FX = World ? World->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
+	if (!FX || IsRunningDedicatedServer() || !FApp::CanEverRender() || FParse::Param(FCommandLine::Get(), TEXT("nullrhi")))
+	{
+		bWarmedUp = true;
+		return;
+	}
+
+	const double Now = FPlatformTime::Seconds();
+	if (!WarmupMesh)
+	{
+		WarmupMesh = NewObject<UProceduralMeshComponent>(this);
+		WarmupMesh->SetupAttachment(GetRootComponent());
+		WarmupMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		// Shadows as a piece of debris casts them, so that the shadow pass is drawn too.
+		WarmupMesh->SetCastShadow(true);
+		WarmupMesh->bVisibleInRayTracing = false;
+		WarmupMesh->bUseAsyncCooking = false;
+		// The shadow pass leaves out what is tiny on screen: these bounds are a centimetre across.
+		WarmupMesh->SetBoundsScale(20.0f);
+		WarmupMesh->RegisterComponent();
+
+		// Two quads of no area a centimetre apart: there are bounds, and nothing to see.
+		FVDSQuadBatch& Batch = GetVDSScratchBatch();
+		for (int32 i = 0; i < 2; ++i)
+		{
+			const FVector At(static_cast<double>(i), 0.0, 0.0);
+			Batch.Add(At, At, At, At, FVector::UpVector, FProcMeshTangent(1, 0, 0), FLinearColor::Transparent, FLinearColor::Transparent);
+			Batch.AddPlainUVs();
+		}
+		TArray<int32> Tris;
+		for (int32 i = 0; i < 2; ++i)
+		{
+			const int32 Base = i * 4;
+			Tris.Add(Base); Tris.Add(Base + 2); Tris.Add(Base + 1);
+			Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
+		}
+
+		// Blood is drawn with the puddle material. Only what is loaded already is drawn.
+		UMaterialInterface* const Materials[] = { SparkMat.Get(), SmokeMat.Get(), SmokeApartMat.Get(), FireMat.Get(), BlastMat.Get(),
+			BitsMat.Get(), SkidMat.Get(), PuddleMat.Get(), FX->GetCrackedGlassMaterial(), FX->GetAlloyMaterial(),
+			FX->GetRubberMaterial(), FX->GetVertexColorMaterial() };
+		int32 Section = 0;
+		for (UMaterialInterface* Material : Materials)
+		{
+			if (Material)
+			{
+				WarmupMesh->CreateMeshSection_LinearColor(Section, Batch.Verts, Tris, Batch.Normals, Batch.UV0, Batch.UV1, Batch.UV2, Batch.UV3, Batch.Colors, Batch.Tangents, false, false);
+				WarmupMesh->SetMaterial(Section, Material);
+				++Section;
+			}
+		}
+		WarmupFrames = 0;
+		WarmupLongestSeconds = 0.0;
+	}
+	else
+	{
+		++WarmupFrames;
+		WarmupLongestSeconds = FMath::Max(WarmupLongestSeconds, Now - WarmupLastSeconds);
+	}
+	WarmupLastSeconds = Now;
+
+	if (WarmupFrames >= DrawnFrames)
+	{
+		WarmupMesh->DestroyComponent();
+		WarmupMesh = nullptr;
+		bWarmedUp = true;
+		UE_LOG(LogTemp, Log, TEXT("VDS FX: drew the crash materials once over %d frames, the longest %.0f ms."), DrawnFrames, WarmupLongestSeconds * 1000.0);
+		return;
+	}
+
+	FVector CamLoc = FVector::ZeroVector;
+	FRotator CamRot = FRotator::ZeroRotator;
+	GetVDSViewPoint(World, CamLoc, CamRot);
+	WarmupMesh->SetWorldLocation(CamLoc + CamRot.Vector() * 300.0);
 }
 
 void AVDSCrashFXActor::UpdateSoundSpeed()
@@ -2447,7 +2611,7 @@ void UVDSCrashFXSubsystem::SpawnBits(const FVector& Pos, const FVector& BaseVel,
 
 void UVDSCrashFXSubsystem::SpawnGlassBurst(const FVector& Pos, const FVector& BaseVel, int32 Count)
 {
-	SpawnBits(Pos, BaseVel, FVector::UpVector, Count, GlassColour, 1.0f, 3.0f, 260.0f, 1.0f / 6.0f);
+	SpawnBits(Pos, BaseVel, FVector::UpVector, Count, GlassColour, 1.2f, 3.6f, 260.0f, 1.0f / 4.0f);
 }
 
 void UVDSCrashFXSubsystem::FlashAt(const FVector& WorldPos, float Scale)
