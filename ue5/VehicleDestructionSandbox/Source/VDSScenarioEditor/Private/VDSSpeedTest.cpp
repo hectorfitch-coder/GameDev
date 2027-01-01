@@ -247,7 +247,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	if (TestStarted <= 0.0) TestStarted = Now;
 	if (Now - TestStarted > MaxTestSeconds && Step < EStep::Exit)
 	{
-		Lines.Add(TEXT("Stopped early: the test took too long."));
+		Lines.Add(TEXT("Stopped early: the test took too long. It was on this step: ") + CurrentStep);
 		RestoreCVars();
 		WriteReport(true);
 		Step = EStep::Done;

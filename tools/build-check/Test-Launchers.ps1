@@ -39,11 +39,11 @@ foreach ($Run in $Runs) {
     $Missing = @($Run.Needs | Where-Object { $Need = $_; -not ($Lines | Where-Object { $_.Contains($Need) } | Select-Object -First 1) })
     $Errors = @($Lines | Where-Object { $_ -match ': (Error|Fatal|Critical): |Ensure condition failed|=== Critical error' -and $_ -notmatch 'Failed to initialize Streamline' } | ForEach-Object { $_ -replace '^\[.*?\]\[.*?\]' } | Select-Object -Unique -First 10)
     $Files = @(); if ($Run.Report) { $Files = @(Get-ChildItem "$SavedDir\SpeedTest" -File -ErrorAction SilentlyContinue | Where-Object LastWriteTime -ge $Began); $Files | ForEach-Object { Copy-Item -LiteralPath $_.FullName "$Out\$($Run.Id)-$($_.Name)" } }
-    $NoReport = $Run.Report -and -not ($Files | Where-Object Extension -eq '.txt')
+    $NoReport = $Run.Report -and -not ($Files | Where-Object Extension -eq '.txt' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -notmatch 'Not finished|Stopped early' })
     $Passed = -not $Missing.Count -and -not $Errors.Count -and -not $Early -and -not $NoReport; if (-not $Passed) { $Failed++ }
     $Text += "## $($Run.Id): $(if ($Passed) { 'passed' } else { 'FAILED' }) in $([int]$Age) s", ''
     if ($Early) { $Text += '- The game closed by itself.' }
-    if ($NoReport) { $Text += '- No speed test report was written.' }
+    if ($NoReport) { $Text += '- No finished speed test report was written.' }
     $Text += @($Missing | ForEach-Object { "- Not in the log: $_" }) + @($Errors | ForEach-Object { "- ERROR $_" })
     if ($Files) { $Text += "- Files: $($Files.Name -join ', ')", ''; $Files | Where-Object Extension -eq '.txt' | ForEach-Object { $Text += '```', (Get-Content -LiteralPath $_.FullName -Raw).TrimEnd(), '```' } }
     $Text += ''; $Text | Set-Content -LiteralPath "$Out\summary.md" -Encoding utf8
