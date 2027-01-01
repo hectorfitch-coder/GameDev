@@ -173,7 +173,10 @@ void UVDSWorldLook::Apply(const FVDSLookInput& Input)
 	Roads.Reset();
 	for (UMaterialInstanceDynamic* Road : Input.Roads)
 	{
-		if (Road) Roads.Add(Road);
+		if (!Road) continue;
+		Roads.Add(Road);
+		// A road rebuilt while the mirror is on has a new material that hasn't been told.
+		Road->SetScalarParameterValue(TEXT("MirrorStrength"), bMirrorActive ? 1.0f : 0.0f);
 	}
 	ApplySky(Input);
 	ApplyLights(Input);
