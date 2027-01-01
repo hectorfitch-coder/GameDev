@@ -132,10 +132,10 @@ namespace
 			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Noon"), 0.21f, FLinearColor::White }
 				: FSkyChoice{ TEXT("MI_VDS_Sky_Overcast"), 0.26f, FLinearColor::White };
 		case EVDSTimeOfDay::Dusk:
-			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Dusk"), 0.008f, FLinearColor(1.5f, 0.95f, 0.62f) }
+			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Dusk"), 0.006f, FLinearColor(1.5f, 0.95f, 0.62f) }
 				: FSkyChoice{ TEXT("MI_VDS_Sky_Overcast"), 0.010f, FLinearColor(1.05f, 0.90f, 0.95f) };
 		case EVDSTimeOfDay::Midnight:
-			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Midnight"), 0.0014f, FLinearColor::White }
+			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Midnight"), 0.0008f, FLinearColor::White }
 				: FSkyChoice{ TEXT("MI_VDS_Sky_Overcast"), 0.0016f, FLinearColor(0.75f, 0.85f, 1.15f) };
 		default:
 			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_GoldenHour"), 0.11f, FLinearColor::White }

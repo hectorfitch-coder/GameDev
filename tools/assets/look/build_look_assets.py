@@ -88,11 +88,7 @@ float3 Look = -normalize(Eye);
 float2 Place = float2(atan2(Look.y, Look.x) / 6.2831853 - Turn, acos(clamp(Look.z, -1.0, 0.99999)) / 3.14159265);
 Place.x = frac(Place.x);
 float3 Light = Sky.SampleLevel(SkySampler, Place, 0).rgb;
-// Eased towards Limit in its own colour: cut off flat, the glow of a town was a grey disc with an edge.
-float Bright = max(Light.r, max(Light.g, Light.b));
-float Knee = 0.5 * Limit;
-float Eased = Bright <= Knee ? Bright : Knee * (2.0 - exp(1.0 - Bright / Knee));
-return Light * (Eased / max(Bright, 1.0e-6)) * Scale * Tint;""", inputs, -400, 0)
+return min(Light, Limit) * Scale * Tint;""", inputs, -400, 0)
     output(colour, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     # What was measured, for the game to read.
     for index, name in enumerate(("SunU", "SunElevation", "SunContrast", "Mean")):
@@ -118,6 +114,8 @@ def build_sky_instances(parent, source):
         MAT_LIB.set_material_instance_parent(instance, parent)
         MAT_LIB.set_material_instance_texture_parameter_value(instance, "Sky", unreal.load_asset(f"{SKY_FOLDER}/T_Sky_{sky}"))
         found = measure(os.path.join(source, f"{sky}_1k.hdr"))
+        if sky == "Midnight":
+            found["clamp"] *= 4.0  # there is no sun to cut off, and the glow of a town was a grey disc with an edge
         unreal.log(f"[VDSLook] {sky}: {found}")
         for key, parameter in (("sun_u", "SunU"), ("sun_elevation", "SunElevation"), ("sun_contrast", "SunContrast"),
                                ("mean", "Mean"), ("clamp", "Clamp")):
