@@ -117,6 +117,9 @@ namespace
 	// TOptional: FQualityLevels must not be constructed during static initialisation.
 	TOptional<FBaseline> Baseline;
 
+	/** What BeforeFirstFrame changed, and the values to put back. */
+	TArray<TPair<IConsoleVariable*, FString>> FirstFrameValues;
+
 	bool bDisplayPending = false;
 	bool bPendingIsReset = false;
 	FIntPoint PreviousResolution;
@@ -131,6 +134,14 @@ namespace
 	bool SetFromConsole(const IConsoleVariable* CVar)
 	{
 		return CVar && (static_cast<uint32>(CVar->GetFlags()) & static_cast<uint32>(ECVF_SetByMask)) == static_cast<uint32>(ECVF_SetByConsole);
+	}
+
+	/** The level the low-spec launcher uses. */
+	int32 GetLowLevel(const VDSGraphics::FGroup& Group)
+	{
+		const bool bCostly = Group.Level == &FLevels::ShadowQuality || Group.Level == &FLevels::AntiAliasingQuality
+			|| Group.Level == &FLevels::EffectsQuality || Group.Level == &FLevels::PostProcessQuality;
+		return bCostly ? 0 : 1;
 	}
 
 	/** TAA at the two lowest levels. The project's default, TSR, took most of each frame on a laptop's graphics chip. */
@@ -337,8 +348,8 @@ namespace
 	}
 
 	/**
-	 * Lower defaults for graphics without ray tracing: at the engine's default, Epic, the first frame hung the driver
-	 * of a laptop. The levels are the ones the low-spec launcher uses. What a launch script set stays as it is.
+	 * Lower defaults for graphics without ray tracing, where the engine's default, Epic, is too heavy. They are the
+	 * low-spec launcher's levels. What a launch script set stays as it is.
 	 */
 	void LowerDefaults()
 	{
@@ -348,9 +359,7 @@ namespace
 		{
 			if (!SetFromConsole(FindCVar(*FString::Printf(TEXT("sg.%s"), Group.Name))))
 			{
-				const bool bCostly = Group.Level == &FLevels::ShadowQuality || Group.Level == &FLevels::AntiAliasingQuality
-					|| Group.Level == &FLevels::EffectsQuality || Group.Level == &FLevels::PostProcessQuality;
-				Lowered.State.Levels.*Group.Level = bCostly ? 0 : 1;
+				Lowered.State.Levels.*Group.Level = GetLowLevel(Group);
 			}
 		}
 		if (!SetFromConsole(FindCVar(TEXT("r.ScreenPercentage")))) Lowered.State.ScreenPercentage = 75.0f;
@@ -407,8 +416,36 @@ namespace VDSGraphics
 		return SameQuality(A, B) && SameWindow(A, B) && A.bVSync == B.bVSync && FMath::IsNearlyEqual(A.FrameLimit, B.FrameLimit, 0.5f);
 	}
 
+	void BeforeFirstFrame()
+	{
+		if (Baseline.IsSet() || FirstFrameValues.Num() > 0 || GIsEditor || GRHISupportsRayTracing) return;
+		const auto Lower = [](const FString& Name, const TCHAR* Value)
+		{
+			IConsoleVariable* CVar = FindCVar(*Name);
+			if (CVar && !SetFromConsole(CVar))
+			{
+				FirstFrameValues.Emplace(CVar, CVar->GetString());
+				CVar->Set(Value, ECVF_SetByCode); // below the priority of -ExecCmds, which has not run yet
+			}
+		};
+		for (const FGroup& Group : GroupTable)
+		{
+			Lower(FString::Printf(TEXT("sg.%s"), Group.Name), *FString::FromInt(GetLowLevel(Group)));
+		}
+		Lower(TEXT("r.VolumetricFog"), TEXT("0"));
+		Lower(TEXT("r.VolumetricCloud"), TEXT("0"));
+		Lower(TEXT("r.AntiAliasingMethod"), TEXT("2"));
+		Lower(TEXT("r.ScreenPercentage"), TEXT("75"));
+	}
+
 	void StartUp(bool bShowcase)
 	{
+		for (const TPair<IConsoleVariable*, FString>& Changed : FirstFrameValues)
+		{
+			if (!SetFromConsole(Changed.Key)) Changed.Key->Set(*Changed.Value, ECVF_SetByCode);
+		}
+		FirstFrameValues.Reset();
+
 		const bool bFirst = !Baseline.IsSet();
 		CaptureBaseline();
 		// Test runs keep the engine's defaults, so that their figures stay comparable.

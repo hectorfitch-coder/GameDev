@@ -85,6 +85,9 @@ namespace VDSGraphics
 	FState Read();
 	bool SameSettings(const FState& A, const FState& B);
 
+	/** Without ray tracing, draws lightly until StartUp: the first frame at the engine's default, Epic, hung a laptop's graphics driver. */
+	void BeforeFirstFrame();
+
 	/** Call once, after -ExecCmds has run: notes the launch values, then applies the player's saved choice. */
 	void StartUp(bool bShowcase);
 
