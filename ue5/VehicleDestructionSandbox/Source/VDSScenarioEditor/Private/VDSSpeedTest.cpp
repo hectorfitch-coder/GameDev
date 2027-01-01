@@ -66,7 +66,7 @@ namespace
 		{ TEXT("Shadows and fog High"),               TEXT(VDS_SHADOWS_HIGH) },
 		{ TEXT("Effects High"),                       TEXT("sg.EffectsQuality 2") },
 		{ TEXT("Post-processing High"),               TEXT("sg.PostProcessQuality 2") },
-		{ TEXT("No clouds"),                          TEXT("r.VolumetricCloud 0") },
+		{ TEXT("Computed sky and clouds"),            TEXT("vds.HDRISky 0") },
 		{ TEXT("No fog volume"),                      TEXT("r.VolumetricFog 0") },
 		{ TEXT("Lumen without ray tracing hardware"), TEXT("r.Lumen.HardwareRayTracing 0") },
 		{ TEXT("MegaLights on"),                      TEXT("r.MegaLights.Allowed 1; r.MegaLights.EnableForProject 1") },
@@ -76,6 +76,36 @@ namespace
 		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0; vds.SettledMeshes 0"), true, true },
 		{ TEXT("Maximum again"),                      TEXT(""), true },
 		{ TEXT("View distance Medium"),               TEXT("sg.ViewDistanceQuality 1"), true },
+		{ TEXT("No DLSS (TSR instead)"),              TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 4") },
+		{ TEXT("No DLSS, and TAA instead of TSR"),    TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 2") },
+		// Not settings for players: each hides one kind of object, to show what it costs. 2 is "not forced".
+		// The kinds overlap, so the savings don't add up: the instanced and static rows hide Nanite meshes of their kind too.
+		{ TEXT("Hidden: Nanite meshes"),              TEXT("ShowFlag.NaniteMeshes 0") },
+		{ TEXT("Hidden: instanced meshes"),           TEXT("ShowFlag.InstancedStaticMeshes 0") },
+		{ TEXT("Hidden: static and instanced"),       TEXT("ShowFlag.StaticMeshes 0") },
+		{ TEXT("Hidden: people's bodies and clothes"), TEXT("ShowFlag.SkeletalMeshes 0") },
+		// The look of the world. Compare each old look with the new one before it, and each rain row with "Rain without the
+		// puddle mirror". The old look still has the new surface materials and headlights, so these rows leave out what
+		// those cost: for that, compare with a build from before them.
+		{ TEXT("New look, golden hour"),              TEXT("vds.ForceTime 1; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, golden hour"),              TEXT("vds.ForceTime 1; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("New look, noon"),                     TEXT("vds.ForceTime 0; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, noon"),                     TEXT("vds.ForceTime 0; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("New look, dusk"),                     TEXT("vds.ForceTime 2; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, dusk"),                     TEXT("vds.ForceTime 2; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("New look, midnight"),                 TEXT("vds.ForceTime 3; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, midnight"),                 TEXT("vds.ForceTime 3; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("Rain with the puddle mirror"),        TEXT("vds.ForceTime 2; vds.ForceWeather 2; vds.PlanarReflections 3"), false, true },
+		{ TEXT("Rain without the puddle mirror"),     TEXT("vds.ForceTime 2; vds.ForceWeather 2; vds.PlanarReflections 0"), false, true },
+		{ TEXT("Rain, old look"),                     TEXT("vds.ForceTime 2; vds.ForceWeather 2; vds.Look 0"), false, true },
+		{ TEXT("Rain, puddle mirror Medium"),         TEXT("vds.ForceTime 2; vds.ForceWeather 2; vds.PlanarReflections 2"), false, true },
+		{ TEXT("Rain, puddle mirror Low"),            TEXT("vds.ForceTime 2; vds.ForceWeather 2; vds.PlanarReflections 1"), false, true },
+		// Each level of the three settings that the effects follow.
+		{ TEXT("Rain, effects High"),                 TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 2; sg.PostProcessQuality 2; sg.ShadowQuality 2; r.VolumetricFog 1; r.VolumetricFog.GridPixelSize 16; r.VolumetricFog.GridSizeZ 64"), false, true },
+		{ TEXT("Rain, effects Medium"),               TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 1; sg.PostProcessQuality 1; sg.ShadowQuality 1; r.VolumetricFog 0"), false, true },
+		{ TEXT("Rain, effects Low"),                  TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 0; sg.PostProcessQuality 0; sg.ShadowQuality 0; r.VolumetricFog 0"), false, true },
+		// Compare the rest with this row.
+		{ TEXT("Maximum, third time"),                TEXT(""), true },
 		// The next two show what settled meshes save: on the road alone, and with every car like a wreck at rest.
 		{ TEXT("Road and parts drawn the old way"),   TEXT("vds.SettledMeshes 0") },
 		{ TEXT("Every car its own mesh, settled"),    TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true, true },
@@ -89,24 +119,15 @@ namespace
 		// Unreal's own Cinematic in the two settings that cost most, as in test 5. DefaultScalability.ini has our values. Keep
 		// it after the other Cinematic rows: once set by name, these no longer follow the quality level.
 		{ TEXT("Cinematic for films, view and light"), TEXT("r.ViewDistanceScale 10; r.Lumen.ScreenProbeGather.DownsampleFactor 8; r.Lumen.ScreenProbeGather.TracingOctahedronResolution 16") },
-		{ TEXT("Epic to compare with Cinematic"),     TEXT("") },
-		{ TEXT("No DLSS (TSR instead)"),              TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 4") },
-		{ TEXT("No DLSS, and TAA instead of TSR"),    TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 2") },
-		// Not settings for players: each hides one kind of object, to show what it costs. 2 is "not forced".
-		// The kinds overlap, so the savings don't add up: the instanced and static rows hide Nanite meshes of their kind too.
-		{ TEXT("Hidden: Nanite meshes"),              TEXT("ShowFlag.NaniteMeshes 0") },
-		{ TEXT("Hidden: instanced meshes"),           TEXT("ShowFlag.InstancedStaticMeshes 0") },
-		{ TEXT("Hidden: static and instanced"),       TEXT("ShowFlag.StaticMeshes 0") },
-		{ TEXT("Hidden: people's bodies and clothes"), TEXT("ShowFlag.SkeletalMeshes 0") },
 	};
 
 	constexpr double SettleSeconds = 2.5;
-	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars
+	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars, or the sky's light and the exposure after a change of time
 	constexpr double OwnMeshSettleSeconds = 7.0; // the 30 cars settle one at a time
 	constexpr double ShaderWaitSeconds = 180.0;
 	constexpr double MeasureSeconds = 5.0;
 	constexpr double CrashSeconds = 12.0;
-	constexpr double MaxTestSeconds = 1200.0; // about four minutes is normal
+	constexpr double MaxTestSeconds = 1800.0; // about fifteen minutes is normal
 	constexpr int32 MinSamples = 20;       // for slow PCs, where five seconds hold few frames
 	constexpr int32 MinSettleFrames = 15;
 	constexpr float CrashSpeedCmS = 3300.0f; // 119 km/h
@@ -481,7 +502,9 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			SetCloseView(*Player, ShotsTaken > 0 && ShotsTaken < WantedShots);
 		}
 		const bool bOwnMeshes = ShotsTaken == 0 && FCString::Strstr(TestRows[Row].Commands, TEXT("vds.IntactMeshes 0")) != nullptr;
-		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && (!bOwnMeshes || Elapsed > OwnMeshSettleSeconds) && StepFrames >= MinSettleFrames)
+		const auto ForcesLight = [](int32 Index) { return Index >= 0 && FCString::Strstr(TestRows[Index].Commands, TEXT("vds.Force")) != nullptr; };
+		const bool bNewLight = ShotsTaken == 0 && (ForcesLight(Row) || ForcesLight(Row - 1)); // also when it goes back
+		if (Elapsed > (bFirstRow || bNewLight ? FirstSettleSeconds : SettleSeconds) && (!bOwnMeshes || Elapsed > OwnMeshSettleSeconds) && StepFrames >= MinSettleFrames)
 		{
 			bFirstRow = false;
 			StepStarted = Now;

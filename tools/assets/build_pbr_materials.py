@@ -6,7 +6,7 @@ from Content/RawTextures/ into /Game/Textures/ and builds + compiles + saves 10 
 PBR materials under /Game/Materials/.
 
 Run headless via:
-  UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_pbr_materials.py" -unattended -nop4 -nosplash -NullRHI
+  UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_pbr_materials.py" -unattended -nop4 -nosplash -dx11 -AllowCommandletRendering
 
 Add "car-paint" after the script's path, inside the quotes, to rebuild only the car paint. That needs no raw textures.
 """
@@ -14,6 +14,9 @@ Add "car-paint" after the script's path, inside the quotes, to rebuild only the 
 import os
 import sys
 import unreal
+
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "look"))
+from surface_nodes import OUTPUT, SAMPLER, by_quality, compile_material, custom, expr, link, number, output, texture, world_noise
 
 PROJECT_DIR = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
 RAW_TEX_ROOT = os.path.join(PROJECT_DIR, "Content", "RawTextures")
@@ -101,7 +104,7 @@ def make_expr(mat, expr_class, x=0, y=0):
 
 def finalize_material(mat, mat_name: str):
     MAT_LIB.layout_material_expressions(mat)
-    MAT_LIB.recompile_material(mat)
+    compile_material(mat)
     dest_path = f"{MAT_DEST}/{mat_name}"
     ok = EDITOR_LIB.save_asset(dest_path, only_if_is_dirty=False)
     unreal.log(f"[VDS] Saved material {dest_path}: {ok}")
@@ -126,15 +129,21 @@ def add_tex_sample(mat, tex, uv_node, sampler_type, x=-550, y=0):
 
 def build_textured_pbr_material(mat_name: str, diff_tex, norm_tex, rough_tex, metal_tex=None,
                                 uv_tile=1.0, tint=(1.0, 1.0, 1.0), rough_scale=1.0,
-                                specular=0.45, metal_const=0.0):
+                                specular=0.45, metal_const=0.0, ao_tex=None, grime_cm=0.0, grime=0.0, two_sided=True, moves=False):
+    """grime_cm and grime: the size and strength of procedural patches that break up the texture's repeats."""
     mat = create_or_reset_material(mat_name)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
-    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("two_sided", two_sided)
 
     uv = add_uv_tiling(mat, uv_tile, uv_tile)
 
     diff = add_tex_sample(mat, diff_tex, uv, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, -550, -250)
-    if tint != (1.0, 1.0, 1.0):
+    patches = world_noise(mat, grime_cm, -550, 700, local=moves) if grime > 0.0 else None
+    if patches:
+        output(custom(mat, "Colour", OUTPUT.CMOT_FLOAT3,
+                      f"return Map * float3({tint[0]}, {tint[1]}, {tint[2]}) * (1.0 + {grime} * Patches);",
+                      {"Map": (diff, "RGB"), "Patches": patches}, -250, -250), unreal.MaterialProperty.MP_BASE_COLOR)
+    elif tint != (1.0, 1.0, 1.0):
         vc_tint = make_expr(mat, unreal.MaterialExpressionConstant3Vector, -550, -450)
         vc_tint.set_editor_property("constant", unreal.LinearColor(tint[0], tint[1], tint[2], 1.0))
         mul = make_expr(mat, unreal.MaterialExpressionMultiply, -250, -250)
@@ -150,7 +159,11 @@ def build_textured_pbr_material(mat_name: str, diff_tex, norm_tex, rough_tex, me
 
     if rough_tex:
         rough = add_tex_sample(mat, rough_tex, uv, unreal.MaterialSamplerType.SAMPLERTYPE_MASKS, -550, 0)
-        if rough_scale != 1.0:
+        if patches:
+            output(custom(mat, "Roughness", OUTPUT.CMOT_FLOAT1,
+                          f"return clamp(Map * {rough_scale} * (1.0 - {0.5 * grime} * Patches), 0.08, 1.0);",
+                          {"Map": (rough, "R"), "Patches": patches}, -250, 0), unreal.MaterialProperty.MP_ROUGHNESS)
+        elif rough_scale != 1.0:
             rmul = make_expr(mat, unreal.MaterialExpressionMultiply, -250, 0)
             rc = make_expr(mat, unreal.MaterialExpressionConstant, -400, 60)
             rc.set_editor_property("r", rough_scale)
@@ -163,6 +176,10 @@ def build_textured_pbr_material(mat_name: str, diff_tex, norm_tex, rough_tex, me
             MAT_LIB.connect_material_property(clamp, "", unreal.MaterialProperty.MP_ROUGHNESS)
         else:
             MAT_LIB.connect_material_property(rough, "R", unreal.MaterialProperty.MP_ROUGHNESS)
+
+    if ao_tex:
+        hollows = (texture(mat, ao_tex, SAMPLER.SAMPLERTYPE_MASKS, uv, -550, 600), "R")
+        output(by_quality(mat, hollows, hollows, number(mat, 1.0, -550, 700), -250, 600), unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
 
     if metal_tex:
         metal = add_tex_sample(mat, metal_tex, uv, unreal.MaterialSamplerType.SAMPLERTYPE_MASKS, -550, 400)
@@ -207,9 +224,10 @@ def build_car_paint():
     metallic.set_editor_property("r", 0.65)
     MAT_LIB.connect_material_property(metallic, "", unreal.MaterialProperty.MP_METALLIC)
 
-    rough = make_expr(mat, unreal.MaterialExpressionConstant, -400, 80)
-    rough.set_editor_property("r", 0.24)
-    MAT_LIB.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    # A film of road dirt in patches that stay with the car, as they are placed from its own centre.
+    dirt = world_noise(mat, 60.0, -700, 80, local=True)
+    output(custom(mat, "Dirt", OUTPUT.CMOT_FLOAT1, "return 0.24 + 0.16 * smoothstep(-0.1, 0.5, Dirt);", {"Dirt": dirt}, -400, 80),
+           unreal.MaterialProperty.MP_ROUGHNESS)
 
     spec = make_expr(mat, unreal.MaterialExpressionConstant, -400, 160)
     spec.set_editor_property("r", 0.6)
@@ -344,6 +362,27 @@ def build_vertex_color_pbr():
     return finalize_material(mat, mat_name)
 
 
+def build_surfaces():
+    """Concrete, steel and grass, from textures already imported. The road is in wire_city_world.py."""
+    def maps(kind):
+        found = [unreal.load_asset(f"{TEX_DEST}/T_{kind}_{name}") for name in ("BaseColor", "Normal", "Roughness")]
+        if not all(found):
+            raise RuntimeError(f"[VDS] Missing textures for {kind}")
+        path = f"{TEX_DEST}/T_{kind}_AO"
+        return found, unreal.load_asset(path) if EDITOR_LIB.does_asset_exist(path) else None
+
+    concrete, concrete_ao = maps("Concrete")
+    build_textured_pbr_material("M_VDS_Concrete", *concrete, tint=(0.72, 0.72, 0.70), rough_scale=1.0, specular=0.32,
+                                ao_tex=concrete_ao, grime_cm=180.0, grime=0.22, moves=True)
+    steel, steel_ao = maps("Steel")
+    build_textured_pbr_material("M_VDS_Steel", *steel, metal_tex=unreal.load_asset(f"{TEX_DEST}/T_Steel_Metallic"),
+                                tint=(0.68, 0.71, 0.75), rough_scale=0.85, specular=0.6, ao_tex=steel_ao, grime_cm=90.0, grime=0.16, moves=True)
+    # One-sided, as the road is: see build_asphalt_with_wetness in wire_city_world.py.
+    grass, grass_ao = maps("Grass")
+    build_textured_pbr_material("M_VDS_Grass", *grass, tint=(0.52, 0.62, 0.42), rough_scale=1.05, specular=0.22,
+                                ao_tex=grass_ao, grime_cm=900.0, grime=0.25, two_sided=False)
+
+
 def main():
     if "car-paint" in sys.argv[1:]:
         build_car_paint()
@@ -375,15 +414,7 @@ def main():
     if not all([asphalt_d, asphalt_n, asphalt_r, conc_d, conc_n, conc_r, steel_d, steel_n, steel_r, steel_m, grass_d, grass_n, grass_r]):
         raise RuntimeError("[VDS] One or more PBR textures failed to import!")
 
-    # Dark, rich weathered tarmac (Poly Haven asphalt_02 tends to look mid-grey under strong sun).
-    build_textured_pbr_material("M_VDS_Asphalt", asphalt_d, asphalt_n, asphalt_r,
-                                uv_tile=1.0, tint=(0.34, 0.35, 0.38), rough_scale=0.92, specular=0.48)
-    build_textured_pbr_material("M_VDS_Concrete", conc_d, conc_n, conc_r,
-                                uv_tile=1.0, tint=(0.72, 0.72, 0.70), rough_scale=1.0, specular=0.32)
-    build_textured_pbr_material("M_VDS_Steel", steel_d, steel_n, steel_r, metal_tex=steel_m,
-                                uv_tile=1.0, tint=(0.68, 0.71, 0.75), rough_scale=0.85, specular=0.6)
-    build_textured_pbr_material("M_VDS_Grass", grass_d, grass_n, grass_r,
-                                uv_tile=1.0, tint=(0.52, 0.62, 0.42), rough_scale=1.05, specular=0.22)
+    build_surfaces()
 
     build_car_paint()
     build_car_glass()

@@ -26,6 +26,8 @@ ue5/*/Content/Developers/
 ue5/*/Content/VDSVehicles/
 ue5/*/Content/VDSWorld/
 ue5/*/Content/Fab/
+# Made by tools/assets/look/build_look_assets.py from about 300 MB of CC0 photos
+ue5/*/Content/Skies/
 
 # Destructible SUV: whether to publish it is not decided
 ue5/*/Content/SUV/

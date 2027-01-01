@@ -436,3 +436,20 @@
 - **31i against the plugin in build 3,** ten crashes each: 33 parts lost against 32, and frame times level. Ten are too few to rule out a small difference.
 - All 21 layouts, the four modes, saving and loading, effects with sound, a crash recording, parked traffic (3 of 3) and both play launchers passed on the published package. Not tried on an RTX card.
 - New tests: `-VDSReleaseAfterHit` lets go of the throttle 0.3 s after the first damage (`Test-Build.ps1 -ReleaseAfterHit`), and each lost part's log line names the vehicles touching it.
+
+## 2027-01-01 (Twelve graphics effects with quality levels)
+
+- **Sky:** photographed skies for noon, golden hour, dusk, midnight and overcast weather (Poly Haven, CC0), lined up with the game's sun. The computed sky can still be chosen.
+- **Surfaces:** procedural wear and grime, occlusion maps, a close-up layer on the road, puddles when it rains, and skin that scatters light.
+- **Light and picture:** softer shadows, light beams in the air, a colour grade for each time of day and weather, and adjustable motion blur.
+- **Rain:** falling drops, splashes, tyre spray and an optional mirror for puddles.
+- **Quality levels:** every effect follows a row in the graphics menu: see [graphics-effects.md](graphics-effects.md).
+- **First measurements** on the laptop (DX11, so without Lumen), before the quality levels: 1 to 3 ms a frame for everything but the mirror, which took rain from 58.6 to 113.9 ms. It is off by default. Not tried on an RTX card.
+
+## 2027-01-01 (Twelve graphics effects: laptop test with test 5 merged in)
+
+- Tested at `145b888` on the laptop (DX11, 1280 x 720 at 75%), run from the project, not packaged. SUV plugin 31i.
+- New look against old, average frame: golden hour 52.8 / 51.6 ms, noon 52.2 / 52.3, dusk 59.5 / 57.8, midnight 58.7 / 57.3, rain at dusk 60.8 / 58.5.
+- Rain with effects High 58.4 ms, Medium 50.3, Low 45.3. Puddle mirror High 111.5 ms, Medium 86.5, Low 71.5; it is off by default.
+- Dusk and midnight skies tuned, and the dusk sun keeps its height. Near-road brightness is within 20% of the old look at golden hour, noon and dusk, and slightly over at midnight (27 against 22).
+- All 21 road layouts pass. The Motion blur, Colour grade, Sky and Puddle mirror rows step, save and reset.
