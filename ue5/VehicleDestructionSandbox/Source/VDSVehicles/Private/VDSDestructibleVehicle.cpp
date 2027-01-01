@@ -2572,7 +2572,7 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 			continue;
 		}
 
-		const float EffectiveWheelR = bTyreBlown[i] ? (WheelRadiusCm * 0.62f) : WheelRadiusCm;
+		const float EffectiveWheelR = bTyreBlown[i] ? (WheelRadiusCm * 0.82f) : WheelRadiusCm; // flat, with the rubber still on the rim
 		const float CornerRestLen = SuspensionRestLengthCm * (1.0f - WheelDamage[i] * 0.35f);
 		const FVector AnchorWorld = T.TransformPosition(WheelLocalOffsets[i]);
 		const FVector TraceEnd = AnchorWorld - Up * (CornerRestLen + EffectiveWheelR);
