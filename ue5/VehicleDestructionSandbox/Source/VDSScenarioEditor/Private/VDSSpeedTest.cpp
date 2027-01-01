@@ -10,9 +10,11 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
+#include "ContentStreaming.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
-#include "Engine/Texture2D.h"
+#include "Engine/StreamableRenderAsset.h"
+#include "Engine/Texture.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
@@ -291,23 +293,26 @@ void UVDSSpeedTestSubsystem::SetCloseView(AVDSSandboxPlayerController& Player, b
 	}
 }
 
-void UVDSSpeedTestSubsystem::LogTextureChanges(double Elapsed, float FrameMs)
+void UVDSSpeedTestSubsystem::LogStreaming(double Elapsed, float FrameMs)
 {
 	static const bool bWanted = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestTextures"));
 	if (!bWanted) return;
-	const bool bFirst = TextureMips.Num() == 0;
-	for (TObjectIterator<UTexture2D> It; It; ++It)
+	const bool bFirst = StreamingSeen.Num() == 0;
+	for (TObjectIterator<UStreamableRenderAsset> It; It; ++It)
 	{
-		if (It->IsCurrentlyVirtualTextured()) continue;
-		const int32 Mips = It->GetNumResidentMips();
-		int32* Before = TextureMips.Find(*It);
-		if (Before && *Before == Mips) continue;
+		const FStreamableRenderResourceState& State = It->GetStreamableResourceState();
+		if (State.MaxNumLODs == 0) continue;
+		const FIntPoint Levels(State.NumResidentLODs, State.NumRequestedLODs);
+		const FIntPoint* Before = StreamingSeen.Find(*It);
+		if (Before && *Before == Levels) continue;
 		if (!bFirst)
 		{
-			UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] Texture at %.2f s, frame %.0f ms: %s, %d to %d of %d mips, full size %d x %d"),
-				Elapsed, FrameMs, *It->GetPathName(), Before ? *Before : 0, Mips, It->GetNumMips(), It->GetSizeX(), It->GetSizeY());
+			const UTexture* Texture = Cast<UTexture>(*It);
+			UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] Streaming at %.2f s, frame %.0f ms: %s, in memory %d to %d, asked for %d to %d, of %d levels, full size %.0f x %.0f"),
+				Elapsed, FrameMs, *It->GetPathName(), Before ? Before->X : 0, Levels.X, Before ? Before->Y : 0, Levels.Y, State.MaxNumLODs,
+				Texture ? Texture->GetSurfaceWidth() : 0.0f, Texture ? Texture->GetSurfaceHeight() : 0.0f);
 		}
-		TextureMips.Add(*It, Mips);
+		StreamingSeen.Add(*It, Levels);
 	}
 }
 
@@ -453,6 +458,10 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
 		{
 			bFirstRow = false;
+			if (VDSCrashSkip::Is(VDSCrashSkip::Streaming))
+			{
+				IStreamingManager::Get().GetRenderAssetStreamingManager().PauseRenderAssetStreaming(true);
+			}
 			Player->LaunchDrivingMode();
 			Player->SetIgnoreLookInput(true);
 			if (AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn()))
@@ -467,7 +476,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	case EStep::Crash:
 	{
 		Samples.Add(Sample);
-		LogTextureChanges(Elapsed, FrameMs);
+		LogStreaming(Elapsed, FrameMs);
 		const UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
 		const int32 Damaged = Scoring ? Scoring->GetDamageTelemetry().VehiclesDamaged : 0;
 		if (Damaged > 0 && HitSample == INDEX_NONE) HitSample = Samples.Num() - 1;
@@ -484,6 +493,10 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			AddResult(*CurrentStep);
 			Lines.Add(FString::Printf(TEXT("Vehicles damaged in the crash: %d"), Damaged));
 			AddLongestFrames();
+			if (VDSCrashSkip::Is(VDSCrashSkip::Streaming))
+			{
+				IStreamingManager::Get().GetRenderAssetStreamingManager().PauseRenderAssetStreaming(false);
+			}
 			RestoreCVars();
 			if (++CrashIndex < CrashSkips.Num())
 			{

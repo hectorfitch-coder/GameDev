@@ -15,6 +15,7 @@ namespace VDSCrashSkip
 		Effects = 16,   // no smoke, sparks or fire
 		OwnBody = 32,   // other cars keep the shared mesh, so they don't crumple either
 		Drivers = 64,   // people in cars are not hurt
+		Streaming = 128, // the speed test loads no finer textures and meshes during its crash
 	};
 
 	/** True when vds.CrashSkip holds this part. */
