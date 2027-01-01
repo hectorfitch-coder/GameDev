@@ -8,6 +8,8 @@
 #include "Core/TrafficFeed.h"
 #include "Core/TrafficFlow.h"
 #include "Core/InjuryModel.h"
+#include "Core/JobRules.h"
+#include "Core/MenuFlow.h"
 #include "Core/ScenarioModel.h"
 #include "Core/TrafficLODSimulator.h"
 #include "Core/TrafficLayout.h"
@@ -19,6 +21,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <initializer_list>
 #include <iostream>
 #include <random>
 #include <set>
@@ -3124,6 +3127,631 @@ namespace
 		for (int i = 0; i < 2000; ++i) Refill.Step(0.05f, 101000.0f, None);
 		Check(FarShown(Refill) >= 36, "Far cars that wait for room come back");
 	}
+
+	/** Damage worth enough for any medal, on top of the wreck. */
+	void Rich(VDS::ChallengeRun& Run, uint32_t Id)
+	{
+		Run.RecordDamage({ Id, false, false, 2000000.0, 1.0f, 0, 0, 0.0f });
+	}
+
+	/** Lets a run settle, or a timed one run out. */
+	void Finish(VDS::ChallengeRun& Run)
+	{
+		Advance(Run, 120.0f);
+	}
+
+	void TestJobs()
+	{
+		using Mode = VDS::ChallengeMode;
+
+		bool bOrder = true;
+		int Found = 0;
+		for (int i = 0; i < VDS::JobCount; ++i)
+		{
+			const VDS::Job& Job = VDS::GetJob(i);
+			const Mode M = i < 7 ? Mode::PileUp : i < 9 ? Mode::RushHour : Mode::SetPiece;
+			const int Layout = i < 7 ? i : i - 7;
+			bOrder = bOrder && Job.Mode == M && Job.Layout == Layout && VDS::FindJob(M, Layout) == i
+				&& VDS::ModeSupportsLayout(M, Layout);
+			for (const VDS::JobAim& Aim : Job.Aims) bOrder = bOrder && Aim.Text && Aim.Text[0];
+		}
+		for (int m = 0; m < VDS::ChallengeModeCount; ++m)
+		{
+			for (int l = -1; l <= VDS::ChallengeLayoutCount; ++l) Found += VDS::FindJob(static_cast<Mode>(m), l) >= 0 ? 1 : 0;
+		}
+		Check(bOrder && Found == VDS::JobCount, "The eleven jobs are in order, and nothing else is a job");
+
+		int All = 0;
+		for (int i = 0; i < VDS::JobCount; ++i) All += VDS::GetJobPoints(4, 7);
+		Check(All == 77 && VDS::MaxPoints == 77 && VDS::GetJobPoints(0, 0) == 0 && VDS::GetJobPoints(1, 0) == 1
+			&& VDS::GetJobPoints(3, 5) == 5 && VDS::GetJobPoints(0, 7) == 3, "There are 77 points in all");
+
+		const int At[7] = { 0, 6, 12, 24, 40, 60, 77 };
+		const char* const Names[7] = { "Learner", "Bumper", "Wrecker", "Smasher", "Demolisher", "Crash Expert", "Pileup Legend" };
+		bool bRanks = true;
+		for (int r = 0; r < 7; ++r)
+		{
+			bRanks = bRanks && VDS::GetRank(At[r]) == r && std::string(VDS::GetRankName(r)) == Names[r];
+			if (r > 0) bRanks = bRanks && VDS::GetRank(At[r] - 1) == r - 1 && VDS::PointsToNextRank(At[r] - 1) == 1;
+			bRanks = bRanks && VDS::PointsToNextRank(At[r]) == (r < 6 ? At[r + 1] - At[r] : 0);
+		}
+		Check(bRanks, "Ranks start at their points, and say how far the next is");
+	}
+
+	void TestJobAims()
+	{
+		using Mode = VDS::ChallengeMode;
+		using End = VDS::ChallengeEnd;
+		const VDS::JobFacts None;
+		VDS::ChallengeFacts Busy;
+		Busy.bTrafficInbound = true;
+
+		// Pile-Up: the marked vehicle, and the number wrecked.
+		const int Numbers[7] = { 15, 15, 10, 18, 8, 20, 30 };
+		bool bMarked = true;
+		bool bWrecks = true;
+		for (int Layout = 0; Layout < 7; ++Layout)
+		{
+			for (const bool bHit : { true, false })
+			{
+				VDS::ChallengeRun Run = StartRun(Mode::PileUp, Layout);
+				Run.SetTarget(500);
+				Damage(Run, bHit ? 500 : 501);
+				Finish(Run);
+				bMarked = bMarked && (VDS::GetAimsMet(Run, None) & 1) == (bHit ? 1 : 0);
+			}
+			for (const int Short : { 0, 1 })
+			{
+				VDS::ChallengeRun Run = StartRun(Mode::PileUp, Layout);
+				for (int i = 0; i < Numbers[Layout] - Short; ++i) Damage(Run, i + 1);
+				const bool bUnfinished = VDS::GetAimsMet(Run, None) == 0;
+				Finish(Run);
+				bWrecks = bWrecks && bUnfinished && (VDS::GetAimsMet(Run, None) & 2) == (Short ? 0 : 2);
+			}
+		}
+		Check(bMarked, "Aim: wreck the marked vehicle");
+		Check(bWrecks, "Aim: Pile-Up's number of wrecks on each layout, and only once finished");
+
+		bool bClose = true;
+		for (int Layout = 0; Layout < 2; ++Layout)
+		{
+			for (const bool bShut : { true, false })
+			{
+				VDS::ChallengeRun Run = StartRun(Mode::PileUp, Layout);
+				Damage(Run, 1);
+				Finish(Run);
+				VDS::JobFacts Facts;
+				Facts.bRoadClosed = bShut;
+				bClose = bClose && (VDS::GetAimsMet(Run, Facts) & 4) == (bShut ? 4 : 0);
+			}
+		}
+		Check(bClose, "Aim: close the road");
+
+		bool bBlast = true;
+		for (int Layout = 2; Layout < 7; ++Layout)
+		{
+			for (const uint32_t Caught : { 3u, 2u })
+			{
+				VDS::ChallengeRun Run = StartRun(Mode::PileUp, Layout);
+				for (uint32_t Id = 1; Id <= 5; ++Id) Damage(Run, Id);
+				Run.TryBlast();
+				for (uint32_t Id = 0; Id < Caught; ++Id) Damage(Run, 100 + Id);
+				Finish(Run);
+				bBlast = bBlast && Run.GetBestBlast() == static_cast<int>(Caught)
+					&& (VDS::GetAimsMet(Run, None) & 4) == (Caught == 3 ? 4 : 0);
+			}
+		}
+		Check(bBlast, "Aim: catch three with one blast");
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::PileUp, 2);
+			for (uint32_t Id = 1; Id <= 5; ++Id) Damage(Run, Id);
+			Run.TryBlast();
+			Damage(Run, 6);
+			Damage(Run, 7);
+			Advance(Run, 2.5f);
+			for (uint32_t Id = 8; Id <= 12; ++Id) Damage(Run, Id); // too late to count, but earns the next
+			const bool bSecond = Run.TryBlast();
+			Damage(Run, 13);
+			Damage(Run, 14);
+			Finish(Run);
+			Check(bSecond && Run.GetBestBlast() == 2 && (VDS::GetAimsMet(Run, None) & 4) == 0, "Two blasts do not add up");
+			Run.Start(VDS::GetChallengeSpec(Mode::PileUp, 2));
+			Check(Run.GetBestBlast() == 0, "A new run forgets the best blast");
+		}
+
+		// Rush Hour. Wrecks: how many, each worth Value; FreshCars: taken before time runs out.
+		const auto Rush = [&](int Layout, uint32_t Wrecks, double Value, int FreshCars)
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::RushHour, Layout);
+			for (uint32_t Id = 1; Id <= Wrecks; ++Id) Run.RecordDamage({ Id, false, false, Value, 1.0f, 0, 0, 0.0f });
+			for (int i = 0; i < FreshCars; ++i) Run.NoteFreshCar();
+			Finish(Run);
+			return VDS::GetAimsMet(Run, None);
+		};
+		bool bRush = true;
+		bool bCars = true;
+		for (int Layout = 0; Layout < 2; ++Layout)
+		{
+			bRush = bRush && (Rush(Layout, 25, 100.0, 0) & 1) && !(Rush(Layout, 24, 100.0, 0) & 1);
+			bCars = bCars && (Rush(Layout, 10, 100000.0, 2) & 2) && !(Rush(Layout, 10, 100000.0, 3) & 2)
+				&& !(Rush(Layout, 10, 100.0, 0) & 2);
+		}
+		Check(bRush, "Aim: wreck 25 in Rush Hour");
+		Check(bCars, "Aim: three cars or fewer, with a medal");
+
+		// Crashes kept scoring for about Seconds, then left to stop.
+		const auto Spell = [](VDS::ChallengeRun& Run, float Seconds)
+		{
+			for (float Left = Seconds - Run.GetSpec().ChainSeconds; Left > 0.05f; Left -= 1.0f)
+			{
+				Run.KeepChain();
+				Advance(Run, std::min(1.0f, Left));
+			}
+			Run.KeepChain();
+			Advance(Run, Run.GetSpec().ChainSeconds + 1.0f);
+		};
+		bool bLong = true;
+		for (const float Seconds : { 20.3f, 19.6f })
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::RushHour, 0);
+			Damage(Run, 1);
+			Spell(Run, Seconds);
+			const bool bStopped = !Run.IsChainLive();
+			Finish(Run);
+			bLong = bLong && bStopped && std::fabs(Run.GetBestChainSeconds() - Seconds) < 0.25f
+				&& ((VDS::GetAimsMet(Run, None) & 4) != 0) == (Seconds > 20.0f);
+		}
+		Check(bLong, "Aim: keep one crash scoring for 20 s");
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::RushHour, 0);
+			Damage(Run, 1);
+			Spell(Run, 12.0f);
+			Run.KeepChain();
+			Spell(Run, 12.0f);
+			Finish(Run);
+			Check(Run.GetBestChainSeconds() < 13.5f && (VDS::GetAimsMet(Run, None) & 4) == 0, "Two spells do not add up");
+			Run.Start(VDS::GetChallengeSpec(Mode::RushHour, 0));
+			Check(Run.GetBestChainSeconds() == 0.0f, "A new run forgets the longest spell");
+		}
+
+		// Set Piece.
+		bool bReach = true;
+		bool bCredits = true;
+		bool bDrums = true;
+		for (int Layout = 2; Layout < 4; ++Layout)
+		{
+			const auto Chain = [&](uint32_t Wrecks, bool bMedal, const VDS::JobFacts& Facts)
+			{
+				VDS::ChallengeRun Run = StartRun(Mode::SetPiece, Layout);
+				for (uint32_t Id = 1; Id <= Wrecks; ++Id)
+				{
+					if (bMedal) Rich(Run, Id);
+					else Damage(Run, Id);
+				}
+				Finish(Run);
+				return VDS::GetAimsMet(Run, Facts);
+			};
+			bReach = bReach && (Chain(8, false, None) & 1) && !(Chain(7, false, None) & 1);
+			bCredits = bCredits && (Chain(1, true, { 3, false }) & 2) && !(Chain(1, true, { 2, false }) & 2)
+				&& !(Chain(1, false, { 10, false }) & 2);
+			bDrums = bDrums && (Chain(1, false, { 0, true }) & 4) && !(Chain(1, false, None) & 4);
+		}
+		Check(bReach, "Aim: reach 8 vehicles with the chain");
+		Check(bCredits, "Aim: 3 credits unspent, with a medal");
+		Check(bDrums, "Aim: set off drums");
+
+		bool bNothing = true;
+		for (int i = 0; i < VDS::JobCount; ++i)
+		{
+			VDS::ChallengeRun Run = StartRun(VDS::GetJob(i).Mode, VDS::GetJob(i).Layout);
+			Finish(Run);
+			bNothing = bNothing && Run.GetEndReason() == End::NoCrash && VDS::GetAimsMet(Run, { 10, true }) == 0;
+		}
+		Check(bNothing, "A run that ends as no crash meets no aim");
+		VDS::ChallengeRun Block = StartRun(Mode::Roadblock, 0);
+		for (uint32_t Id = 1; Id <= 20; ++Id) Damage(Block, Id);
+		Finish(Block);
+		Check(VDS::GetAimsMet(Block, { 10, true }) == 0, "Roadblock is not a job");
+	}
+
+	void TestRoadClosed()
+	{
+		constexpr float Junction = 7750.0f;
+		const float Lanes[4] = { VDS::Road::LaneY[0], VDS::Road::LaneY[1], VDS::Road::LaneY[2], VDS::Road::LaneY[3] };
+		const auto Closed = [](const std::vector<VDS::ChallengeVehicle>& V)
+		{
+			return VDS::IsRoadClosed(V.data(), V.size(), Junction);
+		};
+		const auto Wreck = [](float X, float Y, float YawDeg = 0.0f, float HalfLength = 225.0f)
+		{
+			return Car(X, Y, 0.0f, true, YawDeg, HalfLength);
+		};
+		std::vector<VDS::ChallengeVehicle> Four;
+		for (const float Y : Lanes) Four.push_back(Wreck(Junction + 1000.0f, Y));
+		bool bEach = Closed(Four) && !VDS::IsRoadClosed(nullptr, 0, Junction);
+		for (size_t Gone = 0; Gone < 4; ++Gone)
+		{
+			std::vector<VDS::ChallengeVehicle> Three = Four;
+			Three.erase(Three.begin() + static_cast<std::ptrdiff_t>(Gone));
+			bEach = bEach && !Closed(Three);
+		}
+		Check(bEach, "A wreck in every lane closes the road, and three lanes do not");
+
+		// A lorry lying across lanes, with wrecked cars in the Others.
+		const auto With = [&](float Y, float HalfLength, float YawDeg, std::initializer_list<int> Others)
+		{
+			std::vector<VDS::ChallengeVehicle> V = { Wreck(Junction, Y, YawDeg, HalfLength) };
+			for (const int Lane : Others) V.push_back(Wreck(Junction - 3000.0f, Lanes[Lane]));
+			return Closed(V);
+		};
+		bool bTwo = true;
+		bool bThree = true;
+		for (const float Yaw : { 90.0f, -90.0f, 60.0f, 130.0f })
+		{
+			bTwo = bTwo && With(-360.0f, 300.0f, Yaw, { 2, 3 }) && !With(-360.0f, 300.0f, Yaw, { 3 }) && !With(-360.0f, 300.0f, Yaw, { 2 });
+			bThree = bThree && With(-180.0f, 450.0f, Yaw, { 3 }) && !With(-180.0f, 450.0f, Yaw, {}) && !With(-180.0f, 450.0f, Yaw, { 0 });
+		}
+		Check(bTwo, "A lorry across two lanes counts in both, at several angles");
+		Check(bThree && With(-180.0f, 450.0f, 30.0f, { 3 }) && With(0.0f, 825.0f, 90.0f, {}) && With(-180.0f, 825.0f, 0.0f, { 0, 2, 3 }) && !With(-180.0f, 825.0f, 0.0f, { 0, 3 }),
+			"A lorry counts in three or four lanes it lies across, and in one it lies along");
+		{
+			// On its side, and on its roof at an angle.
+			VDS::ChallengeVehicle Side = Wreck(Junction, 0.0f, 90.0f, 825.0f);
+			Side.Box.Axis[1] = { 0.0f, 0.0f, 1.0f };
+			Side.Box.Axis[2] = { 1.0f, 0.0f, 0.0f };
+			VDS::ChallengeVehicle Roof = Wreck(Junction, 0.0f, 60.0f, 825.0f);
+			Roof.Box.Axis[1] = Roof.Box.Axis[1] * -1.0f;
+			Roof.Box.Axis[2] = { 0.0f, 0.0f, -1.0f };
+			// Stood on its nose it covers only one lane.
+			VDS::ChallengeVehicle Up = Wreck(Junction, 0.0f, 90.0f, 825.0f);
+			Up.Box.Axis[0] = { 0.0f, 0.0f, 1.0f };
+			Up.Box.Axis[2] = { 0.0f, 1.0f, 0.0f };
+			Check(Closed({ Side }) && Closed({ Roof }) && !Closed({ Up, Four[0], Four[3] }),
+				"A wreck on its side or roof counts as far as it reaches along the ground");
+		}
+
+		const auto Fourth = [&](const VDS::ChallengeVehicle& Last)
+		{
+			std::vector<VDS::ChallengeVehicle> V = Four;
+			V[3] = Last;
+			return Closed(V);
+		};
+		VDS::ChallengeVehicle Moving = Four[3];
+		Moving.Velocity = { 201.0f, 0.0f, 0.0f };
+		VDS::ChallengeVehicle Creeping = Four[3];
+		Creeping.Velocity = { 199.0f, 0.0f, 0.0f };
+		VDS::ChallengeVehicle Whole = Four[3];
+		Whole.bWreck = false;
+		VDS::ChallengeVehicle Player = Four[3];
+		Player.bPlayer = true;
+		VDS::ChallengeVehicle Fallen = Four[3];
+		Fallen.Box.Centre.z = -400.0f;
+		Check(!Fourth(Moving) && Fourth(Creeping), "A moving wreck does not close its lane");
+		Check(!Fourth(Whole) && Fourth(Player) && !Fourth(Fallen), "Only wrecks on the road count, the player's among them");
+
+		// Nose to tail the car reaches 225 cm either side of its middle.
+		Check(Fourth(Wreck(Junction + 6224.0f, Lanes[3])) && !Fourth(Wreck(Junction + 6226.0f, Lanes[3]))
+			&& Fourth(Wreck(Junction - 6224.0f, Lanes[3])) && !Fourth(Wreck(Junction - 6226.0f, Lanes[3])),
+			"A wreck more than 60 m from the junction does not count");
+
+		// The car is 92 cm either side, and the lane's middle 90 cm.
+		Check(Fourth(Wreck(Junction, Lanes[3] + 181.0f)) && !Fourth(Wreck(Junction, Lanes[3] + 183.0f))
+			&& Fourth(Wreck(Junction, Lanes[3] - 181.0f)) && !Fourth(Wreck(Junction, Lanes[3] - 183.0f)),
+			"A wreck that only clips a lane's edge does not count");
+
+		bool bOff = true;
+		for (const float Y : { -2000.0f, 900.0f, 1600.0f, VDS::Road::FarCentreY })
+		{
+			bOff = bOff && !Fourth(Wreck(Junction, Y)) && !Closed({ Wreck(Junction, Y) });
+		}
+		Check(bOff, "A wreck off the road counts in no lane");
+	}
+
+	void TestJobCodes()
+	{
+		using Result = VDS::CodeResult;
+		const std::string Alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+		const auto Plain = [](const std::string& Code) { return Code.substr(0, 4) + Code.substr(5); };
+		const auto Refused = [](const std::string& Text) { return VDS::ReadCode(Text.c_str()).Result == Result::NotACode; };
+
+		std::mt19937 Random(7253);
+		std::vector<std::string> Codes;
+		bool bRead = true;
+		for (int i = 0; i < 20000; ++i)
+		{
+			const int Job = static_cast<int>(Random() % VDS::JobCount);
+			const uint32_t Score = i == 0 ? 0u : i == 1 ? 0xFFFFFFu : static_cast<uint32_t>(Random() & 0xFFFFFFu);
+			const std::string Code = VDS::MakeCode(Job, Score);
+			const VDS::CodeRead Read = VDS::ReadCode(Code.c_str());
+			bRead = bRead && Code.size() == 9 && Code[4] == '-' && Plain(Code).find_first_not_of(Alphabet) == std::string::npos
+				&& Read.Result == Result::Good && Read.Job == Job && Read.Score == Score;
+			if (i < 400) Codes.push_back(Plain(Code));
+		}
+		Check(bRead, "20,000 codes read back");
+
+		bool bWrong = true;
+		bool bSwap = true;
+		int Swaps = 0;
+		for (const std::string& Code : Codes)
+		{
+			for (size_t At = 0; At < Code.size(); ++At)
+			{
+				for (const char Letter : Alphabet)
+				{
+					if (Letter == Code[At]) continue;
+					std::string Typed = Code;
+					Typed[At] = Letter;
+					bWrong = bWrong && Refused(Typed);
+				}
+				if (At + 1 < Code.size() && Code[At] != Code[At + 1])
+				{
+					std::string Typed = Code;
+					std::swap(Typed[At], Typed[At + 1]);
+					bSwap = bSwap && Refused(Typed);
+					++Swaps;
+				}
+			}
+		}
+		Check(bWrong, "Every single wrong character is refused");
+		Check(bSwap && Swaps > 2000, "Every swap of two different neighbours is refused");
+
+		bool bOther = true;
+		for (int Version = 0; Version < 16; ++Version)
+		{
+			const VDS::CodeRead Read = VDS::ReadCode(VDS::MakeCode(3, 123456.0, Version).c_str());
+			bOther = bOther && Read.Result == (Version == VDS::JobRulesVersion ? Result::Good : Result::OtherVersion)
+				&& Read.Job == 3 && Read.Score == 123456u;
+		}
+		Check(bOther, "A code from other rules is read and told apart");
+
+		bool bLoose = true;
+		for (int i = 0; i < 400; ++i)
+		{
+			std::string Typed = " ";
+			for (size_t At = 0; At < Codes[i].size(); ++At)
+			{
+				char C = Codes[i][At];
+				if (C == '1') C = At % 2 ? 'i' : 'L';
+				else if (C == '0') C = At % 2 ? 'o' : 'O';
+				else if (C >= 'A' && C <= 'Z') C = static_cast<char>(C - 'A' + 'a');
+				Typed += C;
+				if (At % 3 == 1) Typed += At % 2 ? " - " : " ";
+			}
+			const VDS::CodeRead Read = VDS::ReadCode(Typed.c_str());
+			const VDS::CodeRead Same = VDS::ReadCode(Codes[i].c_str());
+			bLoose = bLoose && Read.Result == Result::Good && Read.Job == Same.Job && Read.Score == Same.Score;
+		}
+		Check(bLoose, "Reading ignores case, spaces and dashes, and takes I, L and O for digits");
+		Check(Refused("") && Refused(Codes[0].substr(1)) && Refused(Codes[0] + "0") && Refused("UUUU-UUUU")
+			&& Refused(Codes[0].substr(0, 7) + "U") && Refused(Codes[0].substr(0, 7) + "?") && VDS::ReadCode(nullptr).Result == Result::NotACode,
+			"What is not eight letters of the alphabet is not a code");
+		Check(VDS::ReadCode(VDS::MakeCode(0, 20000000.0).c_str()).Score == 0xFFFFFFu && VDS::ReadCode(VDS::MakeCode(0, -5.0).c_str()).Score == 0u
+			&& VDS::ReadCode(VDS::MakeCode(0, 1000.6).c_str()).Score == 1001u && VDS::MakeCode(-1, 1.0).empty() && VDS::MakeCode(VDS::JobCount, 1.0).empty(),
+			"Scores are kept in whole pounds within what a code holds");
+		const std::string Near = Plain(VDS::MakeCode(0, 450000.0));
+		const std::string Next = Plain(VDS::MakeCode(0, 450001.0));
+		int Differ = 0;
+		for (size_t i = 0; i < Near.size(); ++i) Differ += Near[i] != Next[i] ? 1 : 0;
+		Check(Differ >= 4, "Similar scores give different codes");
+	}
+
+	void TestMenuFlow()
+	{
+		using Screen = VDS::MenuScreen;
+		using Music = VDS::MusicState;
+		using Mode = VDS::ChallengeMode;
+		using Flow = VDS::MenuFlow;
+
+		enum Move { Begin, Jobs, Choose, Quick, Free, Code, Accept, Options, Build, Go, Done, Pause, Resume, Again, Next, Setup, Quit, Back, Moves };
+		const auto Make = [](Flow& F, int M, Mode Job)
+		{
+			switch (M)
+			{
+			case Begin: return F.Begin();
+			case Jobs: return F.OpenJobs();
+			case Choose: return F.ChooseJob(Job);
+			case Quick: return F.QuickDrive(Job);
+			case Free: return F.OpenFreeDrive();
+			case Code: return F.OpenEnterCode();
+			case Accept: return F.AcceptCode(Job);
+			case Options: return F.OpenOptions();
+			case Build: return F.OpenBuild();
+			case Go: return F.StartDrive();
+			case Done: return F.FinishRun();
+			case Pause: return F.PauseDrive();
+			case Resume: return F.Resume();
+			case Again: return F.DriveAgain();
+			case Next: return F.NextJob(Job);
+			case Setup: return F.ChangeSetup();
+			case Quit: return F.QuitToTitle();
+			default: return F.Back();
+			}
+		};
+		/** A flow after these moves, each of which must be allowed. */
+		bool bPaths = true;
+		const auto After = [&](std::initializer_list<int> Path, Mode Job, bool bFirst = false)
+		{
+			Flow F(bFirst);
+			for (const int M : Path) bPaths = Make(F, M, Job) && bPaths;
+			return F;
+		};
+
+		// Every move from every screen, as a job, as Set Piece and as Free Drive.
+		struct Allowed { int Move; Screen To; };
+		bool bMoves = true;
+		const auto Only = [&](const Flow& From, Screen At, Mode Job, std::initializer_list<Allowed> List)
+		{
+			bMoves = bMoves && From.GetScreen() == At;
+			for (int M = 0; M < Moves; ++M)
+			{
+				Flow F = From;
+				const bool bDone = Make(F, M, Job);
+				const Allowed* Found = nullptr;
+				for (const Allowed& A : List) if (A.Move == M) Found = &A;
+				const bool bGood = Found ? bDone && F.GetScreen() == Found->To
+					: !bDone && F.GetScreen() == At && F.GetMusic() == From.GetMusic() && F.GetMode() == From.GetMode();
+				if (!bGood) std::cerr << "  move " << M << " from screen " << static_cast<int>(At) << " mode " << static_cast<int>(Job) << "\n";
+				bMoves = bMoves && bGood;
+			}
+		};
+
+		Only(Flow(true), Screen::FirstStart, Mode::PileUp, { { Begin, Screen::Drive } });
+		for (const Mode Job : { Mode::PileUp, Mode::RushHour, Mode::SetPiece })
+		{
+			const bool bSet = Job == Mode::SetPiece;
+			const Screen Quicker = bSet ? Screen::Build : Screen::Drive;
+			Only(Flow(), Screen::Title, Job, { { Jobs, Screen::Jobs }, { Free, Screen::Setup }, { Code, Screen::EnterCode }, { Options, Screen::Options } });
+			Only(After({ Jobs }, Job), Screen::Jobs, Job, { { Choose, Screen::Setup }, { Quick, Quicker }, { Back, Screen::Title } });
+			if (bSet)
+			{
+				Only(After({ Jobs, Choose }, Job), Screen::Setup, Job, { { Build, Screen::Build }, { Back, Screen::Jobs } });
+			}
+			else
+			{
+				Only(After({ Jobs, Choose }, Job), Screen::Setup, Job, { { Build, Screen::Build }, { Go, Screen::Drive }, { Back, Screen::Jobs } });
+			}
+			Only(After({ Jobs, Choose, Build }, Job), Screen::Build, Job, { { Go, Screen::Drive }, { Back, Screen::Setup } });
+			const Flow Driving = After({ Jobs, Choose, Build, Go }, Job);
+			Only(Driving, Screen::Drive, Job, { { Done, Screen::Results }, { Pause, Screen::Pause }, { Back, Screen::Pause } });
+			Only(After({ Jobs, Choose, Build, Go, Done }, Job), Screen::Results, Job,
+				{ { Jobs, Screen::Jobs }, { Again, Quicker }, { Next, Screen::Setup }, { Back, Screen::Jobs } });
+			Only(After({ Jobs, Choose, Build, Go, Pause }, Job), Screen::Pause, Job, { { Resume, Screen::Drive }, { Again, Quicker },
+				{ Setup, Screen::Setup }, { Options, Screen::Options }, { Quit, Screen::Title }, { Back, Screen::Drive } });
+			Only(After({ Code }, Job), Screen::EnterCode, Job, { { Accept, Screen::Setup }, { Back, Screen::Title } });
+			Only(After({ Code, Accept, Back }, Job), Screen::EnterCode, Job, { { Accept, Screen::Setup }, { Back, Screen::Title } });
+		}
+		Only(After({ Options }, Mode::PileUp), Screen::Options, Mode::PileUp, { { Back, Screen::Title } });
+		Only(After({ Free }, Mode::PileUp), Screen::Setup, Mode::PileUp,
+			{ { Build, Screen::Build }, { Go, Screen::Drive }, { Back, Screen::Title } });
+		Only(After({ Free, Go, Done }, Mode::PileUp), Screen::Results, Mode::PileUp,
+			{ { Jobs, Screen::Jobs }, { Again, Screen::Drive }, { Back, Screen::Setup } });
+		Check(bMoves, "Each screen allows its own moves and refuses the rest");
+
+		bool bRefused = true;
+		for (const Mode Not : { Mode::FreePlay, Mode::Roadblock })
+		{
+			Flow A = After({ Jobs }, Mode::PileUp);
+			Flow B = After({ Code }, Mode::PileUp);
+			Flow C = After({ Free, Go, Done }, Mode::PileUp);
+			Flow D = After({ Jobs, Choose, Go, Done }, Mode::PileUp);
+			bRefused = bRefused && !A.ChooseJob(Not) && !A.QuickDrive(Not) && !B.AcceptCode(Not) && !C.NextJob(Mode::PileUp) && !D.NextJob(Not);
+		}
+		Check(bRefused, "Free Drive and Roadblock are not chosen as jobs, and no job follows Free Drive");
+
+		// Back goes to where each was opened from.
+		const auto Goes = [](Flow F, std::initializer_list<Screen> Screens)
+		{
+			for (const Screen S : Screens)
+			{
+				if (!F.Back() || F.GetScreen() != S) return false;
+			}
+			return true;
+		};
+		bool bBack = Goes(After({ Jobs, Choose, Go, Pause, Options }, Mode::PileUp), { Screen::Pause, Screen::Drive, Screen::Pause })
+			&& Goes(After({ Options }, Mode::PileUp), { Screen::Title })
+			&& Goes(After({ Jobs, Quick }, Mode::SetPiece), { Screen::Jobs, Screen::Title })
+			&& Goes(After({ Code, Accept, Build }, Mode::PileUp), { Screen::Setup, Screen::EnterCode, Screen::Title })
+			&& Goes(After({ Jobs, Choose, Go, Pause, Setup }, Mode::PileUp), { Screen::Pause, Screen::Drive })
+			&& Goes(After({ Jobs, Choose, Build, Go, Pause, Again }, Mode::SetPiece), { Screen::Pause })
+			&& Goes(After({ Jobs, Choose, Build, Go, Done, Again }, Mode::SetPiece), { Screen::Results, Screen::Jobs, Screen::Title })
+			&& Goes(After({ Jobs, Choose, Go, Done, Next }, Mode::PileUp), { Screen::Results, Screen::Jobs })
+			&& Goes(After({ Free, Go, Done }, Mode::PileUp), { Screen::Setup, Screen::Title })
+			&& Goes(After({ Free, Go, Pause, Setup, Go, Done }, Mode::PileUp), { Screen::Setup, Screen::Title });
+		Flow Title;
+		Flow First(true);
+		bBack = bBack && !Title.Back() && Title.GetScreen() == Screen::Title && !First.Back() && First.GetScreen() == Screen::FirstStart;
+		Check(bBack, "Back goes to the screen each was opened from");
+		{
+			Flow F = After({ Jobs, Choose, Go, Done }, Mode::RushHour);
+			F.NextJob(Mode::SetPiece);
+			const bool bNext = F.GetMode() == Mode::SetPiece && !F.StartDrive();
+			F.Back();
+			Check(bNext && F.GetMode() == Mode::RushHour && F.DriveAgain() && F.GetScreen() == Screen::Drive,
+				"Back from the next job returns to the results of the last one");
+		}
+
+		// Whatever is pressed, Back leads to the title or goes between driving and pause.
+		std::mt19937 Random(99);
+		bool bHome = true;
+		for (int Trial = 0; Trial < 5000; ++Trial)
+		{
+			Flow F(Trial % 10 == 0);
+			for (int i = 0; i < 40; ++i)
+			{
+				Make(F, static_cast<int>(Random() % Moves), static_cast<Mode>(Random() % VDS::ChallengeModeCount));
+				Flow G = F;
+				for (int Step = 0; Step < 12 && G.GetScreen() != Screen::Title; ++Step)
+				{
+					if (G.GetScreen() == Screen::Drive || G.GetScreen() == Screen::FirstStart) break;
+					// Pause goes back to driving, so leave it by the menu.
+					if (G.GetScreen() == Screen::Pause) bHome = G.QuitToTitle() && bHome;
+					else bHome = G.Back() && bHome;
+				}
+				bHome = bHome && (G.GetScreen() == Screen::Title || G.GetScreen() == Screen::Drive || G.GetScreen() == Screen::FirstStart);
+				const Music Now = F.GetMusic();
+				const Screen At = F.GetScreen();
+				if (At == Screen::Drive) bHome = bHome && Now == Music::Driving;
+				else if (At == Screen::Results) bHome = bHome && Now == Music::Results;
+				else if (At != Screen::Pause && At != Screen::Options) bHome = bHome && Now == Music::Menu;
+			}
+		}
+		Check(bHome, "Back never gets stuck, and the music follows the screen");
+
+		Flow F = After({ Jobs, Choose, Go, Pause }, Mode::PileUp);
+		const bool bKept = F.GetMusic() == Music::Driving && F.OpenOptions() && F.GetMusic() == Music::Driving
+			&& F.Back() && F.GetMusic() == Music::Driving && F.Resume() && F.GetMusic() == Music::Driving;
+		Flow T = After({ Options }, Mode::PileUp);
+		Check(bKept && T.GetMusic() == Music::Menu && Flow(true).GetMusic() == Music::Menu, "Pause and its options keep the driving music");
+		Flow B = After({ Begin }, Mode::PileUp, true);
+		Check(B.GetMode() == Mode::PileUp && B.FinishRun() && B.Back() && B.GetScreen() == Screen::Jobs, "The first start drives a Pile-Up");
+		Check(bPaths, "Every path used by these tests is allowed");
+	}
+
+	void TestNextTile()
+	{
+		using Dir = VDS::MenuDirection;
+		const Dir All[4] = { Dir::Left, Dir::Right, Dir::Up, Dir::Down };
+
+		std::vector<VDS::MenuTile> Grid;
+		for (int Row = 0; Row < 3; ++Row)
+		{
+			for (int Column = 0; Column < 4; ++Column) Grid.push_back({ Column * 110.0f, Row * 60.0f, 100.0f, 50.0f });
+		}
+		bool bGrid = true;
+		for (int i = 0; i < 12; ++i)
+		{
+			const int Row = i / 4;
+			const int Column = i % 4;
+			const int Want[4] = { Column > 0 ? i - 1 : i, Column < 3 ? i + 1 : i, Row > 0 ? i - 4 : i, Row < 2 ? i + 4 : i };
+			for (int d = 0; d < 4; ++d) bGrid = bGrid && VDS::NextTile(Grid, i, All[d]) == Want[d];
+		}
+		Check(bGrid, "On a grid each press moves one tile, and stays at the edges");
+
+		// Three above two wider ones, then one off to the right.
+		const std::vector<VDS::MenuTile> Rows = { { 0, 0, 100, 50 }, { 110, 0, 100, 50 }, { 220, 0, 100, 50 },
+			{ 0, 60, 150, 50 }, { 170, 60, 150, 50 }, { 400, 130, 100, 50 } };
+		Check(VDS::NextTile(Rows, 0, Dir::Down) == 3 && VDS::NextTile(Rows, 2, Dir::Down) == 4 && VDS::NextTile(Rows, 1, Dir::Down) == 3
+			&& VDS::NextTile(Rows, 3, Dir::Up) == 0 && VDS::NextTile(Rows, 4, Dir::Up) == 2 && VDS::NextTile(Rows, 4, Dir::Down) == 5
+			&& VDS::NextTile(Rows, 5, Dir::Up) == 2 && VDS::NextTile(Rows, 5, Dir::Left) == 4 && VDS::NextTile(Rows, 5, Dir::Right) == 5,
+			"Uneven rows move to the nearest tile that way");
+		const std::vector<VDS::MenuTile> Over = { { 0, 0, 100, 50 }, { 110, 60, 100, 50 }, { 600, 20, 100, 50 } };
+		Check(VDS::NextTile(Over, 0, Dir::Right) == 2, "A tile in line comes before a nearer one that is not");
+
+		std::vector<VDS::MenuTile> Holes = Grid;
+		Holes[1].bEnabled = false;
+		Holes[4].bEnabled = false;
+		Holes[8].bEnabled = false;
+		Check(VDS::NextTile(Holes, 0, Dir::Right) == 2 && VDS::NextTile(Holes, 0, Dir::Down) == 5 && VDS::NextTile(Holes, 4, Dir::Right) == 5,
+			"Disabled tiles are skipped");
+		for (VDS::MenuTile& Tile : Holes) Tile.bEnabled = false;
+		bool bStay = true;
+		for (const Dir D : All)
+		{
+			bStay = bStay && VDS::NextTile(Holes, 5, D) == 5 && VDS::NextTile({ Grid[0] }, 0, D) == 0
+				&& VDS::NextTile({}, 0, D) == 0 && VDS::NextTile(Grid, -1, D) == -1 && VDS::NextTile(Grid, 12, D) == 12;
+		}
+		Check(bStay, "With one tile, none enabled or none chosen, the choice stays");
+	}
 }
 
 int main(int argc, char** argv)
@@ -3164,6 +3792,12 @@ int main(int argc, char** argv)
 		TestTrafficFlow,
 		TestMarkedVehicle,
 		TestBotAim,
+		TestJobs,
+		TestJobAims,
+		TestRoadClosed,
+		TestJobCodes,
+		TestMenuFlow,
+		TestNextTile,
 	};
 	int Index = 0;
 	for (const auto Test : Tests)

@@ -43,6 +43,9 @@ public:
 	/** One "mode:layout=score" entry each. Strings with their key, as the ini can drop repeated values. */
 	UPROPERTY(config) TArray<FString> BestScores;
 
+	/** One "mode:layout=mask" entry for each job with an aim met, bit 0 for the first. */
+	UPROPERTY(config) TArray<FString> JobAims;
+
 	/** One "layout=speed,vehicles" entry for each layout not at its standard settings. */
 	UPROPERTY(config) TArray<FString> LayoutChoices;
 

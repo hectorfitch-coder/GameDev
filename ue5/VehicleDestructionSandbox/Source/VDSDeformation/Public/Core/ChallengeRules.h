@@ -123,6 +123,12 @@ namespace VDS
 	/** Whether a wreck is still going to hit something, and what undamaged traffic is moving or heading for a wreck. */
 	VDS_CORE_API ChallengeFacts GetChallengeFacts(const ChallengeVehicle* Vehicles, size_t Count);
 
+	/**
+	 * True when each of the four lanes has a standing wreck across its middle 180 cm, within 60 m of the junction along
+	 * the road.
+	 */
+	VDS_CORE_API bool IsRoadClosed(const ChallengeVehicle* Vehicles, size_t Count, float JunctionX);
+
 	/** A vehicle that might be marked. Centimetres and degrees, as for the layouts. */
 	struct TargetCandidate
 	{
@@ -212,6 +218,10 @@ namespace VDS
 		/** An AI vehicle that could still be stopped at the first wreck has crossed the Roadblock line. */
 		void VehiclePassed(uint32_t VehicleId, bool bYielded = false);
 		bool TryBlast();
+		/** The most vehicles first wrecked by any one blast. */
+		int GetBestBlast() const { return BestBlast; }
+		/** The longest that crashes have gone on scoring without a break, in modes with a ChainSeconds. */
+		float GetBestChainSeconds() const { return BestChainSeconds; }
 		/** The marked vehicle; 0 for none. It cannot be changed once it has been wrecked. */
 		void SetTarget(uint32_t VehicleId);
 		void Tick(float DeltaSeconds, const ChallengeFacts& Facts);
@@ -304,6 +314,10 @@ namespace VDS
 		int BlastsHeld = 0;
 		int BlastsUsed = 0;
 		int BlastCaught = 0; // vehicles first wrecked just after a blast
+		int LastBlastCaught = 0; // those of the last one
+		int BestBlast = 0;
+		float ChainSpell = 0.0f; // how long crashes have now been scoring
+		float BestChainSeconds = 0.0f;
 		uint32_t TargetId = 0;
 		bool bTargetWrecked = false;
 		float LastBlastAt = -1.0f; // below zero: none yet

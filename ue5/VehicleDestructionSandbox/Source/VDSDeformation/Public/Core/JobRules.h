@@ -1,0 +1,70 @@
+// The jobs, their aims, points and ranks, and the codes to beat. See docs/menus.md.
+#pragma once
+
+#include "ChallengeRules.h"
+#include <cstdint>
+#include <string>
+
+namespace VDS
+{
+	constexpr int JobCount = 11;
+	constexpr int JobAimCount = 3;
+	/** A point for each of the four medals and each aim. */
+	constexpr int MaxPoints = JobCount * (4 + JobAimCount);
+	constexpr int RankCount = 7;
+	/** Goes up whenever scoring, handling or a layout changes enough to make old totals unfair. */
+	constexpr int JobRulesVersion = 1;
+
+	enum class AimKind : uint8_t { Marked, Wrecks, CloseRoad, OneBlast, FewCars, LongCrash, CreditsLeft, Drums };
+
+	struct JobAim
+	{
+		AimKind Kind;
+		int Number; // vehicles, cars, seconds or credits; zero where there is none
+		const char* Text;
+	};
+
+	struct Job
+	{
+		ChallengeMode Mode;
+		int Layout;
+		JobAim Aims[JobAimCount];
+	};
+
+	/** What the aims need to know that the run does not. */
+	struct JobFacts
+	{
+		int CreditsLeft = 0;
+		bool bDrums = false; // drums have been set off
+		bool bRoadClosed = false; // as IsRoadClosed gives it at the end of the run
+	};
+
+	/** Index is 0 to JobCount - 1; anything else is taken as the nearest. */
+	VDS_CORE_API const Job& GetJob(int Index);
+	/** -1 if that is not a job. */
+	VDS_CORE_API int FindJob(ChallengeMode Mode, int Layout);
+	/** The aims a finished run meets: bit 0 for the first. */
+	VDS_CORE_API int GetAimsMet(const ChallengeRun& Run, const JobFacts& Facts);
+
+	/** Points of one job: Medal as MedalForScore gives it, Aims as GetAimsMet does. */
+	VDS_CORE_API int GetJobPoints(int Medal, int Aims);
+	/** 0 to RankCount - 1. */
+	VDS_CORE_API int GetRank(int Points);
+	VDS_CORE_API const char* GetRankName(int Rank);
+	/** Zero at the top rank. */
+	VDS_CORE_API int PointsToNextRank(int Points);
+
+	enum class CodeResult : uint8_t { NotACode, OtherVersion, Good };
+
+	struct CodeRead
+	{
+		CodeResult Result = CodeResult::NotACode;
+		int Job = -1;       // -1 too for a job of another version that there is not here
+		uint32_t Score = 0; // whole pounds
+	};
+
+	/** A code such as 7KQ2-M9XD; empty if there is no such job. */
+	VDS_CORE_API std::string MakeCode(int Job, double Score, int Version = JobRulesVersion);
+	/** Ignores case, spaces and dashes, and takes I and L as 1 and O as 0. */
+	VDS_CORE_API CodeRead ReadCode(const char* Text);
+}

@@ -34,6 +34,10 @@ public:
 	static const TCHAR* GetMedalName(int32 Medal);
 	/** The saved best score, 0 if there is none. */
 	static double GetBestScore(VDS::ChallengeMode InMode, int32 Layout);
+	/** The saved aims of a job, bit 0 for the first; 0 if there are none. */
+	static int32 GetSavedAims(VDS::ChallengeMode InMode, int32 Layout);
+	/** The points of all the jobs, from the saved best scores and aims. */
+	static int32 GetAllPoints();
 	static int32 GetLayoutIndex(EVDSCrashPreset Preset);
 	/** Preset if the mode supports it, else the first layout that does. */
 	static EVDSCrashPreset GetSupportedPreset(VDS::ChallengeMode InMode, EVDSCrashPreset Preset);
@@ -58,6 +62,8 @@ public:
 
 	double GetBestScore() const { return GetBestScore(Mode, Run.GetSpec().Layout); }
 	bool IsNewBest() const { return bNewBest; }
+	/** The aims the finished run met, as VDS::GetAimsMet gives them. Saved only if the run could win them. */
+	int32 GetAimsMet() const { return AimsMet; }
 	/** False once the run is at any but the standard speed and number: no medal or best score. */
 	bool IsStandardSettings() const { return bStandardSettings; }
 	bool IsLayoutAsShipped() const { return bLayoutAsShipped; }
@@ -66,11 +72,15 @@ public:
 	bool bSaveBestScores = true;
 
 private:
+	using FArenaVehicles = TArray<VDS::ChallengeVehicle, TInlineAllocator<128>>;
+
 	void HandleScoreEvent(const VDS::CollisionScoreEvent& Event);
 	void HandleDrumsSetOff(const UWorld* World, const AActor* HitBy);
 	void CheckContact(const AVDSHighwayArena& InArena);
 	/** Tells the run that the player's car is against this one, and how each was moving before. */
 	void NoteContact(const VDS::OrientedBox& PlayerBox, const AVDSDestructibleVehicle& Player, const AVDSDestructibleVehicle& Vehicle);
+	/** The arena's vehicles as the rules see them. */
+	FArenaVehicles GetRuleVehicles(const AVDSHighwayArena& InArena) const;
 	void UpdateFacts(const AVDSHighwayArena& InArena);
 	void UpdateRoadblockLine(const AVDSHighwayArena& InArena);
 	void FireBlast();
@@ -90,6 +100,8 @@ private:
 	TOptional<int32> FixedAttempt;
 	int32 CuedBlasts = 0;
 	int32 CuedSecond = 0;
+	int32 AimsMet = 0;
+	bool bDrumsSetOff = false; // in this run
 	TMap<uint32, FVector> LastVelocities; // at the end of the last frame, so before any hit in this one
 	bool bCuedTarget = false;
 	float RunStartYawDeg = 0.0f;

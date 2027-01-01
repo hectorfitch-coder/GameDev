@@ -18,7 +18,7 @@ Nothing is locked. Points and aims, like medals, are only won at the standard sp
 
 | Mode | Aim 1 | Aim 2 | Aim 3 |
 |---|---|---|---|
-| Pile-Up, layouts 0 and 1 | Wreck the marked vehicle | Wreck 15 vehicles | Close the road: wreck 10 and let fewer than 8 past |
+| Pile-Up, layouts 0 and 1 | Wreck the marked vehicle | Wreck 15 vehicles | Close the road: a wreck in every lane |
 | Pile-Up, layouts 2 to 6 | Wreck the marked vehicle | Wreck 10, 18, 8, 20, 30 vehicles | Catch 3 with one blast |
 | Rush Hour | Wreck 25 vehicles | Use 3 cars or fewer, and win a medal | Keep one crash scoring for 20 s |
 | Set Piece | Reach 8 vehicles with the chain | Finish with 3 credits unspent, and win a medal | Set off drums |
@@ -29,8 +29,8 @@ All numbers are first guesses, to be tuned with the medals. A run that ends as "
 |---|---|---|---|---|---|---|---|
 | Rank | Learner | Bumper | Wrecker | Smasher | Demolisher | Crash Expert | Pileup Legend |
 
-**Vehicles that get past (Pile-Up, layouts 0 and 1):** counted as Roadblock counts them, with the same line and 6 s of grace, but they never end the run
-and never change the score. The run ends exactly when it did before.
+**Close the road:** when the run ends, each of the four lanes has a standing wreck across its middle 180 cm, no more than 60 m from the junction along the
+road. Vehicles that get past are not counted: a pile-up can settle before any has had time to.
 
 ## Codes to beat
 

@@ -44,6 +44,8 @@ namespace VDS
 		constexpr float RollingRangeCm = 6000.0f; // a moving wreck with nothing this close ahead is left to roll
 		constexpr float PathMarginCm = 20.0f;
 		constexpr float FallenZCm = -300.0f;
+		constexpr float ClosedWithinCm = 6000.0f; // of the junction, either way along the road
+		constexpr float LaneMiddleHalfCm = 90.0f;
 
 		/** Half the box's width along a unit axis. */
 		float Reach(const OrientedBox& Box, const Vec3& Axis)
@@ -52,6 +54,45 @@ namespace VDS
 				+ Box.Half.y * std::fabs(Dot(Box.Axis[1], Axis))
 				+ Box.Half.z * std::fabs(Dot(Box.Axis[2], Axis));
 		}
+	}
+
+	namespace
+	{
+		/** Whether the box, seen from above at whatever tilt, overlaps a rectangle on the road. */
+		bool CoversGround(const OrientedBox& Box, float MinX, float MaxX, float MinY, float MaxY)
+		{
+			const float Half[3] = { Box.Half.x, Box.Half.y, Box.Half.z };
+			const float Dx = Box.Centre.x - (MinX + MaxX) * 0.5f;
+			const float Dy = Box.Centre.y - (MinY + MaxY) * 0.5f;
+			const auto Separates = [&](float X, float Y)
+			{
+				float Wide = std::fabs(X) * (MaxX - MinX) * 0.5f + std::fabs(Y) * (MaxY - MinY) * 0.5f;
+				for (int i = 0; i < 3; ++i) Wide += Half[i] * std::fabs(Box.Axis[i].x * X + Box.Axis[i].y * Y);
+				return std::fabs(Dx * X + Dy * Y) >= Wide;
+			};
+			// Separating axis test: the rectangle's sides and the edges of the box's shadow.
+			if (Separates(1.0f, 0.0f) || Separates(0.0f, 1.0f)) return false;
+			for (const Vec3& Axis : Box.Axis)
+			{
+				if (Axis.x * Axis.x + Axis.y * Axis.y > 1e-6f && Separates(-Axis.y, Axis.x)) return false;
+			}
+			return true;
+		}
+	}
+
+	bool IsRoadClosed(const ChallengeVehicle* Vehicles, size_t Count, float JunctionX)
+	{
+		for (const float LaneY : Road::LaneY)
+		{
+			const bool bShut = std::any_of(Vehicles, Vehicles + Count, [=](const ChallengeVehicle& V)
+			{
+				return V.bWreck && V.Box.Centre.z >= FallenZCm && LengthSq(V.Velocity) <= MovingCmPerSec * MovingCmPerSec
+					&& CoversGround(V.Box, JunctionX - ClosedWithinCm, JunctionX + ClosedWithinCm,
+						LaneY - LaneMiddleHalfCm, LaneY + LaneMiddleHalfCm);
+			});
+			if (!bShut) return false;
+		}
+		return true;
 	}
 
 	bool ModeSupportsLayout(ChallengeMode Mode, int Layout)
@@ -283,7 +324,11 @@ namespace VDS
 		Hit.bCounted = true;
 		++Wrecks;
 		if (Damage.VehicleId == TargetId && Spec.TargetBonus > 0.0) bTargetWrecked = true;
-		if (LastBlastAt >= 0.0f && Elapsed - LastBlastAt <= Spec.BlastWindowSeconds) ++BlastCaught;
+		if (LastBlastAt >= 0.0f && Elapsed - LastBlastAt <= Spec.BlastWindowSeconds)
+		{
+			++BlastCaught;
+			BestBlast = std::max(BestBlast, ++LastBlastCaught);
+		}
 		const bool bMoreAllowed = Spec.MaxBlastsPerRun < 0 || BlastsUsed + BlastsHeld < Spec.MaxBlastsPerRun;
 		if (bMoreAllowed && BlastsHeld < Spec.MaxBlastsHeld && Wrecks % Spec.WrecksPerBlast == 0)
 		{
@@ -407,6 +452,7 @@ namespace VDS
 		--BlastsHeld;
 		++BlastsUsed;
 		LastBlastAt = Elapsed;
+		LastBlastCaught = 0;
 		KeepChain();
 		QuietSeconds = 0.0f;
 		return true;
@@ -417,6 +463,11 @@ namespace VDS
 		if (!IsRunning() || DeltaSeconds <= 0.0f) return;
 		Elapsed += DeltaSeconds;
 		QuietSeconds += DeltaSeconds;
+		if (Spec.ChainSeconds > 0.0f)
+		{
+			ChainSpell = IsChainLive() ? ChainSpell + DeltaSeconds : 0.0f;
+			BestChainSeconds = std::max(BestChainSeconds, ChainSpell);
+		}
 		const bool bSettled = QuietSeconds >= Spec.SettleSeconds && !Facts.bDamagedMoving && !Facts.bTrafficInbound;
 
 		if (Spec.DriveSeconds > 0.0f)
