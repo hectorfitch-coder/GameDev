@@ -306,6 +306,7 @@ private:
 		float RestAge = 0.0f;
 		int32 Bounces = 0;
 		bool bResting = false;
+		bool bGlass = false;
 		/** Glass that catches the light as it tumbles. */
 		bool bGlint = false;
 	};

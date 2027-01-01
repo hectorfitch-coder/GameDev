@@ -61,7 +61,7 @@ FOOT_SOFTNESS = 0.28
 # An explosion comes in over this height above its ground.
 EXPLOSION_GROUND_METRES = 1.0
 # How much of its own colour a glinting fragment gives off, while its vertex alpha is under a half.
-GLINT_GLOW = 0.3
+GLINT_GLOW = 0.9
 
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 MAT_LIB = unreal.MaterialEditingLibrary

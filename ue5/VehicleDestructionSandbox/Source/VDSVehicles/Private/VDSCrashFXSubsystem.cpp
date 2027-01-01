@@ -138,6 +138,16 @@ namespace
 	constexpr float VDSBitLifeSeconds = 14.0f;
 	constexpr float VDSLitterDrawCm = 12000.0f;
 
+	/** Vertex alpha of glass in the air. The further under a half, the more light it gives off. */
+	constexpr float VDSGlassAlpha = 0.42f;
+
+	/** Vertex alpha of a fragment that lies still. A half: a glint that catches the light, and gives off none.
+	 *  Just over, as the vertex colour is stored in 255 steps and rounded down. */
+	float VDSRestingAlpha(bool bGlint)
+	{
+		return bGlint ? 0.505f : 1.0f;
+	}
+
 	/** Quads collected for one pooled mesh section. */
 	struct FVDSQuadBatch
 	{
@@ -554,7 +564,7 @@ namespace
 				const int32 Flames = FMath::Clamp(FMath::FloorToInt32(Elapsed * 24.0f) - FMath::FloorToInt32((Elapsed - Delta) * 24.0f), 0, 3);
 				// Beside the explosion, as a car burns on the road when a drum goes up next to it.
 				const FVector Fire = Step == 8 ? Spot : Spot + Side * 350.0f;
-				for (int32 i = 0; i < Flames; ++i) FX->SpawnFirePuff(Fire + FMath::VRand() * 25.0f + FVector(0.0f, 0.0f, 60.0f), FVector(0.0f, 0.0f, 160.0f), 60.0f, 150.0f, 0.7f);
+				for (int32 i = 0; i < Flames; ++i) FX->SpawnFirePuff(Fire + FMath::VRand() * 25.0f + FVector(0.0f, 0.0f, 60.0f), FVector(0.0f, 0.0f, 60.0f), 60.0f, 150.0f, 0.7f);
 				FX->ReportLoop(FX, EVDSSound::FireLoop, Fire, 0.8f, 1.0f);
 			}
 		}
@@ -1008,7 +1018,8 @@ void AVDSCrashFXActor::AddBit(const FVector& Pos, const FVector& Vel, const FLin
 	B.GroundZ = GroundZ;
 	B.Rotation = FRotator(FMath::FRandRange(-180.0f, 180.0f), FMath::FRandRange(-180.0f, 180.0f), FMath::FRandRange(-180.0f, 180.0f));
 	B.Spin = FRotator(FMath::FRandRange(-720.0f, 720.0f), FMath::FRandRange(-360.0f, 360.0f), FMath::FRandRange(-720.0f, 720.0f));
-	B.bGlint = Color.Equals(UVDSCrashFXSubsystem::GlassColour) && FMath::FRand() < 0.35f;
+	B.bGlass = Color.Equals(UVDSCrashFXSubsystem::GlassColour);
+	B.bGlint = B.bGlass && FMath::FRand() < 0.5f;
 	Bits.Add(B);
 	bBitsDirty = true;
 }
@@ -1247,12 +1258,12 @@ void AVDSCrashFXActor::UpdateAftermath(float Dt)
 			{
 				continue;
 			}
-			const float Opacity = FMath::Lerp(0.72f, 0.2f, FMath::Clamp(Column.Age / 5.0f, 0.0f, 1.0f));
+			const float Opacity = FMath::Lerp(1.0f, 0.45f, FMath::Clamp(Column.Age / 7.0f, 0.0f, 1.0f));
 			AddSmoke(Column.Pos + FVector(FMath::FRandRange(-35.0f, 35.0f), FMath::FRandRange(-35.0f, 35.0f), 0.0f),
 				FVector(FMath::FRandRange(-20.0f, 20.0f), FMath::FRandRange(-20.0f, 20.0f), 150.0f),
 				FLinearColor(0.07f, 0.07f, 0.08f, Opacity), 120.0f, 450.0f, 3.5f);
 		}
-		SmokeColumns.RemoveAll([](const FSmokeColumn& Column) { return Column.Age >= 5.0f; });
+		SmokeColumns.RemoveAll([](const FSmokeColumn& Column) { return Column.Age >= 7.0f; });
 	}
 }
 
@@ -1266,18 +1277,31 @@ void AVDSCrashFXActor::RebuildScorchMesh()
 	const FVector2D Plain[4] = { FVector2D(0, 0), FVector2D(1, 0), FVector2D(1, 1), FVector2D(0, 1) };
 	for (const FScorchMark& Mark : Scorches)
 	{
-		// Turned its own way, and lying on the slope of the ground.
-		const FVector Turned(FMath::Cos(Mark.Yaw), FMath::Sin(Mark.Yaw), 0.0f);
-		const FVector Along = FVector::VectorPlaneProject(Turned, Mark.Normal).GetSafeNormal();
-		const FVector X = Along * Mark.HalfCm;
-		const FVector Y = FVector::CrossProduct(Mark.Normal, Along) * Mark.HalfCm;
-		const FLinearColor Colour(0.0f, 0.0f, 0.0f, 0.92f * FMath::Clamp(Mark.Age / 0.3f, 0.0f, 1.0f));
-		Batch.Add(Mark.Center - X - Y, Mark.Center + X - Y, Mark.Center + X + Y, Mark.Center - X + Y,
-			Mark.Normal, FProcMeshTangent(Along, false), Colour, Colour);
-		// The whole mark for its round fall-off, and one cell of the smoke sheet for its ragged edge.
-		FVector2D Cell[4];
-		GetVDSFlipUVs(Mark.Frame, VDSSmokeFlipColumns, VDSSmokeFlipRows, Mark.bMirror, Cell);
-		Batch.AddUVs(Plain, Cell, 0.0f);
+		// One faint patch over the whole mark and five smaller ones within it, darkest where they overlap. A
+		// single patch is so even that it passes for a shadow.
+		const float Shown = FMath::Clamp(Mark.Age / 0.3f, 0.0f, 1.0f);
+		for (int32 i = 0; i < 6; ++i)
+		{
+			const int32 Lobe = i - 1;
+			const bool bWhole = i == 0;
+			const float Half = Mark.HalfCm * (bWhole ? 1.0f : 0.72f - 0.07f * Lobe);
+			const float Out = bWhole ? 0.0f : Mark.HalfCm * (0.08f + 0.09f * Lobe);
+			const float Bearing = Mark.Yaw + 2.4f * Lobe;
+			const float Turn = bWhole ? Mark.Yaw : Mark.Yaw * 3.0f + 1.7f * Lobe;
+			// Each turned its own way, and lying on the slope of the ground.
+			const FVector Away = FVector::VectorPlaneProject(FVector(FMath::Cos(Bearing), FMath::Sin(Bearing), 0.0f), Mark.Normal);
+			const FVector Along = FVector::VectorPlaneProject(FVector(FMath::Cos(Turn), FMath::Sin(Turn), 0.0f), Mark.Normal).GetSafeNormal();
+			const FVector Centre = Mark.Center + Away * Out;
+			const FVector X = Along * Half;
+			const FVector Y = FVector::CrossProduct(Mark.Normal, Along) * Half;
+			const FLinearColor Colour(0.0f, 0.0f, 0.0f, (bWhole ? 0.45f : 0.42f) * Shown);
+			Batch.Add(Centre - X - Y, Centre + X - Y, Centre + X + Y, Centre - X + Y,
+				Mark.Normal, FProcMeshTangent(Along, false), Colour, Colour);
+			// The whole patch for its round fall-off, and one cell of the smoke sheet for its ragged edge.
+			FVector2D Cell[4];
+			GetVDSFlipUVs((Mark.Frame + i * 11) % (VDSSmokeFlipColumns * VDSSmokeFlipRows), VDSSmokeFlipColumns, VDSSmokeFlipRows, Mark.bMirror, Cell);
+			Batch.AddUVs(Plain, Cell, 0.0f);
+		}
 	}
 	SubmitVDSQuads(ScorchMesh, Batch, ScorchQuads, ScorchMat);
 }
@@ -1664,7 +1688,8 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	const double TickStart = FPlatformTime::Seconds();
 	ON_SCOPE_EXIT { GVDSTickSeconds += FPlatformTime::Seconds() - TickStart; };
-	const float Dt = FMath::Clamp(DeltaSeconds, 0.0f, 0.05f);
+	// Keeps time down to ten frames a second.
+	const float Dt = FMath::Clamp(DeltaSeconds, 0.0f, 0.1f);
 	UpdateWarmup(); // this tick group runs after the camera has moved
 
 	// Update sparks with gravity, drag and a bounce off the ground.
@@ -1701,6 +1726,7 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 		if (B.bResting)
 		{
 			B.RestAge += Dt;
+			bBitsDirty |= B.bGlass && B.RestAge < 0.3f + Dt; // while its light goes out
 			continue;
 		}
 		bBitsDirty = true;
@@ -1988,10 +2014,20 @@ void AVDSCrashFXActor::RebuildBitsMesh()
 	for (const FBitParticle& B : Bits)
 	{
 		float Alpha = 1.0f;
-		if (B.bGlint && bBitsGlint)
+		if (B.bResting)
 		{
+			Alpha = VDSRestingAlpha(B.bGlint && bBitsGlint);
+			if (B.bGlass && bBitsGlint)
+			{
+				// Its light goes out over a moment.
+				Alpha = FMath::Lerp(VDSGlassAlpha, Alpha, FMath::Clamp(B.RestAge / 0.3f, 0.0f, 1.0f));
+			}
+		}
+		else if (B.bGlass && bBitsGlint)
+		{
+			// All glass in the air is a little bright, or it would pass for dirt, and some of it flashes as it turns.
 			const float Turn = static_cast<float>(FMath::DegreesToRadians(B.Rotation.Pitch + B.Rotation.Roll));
-			Alpha = 1.0f - FMath::Square(FMath::Square(FMath::Sin(Turn)));
+			Alpha = VDSGlassAlpha * (B.bGlint ? 1.0f - FMath::Square(FMath::Sin(Turn)) : 1.0f);
 		}
 		AddVDSBitQuad(Batch, B, Alpha);
 	}
@@ -2081,9 +2117,7 @@ void AVDSCrashFXActor::RebuildLitterBlock(int32 Block)
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	for (const FBitParticle& B : Litter[Block])
 	{
-		// A half: a glint that still catches the light, and gives off none. Just over, as the vertex colour
-		// is stored in 255 steps and rounded down.
-		AddVDSBitQuad(Batch, B, B.bGlint && bBitsGlint ? 0.505f : 1.0f);
+		AddVDSBitQuad(Batch, B, VDSRestingAlpha(B.bGlint && bBitsGlint));
 	}
 	SubmitVDSQuads(Mesh, Batch, LitterQuads[Block], BitsMat);
 	// Unreal measures this to the edge of the block's bounds.
@@ -2098,21 +2132,23 @@ void AVDSCrashFXActor::UpdateLights(float DeltaSeconds)
 	}
 	for (int32 i = 0; i < FlashLights; ++i)
 	{
-		if (FlashLeft[i] <= 0.0f || !Lights[i])
+		if (!Lights[i])
 		{
 			continue;
 		}
-		FlashLeft[i] -= DeltaSeconds;
 		if (FlashLeft[i] <= 0.0f)
 		{
-			Lights[i]->SetVisibility(false);
+			if (Lights[i]->IsVisible())
+			{
+				Lights[i]->SetVisibility(false);
+			}
+			continue;
 		}
-		else
-		{
-			// A flash falls off evenly; a longer glow with the square of what is left.
-			const float Left = FlashLeft[i] / FlashSeconds[i];
-			Lights[i]->SetIntensity(VDSFlashCandelas * FlashScale[i] * (FlashSeconds[i] > VDSFlashSeconds ? Left * Left : Left));
-		}
+		// A flash falls off evenly; a longer glow with the square of what is left. Counted down only after it is
+		// set, so that the first frame shows all of it, however long the frame.
+		const float Left = FlashLeft[i] / FlashSeconds[i];
+		Lights[i]->SetIntensity(VDSFlashCandelas * FlashScale[i] * (FlashSeconds[i] > VDSFlashSeconds ? Left * Left : Left));
+		FlashLeft[i] -= DeltaSeconds;
 	}
 
 	UPointLightComponent* FireLight = Lights[FlashLights];

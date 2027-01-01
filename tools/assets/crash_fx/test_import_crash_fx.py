@@ -219,7 +219,7 @@ def check_looks(links, materials):
             assert close(found, (sheet[3] * 0.5 * smoothstep(metres),)), (metres, found)
     for alpha in (1.0, 0.8, 0.5, 0.4, 0.0):
         found = result(links, bits, "MP_EMISSIVE_COLOR", dict(vertex=(0.85, 0.95, 1.0, alpha)))
-        assert close(found, tuple(c * min(max(1.0 - 2.0 * alpha, 0.0), 1.0) * 0.3 for c in (0.85, 0.95, 1.0))), (alpha, found)
+        assert close(found, tuple(c * min(max(1.0 - 2.0 * alpha, 0.0), 1.0) * 0.9 for c in (0.85, 0.95, 1.0))), (alpha, found)
     scorch = materials[7]
     assert result(links, scorch, "MP_BASE_COLOR", {}) == (0.008, 0.007, 0.006)
     assert result(links, scorch, "MP_ROUGHNESS", {}) == (0.95,) and result(links, scorch, "MP_SPECULAR", {}) == (0.1,)

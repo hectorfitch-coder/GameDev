@@ -2500,7 +2500,7 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 		{
 			FireAccum = 0.0f;
 			const FVector FireOrigin = T.TransformPosition(FVector(RestChassisHalfCm.X * 0.65f, FMath::FRandRange(-35.0f, 35.0f), RestChassisHalfCm.Z * 0.48f));
-			FX->SpawnFirePuff(FireOrigin, ChassisBox->GetPhysicsLinearVelocity() * 0.12f + FVector(FMath::FRandRange(-30.0f, 30.0f), FMath::FRandRange(-30.0f, 30.0f), 140.0f), 34.0f, 92.0f, 0.52f);
+			FX->SpawnFirePuff(FireOrigin, ChassisBox->GetPhysicsLinearVelocity() * 0.12f + FVector(FMath::FRandRange(-30.0f, 30.0f), FMath::FRandRange(-30.0f, 30.0f), 60.0f), 34.0f, 92.0f, 0.52f);
 			FX->SpawnSmokePuff(FireOrigin + FVector(0, 0, 55), ChassisBox->GetPhysicsLinearVelocity() * 0.10f + FVector(0, 0, 175), FLinearColor(0.08f, 0.08f, 0.09f, 0.82f), 42.0f, 210.0f, 1.9f);
 		}
 	}
