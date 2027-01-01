@@ -7,6 +7,7 @@
 #include "VDSScoringSubsystem.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnVDSTelemetryUpdated, const FVDSDamageTelemetry&, Telemetry);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnVDSScoreEvent, const VDS::CollisionScoreEvent&);
 
 /**
  * World subsystem wrapping the pure C++17 VDS::ChainReactionScorer.
@@ -22,6 +23,9 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "VDS|Scoring")
 	FOnVDSTelemetryUpdated OnTelemetryUpdated;
 
+	/** Each damage event as it is recorded. */
+	FOnVDSScoreEvent OnScoreEvent;
+
 	UFUNCTION(BlueprintCallable, Category = "VDS|Scoring")
 	void RecordCollisionDamage(
 		int32 VehicleId,
@@ -34,6 +38,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Scoring")
 	void ResetScoring();
+
+	/** A new vehicle has come that may have the id of one taken away. */
+	void ForgetVehicle(uint32 VehicleId) { Scorer.ForgetVehicle(VehicleId); }
 
 	UFUNCTION(BlueprintPure, Category = "VDS|Scoring")
 	FVDSDamageTelemetry GetDamageTelemetry() const;

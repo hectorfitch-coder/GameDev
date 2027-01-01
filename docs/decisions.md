@@ -219,3 +219,12 @@ kept out of the public repository unless the owner decides otherwise. Work is on
 ## 2026-12-31 — Publish the combined DLSS and destructible SUV build
 
 The owner chose to publish it on GitHub as `dlss-suv-test-1`, including three damage-plugin data files but not the plugin's source.
+
+## 2026-12-31 — Publish tested combined builds overnight
+
+The owner approved publishing tested combined builds as pre-releases overnight, and pushing combined branches that hold the new sound and effect files. Existing releases are never changed.
+
+## 2027-01-01 — What combined build 3 leaves out
+
+- **Far carriageway traffic is off by default.** It cost about 550 draw calls and 4.5 ms a frame in the SUV crash on the laptop. It can come back once it is cheaper.
+- **The newer SUV plugin (31e) is left out.** All 15 of its crashes were good, but it showed no clear gain in frame time on the laptop.

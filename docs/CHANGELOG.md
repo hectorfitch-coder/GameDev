@@ -68,6 +68,20 @@
 - Started background **`BuildCookRun Win64 Development`** packaging with **`-ubtargs="-NoUBA"`** to bypass an ARM64 Prism `rc.exe` hook crash under UBA.
 - Updated `docs/dependencies-and-licenses.md` with optional unbundled entries for **NVIDIA DLSS 5 / Streamline UE 5.9 plugin** (proprietary Developer Portal licence, gated behind login + EULA) and free **Tailscale** for private Pixel Streaming.
 
+## 2026-12-31 (Cheaper towers, windowed boxes, batch bot runs and first medals; not compiled in Unreal yet)
+
+- City detail 1 draws tower parts down to about 5 pixels (at least 120 m) and walls to 500 m, the same at every view distance setting.
+- `tools/unreal/import_scenery.py` also makes `M_VDS_Facade` from a picture by `tools/assets/scenery/make_facade.py`; the far-off tower boxes use it, their windows lit from dusk.
+- `-VDSModeBot` takes several groups separated by semicolons, for headless fixed-step runs; the command is in `docs/game-modes.md`.
+- Medals are provisional figures from one to three runs each.
+- Head-On: lane 0 comes up from behind the player, so that a crash has traffic running into it.
+- City detail 1 builds no tower of over 6,000 pieces.
+- Sky light is three times as strong at golden hour and twice at noon; `vds.SkyFill` multiplies that.
+- The grass on the hills is four times as large and turned, so that it no longer shows a grid.
+- Tower walls are dropped as whole components that reach past where the box takes over, so tall towers keep their upper floors.
+- A touch involves the player only once they have driven, or their car had moved 3 m before anything struck it: a parked car wins nothing.
+- A scene save that cannot be moved into place is kept and `F9` loads it. A traffic key saves only the value it changes.
+
 ## 2026-12-31 — CDO Cook Fix, Verified Standalone Win64 Build & Brother Distribution Zip
 
 - Fixed the single cook error (`FBodyInstance::GetSimplePhysicalMaterial : GEngine not initialized!`) by removing the redundant `ChassisBox->SetMassOverrideInKg(NAME_None, 1450.0f, true);` call from `AVDSDestructibleVehicle`'s constructor in `Source/VDSVehicles/Private/VDSDestructibleVehicle.cpp` (`ConfigureVehicle()` already applies the real category mass safely inside `BeginPlay()`).
@@ -249,6 +263,13 @@
   RTX card, a controller and changing graphics settings were not tested.
 - **DLSS packaging script** calls the engine's x64 .NET directly, because the batch files pick the ARM one on this laptop.
 
+## 2026-12-31 — Frame rate: shared car meshes, speed test, lighter DLSS launch settings
+
+- Undamaged cars are drawn from one shared mesh per model and get their own copy only when first hit (`vds.IntactMeshes 0` switches it off to compare). `tools/assets/build_pbr_materials.py car-paint` rebuilds the paint material they need.
+- `Speed-Test.bat` (`-VDSSpeedTest`) measures the cost of each graphics setting on the PC it runs on and writes `Saved/SpeedTest`.
+- The DLSS launcher starts global illumination, reflections, shadows, fog and view distance at High. Epic's Lumen guide gives High for 60 frames a second and Epic for 30: https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-performance-guide-for-unreal-engine
+- Removed `r.MegaLights.Enable`: UE 5.9 has no such setting, so MegaLights was never on. The real ones are `r.MegaLights.Allowed` and `r.MegaLights.EnableForProject`; the speed test measures it switched on.
+
 ## 2026-12-31 — Combined DLSS and destructible SUV build
 
 - Packaged commit `bbfab7d` into `dist\Win64-DLSS` with `Build-DLSS.ps1`. An earlier run was cut off while writing the package; the rerun succeeded.
@@ -258,6 +279,108 @@
 - Published as the pre-release [`dlss-suv-test-1`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-1). GitHub's size and SHA-256 for every part match the originals, and the files download without signing in.
 - DLSS and frame generation have been seen working on an RTX 5070 Ti in the previous DLSS build. This combined build has not been tried on an RTX card yet.
 
+## 2026-12-31 — Repeatable build check
+
+- `tools/build-check/Test-Build.ps1` runs the same three crashes in a packaged build and saves frame times, speed, loose parts, errors and screenshots to one results file. It makes three runs of each and compares medians. Use `-Baseline` to compare with an earlier build. Tested on saved logs, made-up profiles and a stand-in program; not yet run against the game.
+- `tools/dlss/Build-DLSS.ps1` now packages into a new dated folder and stops if the folder exists. The folder ends in `.partial` until the build is complete.
+
+## 2026-12-31 (Layout Rules and Per-Layout Traffic Settings; not compiled in Unreal yet)
+
+- **Rules:** layouts are now set out by `Core/TrafficLayout`, plain C++17, and checked against the rules in `docs/highways.md`.
+- **Fixed:** ramps in oncoming lanes face the traffic that reaches them; props are spawned at their exact place, not lifted by
+  Unreal; a jackknifed convoy lorry no longer reaches into the oncoming lane.
+- **Speed and number of vehicles** are chosen for each layout and kept: pause menu, `[` `]`, and `,` `.` in staging. Speed is now the
+  real speed of the fastest traffic, so the standard speeds differ from before by up to 3 km/h. Medals and best scores count only at
+  the standard settings.
+- **Placing:** objects go on the road under the aim, facing as that lane drives; a taken place is refused.
+- **`-VDSLayoutCheck`** builds every layout, checks what was spawned and exits.
+
+## 2026-12-31 (6 km Highways; not compiled in Unreal yet)
+
+- The road is 6 km long with a second carriageway for traffic towards -X, concrete barriers across both ends, and the original 600 m where it was.
+- One mesh for each 600 m stretch; seams, railing posts and marker posts stop drawing at a distance.
+- Footbridges and gantries repeat along the road, lamps stand every 44 m on both outer sides, and the ten spotlights follow the camera.
+- Contraflow layouts have a solid yellow line between the directions and a works barrier across the far carriageway.
+- Undamaged traffic reaching an end goes back to the start of its lane when the player is far away, and otherwise stops.
+- Objects can be placed on either carriageway, and `-VDSLayoutCheck` tries a ramp in all eight lanes.
+- City groups further along the road, and the end towers moved beyond both ends.
+
+## 2026-12-31 (Highway review fixes; not compiled in Unreal yet)
+
+- Old vehicles are collected after about 100 have been destroyed, and `-VDSLayoutCheck` collects between builds, so rebuilds no longer run out of memory.
+- In staging, the traffic keys rebuild once they have been quiet for 0.3 s.
+- Set Piece traffic stands still until your car is involved, so it cannot set off your chain.
+- The runaway wave uses only the lanes driving your way and looks for a clear place in every layout.
+- Traffic stopped at an end of the road goes on once it may go back to the start of its lane.
+- Rebuilds keep clear of turned objects, and placing refuses places taken by roadside posts and barrels.
+- An object placed past the end of the side road faces the road it lands on.
+- Lamp posts and barrels stand next to the barriers.
+- The drums of the contraflow layouts stand on the hard shoulders, at least 6 m from ramps.
+- Roadblock counts an escape only for a vehicle that was still short of the junction at the first wreck, or has gone round the loop since.
+
+## 2026-12-31 (Road ends, involvement and scoring; not compiled in Unreal yet)
+
+- Traffic that has to stop at an end of the road queues up instead of running into the one ahead, and the junction loop takes it before it gets there.
+- Damage to your own car alone no longer releases held traffic or lets crashes score: you must touch a vehicle, a drum or something you placed.
+- Roadblock allows eight escapes, counted from 6 s after the first wreck, with a countdown. Both numbers are first guesses.
+- Pile-Up pays £25,000 for each vehicle first wrecked within 2 s of your blast. A first guess.
+- Changing the vehicle number, your vehicle or road people while driving in Set Piece goes back to staging.
+- The Set Piece bot places its pieces beyond the traffic by the player's rules, and stops with an error if one is refused.
+- Saved choices no longer affect any test run.
+
+## 2026-12-31 (Cheaper Rendering in the Arena; not compiled or measured in Unreal yet)
+
+- Road seams, posts, marker posts and lane paint cast no shadows and stay out of ray tracing and indirect lighting. Paint has its own meshes.
+- Lamp columns are hierarchical instances, fading from 350 m and gone at 400 m.
+- The two spotlights nearest the camera cast shadows; lights stop drawing at 250 m and move only to a new column.
+- Skyline buildings are Static once placed, with no ticking.
+- The sky light is still captured continuously, which Unreal spreads over frames; `vds.RealTimeSky 0` captures only on a weather or time change.
+- The runaway wave arrives a vehicle every third frame, and distant vehicles are ruled out early in contact and path checks.
+- `vds.CityDetail` (default 1) stops drawing small tower parts at a distance, puts plain boxes beyond, drops most tower shadows and never spawns the further groups or the end towers, which are plain boxes even close to; 2 is the city as before.
+- The gantry boards name invented places, with distances in km and the exit on the driver's left.
+
+## 2026-12-31 (Scenery)
+
+- Low rolling hills, 15 to 60 m, run along both sides of the whole road from 240 m out, hiding the sea horizon.
+- The ornate city lamps stand only along the original stretch. Elsewhere plain columns, drawn with the road's small parts, with no shadows or collision, to 300 m.
+- `vds.SkyFill` (default 1) multiplies the sky light at noon and golden hour, applied as soon as it is changed.
+- Up to 1,200 trees in clumps on the bank tops and lower hill slopes, once `tools/unreal/import_scenery.py` has made their meshes from pictures with alpha. Without them there are none.
+
+## 2027-01-01 (Combined build 1, published as `dlss-suv-test-2`)
+
+- Merged the crash sounds and effects (`ee6426c`) and the game modes, longer road and cheaper city (`fc812d8`), packaged them and published [`dlss-suv-test-2`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-2), tagged at `000d89d`.
+- Laptop crash tests (DX11, low settings, TAA, DLSS off, middle of 3 runs), SUV test 1 then this build: SUV from outside 58.1 and 54.7 ms, SUV from the seat 48.6 and 44.7 ms, ordinary car 53.5 and 56.2 ms. Mostly within the variation between runs, and the scenery changed.
+- All 21 layouts, one run of each game mode, and the effects and sound tests passed. Not tried on an RTX card.
+- The DLSS launcher starts at view distance 1. Looking at the city took 429, 258 and 185 ms at 3, 2 and 1 (with TSR).
+- `Test-Extras.ps1` runs the layout, game mode, far road, city view, effects and sound checks. Both check scripts now use TAA, as the laptop launcher does: TSR alone took 148 of 153 ms a frame on the laptop.
+- `Build-DLSS.ps1` retries its last rename, which Windows refused once.
+
+## 2026-12-31 (Saved scenes, one score and clear junction mouths)
+
+- `F5` in staging saves the mode, layout, traffic speed and number, player vehicle, time of day, weather and every placed object; `F9` restores them under the usual placement rules and Set Piece budget. A missing or damaged file changes nothing. Test runs do not save.
+- In the modes the top-right panel is titled DAMAGE and no longer shows a second score.
+- People keep 3 m clear of the mouths of the side road and slip road.
+
+## 2027-01-01 (Dimmer building windows)
+
+- The lit windows of the towers and far-off boxes are much dimmer at every time of day. The towers' brightness is now set in stops, so `vds.WindowGlow` changes them too.
+
+## 2027-01-01 (Towers in their places)
+
+- Each tower is measured once its meshes are ready. The first of each kind was not, so its stand-in box could reach over the road.
+- Stand-in boxes start to show 475 m from their middle at every view distance setting. Before, some covered the real towers close to.
+- The layout check fails if a tower or its box reaches over the road.
+- Unreal's own test keys are off: `F5` and `F9` only save and load the scene.
+
+## 2027-01-01 (Combined build 2, published as `dlss-suv-test-3`)
+
+- Merged sounds and flames (`1747cb2`), game modes, trees and tower fixes (`042873a`) and the speed work (`9b42ef7`), packaged them and published [`dlss-suv-test-3`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-3), tagged at `f414b5e`.
+- Laptop crash tests (DX11, low settings, TAA, DLSS off, `VDS.FXAuto 0`, middle of 3 runs), test 2 then this build: SUV from outside 54.5 and 46.0 ms, SUV from the seat 48.2 and 36.5 ms, ordinary car 55.8 and 45.7 ms. The slowest single frames are still about 170 to 340 ms.
+- Thirty parked vehicles: 60.6 ms a frame drawn the old way, 44.1 ms the new way.
+- All 21 layouts, one run of each mode, effects, sound, and saving and loading passed. The three launchers start. Not tried on an RTX card, and the full speed test has not been run.
+- On DX12 this laptop draws no scenery and logs 46 pipeline errors, the same ones as test 2.
+- `Test-Scene.ps1` saves and loads a scene with the real keys. `Test-Launchers.ps1` starts each launcher and times parked traffic. `Test-Extras.ps1` takes pictures of each mode.
+
 ## 2027-01-01 (Crash Sounds and Effects)
 
 - **Sound:** 70 new sounds from CC0 Freesound recordings and synthesis, built by `tools/assets/crash_fx`. Crashes are layered, fall off with distance and share a limited number of voices. Concrete, bending metal, wind, traffic and far crashes have their own sounds. Passing cars shift in pitch as they go by and are heard on their tyres. After a crash, steam hisses, hot metal ticks and now and then a horn sticks. The engine, road and wind come up over 0.4 s instead of starting with a click. A limiter keeps the whole mix from distorting.
@@ -266,3 +389,34 @@
 - **After a crash:** fragments stay on the road until the scene is reset, wrecks steam and smoke less after a while, and dragging metal sparks where it touches the ground. Sliding traffic near the camera smokes. Explosions leave a scorch mark, small fires and a rising column of smoke, and a car burning where it stands scorches the road under it. Oil and coolant lie as ragged wet patches that reflect the sky and lamps (`M_VDS_WetPatch`).
 - **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit] [record]` shows, pictures and times every effect and can record its sound, and `VDS.RecordAudio <seconds> <name>` records the sound.
 - **Checked on the laptop (DX11, low settings):** the effects test, a showcase crash and recorded play ran without errors or clipping. Effects cost 0.06 to 0.44 ms a frame, and puddles nothing measurable. Not checked: DX12, an RTX card, puddles from a real leak, and whether steam is loud enough beside the engine.
+
+## 2027-01-01 (Traffic on the far carriageway; not compiled in Unreal yet)
+
+- In the four layouts without a contraflow, cars now pass the other way on the far carriageway. They are scenery: they never count as vehicles, score or start a crash.
+- They keep their distance, stop short of anything in their lane, turn solid beside a vehicle that has crossed over, and have lamps at dusk and midnight.
+- `vds.FarTraffic` sets how many (at most 60; off by default, because 40 cost about 550 draw calls a frame) from the next layout build.
+- They are drawn with the shared meshes of undamaged traffic. Without those there is no far traffic.
+
+## 2027-01-01 (A marked vehicle in Pile-Up; not compiled in Unreal yet)
+
+- **Marked vehicle:** one vehicle in each Pile-Up run is marked, and wrecking it adds 40% of the layout's bronze score to the nearest £5,000. It is out of the player's own lane where it can be, and each restart marks another.
+- **HUD:** a pointer and distance over the marked vehicle, an arrow at the screen's edge when it is out of view, and lines in the mode panel and results.
+- **Test drives:** new `aim` driver that goes after the marked vehicle, through gaps and round what is in the way (`Core/BotAim`), and a `target` field at the end of each result line. `fit_medals.py` fits to `aim` runs where there are any and adds the check "Aiming pays".
+- Medal limits are unchanged.
+
+## 2027-01-01 (Sounds in the modes, tower fronts and shade; not compiled in Unreal yet)
+
+- The modes have sounds: the last five seconds of a countdown, a blast earned, the marked vehicle wrecked, and the result.
+- The far-off towers' wall repeats every 32 windows, not 8. Lit windows come in runs along a floor and are about a third dimmer over all, and by day no longer make a chequered pattern.
+- Shade by day is less blue.
+- During a run the left panel shows only speed, damage, the engine and DLSS, and the key bar goes after 12 seconds. The menu lists the keys.
+- Rush Hour no longer runs out of traffic: more keeps coming after the player, and old wrecks out of view make room for it.
+
+## 2027-01-01 (Combined build 3, published as `dlss-suv-test-4`)
+
+- Merged the new crash sounds and effects, the game mode work and the speed work into combined build 2, packaged them and published [`dlss-suv-test-4`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-4), tagged at `11f23ef`.
+- Laptop crash tests (DX11, low settings, TAA, DLSS off), in turn with build 2: SUV from outside 44.3 and 41.8 ms (build 2: 45.9 and 44.5), SUV from the seat 32.2 ms (33.3), ordinary car 43.4 ms (42.4). That is about the same speed. The slowest single frames were 179 to 392 ms.
+- Cars on the far carriageway slowed the SUV crash by about 4.5 ms a frame, so `vds.FarTraffic` is off by default.
+- Parked traffic (3 of 3), Rush Hour and both play launchers passed on the published package. Layouts, the other modes, effects, sound, and saving and loading passed on an earlier package of this build only. Not tried on an RTX card.
+- **A faulty package was caught before release:** the destructible SUV showed no damage, because one file had been compiled against another version of the SUV plugin. `Build-DLSS.ps1` now compares the plugin's contents with the last build, compiles it again when they differ, and stops if the log does not show it.
+- `Test-Build.ps1` now fails a crash where the player's car shows no damage, or where the damage value is more than 30% below the baseline's.

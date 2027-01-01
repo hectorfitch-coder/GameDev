@@ -43,6 +43,8 @@ namespace VDS
 
 		const DamageSummary& GetSummary() const { return Summary; }
 		float GetComboWindowSeconds() const { return ComboWindowSeconds; }
+		/** A new vehicle has come that may have the id of one taken away. The totals stay. */
+		void ForgetVehicle(uint32_t VehicleId) { VehicleDamageMap.erase(VehicleId); }
 
 	private:
 		float ComboWindowSeconds = 2.5f;
