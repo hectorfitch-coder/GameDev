@@ -506,9 +506,27 @@ void UVDSRagdollComponent::HandleBodyHit(UPrimitiveComponent* /*HitComponent*/, 
 	bInjuryPending |= Injuries.ApplyImpact(Impact) > Before;
 
 	const bool bBlood = Injuries.MaxAis() >= 2 && UVDSInjurySubsystem::IsGoreEnabled();
-	if (ContactCount < MaxContacts && (DeltaV >= 4.0f || bBlood))
+	if (DeltaV >= 4.0f || bBlood)
 	{
-		FContact& Contact = Contacts[ContactCount++];
+		int32 Slot = ContactCount;
+		if (ContactCount < MaxContacts)
+		{
+			++ContactCount;
+		}
+		else
+		{
+			// The hardest few are kept.
+			Slot = 0;
+			for (int32 i = 1; i < MaxContacts; ++i)
+			{
+				Slot = Contacts[i].SpeedMps < Contacts[Slot].SpeedMps ? i : Slot;
+			}
+			if (Contacts[Slot].SpeedMps >= DeltaV)
+			{
+				return;
+			}
+		}
+		FContact& Contact = Contacts[Slot];
 		Contact.Point = Hit.ImpactPoint;
 		Contact.Normal = Hit.ImpactNormal;
 		Contact.Other = OtherComp;
@@ -964,8 +982,11 @@ void UVDSRagdollComponent::Update(float DeltaTime)
 	if (!bAtRest && StillSeconds >= 1.0f)
 	{
 		bAtRest = true;
-		// Others pass through, as through a frozen body, so that moving about hurts nobody else.
-		Body->SetCollisionResponseToChannel(ECC_VDSPerson, ECR_Ignore);
+		// All but the ground passes through, as through a frozen body. Only those lying on the ground stay moving.
+		for (const ECollisionChannel Channel : { ECC_WorldDynamic, ECC_PhysicsBody, ECC_VDSPerson })
+		{
+			Body->SetCollisionResponseToChannel(Channel, ECR_Ignore);
+		}
 	}
 	if (bAtRest)
 	{

@@ -789,6 +789,8 @@ namespace
 		FVDSTestCamera View;
 		TWeakObjectPtr<UVDSRagdollComponent> Target;
 		double StepStart = 0.0;
+		/** When the frames now being counted began. */
+		double CountFrom = 0.0;
 		double LastTime = 0.0;
 		double WaitStart = 0.0;
 		double HitAt = 0.0;
@@ -797,6 +799,7 @@ namespace
 		int32 Step = 0;
 		int32 Frames = 0;
 		int32 Pictures = 0;
+		int32 MostDrops = 0;
 		int32 SteadyFrames = 0;
 		int32 OldGore = 1;
 		bool bQuit = false;
@@ -912,8 +915,10 @@ namespace
 		void Begin(UWorld* Current, UVDSCrashFXSubsystem* FX)
 		{
 			Pictures = 0;
+			CountFrom = StepStart;
 			Frames = 0;
 			WorstMs = 0.0;
+			MostDrops = 0;
 			HitAt = 0.0;
 			bFullBurst = false;
 			bStained = false;
@@ -957,8 +962,8 @@ namespace
 			int32 Drops = 0, Marks = 0;
 			FX->GetBloodCounts(Drops, Marks);
 			const UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>();
-			UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step %d: %.2f ms a frame, worst %.2f ms, %d frames; %d drops, %d marks, %d decals"),
-				Step, Seconds * 1000.0 / FMath::Max(Frames, 1), WorstMs, Frames, Drops, Marks, Injury ? Injury->GetDecalCount() : 0);
+			UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step %d: %.2f ms a frame, worst %.2f ms, %d frames; %d drops at most, %d marks, %d decals"),
+				Step, Seconds * 1000.0 / FMath::Max(Frames, 1), WorstMs, Frames, MostDrops, Marks, Injury ? Injury->GetDecalCount() : 0);
 		}
 
 		/** False when the test is over. */
@@ -998,6 +1003,9 @@ namespace
 			}
 			++Frames;
 			WorstMs = FMath::Max(WorstMs, Delta * 1000.0);
+			int32 Drops = 0, Marks = 0;
+			FX->GetBloodCounts(Drops, Marks);
+			MostDrops = FMath::Max(MostDrops, Drops);
 			const double Elapsed = Now - StepStart;
 			bool bDone = false;
 			if (Step == 1)
@@ -1009,6 +1017,12 @@ namespace
 			{
 				if (!bFullBurst && Elapsed >= 2.0)
 				{
+					// Low is logged apart from Full.
+					LogStep(Current, FX, Elapsed);
+					CountFrom = Now;
+					Frames = 0;
+					WorstMs = 0.0;
+					MostDrops = 0;
 					bFullBurst = true;
 					SetGore(2);
 					Burst(FX);
@@ -1046,7 +1060,7 @@ namespace
 			{
 				return true;
 			}
-			LogStep(Current, FX, Elapsed);
+			LogStep(Current, FX, Now - CountFrom);
 			if (Step < 5)
 			{
 				++Step;
@@ -1962,6 +1976,10 @@ void AVDSCrashFXActor::AddBloodMark(EVDSBloodMark Kind, const FVector& Start, co
 		++BloodTraces;
 		if (FindGround(Mark.Center + FVector(0.0f, 0.0f, 30.0f), FVector::UpVector, Hit, true))
 		{
+			if (Kind == EVDSBloodMark::TyrePrint && Mark.Center.Z - Hit.ImpactPoint.Z > 20.0)
+			{
+				return; // the wheel is in the air
+			}
 			Mark.Center = Hit.ImpactPoint;
 			Mark.Normal = Hit.ImpactNormal;
 		}
