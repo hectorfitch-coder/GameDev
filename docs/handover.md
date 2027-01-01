@@ -7,6 +7,7 @@
 
 ## Where Things Stand
 
+- **Graphics effects, ready to package:** branch `claude/project-thread-jynaxw`, code tested at `145b888` in `C:\Users\hecto\code\vds-look`. Check the photo sky in the package before release. Use the `Content/SUV` files from `vds-dlss`: the interior files in `vds-look` are older. Do not commit the Android file server section in that folder's `DefaultEngine.ini`; it holds a security token.
 - **Latest build:** [`dlss-suv-test-5`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-5), from branch `combo/build4` at `5b1ccc0`, packaged in `dist\Win64-DLSS-build4i-20270101`. Not tried on an RTX card. `dist\Win64-DLSS-build4a-20270101` is the same build with the older SUV plugin. It was packaged with the re-imported `Content/HeroSUV` files, which are still uncommitted in `vds-dlss`.
 - **SUV files in `vds-dlss` are now 31i.** The plugin from test 4 and the link to `vds-suv` are kept in `dist\suv-swap-31i-20270101`. `VDSSoftBody.cpp` at `5b1ccc0` needs 31i: to go back to the older plugin, go back to `da3c28b` as well.
 - **Do not use** `dist\FAULTY-do-not-use-Win64-DLSS-build3c-20270101`: its SUV shows no damage.
