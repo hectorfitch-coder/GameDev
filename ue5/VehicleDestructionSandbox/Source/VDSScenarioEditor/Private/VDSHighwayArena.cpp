@@ -1345,7 +1345,7 @@ AVDSHighwayArena::FFlowState& AVDSHighwayArena::AddFlowState(AVDSDestructibleVeh
 	return FlowStates.Add(Vehicle, State);
 }
 
-AVDSHighwayArena::FFlowState* AVDSHighwayArena::FindFlowState(const AVDSDestructibleVehicle* Vehicle)
+AVDSHighwayArena::FFlowState* AVDSHighwayArena::FindFlowState(AVDSDestructibleVehicle* Vehicle)
 {
 	FFlowState* Flow = bFlowing ? FlowStates.Find(Vehicle) : nullptr;
 	return Flow && Flow->bPlans ? Flow : nullptr;

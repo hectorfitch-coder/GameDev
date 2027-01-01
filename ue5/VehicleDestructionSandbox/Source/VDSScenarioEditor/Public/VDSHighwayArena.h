@@ -410,7 +410,7 @@ private:
 	TMap<TWeakObjectPtr<AVDSDestructibleVehicle>, FFlowState> FlowStates;
 	FFlowState& AddFlowState(AVDSDestructibleVehicle* Vehicle, float WantedMps);
 	/** How one drives that looks where it is going, or null. */
-	FFlowState* FindFlowState(const AVDSDestructibleVehicle* Vehicle);
+	FFlowState* FindFlowState(AVDSDestructibleVehicle* Vehicle);
 	TArray<TWeakObjectPtr<AVDSDebrisPiece>> RoadsideBarrels;
 
 	TArray<FVDSStagedVehicleDef> StagedVehicles;
