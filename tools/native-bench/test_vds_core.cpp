@@ -1307,6 +1307,8 @@ namespace
 				"Medal and the amount to the next one");
 			Run.RecordDamage({ 2, false, false, S.Medals[3], 1.0f, 0, 0, 0.0f });
 			Check(Run.GetMedal() == VDS::ChallengeMedal::Platinum && Run.GetToNextMedal() == 0.0, "Platinum is the last medal");
+			Check(VDS::MedalForScore(S, 0.0) == 0 && VDS::MedalForScore(S, S.Medals[0]) == 1 && VDS::MedalForScore(S, S.Medals[2] - 1.0) == 2
+				&& VDS::MedalForScore(S, S.Medals[3] * 2.0) == 4, "A saved score gives the same medal as a run");
 		}
 		{
 			VDS::OrientedBox A{ { 0.0f, 0.0f, 0.0f }, { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } }, { 200.0f, 90.0f, 70.0f } };

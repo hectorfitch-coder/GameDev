@@ -68,7 +68,8 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 - **Set Piece** starts in staging with 10 credits: car 1, SUV 1, van 2, bus 4, lorry 5, ramp 2, blockade 1, drums 3. Deleting something you placed
   refunds it; the layout's own vehicles cannot be deleted. Vehicles the player's car touches do not score, only the ones the chain reaches. No blast.
 - In Set Piece the layout's traffic and any you placed stand still until you are involved, then drive off at their usual speed, so that nothing but you starts the chain.
-- The goal is shown in one line while staging, and during a run until the first crash.
+- The goal is shown in one line while staging, and during a run until the first crash. The menu's Game setup shows it too, with the best score,
+  the next medal and a count of the medals won.
 - In the other modes staging is skipped: choosing the mode, or `R`, puts the player straight in the car.
 
 ## How it is tested

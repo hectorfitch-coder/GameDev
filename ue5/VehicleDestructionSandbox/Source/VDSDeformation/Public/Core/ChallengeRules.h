@@ -60,6 +60,8 @@ namespace VDS
 
 	VDS_CORE_API bool ModeSupportsLayout(ChallengeMode Mode, int Layout);
 	VDS_CORE_API ChallengeSpec GetChallengeSpec(ChallengeMode Mode, int Layout);
+	/** 0 none, 1 bronze, 2 silver, 3 gold, 4 platinum. */
+	VDS_CORE_API int MedalForScore(const ChallengeSpec& Spec, double Score);
 	/** Set Piece price of a staging brush: car, SUV, van, bus, lorry, ramp, blockade, drums. */
 	VDS_CORE_API int SetPieceCost(int Brush);
 

@@ -40,6 +40,12 @@ namespace
 		return Box;
 	}
 
+	/** "mode:layout=", the start of an entry in the saved best scores. */
+	FString BestKey(VDS::ChallengeMode Mode, int32 Layout)
+	{
+		return FString::Printf(TEXT("%d:%d="), static_cast<int32>(Mode), Layout);
+	}
+
 	/** VDS::BoxesWithin, ruling out vehicles too far apart before building the second box. */
 	bool BodyWithin(const VDS::OrientedBox& A, const AVDSDestructibleVehicle& Vehicle, float Gap)
 	{
@@ -402,14 +408,22 @@ void UVDSChallengeSubsystem::FireBlast()
 	Player->ChassisBox->AddImpulse(Kick * MassScale, NAME_None, true);
 }
 
-FString UVDSChallengeSubsystem::GetBestKey() const
+FString UVDSChallengeSubsystem::GetMoneyText(double Pounds)
 {
-	return FString::Printf(TEXT("%d:%d="), static_cast<int32>(Mode), Run.GetSpec().Layout);
+	FString Out = FString::Printf(TEXT("%.0f"), FMath::Max(0.0, Pounds));
+	for (int32 At = Out.Len() - 3; At > 0; At -= 3) Out.InsertAt(At, TEXT(','));
+	return TEXT("\u00A3") + Out;
 }
 
-double UVDSChallengeSubsystem::GetBestScore() const
+const TCHAR* UVDSChallengeSubsystem::GetMedalName(int32 Medal)
 {
-	const FString Key = GetBestKey();
+	static const TCHAR* const Names[] = { TEXT("No medal"), TEXT("Bronze"), TEXT("Silver"), TEXT("Gold"), TEXT("Platinum") };
+	return Names[FMath::Clamp(Medal, 0, 4)];
+}
+
+double UVDSChallengeSubsystem::GetBestScore(VDS::ChallengeMode InMode, int32 Layout)
+{
+	const FString Key = BestKey(InMode, Layout);
 	for (const FString& Entry : UVDSPlayerSettings::Get()->BestScores)
 	{
 		if (Entry.StartsWith(Key)) return FCString::Atod(*Entry.RightChop(Key.Len()));
@@ -444,7 +458,7 @@ void UVDSChallengeSubsystem::RecordResult()
 	}
 	if (!bSaveBestScores || !bStandardSettings || !bLayoutAsShipped || Run.GetScore() <= GetBestScore()) return;
 
-	const FString Key = GetBestKey();
+	const FString Key = BestKey(Mode, Run.GetSpec().Layout);
 	TArray<FString>& Best = UVDSPlayerSettings::Get()->BestScores;
 	Best.RemoveAll([&Key](const FString& Entry) { return Entry.StartsWith(Key); });
 	Best.Add(Key + FString::Printf(TEXT("%.0f"), Run.GetScore()));

@@ -96,7 +96,7 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
   - **Blocked lanes:** when old wrecks block all four lanes, those 30 m or more off and out of view, or 200 m or more off, are taken out of one lane. Nothing the player placed is ever taken away.
   - What a wreck scored stays; its injuries leave the injury panel. Within 120 m of the road's west end none can come from behind. The rule is in `Core/TrafficFeed`.
 - **Kept for each layout** in the player settings, and used whenever that layout is loaded.
-- **Where:** two rows under "Crash layout" in the pause menu's Game setup, showing and changing the values of the layout selected there, and a third that restores its standard settings.
+- **Where:** two rows below "Crash layout" in the pause menu's Game setup, showing and changing the values of the layout selected there, and a third that restores its standard settings.
   In staging, `[` and `]` change speed, and `,` and `.` change vehicles; the HUD shows both. Objects the player placed stay when the number changes.
 - **While driving**, speed changes take effect at once, as now. A new number of vehicles waits for the next rebuild.
 - Labels lose their numbers: "Highway pile-up", not "Highway pileup (15)".
