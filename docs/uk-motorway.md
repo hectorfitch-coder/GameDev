@@ -12,7 +12,7 @@ is on by default. `vds.UKMotorway 0` brings back the older city road from the ne
 |---|---|
 | Distances along the road of the 4 overbridges, the gantries and the junctions | OpenStreetMap, 1 January 2027 |
 | What the blue signs say | Destination tags in OpenStreetMap |
-| Lane lines, edge lines and studs | UK sizes; the 2 m line and 7 m gap have not been checked against the current manual |
+| Lane lines, edge lines and studs | Sizes and colours from [Traffic Signs Manual chapter 5](https://assets.publishing.service.gov.uk/media/5c4ace6ded915d38a0611abc/traffic-signs-manual-chapter-05.pdf), tables 2-2 and 2-5, figure 2-3 |
 | Lamp posts | Really in the central reserve, 41 to 48 m apart. Here every 44 m, not each surveyed post |
 | Bridges | Drawn square to the road, all of one design |
 | Slip roads and the junction layout | The game's own, not those of junction 9 |
