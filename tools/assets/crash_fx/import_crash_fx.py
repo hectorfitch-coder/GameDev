@@ -11,6 +11,7 @@ VDS_FX_WAVS, VDS_FX_TEXTURES and VDS_FX_MUSIC override the input folders (defaul
 sources and sources/music beside this script). Music, as a name in VDS_FX_ONLY, is the tracks.
 MUSIC.json is {"tracks": [{"file": "a.ogg", "asset": "MUS_Drive_01", "title": ..., "artist": ...,
 "licence": ..., "url": ..., "gain_db": -3.0}]}, with each file beside it. VDS_FX_ONLY takes sound banks, such as WindLoop,Groan,
+interface sounds, such as UI_MenuMove,
 Flipbooks for the four textures, their materials and M_VDS_CrashBits, and the name of a
 single texture or material, such as M_VDS_SmokeFlameFlip: only what is named is imported
 or built, because every import saves its assets again. A material whose texture is not
@@ -164,11 +165,11 @@ def import_sounds(folder, only=()):
             fail(f"missing UI_{cue}.wav")
 
     for bank in only:
-        if bank not in LOOP_BANKS + ONE_SHOT_BANKS:
-            fail(f"VDS_FX_ONLY: no sound bank, texture or material called {bank}")
+        if bank not in LOOP_BANKS + ONE_SHOT_BANKS and bank not in {f"UI_{c}" for c in UI_CUES}:
+            fail(f"VDS_FX_ONLY: no sound bank, interface sound, texture or material called {bank}")
     ensure_dir(AUDIO_DEST)
     for name, path in found.items():
-        if only and name[4:-3] not in only:
+        if only and name not in only and not (name.startswith("SFX_") and name[4:-3] in only):
             continue
         try:
             wave = import_file(path, AUDIO_DEST, name)

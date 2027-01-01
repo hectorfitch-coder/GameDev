@@ -7,12 +7,15 @@
 #include "VDSSeveredLimb.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/Actor.h"
 #include "HAL/IConsoleManager.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 
 static TAutoConsoleVariable<int32> CVarVDSGore(
 	TEXT("vds.Gore"), 1,
@@ -143,6 +146,12 @@ void UVDSInjurySubsystem::RegisterPerson(UVDSRagdollComponent* Person)
 		People.Reserve(64);
 	}
 	People.AddUnique(Person);
+	if (!bMannequinPhysicsSought)
+	{
+		bMannequinPhysicsSought = true;
+		MannequinPhysics = LoadObject<UPhysicsAsset>(nullptr,
+			TEXT("/Game/AnimStarterPack/UE4_Mannequin/Mesh/SK_Mannequin_PhysicsAsset.SK_Mannequin_PhysicsAsset"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
 }
 
 void UVDSInjurySubsystem::UnregisterPerson(UVDSRagdollComponent* Person)
@@ -221,23 +230,96 @@ UDecalComponent* UVDSInjurySubsystem::AddStain(USceneComponent* Parent, FName Bo
 	{
 		return nullptr;
 	}
-	Decals.RemoveAll([](const TObjectPtr<UDecalComponent>& D) { return !IsValid(D); });
-	const int32 Max = FMath::Max(12, FMath::RoundToInt32((CanSever() ? MaxDecalsFull : MaxDecalsLow) * UVDSCrashFXSubsystem::EffectsScale()));
-	while (Decals.Num() >= Max)
+	const int32 Max = MaxStains();
+	while (Decals.Num() > 0 && (Decals.Num() >= Max || SpareDecals.Num() == 0))
 	{
-		Decals[0]->DestroyComponent();
+		UDecalComponent* Oldest = Decals[0];
 		Decals.RemoveAt(0);
+		ReleaseStain(Oldest);
 	}
-	UDecalComponent* Decal = UGameplayStatics::SpawnDecalAttached(
-		Material, FVector(DepthCm, HalfCm, HalfCm), Parent, Bone, Location, Rotation, EAttachLocation::KeepWorldPosition);
-	if (Decal)
+	if (SpareDecals.Num() == 0)
 	{
-		Decal->SetFadeScreenSize(0.004f);
-		// The material reads the cell of the sheet from red and green, and its strength from alpha.
-		Decal->SetDecalColor(FLinearColor((Cell % 4) * 0.25f, (Cell / 4) * 0.25f, 0.0f, 1.0f));
-		Decals.Add(Decal);
+		return nullptr; // blood was turned on this very frame
 	}
+	UDecalComponent* Decal = SpareDecals.Pop(EAllowShrinking::No);
+	Decal->DecalSize = FVector(DepthCm, HalfCm, HalfCm);
+	Decal->SetWorldLocationAndRotation(Location, Rotation);
+	Decal->SetWorldScale3D(FVector::OneVector);
+	Decal->AttachToComponent(Parent, FAttachmentTransformRules::KeepWorldTransform, Bone);
+	// The material reads the cell of the sheet from red and green, and its strength from alpha.
+	Decal->SetDecalColor(FLinearColor((Cell % 4) * 0.25f, (Cell / 4) * 0.25f, 0.0f, 1.0f));
+	Decal->SetVisibility(true);
+	Decal->MarkRenderStateDirty(); // for the size
+	Decals.Add(Decal);
 	return Decal;
+}
+
+UMaterialInterface* UVDSInjurySubsystem::GetWoundMaterial() const
+{
+	return WoundMaterial;
+}
+
+int32 UVDSInjurySubsystem::MaxStains() const
+{
+	return FMath::Max(12, FMath::RoundToInt32((CanSever() ? MaxDecalsFull : MaxDecalsLow) * UVDSCrashFXSubsystem::EffectsScale()));
+}
+
+void UVDSInjurySubsystem::ReleaseStain(UDecalComponent* Decal)
+{
+	if (IsValid(Decal))
+	{
+		Decal->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+		Decal->SetVisibility(false);
+		SpareDecals.Add(Decal);
+	}
+}
+
+void UVDSInjurySubsystem::PrepareGore(int32 Level)
+{
+	// A stain whose car or person has gone would hang in the air.
+	for (int32 i = Decals.Num() - 1; i >= 0; --i)
+	{
+		UDecalComponent* Decal = Decals[i];
+		if (!IsValid(Decal) || !IsValid(Decal->GetAttachParent()))
+		{
+			Decals.RemoveAt(i, EAllowShrinking::No);
+			ReleaseStain(Decal);
+		}
+	}
+
+	const UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>();
+	UMaterialInterface* Material = FX ? FX->GetLoadedBloodStainMaterial() : nullptr;
+	const int32 Wanted = MaxStains();
+	if (Material && Decals.Num() + SpareDecals.Num() < Wanted)
+	{
+		if (!IsValid(StainActor))
+		{
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			StainActor = GetWorld()->SpawnActor<AActor>(Params);
+		}
+		SpareDecals.Reserve(Wanted);
+		Decals.Reserve(Wanted);
+		while (StainActor && Decals.Num() + SpareDecals.Num() < Wanted)
+		{
+			UDecalComponent* Decal = NewObject<UDecalComponent>(StainActor);
+			Decal->SetDecalMaterial(Material);
+			Decal->SetFadeScreenSize(0.004f);
+			Decal->SetVisibility(false);
+			Decal->RegisterComponent();
+			SpareDecals.Add(Decal);
+		}
+	}
+
+	if (Level >= 2 && !WoundMesh)
+	{
+		WoundMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+		if (UMaterialInterface* Skin = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SkinTone.M_VDS_SkinTone")))
+		{
+			WoundMaterial = UMaterialInstanceDynamic::Create(Skin, this);
+			WoundMaterial->SetVectorParameterValue(TEXT("SkinColor"), FLinearColor(0.11f, 0.004f, 0.004f));
+		}
+	}
 }
 
 void UVDSInjurySubsystem::BloodFromStrike(AVDSDestructibleVehicle* Vehicle, const FVector& Point, const FVector& Normal,
@@ -509,10 +591,7 @@ void UVDSInjurySubsystem::ClearGore()
 	}
 	for (UDecalComponent* Decal : Decals)
 	{
-		if (IsValid(Decal))
-		{
-			Decal->DestroyComponent();
-		}
+		ReleaseStain(Decal);
 	}
 	Decals.Reset();
 	if (UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>())
@@ -531,7 +610,7 @@ void UVDSInjurySubsystem::ForgetDriver(UVDSDriverMeshComponent* Driver)
 	// A reset car is the same actor, so the blood on it and on its driver goes too.
 	if (const AActor* Car = Driver ? Driver->GetOwner() : nullptr)
 	{
-		Decals.RemoveAll([Car](const TObjectPtr<UDecalComponent>& D)
+		Decals.RemoveAll([this, Car](const TObjectPtr<UDecalComponent>& D)
 		{
 			if (!IsValid(D))
 			{
@@ -542,7 +621,7 @@ void UVDSInjurySubsystem::ForgetDriver(UVDSDriverMeshComponent* Driver)
 			{
 				return false;
 			}
-			D->DestroyComponent();
+			ReleaseStain(D);
 			return true;
 		});
 		for (FTyreTrail& Trail : TyreTrails)
@@ -632,6 +711,7 @@ void UVDSInjurySubsystem::Tick(float DeltaTime)
 	{
 		// Here and not when the level starts, as the player's own setting is applied after that.
 		FX->EnsureBloodLoaded();
+		PrepareGore(Level);
 		if (Level >= 2)
 		{
 			for (AVDSSeveredLimb* Limb : Limbs)

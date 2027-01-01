@@ -704,6 +704,7 @@ public:
 	UMaterialInterface* GetBloodMarkMaterial() const { return BloodMarkMat; }
 	/** The decal for blood on cars, walls and people. Null if none is installed. */
 	UMaterialInterface* GetBloodStainMaterial() { EnsureBloodLoaded(); return BloodStainMat; }
+	UMaterialInterface* GetLoadedBloodStainMaterial() const { return BloodStainMat; }
 	/** VDS.FXScale, held to its range. */
 	static float EffectsScale();
 	/** VDS.FXTest or VDS.GoreTest is under way. */

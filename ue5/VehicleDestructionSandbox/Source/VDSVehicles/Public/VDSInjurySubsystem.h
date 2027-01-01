@@ -9,6 +9,10 @@ class AVDSDestructibleVehicle;
 class AVDSSeveredLimb;
 class UBoxComponent;
 class UDecalComponent;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
+class UPhysicsAsset;
+class UStaticMesh;
 class UVDSCrashFXSubsystem;
 class UPhysicalMaterial;
 class UVDSDriverMeshComponent;
@@ -86,6 +90,9 @@ public:
 
 	const FVDSInjurySummary& GetSummary() const { return Summary; }
 	UPhysicalMaterial* GetBodyPhysicalMaterial();
+	/** For the cut ends of limbs. Both are null until gore is first set to full. */
+	UStaticMesh* GetWoundMesh() const { return WoundMesh; }
+	UMaterialInterface* GetWoundMaterial() const;
 	/** vds.Gore, held to 0..2. */
 	static int32 GoreLevel();
 	static bool IsGoreEnabled() { return GoreLevel() > 0; }
@@ -113,6 +120,11 @@ private:
 	/** Wheels that roll through a pool leave a fading print. */
 	void UpdateTyrePrints(UVDSCrashFXSubsystem& FX, float Seconds);
 	void RemoveLimbs();
+	/** Makes the stains and loads what a cut needs, so that a hit makes no material and loads nothing. */
+	void PrepareGore(int32 Level);
+	int32 MaxStains() const;
+	/** Hides a stain and keeps it for the next one. */
+	void ReleaseStain(UDecalComponent* Decal);
 	void ClearGore();
 	void RebuildSummary();
 
@@ -150,8 +162,27 @@ private:
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSSeveredLimb>> Limbs;
 
+	/** Shown, oldest first. */
 	UPROPERTY()
 	TArray<TObjectPtr<UDecalComponent>> Decals;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UDecalComponent>> SpareDecals;
+
+	/** Owns every stain, so that one outlives the car or person it was on. */
+	UPROPERTY()
+	TObjectPtr<AActor> StainActor;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> WoundMesh;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> WoundMaterial;
+
+	/** Held from the first person on, as a strike needs it at once. */
+	UPROPERTY()
+	TObjectPtr<UPhysicsAsset> MannequinPhysics;
+	bool bMannequinPhysicsSought = false;
 
 	UPROPERTY()
 	TObjectPtr<UPhysicalMaterial> BodyPhysicalMaterial;
