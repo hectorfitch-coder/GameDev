@@ -65,7 +65,7 @@ namespace
 		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true },
 		{ TEXT("Maximum again"),                      TEXT(""), true },
 		{ TEXT("View distance Medium"),               TEXT("sg.ViewDistanceQuality 1"), true },
-		{ TEXT("No DLSS (TSR instead)"),              TEXT("r.NGX.DLSS.Enable 0") },
+		{ TEXT("No DLSS (TSR instead)"),              TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 4") },
 		{ TEXT("No DLSS, and TAA instead of TSR"),    TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 2") },
 	};
 
