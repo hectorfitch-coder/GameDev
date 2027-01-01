@@ -5,6 +5,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
+#include "VDSCarMeshComponent.h"
 #include "VDSCrashFXSubsystem.h"
 #include "VDSCrashProp.h"
 #include "VDSDebrisPiece.h"
@@ -68,7 +69,7 @@ AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 	ChassisBox->SetMaxDepenetrationVelocity(NAME_None, AVDSDebrisPiece::MaxDepenetrationCmPerSec);
 	SetRootComponent(ChassisBox);
 
-	BodyMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("BodyMesh"));
+	BodyMesh = CreateDefaultSubobject<UVDSCarMeshComponent>(TEXT("BodyMesh"));
 	BodyMesh->SetupAttachment(ChassisBox);
 	BodyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	BodyMesh->bUseAsyncCooking = false;
@@ -1213,6 +1214,10 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 	static TSet<int32> KnownBodies;
 	bool bKnown = false;
 	KnownBodies.Add(GetBodyPatternKey(), &bKnown);
+	if (!bKnown && bIntactBodyShown)
+	{
+		PreparePipelines({ BodyAsset, GlassAsset, WheelFLAsset, WheelRLAsset });
+	}
 	if ((!bIntactBodyShown || !bKnown || !bAIControlled) && !BuildDeformableBody())
 	{
 		HideIntactMeshes();
@@ -1342,6 +1347,26 @@ bool AVDSDestructibleVehicle::BuildDeformableBody()
 	}
 	bDeformableBodyBuilt = Pattern.Parts.Num() > 0;
 	return bDeformableBodyBuilt;
+}
+
+void AVDSDestructibleVehicle::PreparePipelines(std::initializer_list<const UStaticMesh*> Meshes)
+{
+	TArray<UMaterialInterface*> Materials;
+	const bool bFixedLivery = GetMeshVariants(VehicleCategory)[MeshVariant].bFixedLivery;
+	for (const UStaticMesh* Mesh : Meshes)
+	{
+		for (int32 Slot = 0; Mesh && Slot < Mesh->GetStaticMaterials().Num(); ++Slot)
+		{
+			UMaterialInterface* Material = Mesh->GetMaterial(Slot);
+			if (!bFixedLivery && IsPaintMaterial(Material))
+			{
+				Material = LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CarPaint.M_VDS_CarPaint"));
+			}
+			Materials.AddUnique(Material);
+		}
+	}
+	Materials.AddUnique(LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CrackedGlass.M_VDS_CrackedGlass")));
+	CastChecked<UVDSCarMeshComponent>(BodyMesh)->PreparePipelines(Materials);
 }
 
 int32 AVDSDestructibleVehicle::GetBodyPatternKey() const

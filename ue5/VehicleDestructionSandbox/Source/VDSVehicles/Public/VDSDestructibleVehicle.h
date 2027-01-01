@@ -302,6 +302,8 @@ private:
 
 	/** Fills BodyMesh with this car's own copy of the shared body, which can then crumple and lose parts. */
 	bool BuildDeformableBody();
+	/** Compiles in the background what this model needs to be drawn as the car's own copy, before the first hit needs it. */
+	void PreparePipelines(std::initializer_list<const UStaticMesh*> Meshes);
 	/** The same for every car of one model. */
 	int32 GetBodyPatternKey() const;
 	void BindBodyToDeformation();
