@@ -104,6 +104,11 @@ New-Item -ItemType Directory -Force $LogoDir | Out-Null
 Copy-Item -LiteralPath $Logo $LogoDir -Force
 if (-not (Test-Path -LiteralPath (Join-Path $LogoDir 'nvidia_logo.png'))) { throw "NVIDIA logo was not staged into $LogoDir." }
 
+# The start-up picture. It holds NVIDIA's logo, so it is made here from that file and is not in Git or in the normal build.
+$Splash = Join-Path $Paks.Parent.FullName 'Splash\Splash.bmp'
+& (Join-Path $PSScriptRoot 'Make-Splash.ps1') -Logo $Logo -Out $Splash
+if (-not (Test-Path -LiteralPath $Splash) -or (Get-Item -LiteralPath $Splash).Length -lt 2MB) { throw "The start-up picture is not in the package: $Splash." }
+
 # The launchers and the speed test go next to the exe, so a copy of that folder starts on another PC.
 Copy-Item (Join-Path $Root 'Play-Pileup-Lab-DLSS.bat'), (Join-Path $Root 'Play-Pileup-Lab-DLSS-Safe.bat'), (Join-Path $Root 'Speed-Test.bat') $Exe.DirectoryName -Force
 

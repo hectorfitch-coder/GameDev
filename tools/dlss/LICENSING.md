@@ -13,6 +13,7 @@ before giving the build to anyone.
   - `StreamlineCore/Binaries/ThirdParty/Win64/`: `sl.interposer.dll`, `sl.common.dll`, `sl.reflex.dll`,
     `sl.pcl.dll`, `sl.dlss_g.dll`, `nvngx_dlssg.dll`, `sl.deepdvc.dll`, `nvngx_deepdvc.dll`
 - `VehicleDestructionSandbox/Content/NVIDIA/nvidia_logo.png` (added by `Build-DLSS.ps1`, DLSS build only).
+- `VehicleDestructionSandbox/Content/Splash/Splash.bmp`, the start-up picture with the same logo (made by `Make-Splash.ps1`, DLSS build only).
 - `PLAYER-TERMS.txt`, next to the exe (added by `Build-DLSS.ps1`): the terms for players.
 - `Licences/` (added by `Build-DLSS.ps1`): NVIDIA's licence text, `THIRD-PARTY-NOTICES.txt`,
   the DLSS5ForUE5 MIT licence and notice.
@@ -30,11 +31,10 @@ checks that the installer is in the package. Then also let the launcher go on to
 
 ## Credit and conditions
 
-- Attribute the DLSS/NGX SDK and show NVIDIA's marks in the credits, and on any splash screen or about box.
-  The game has neither of those two. The pause menu's Credits page does both in the DLSS build.
-- NVIDIA must approve each use of its marks. On 31 December 2026 the owner stated that NVIDIA has approved
-  the logo in `Content/NVIDIA/nvidia_logo.png` for this game. The approval itself has not been seen or filed here.
-- The logo file is kept out of Git. Do not publish a DLSS build until the credits page shows it and the
+- Attribute the DLSS/NGX SDK and show NVIDIA's marks in the credits, on the splash screen and in any about box.
+  The DLSS build does this on its start-up picture and the pause menu's Credits page. It has no about box.
+- NVIDIA must approve each use of its marks. On 1 January 2027 the owner confirmed NVIDIA's approval.
+- The logo file, and the start-up picture made from it, are kept out of Git. Do not publish a DLSS build until the credits page shows it and the
   build has been tested.
 - If modified NVIDIA source is ever distributed, it must carry:
   "This software contains source code provided by NVIDIA Corporation."

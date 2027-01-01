@@ -449,4 +449,5 @@
 
 - `PLAYER-TERMS.txt` goes in the top folder of the DLSS download. `Build-DLSS.ps1` stops if it is missing. The release notes template refers to it.
 - The Unreal Engine credit uses Epic's exact wording with the year 2027, in the game and in `THIRD-PARTY-NOTICES.txt`. The credits no longer list Substrate Materials, which the game does not contain. The game needs compiling for this.
+- The DLSS build gets a start-up picture with the game's name, NVIDIA's logo and a short notice. `tools/dlss/Make-Splash.ps1` draws it during packaging, which stops if it is missing.
 - `docs/dependencies-and-licenses.md` lists the MetaHuman parts.
