@@ -3107,11 +3107,15 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 		SunLight->GetLightComponent()->SetIntensity(SunIntensity);
 		SunLight->GetLightComponent()->SetLightColor(SunCol);
 	}
-	// Dusk and night stay as dark as they are.
+	// More sky light by day, so that shaded cars and barriers keep their colour. Dusk and night stay as dark as they are.
 	SkyFillApplied = CVarVDSSkyFill.GetValueOnGameThread();
-	if (ActiveTimeOfDay == EVDSTimeOfDay::Noon || ActiveTimeOfDay == EVDSTimeOfDay::GoldenHour)
+	if (ActiveTimeOfDay == EVDSTimeOfDay::Noon)
 	{
-		SkyIntensity *= FMath::Max(0.0f, SkyFillApplied);
+		SkyIntensity *= 2.0f * FMath::Max(0.0f, SkyFillApplied);
+	}
+	else if (ActiveTimeOfDay == EVDSTimeOfDay::GoldenHour)
+	{
+		SkyIntensity *= 3.0f * FMath::Max(0.0f, SkyFillApplied);
 	}
 	if (SkyLight.IsValid())
 	{
