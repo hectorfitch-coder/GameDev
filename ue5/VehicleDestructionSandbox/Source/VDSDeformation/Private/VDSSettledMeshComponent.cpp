@@ -261,6 +261,7 @@ namespace
 #if RHI_RAYTRACING
 			Batch.CastRayTracedShadow = bCastsShadow;
 #endif
+			Batch.LODIndex = 0; // the scene picks static batches by level, and none has the default, -1
 			Batch.SegmentIndex = static_cast<uint8>(PartIndex);
 			Batch.MeshIdInPrimitive = static_cast<uint16>(PartIndex);
 			FMeshBatchElement& Element = Batch.Elements[0];
