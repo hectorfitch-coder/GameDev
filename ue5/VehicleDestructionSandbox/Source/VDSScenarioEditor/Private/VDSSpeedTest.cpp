@@ -247,9 +247,9 @@ void UVDSSpeedTestSubsystem::SetCloseView(AVDSSandboxPlayerController& Player, b
 		}
 	}
 	if (!Nearest) return;
-	// High enough to clear the next car in a queue, and looking down through the windscreen.
-	const FVector Eye = Nearest->GetActorTransform().TransformPositionNoScale(FVector(270.0f, 130.0f, 210.0f));
-	const FVector Target = Nearest->GetActorTransform().TransformPositionNoScale(FVector(0.0f, 0.0f, 35.0f));
+	// Through the windscreen at the driver, from above the bonnet.
+	const FVector Eye = Nearest->GetActorTransform().TransformPositionNoScale(FVector(290.0f, 50.0f, 110.0f));
+	const FVector Target = Nearest->GetActorTransform().TransformPositionNoScale(FVector(-10.0f, -30.0f, 5.0f));
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	CloseCamera = GetWorld()->SpawnActor<ACameraActor>(Eye, (Target - Eye).Rotation(), Params);
