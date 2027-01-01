@@ -42,6 +42,9 @@ public:
 	/** Anything with a box collider that can strike a person. */
 	void RegisterMover(UBoxComponent* Box, AVDSDestructibleVehicle* VehicleOrNull);
 	void UnregisterMover(UBoxComponent* Box);
+	int32 GetMoverCount() const { return Movers.Num(); }
+	/** Null where the box has gone. OutVehicle is null for what is not a vehicle. */
+	UBoxComponent* GetMover(int32 Index, AVDSDestructibleVehicle*& OutVehicle) const;
 	void RegisterPerson(UVDSRagdollComponent* Person);
 	void UnregisterPerson(UVDSRagdollComponent* Person);
 	void ApplyShockwave(const FVector& Origin, float RadiusCm, float PeakSpeedCmPerSec);

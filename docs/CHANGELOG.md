@@ -4,7 +4,7 @@
 
 - Console variables `vds.VolumeMaster`, `VolumeEffects`, `VolumeMusic` and `VolumeInterface` (0 to 1, heard squared), applied to every sound.
 - `UVDSMusicSubsystem`: menu, driving and results music once `SetScreen` is called; music and the player's engine, road and wind hush just before an impact; no music over a crash. The rules are `VDS::MusicDirector`, with core tests.
-- `import_crash_fx.py` imports the tracks listed in `sources/music/MUSIC.json` as streamed, looping waves. No tracks are in the project yet.
+- `import_crash_fx.py` imports the tracks listed in `sources/music/MUSIC.json` as streamed, looping waves. The 12 tracks are CC0 loops by Abstraction (Tallbeard Studios).
 
 ## 2026-12-30 — Initial Foundation, UE 5.9 Scaffold, Native Core Verification & Browser Feasibility
 

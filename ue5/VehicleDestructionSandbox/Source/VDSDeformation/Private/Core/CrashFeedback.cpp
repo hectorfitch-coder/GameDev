@@ -12,6 +12,13 @@ namespace VDS
 		constexpr float FeedbackCarTopKmh[FeedbackGears] = { 35.0f, 60.0f, 90.0f, 120.0f, 160.0f, 200.0f };
 		constexpr float FeedbackHeavyTopKmh[FeedbackGears] = { 15.0f, 26.0f, 40.0f, 56.0f, 76.0f, 100.0f };
 
+		/** Boxes that overlap by less than this only graze. */
+		constexpr float ImpactGrazeM = 0.1f;
+		/** How hard cars may yet steer or brake out of an impact, beyond what they do now. Raising it means fewer false hushes and more late ones. */
+		constexpr float ImpactSwerveMps2 = 2.0f;
+		/** The hardest that tyres can turn a car. */
+		constexpr float ImpactGripMps2 = 9.0f;
+
 		float FeedbackClamp(float Value, float Low, float High)
 		{
 			return Value < Low ? Low : (Value > High ? High : Value);
@@ -783,19 +790,120 @@ namespace VDS
 		return Result;
 	}
 
-	float SecondsToImpact(float GapM, float ClosingMps, float TimeDilation)
+	float ImpactAllowanceM(float Seconds)
 	{
-		if (!(ClosingMps > 0.0f))
-		{
-			return -1.0f;
-		}
-		const float Dilation = TimeDilation > 0.01f ? TimeDilation : 0.01f;
-		return FeedbackPositive(GapM) / ClosingMps / Dilation;
+		const float T = FeedbackPositive(Seconds);
+		return ImpactGrazeM + 0.5f * ImpactSwerveMps2 * T * T;
 	}
 
-	float ImpactSweepMetres(float SpeedMps)
+	float PathTurn(float SpeedMps, float YawRate, float Seconds)
 	{
-		return (FeedbackPositive(SpeedMps) + 30.0f) * 0.75f;
+		// A car that spins turns faster than its path does.
+		const float Most = ImpactGripMps2 / (SpeedMps > 1.0f ? SpeedMps : 1.0f);
+		return FeedbackClamp(YawRate, -Most, Most) * Seconds;
+	}
+
+	namespace
+	{
+		Vec3 FeedbackTurned(const Vec3& V, float Angle)
+		{
+			const float C = std::cos(Angle);
+			const float S = std::sin(Angle);
+			return { V.x * C - V.y * S, V.x * S + V.y * C, V.z };
+		}
+
+		/** Whether the boxes, which overlap when closer than the sum of their sizes less Allowance, meet within Horizon. */
+		bool FeedbackMeet(const ImpactBody& A, const ImpactBody& B, float Horizon, float Allowance, bool bTurning,
+			float& OutSeconds, float& OutClosingMps)
+		{
+			const int Steps = bTurning ? 12 : 1;
+			const float Dt = Horizon / static_cast<float>(Steps);
+			const float TurnA = bTurning ? PathTurn(Length(A.Velocity), A.YawRate, 1.0f) : 0.0f;
+			const float TurnB = bTurning ? PathTurn(Length(B.Velocity), B.YawRate, 1.0f) : 0.0f;
+			Vec3 Gap = B.Centre - A.Centre;
+			for (int Step = 0; Step < Steps; ++Step)
+			{
+				const float Start = Dt * static_cast<float>(Step);
+				const float Middle = bTurning ? Start + 0.5f * Dt : 0.0f;
+				const Vec3 Move = FeedbackTurned(B.Velocity, TurnB * Middle) - FeedbackTurned(A.Velocity, TurnA * Middle);
+				const Vec3 FwdA = FeedbackTurned({ A.ForwardX, A.ForwardY, 0.0f }, TurnA * Middle);
+				const Vec3 FwdB = FeedbackTurned({ B.ForwardX, B.ForwardY, 0.0f }, TurnB * Middle);
+				const Vec3 SideA(-FwdA.y, FwdA.x, 0.0f);
+				const Vec3 SideB(-FwdB.y, FwdB.x, 0.0f);
+				const Vec3 Axes[5] = { FwdA, SideA, FwdB, SideB, Vec3(0.0f, 0.0f, 1.0f) };
+
+				// They touch while no axis keeps them apart. The last axis to let go is the way they meet.
+				float Enter = 0.0f;
+				float Exit = Dt;
+				float Closing = 0.0f;
+				float Shallowest = 1.0e30f;
+				bool bEntered = false;
+				bool bApart = false;
+				for (int i = 0; i < 5; ++i)
+				{
+					const Vec3& Axis = Axes[i];
+					const float Reach = (i == 4 ? A.Half.z + B.Half.z
+						: A.Half.x * std::fabs(Dot(FwdA, Axis)) + A.Half.y * std::fabs(Dot(SideA, Axis))
+							+ B.Half.x * std::fabs(Dot(FwdB, Axis)) + B.Half.y * std::fabs(Dot(SideB, Axis))) - Allowance;
+					float Apart = Dot(Gap, Axis);
+					float Rate = Dot(Move, Axis);
+					if (Apart < 0.0f)
+					{
+						Apart = -Apart;
+						Rate = -Rate;
+					}
+					// From here on Apart is positive and a negative Rate is closing.
+					if (!(Reach > 0.0f) || (Apart > Reach && !(Rate < 0.0f)))
+					{
+						bApart = true;
+						break;
+					}
+					if (Apart > Reach)
+					{
+						const float In = (Apart - Reach) / -Rate;
+						if (!bEntered || In > Enter)
+						{
+							bEntered = true;
+							Enter = In;
+							Closing = -Rate;
+						}
+					}
+					else if (!bEntered && Reach - Apart < Shallowest)
+					{
+						Shallowest = Reach - Apart;
+						Closing = -Rate;
+					}
+					if (Rate != 0.0f)
+					{
+						const float Out = Rate > 0.0f ? (Reach - Apart) / Rate : (Apart + Reach) / -Rate;
+						Exit = Out < Exit ? Out : Exit;
+					}
+				}
+				if (!bApart && Enter <= Exit)
+				{
+					OutSeconds = Start + Enter;
+					OutClosingMps = Closing;
+					return true;
+				}
+				Gap += Move * Dt;
+			}
+			return false;
+		}
+	}
+
+	bool PredictImpact(const ImpactBody& A, const ImpactBody& B, float Horizon, float& OutSeconds, float& OutClosingMps)
+	{
+		if (!(Horizon > 0.0f) || !FeedbackMeet(A, B, Horizon, ImpactGrazeM, false, OutSeconds, OutClosingMps))
+		{
+			return false;
+		}
+		// Shrunk boxes meet a little later, so they get a little longer.
+		const float Allowance = ImpactAllowanceM(OutSeconds);
+		const float Longer = OutSeconds + 0.3f;
+		float Seconds = 0.0f;
+		float Closing = 0.0f;
+		return FeedbackMeet(A, B, Longer, Allowance, false, Seconds, Closing)
+			&& FeedbackMeet(A, B, Longer, Allowance, true, Seconds, Closing);
 	}
 
 	void MusicDirector::Glide::Aim(float NewTarget, float Seconds)
@@ -860,10 +968,11 @@ namespace VDS
 		if (In.bHit)
 		{
 			CloseChecks = 0;
-			const bool bCrash = In.HitStrength >= 0.25f;
+			// The first touch of the crash that was hushed for may be a light one.
+			const bool bCrash = bHushed || In.HitStrength >= 0.25f;
 			if (bHushed)
 			{
-				EndHush(bCrash ? 0.05f : 0.3f);
+				EndHush(0.05f);
 			}
 			if (bCrash)
 			{

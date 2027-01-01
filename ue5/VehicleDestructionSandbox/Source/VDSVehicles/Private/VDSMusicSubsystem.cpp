@@ -23,6 +23,28 @@ namespace
 	constexpr int32 VDSMusicListSizes[] = { 4, 6, 2 };
 
 	constexpr float VDSImpactCheckSeconds = 0.05f;
+	/** What is lighter than this is swept aside. */
+	constexpr float VDSImpactMinMassKg = 60.0f;
+
+	/** A box as the prediction takes it, in metres from Origin. */
+	VDS::ImpactBody ToImpactBody(const FTransform& Xform, const FVector& HalfCm, const FVector& Origin, const FVector& VelocityCm, float YawRateDeg)
+	{
+		const FVector Centre = (Xform.GetLocation() - Origin) * 0.01;
+		const FVector Forward = Xform.GetUnitAxis(EAxis::X);
+		const double Flat = FMath::Sqrt(Forward.X * Forward.X + Forward.Y * Forward.Y);
+		VDS::ImpactBody Out;
+		Out.Centre = VDS::Vec3(static_cast<float>(Centre.X), static_cast<float>(Centre.Y), static_cast<float>(Centre.Z));
+		Out.Half = VDS::Vec3(static_cast<float>(HalfCm.X), static_cast<float>(HalfCm.Y), static_cast<float>(HalfCm.Z)) * 0.01f;
+		Out.Velocity = VDS::Vec3(static_cast<float>(VelocityCm.X), static_cast<float>(VelocityCm.Y), static_cast<float>(VelocityCm.Z)) * 0.01f;
+		// One standing on its end keeps the default heading.
+		if (Flat > 0.1)
+		{
+			Out.ForwardX = static_cast<float>(Forward.X / Flat);
+			Out.ForwardY = static_cast<float>(Forward.Y / Flat);
+		}
+		Out.YawRate = FMath::DegreesToRadians(YawRateDeg);
+		return Out;
+	}
 
 	/** The command-line switches of AVDSHighwayArena::IsTestRun. */
 	bool IsVDSMusicTestRun()
@@ -145,24 +167,20 @@ bool UVDSMusicSubsystem::FindImpactAhead(const AVDSDestructibleVehicle& Car, flo
 	FTransform BoxXform;
 	FVector Half;
 	Car.GetStrikeBox(BoxXform, Half);
-	// 10 cm in from each side, and raised so that it clears the road.
-	Half -= FVector(10.0f);
-	BoxXform.AddToTranslation(FVector(0.0f, 0.0f, 15.0f));
 	const float SpeedMps = static_cast<float>(Velocity.Size()) * 0.01f;
-	const FVector Travel = Velocity.GetSafeNormal() * (VDS::ImpactSweepMetres(SpeedMps) * 100.0f);
-	const FVector Start = BoxXform.GetLocation();
-	const FCollisionShape Box = FCollisionShape::MakeBox(Half);
+	const float YawRateDeg = static_cast<float>(Chassis->GetPhysicsAngularVelocityInDegrees().Z);
 	const AWorldSettings* Settings = World->GetWorldSettings();
-	const float Dilation = Settings ? Settings->GetEffectiveTimeDilation() : 1.0f;
+	const float Dilation = Settings ? FMath::Max(Settings->GetEffectiveTimeDilation(), 0.01f) : 1.0f;
+	// Movement is in game time.
+	const float Horizon = VDS::ImpactAheadSeconds * Dilation;
+	const UVDSInjurySubsystem* Injury = World->GetSubsystem<UVDSInjurySubsystem>();
 
 	bool bFound = false;
-	// Of what is closing fast enough to hush for, the soonest. Normal points from it to the car.
-	auto Consider = [&](float Along, const FVector& Normal, const FVector& OtherVelocity)
+	// Of what is closing fast enough to hush for, the soonest.
+	auto Consider = [&](float GameSeconds, float ClosingMps)
 	{
-		const float GapM = Along * static_cast<float>(-FVector::DotProduct(Travel, Normal)) * 0.01f;
-		const float ClosingMps = static_cast<float>(FVector::DotProduct(OtherVelocity - Velocity, Normal)) * 0.01f;
-		const float Seconds = VDS::SecondsToImpact(GapM, ClosingMps, Dilation);
-		if (Seconds >= 0.0f && ClosingMps >= VDS::HushClosingMps && (!bFound || Seconds < OutSeconds))
+		const float Seconds = GameSeconds / Dilation;
+		if (ClosingMps >= VDS::HushClosingMps && (!bFound || Seconds < OutSeconds))
 		{
 			bFound = true;
 			OutSeconds = Seconds;
@@ -170,49 +188,125 @@ bool UVDSMusicSubsystem::FindImpactAhead(const AVDSDestructibleVehicle& Car, flo
 		}
 	};
 
-	// What the car collides with, and people, whom its person hull meets for it.
+	// First what stands still: scenery by a sweep, and standing people, who have no collision to sweep into.
+	// What can move is left to the prediction below, so none of it, litter included, gets in the sweep's way.
 	FCollisionResponseParams Response(Chassis->GetCollisionResponseToChannels());
-	Response.CollisionResponse.SetResponse(ECC_VDSPerson, ECR_Block);
+	Response.CollisionResponse.SetResponse(ECC_PhysicsBody, ECR_Ignore);
+	Response.CollisionResponse.SetResponse(ECC_Vehicle, ECR_Ignore);
+	Response.CollisionResponse.SetResponse(ECC_VDSPerson, ECR_Ignore);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(VDSImpactAhead), false, &Car);
+	// Raised so that it clears the road.
+	FTransform SweepXform = BoxXform;
+	SweepXform.AddToTranslation(FVector(0.0f, 0.0f, 15.0f));
+	const FVector Start = SweepXform.GetLocation();
 
-	// The first thing met need not be the first struck, as it may move off or another come on faster. So the
-	// look goes on past what moves, the road and loose litter, and stops at what stands still.
-	float Open = 1.0f;
-	for (int32 Try = 0; Try < 6; ++Try)
+	// OutAlong is the share of Travel gone by then and OutNormal points to the car. OutOpen is the share that is open
+	// to what lies beyond: it ends at a ramp, which throws the car over.
+	auto MeetsStill = [&](const FVector& SweepHalf, const FVector& Travel, float& OutAlong, FVector& OutNormal, float& OutOpen)
 	{
-		FHitResult Hit;
-		if (!World->SweepSingleByChannel(Hit, Start, Start + Travel, BoxXform.GetRotation(), Chassis->GetCollisionObjectType(),
-			Box, Params, Response))
+		bool bMeets = false;
+		OutOpen = 1.0f;
+		OutAlong = 1.0f;
+		const FCollisionShape Box = FCollisionShape::MakeBox(SweepHalf);
+		for (int32 Try = 0; Try < 6; ++Try)
 		{
-			break;
-		}
-		UPrimitiveComponent* Other = Hit.GetComponent();
-		if (!Other)
-		{
-			break;
-		}
-		const bool bSimulating = Other->IsSimulatingPhysics(Hit.BoneName);
-		if (FMath::Abs(Hit.ImpactNormal.Z) <= 0.7f && !(bSimulating && Other->GetMass() < 60.0f))
-		{
-			const FVector OtherVelocity = bSimulating ? Other->GetPhysicsLinearVelocity(Hit.BoneName) : Other->GetComponentVelocity();
-			Consider(Hit.Time, Hit.ImpactNormal, OtherVelocity);
-			if (OtherVelocity.SizeSquared() < FMath::Square(100.0))
+			FHitResult Hit;
+			if (!World->SweepSingleByChannel(Hit, Start, Start + Travel, SweepXform.GetRotation(), Chassis->GetCollisionObjectType(),
+				Box, Params, Response))
 			{
-				Open = Hit.Time;
 				break;
 			}
+			UPrimitiveComponent* Other = Hit.GetComponent();
+			if (!Other)
+			{
+				break;
+			}
+			const double Slope = FMath::Abs(Hit.ImpactNormal.Z);
+			if (Slope <= 0.7)
+			{
+				bMeets = true;
+				OutAlong = Hit.Time;
+				OutNormal = Hit.ImpactNormal;
+				break;
+			}
+			if (Slope < 0.99)
+			{
+				OutOpen = Hit.Time;
+				break;
+			}
+			// The road.
+			Params.AddIgnoredComponent(Other);
 		}
-		Params.AddIgnoredComponent(Other);
+		const float Clear = FMath::Min(OutAlong, OutOpen);
+		FVector ToPerson;
+		float Along = 0.0f;
+		if (Injury && Injury->FindStandingPersonInPath(SweepXform, SweepHalf, Travel * Clear, ToPerson, Along))
+		{
+			bMeets = true;
+			OutAlong = Along * Clear;
+			OutNormal = -ToPerson;
+		}
+		return bMeets;
+	};
+
+	float Along = 1.0f;
+	float Open = 1.0f;
+	FVector Normal = FVector::ZeroVector;
+	// 10 cm in from each side.
+	if (MeetsStill(Half - FVector(10.0f), Velocity * Horizon, Along, Normal, Open))
+	{
+		const float GameSeconds = Along * Horizon;
+		const float ClosingMps = static_cast<float>(-FVector::DotProduct(Velocity, Normal)) * 0.01f;
+		if (ClosingMps >= VDS::HushClosingMps)
+		{
+			// As PredictImpact does for two bodies: it must be met turning too, and by more than could yet be steered clear of.
+			const float Longer = GameSeconds + 0.3f;
+			FVector Narrow = Half - FVector(10.0f);
+			Narrow.Y = FMath::Max(Half.Y - VDS::ImpactAllowanceM(GameSeconds) * 100.0f, 10.0);
+			// A path that turns by some angle ends half that angle to the side.
+			const float TurnDeg = FMath::RadiansToDegrees(VDS::PathTurn(SpeedMps, FMath::DegreesToRadians(YawRateDeg), GameSeconds)) * 0.5f;
+			float AlongTurning = 1.0f;
+			float OpenTurning = 1.0f;
+			FVector NormalTurning = FVector::ZeroVector;
+			if (MeetsStill(Narrow, FRotator(0.0f, TurnDeg, 0.0f).RotateVector(Velocity) * Longer, AlongTurning, NormalTurning, OpenTurning))
+			{
+				Consider(GameSeconds, ClosingMps);
+			}
+		}
 	}
 
-	// Standing people have no collision to sweep into. Those behind what stands in the way are left out.
-	if (const UVDSInjurySubsystem* Injury = World->GetSubsystem<UVDSInjurySubsystem>())
+	// Then vehicles, blocks, drums and heavy wreckage, each moving as it does.
+	const VDS::ImpactBody Own = ToImpactBody(BoxXform, Half, BoxXform.GetLocation(), Velocity, YawRateDeg);
+	// Nothing on the road goes faster than 60 m/s, and the longest vehicles are well under 20 m.
+	const double FarthestCm = (SpeedMps + 60.0) * Horizon * 100.0 + 2000.0;
+	for (int32 Index = 0, Count = Injury ? Injury->GetMoverCount() : 0; Index < Count; ++Index)
 	{
-		FVector Normal;
-		float Along = 0.0f;
-		if (Injury->FindStandingPersonInPath(BoxXform, Half, Travel * Open, Normal, Along))
+		AVDSDestructibleVehicle* Vehicle = nullptr;
+		const UBoxComponent* Box = Injury->GetMover(Index, Vehicle);
+		if (!Box || Box == Chassis || FVector::DistSquared(Box->GetComponentLocation(), BoxXform.GetLocation()) > FarthestCm * FarthestCm)
 		{
-			Consider(Along * Open, -Normal, FVector::ZeroVector);
+			continue;
+		}
+		const bool bMoves = Box->IsSimulatingPhysics();
+		// What is fixed in place was swept for, except a vehicle held still.
+		if (!Vehicle && (!bMoves || Box->GetMass() < VDSImpactMinMassKg))
+		{
+			continue;
+		}
+		FTransform OtherXform = Box->GetComponentTransform();
+		FVector OtherHalf = Box->GetScaledBoxExtent();
+		if (Vehicle)
+		{
+			Vehicle->GetStrikeBox(OtherXform, OtherHalf);
+		}
+		const VDS::ImpactBody Other = ToImpactBody(OtherXform, OtherHalf, BoxXform.GetLocation(),
+			bMoves ? Box->GetPhysicsLinearVelocity() : FVector::ZeroVector,
+			bMoves ? static_cast<float>(Box->GetPhysicsAngularVelocityInDegrees().Z) : 0.0f);
+		float GameSeconds = 0.0f;
+		float ClosingMps = 0.0f;
+		if (VDS::PredictImpact(Own, Other, Horizon, GameSeconds, ClosingMps) && GameSeconds <= Open * Horizon)
+		{
+			Consider(GameSeconds, ClosingMps);
 		}
 	}
 	return bFound;

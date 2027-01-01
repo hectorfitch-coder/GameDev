@@ -129,6 +129,12 @@ void UVDSInjurySubsystem::UnregisterMover(UBoxComponent* Box)
 	Movers.RemoveAllSwap([Box](const FMover& M) { return M.Box.Get() == Box || !M.Box.IsValid(); }, EAllowShrinking::No);
 }
 
+UBoxComponent* UVDSInjurySubsystem::GetMover(int32 Index, AVDSDestructibleVehicle*& OutVehicle) const
+{
+	OutVehicle = Movers[Index].Vehicle.Get();
+	return Movers[Index].Box.Get();
+}
+
 void UVDSInjurySubsystem::RegisterPerson(UVDSRagdollComponent* Person)
 {
 	if (ActiveOrder.Max() == 0)

@@ -326,14 +326,36 @@ namespace VDS
 	/** An impact closing slower than this is not hushed for. */
 	constexpr float HushClosingMps = 12.0f;
 
-	/**
-	 * Real seconds until contact: GapM to the surface and ClosingMps towards it, both along its normal, in game time.
-	 * Negative when not closing.
-	 */
-	VDS_CORE_API float SecondsToImpact(float GapM, float ClosingMps, float TimeDilation);
+	/** How far ahead an impact is looked for, in real seconds. */
+	constexpr float ImpactAheadSeconds = 0.75f;
 
-	/** How far ahead to look for what may be struck: far enough for something coming on at 30 m/s, 0.75 s away. */
-	VDS_CORE_API float ImpactSweepMetres(float SpeedMps);
+	/** Something that may be struck, as an upright box. Metres, metres a second, radians a second. */
+	struct ImpactBody
+	{
+		Vec3 Centre;
+		Vec3 Half;
+		Vec3 Velocity;
+		/** Its heading, a unit vector. */
+		float ForwardX = 1.0f;
+		float ForwardY = 0.0f;
+		/** Positive from X towards Y. */
+		float YawRate = 0.0f;
+	};
+
+	/**
+	 * How much two boxes must overlap to count as going to meet in so many game seconds. Steering and braking can
+	 * still move them apart, and the more so the longer there is.
+	 */
+	VDS_CORE_API float ImpactAllowanceM(float Seconds);
+
+	/** How far round a path bends in so many game seconds, in radians, held to what tyres can do. */
+	VDS_CORE_API float PathTurn(float SpeedMps, float YawRate, float Seconds);
+
+	/**
+	 * Whether two bodies will strike within Horizon game seconds. They must meet both going straight on and turning
+	 * as they are now, and by more than a graze. OutSeconds is game time, and OutClosingMps is along the surface's normal.
+	 */
+	VDS_CORE_API bool PredictImpact(const ImpactBody& A, const ImpactBody& B, float Horizon, float& OutSeconds, float& OutClosingMps);
 
 	enum class MusicScreen : uint8_t { Menu, Driving, Results };
 

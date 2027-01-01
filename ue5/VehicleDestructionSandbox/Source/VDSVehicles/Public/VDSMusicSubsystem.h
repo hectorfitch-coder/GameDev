@@ -55,7 +55,7 @@ private:
 		bool bAsked = false;
 	};
 
-	/** What the car would strike first, going on as it is, and in how many real seconds. */
+	/** What the car and it would strike first, both going on as they are, and in how many real seconds. */
 	bool FindImpactAhead(const AVDSDestructibleVehicle& Car, float& OutSeconds, float& OutClosingMps) const;
 	void LoadList(int32 Index);
 	void UpdateTrack(const VDS::MusicOutput& Out, float Dt);
