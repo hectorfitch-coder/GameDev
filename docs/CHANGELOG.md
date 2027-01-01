@@ -350,3 +350,10 @@
 - Stand-in boxes start to show 475 m from their middle at every view distance setting. Before, some covered the real towers close to.
 - The layout check fails if a tower or its box reaches over the road.
 - Unreal's own test keys are off: `F5` and `F9` only save and load the scene.
+
+## 2027-01-01 (Traffic on the far carriageway; not compiled in Unreal yet)
+
+- In the four layouts without a contraflow, cars now pass the other way on the far carriageway. They are scenery: they never count as vehicles, score or start a crash.
+- They keep their distance, stop short of anything in their lane, turn solid beside a vehicle that has crossed over, and have lamps at dusk and midnight.
+- `vds.FarTraffic` sets how many (default 40, at most 60, 0 for none) from the next layout build.
+- They are drawn with the shared meshes of undamaged traffic. Without those there is no far traffic.

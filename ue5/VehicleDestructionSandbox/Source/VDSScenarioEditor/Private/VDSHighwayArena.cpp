@@ -7,6 +7,7 @@
 #include "VDSDebrisPiece.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSDriverHelper.h"
+#include "VDSFarTraffic.h"
 #include "VDSInjurySubsystem.h"
 #include "VDSPlayerSettings.h"
 #include "VDSRagdollComponent.h"
@@ -407,6 +408,7 @@ static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 AVDSHighwayArena::AVDSHighwayArena()
 {
 	PrimaryActorTick.bCanEverTick = false;
+	FarTraffic = CreateDefaultSubobject<UVDSFarTraffic>(TEXT("FarTraffic"));
 
 	RoadCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("RoadCollision"));
 	RoadCollision->InitBoxExtent(FVector(VDS::Road::StretchLength * 0.5f, 6000.0f, 50.0f));
@@ -2600,6 +2602,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 	ActiveVehicleCount = SpawnedVehicles.Num();
 	ActivePropCount = SpawnedProps.Num();
 	BuildRoadsideBarrels();
+	FarTraffic->RebuildForLayout();
 	UpdateVehicleHeadlights();
 	if (UVDSChallengeSubsystem* Challenge = World->GetSubsystem<UVDSChallengeSubsystem>())
 	{
@@ -3211,6 +3214,7 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 		if (V) V->RoadFrictionMultiplier = ActiveRoadFriction;
 	}
 	UpdateVehicleHeadlights();
+	FarTraffic->UpdateLamps();
 
 	if (UWorld* World = GetWorld())
 	{
@@ -3329,6 +3333,7 @@ void AVDSHighwayArena::HandleDebrisSpawned(AVDSDebrisPiece* Piece)
 void AVDSHighwayArena::ClearVehicles()
 {
 	CancelRunawayWave();
+	FarTraffic->ClearCars();
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
 		if (V) V->Destroy();

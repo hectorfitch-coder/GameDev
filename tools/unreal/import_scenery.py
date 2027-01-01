@@ -19,6 +19,7 @@ It makes, under /Game/Scenery only:
   - SM_VDS_Tree_A, _B, _C    two crossed cards of the given size, with the base at the origin
   - T_VDS_Facade             the wall picture
   - M_VDS_Facade             the wall, laid on by position so that it does not stretch, with Tint, Offset and Glow
+  - M_VDS_FarLamp            the lamps of the far carriageway's cars, unlit, with GlowColor and GlowStrength
 
 Run headless via:
   UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/import_scenery.py <folder>" -unattended -nop4 -nosplash -dx11 -AllowCommandletRendering
@@ -37,6 +38,7 @@ CLIP = 0.33
 # The arena keeps trees clear of the road on the assumption that none reaches further than 9 m at 1.25 size.
 MAX_WIDTH_M = 14.4
 FACADE_NAME = "M_VDS_Facade"
+LAMP_NAME = "M_VDS_FarLamp"
 FACADE_TILE_CM = 2800.0  # eight windows each way
 
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
@@ -312,6 +314,31 @@ def build_facade_material(picture_texture):
     save(asset_path)
 
 
+def build_lamp_material():
+    """Unlit and marked for instances, without which a packaged game draws them in the default grey."""
+    asset_path = f"{DEST}/{LAMP_NAME}"
+    material = unreal.load_asset(asset_path) if EDITOR_LIB.does_asset_exist(asset_path) else None
+    if material:
+        MAT_LIB.delete_all_material_expressions(material)
+    else:
+        material = ASSET_TOOLS.create_asset(LAMP_NAME, DEST, unreal.Material, unreal.MaterialFactoryNew())
+    material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    material.set_editor_property("used_with_instanced_static_meshes", True)
+
+    colour = MAT_LIB.create_material_expression(material, unreal.MaterialExpressionVectorParameter, -500, 0)
+    colour.set_editor_property("parameter_name", "GlowColor")
+    colour.set_editor_property("default_value", unreal.LinearColor(1.0, 0.92, 0.8, 1.0))
+    strength = MAT_LIB.create_material_expression(material, unreal.MaterialExpressionScalarParameter, -500, 220)
+    strength.set_editor_property("parameter_name", "GlowStrength")
+    strength.set_editor_property("default_value", 1.0)
+    glow = MAT_LIB.create_material_expression(material, unreal.MaterialExpressionMultiply, -250, 60)
+    MAT_LIB.connect_material_expressions(colour, "", glow, "A")
+    MAT_LIB.connect_material_expressions(strength, "", glow, "B")
+    MAT_LIB.connect_material_property(glow, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    MAT_LIB.recompile_material(material)
+    save(asset_path)
+
+
 def main(folder):
     trees = read_trees(folder)
     if not EDITOR_LIB.does_directory_exist(DEST):
@@ -323,6 +350,8 @@ def main(folder):
         instance = build_instance(f"MI_VDS_Tree_{NAMES[i]}", parent, textures[i])
         build_cards(f"SM_VDS_Tree_{NAMES[i]}", instance, height, width)
     unreal.log(f"[VDSScenery] Made {len(trees)} trees under {DEST}")
+
+    build_lamp_material()
 
     facade = os.path.join(folder, "facade.png")
     if os.path.isfile(facade):

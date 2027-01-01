@@ -25,6 +25,7 @@ class UMaterialInterface;
 class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class USpotLightComponent;
+class UVDSFarTraffic;
 
 USTRUCT(BlueprintType)
 struct FVDSStagedVehicleDef
@@ -259,6 +260,7 @@ public:
 
 	const TArray<TObjectPtr<AVDSDestructibleVehicle>>& GetVehicles() const { return SpawnedVehicles; }
 	const TArray<TObjectPtr<AVDSCrashProp>>& GetProps() const { return SpawnedProps; }
+	const TArray<TObjectPtr<AVDSDebrisPiece>>& GetDebris() const { return ActiveDebris; }
 
 	/** Names a tower or stand-in box that reaches over the road or its banks; empty if there is none. */
 	FString FindTowerOnRoad() const;
@@ -406,6 +408,10 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UProceduralMeshComponent> ContraflowMesh;
+
+	/** Passing traffic on the far carriageway: scenery, not among the vehicles. */
+	UPROPERTY()
+	TObjectPtr<UVDSFarTraffic> FarTraffic;
 
 	struct FWaveVehicle
 	{

@@ -112,7 +112,27 @@ gap short of where the one in front comes to rest. Junction layouts keep their o
 - A place already taken is refused with a message, and costs nothing in Set Piece.
 - A vehicle placed on a side or slip road stays parked.
 
-## 7. Checks
+## 7. Traffic on the far carriageway
+
+Cars passing the other way, so that the far side is not an empty road. They are scenery: they never count as vehicles, score or start a crash.
+
+- **Where:** the four layouts that are not a contraflow. In a contraflow the far carriageway is closed, so there is none.
+- **Number:** `vds.FarTraffic`, default 40, at most 60, 0 for none. Applied at the next layout build. Spread over the four lanes.
+- **Speed:** towards -X, 88 km/h in the lane nearest the verge, then 100, 110 and 118 towards the central barrier, each car within 4% of its lane's.
+- **Following:** a car keeps at least 1.5 s behind the one in front and brakes at up to 7 m/s2. It stops 8 m short of a wreck, a vehicle, a prop or a large piece of
+  debris in its lane, and drives on when the lane clears. It halts at once only for something that appears ahead too close to brake for.
+  If something comes in alongside it, it makes a crash stop at 28 m/s2 and waits there until the thing has gone.
+- **Faster and oncoming traffic:** far cars within 25 m ahead of a faster or an oncoming cruising vehicle in their lane are taken off, and come back later at the edge of the window,
+  so that it does not drive through them.
+- **Window:** the cars stay within 900 m of the camera and the road's ends. One that leaves the window comes back at the other edge, if there is a clear 60 m there. At the road's ends they go, and come in, 5 m short of the barrier.
+- **Drawn** as instances of the same static meshes as undamaged traffic, taken from up to 10 different traffic cars of the layout, with their colours.
+  One transform update for each component and frame. The wheels turn with the distance driven. No far traffic if those cars have no shared meshes to take. Glass whose material is not marked for instanced meshes is left out; if the body's or a wheel's is not, so is the whole car.
+- **Solid when it matters:** while the player's vehicle, or a damaged or stopped one, is on the far side, six far cars near it get a solid box each,
+  the player's nearest first. Otherwise they have no collision.
+- **Lights:** front and rear lamps glow at dusk and midnight.
+- **Time** is game time: slow motion and pause apply, and nothing moves in staging. There, a car that something is put on is hidden until it is clear.
+
+## 8. Checks
 
 1. `tools/native-bench`: the rules in section 3, as native tests.
 2. In Unreal, `-VDSLayoutCheck` builds every layout at the lowest, standard and highest number, logs one PASS or FAIL line each, and exits. It checks the spawned
