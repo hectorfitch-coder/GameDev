@@ -74,6 +74,15 @@ namespace VDS
 	}
 
 	/**
+	 * The minimum draw distance that starts a box StartCm from its middle. The engine measures to the far edge of the
+	 * bounding sphere, and multiplies this limit too by r.ViewDistanceScale.
+	 */
+	constexpr float CityBoxMinDrawCm(float StartCm, float BoundsRadiusCm, float ViewDistanceScale)
+	{
+		return StartCm > 0.0f ? CityUnscaledCm(StartCm + BoundsRadiusCm, ViewDistanceScale) : 0.0f;
+	}
+
+	/**
 	 * The tower windows' Exposure for lights this many times as bright. It is taken to be in photographic stops, where
 	 * each one doubles the brightness, because the material's own default is below zero.
 	 */

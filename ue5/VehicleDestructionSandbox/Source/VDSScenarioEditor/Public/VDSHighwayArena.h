@@ -260,6 +260,9 @@ public:
 	const TArray<TObjectPtr<AVDSDestructibleVehicle>>& GetVehicles() const { return SpawnedVehicles; }
 	const TArray<TObjectPtr<AVDSCrashProp>>& GetProps() const { return SpawnedProps; }
 
+	/** Names a tower or stand-in box that reaches over the road or its banks; empty if there is none. */
+	FString FindTowerOnRoad() const;
+
 	/** True once the player has placed or deleted anything in this layout. */
 	bool IsLayoutEdited() const { return bLayoutEdited; }
 
@@ -317,6 +320,7 @@ private:
 	/** Sets the towers' draw distances again when the view distance setting changes. */
 	void UpdateSkylineDrawDistances();
 	void ApplyTowerDrawDistance(const FTowerPart& Part) const;
+	void ApplyBoxDrawDistance(int32 Index) const;
 
 	/** The first call builds the whole road; later ones only what a layout changes. */
 	void BuildHighwayGeometry();
@@ -428,6 +432,8 @@ private:
 	/** One plain box for each tower in the cheap city, drawn only from far off. */
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> SkylineBoxes;
+	/** How far off each of those starts to be drawn; 0 for always. */
+	TArray<float> SkylineBoxStarts;
 	/** One wall material for each box, when /Game/Scenery has the wall. */
 	UPROPERTY()
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> FacadeMaterials;

@@ -45,6 +45,9 @@
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
 #include "TimerManager.h"
+#if WITH_EDITOR
+#include "StaticMeshCompiler.h"
+#endif
 
 namespace
 {
@@ -118,6 +121,30 @@ namespace
 		Mesh.bVisibleInRayTracing = false;
 		Mesh.bAffectDistanceFieldLighting = false;
 		Mesh.bAffectDynamicIndirectLighting = false;
+	}
+
+	/** Where a tower stands. Its meshes may still be loading when it is first built, and have no size until they are in. */
+	FBox TowerBounds(const AActor& Tower)
+	{
+		TArray<UStaticMeshComponent*> Meshes;
+		Tower.GetComponents<UStaticMeshComponent>(Meshes);
+#if WITH_EDITOR
+		TArray<UStaticMesh*> Waiting;
+		for (const UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (UStaticMesh* Asset = Mesh->GetStaticMesh()) Waiting.AddUnique(Asset);
+		}
+		FStaticMeshCompilingManager::Get().FinishCompilation(Waiting);
+#endif
+		FBox Bounds(ForceInit);
+		for (UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (!Mesh->GetStaticMesh()) continue;
+			Mesh->UpdateBounds();
+			// A part without a size sits at the world's origin and would stretch the tower to there.
+			if (Mesh->Bounds.SphereRadius > 1.0) Bounds += Mesh->Bounds.GetBox();
+		}
+		return Bounds;
 	}
 
 	float StretchStartX(int32 Stretch)
@@ -611,6 +638,21 @@ void AVDSHighwayArena::UpdateRoad()
 	WrapTrafficAtRoadEnds();
 }
 
+FString AVDSHighwayArena::FindTowerOnRoad() const
+{
+	const FBox Road(FVector(VDS::Road::MinX, VDS::Road::SideRoadEndY, -100.0), FVector(VDS::Road::MaxX, 4500.0, 10000.0));
+	for (const AActor* Tower : SkylineBuildings)
+	{
+		const FBox Bounds = Tower ? TowerBounds(*Tower) : FBox(ForceInit);
+		if (Bounds.IsValid && Bounds.Intersect(Road)) return FString::Printf(TEXT("%s at %s"), *Tower->GetName(), *Bounds.ToString());
+	}
+	for (const UStaticMeshComponent* Box : SkylineBoxes)
+	{
+		if (Box && Box->Bounds.GetBox().Intersect(Road)) return FString::Printf(TEXT("stand-in box at %s"), *Box->Bounds.GetBox().ToString());
+	}
+	return FString();
+}
+
 void AVDSHighwayArena::UpdateSkylineDrawDistances()
 {
 	const float Scale = ViewDistanceScale();
@@ -620,6 +662,21 @@ void AVDSHighwayArena::UpdateSkylineDrawDistances()
 	{
 		ApplyTowerDrawDistance(Part);
 	}
+	for (int32 i = 0; i < SkylineBoxes.Num(); ++i)
+	{
+		ApplyBoxDrawDistance(i);
+	}
+}
+
+void AVDSHighwayArena::ApplyBoxDrawDistance(int32 Index) const
+{
+	UStaticMeshComponent* Box = SkylineBoxes[Index];
+	if (!Box) return;
+	const float Radius = static_cast<float>(Box->GetComponentScale().Size() * 50.0); // of a 1 m cube
+	const float MinCm = VDS::CityBoxMinDrawCm(SkylineBoxStarts[Index], Radius, SkylineViewScale);
+	if (Box->MinDrawDistance == MinCm) return;
+	Box->MinDrawDistance = MinCm;
+	Box->MarkRenderStateDirty();
 }
 
 void AVDSHighwayArena::ApplyTowerDrawDistance(const FTowerPart& Part) const
@@ -1378,6 +1435,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		if (Box) Box->DestroyComponent();
 	}
 	SkylineBoxes.Reset();
+	SkylineBoxStarts.Reset();
 	SkylineParts.Reset();
 	SkylineViewScale = ViewDistanceScale();
 
@@ -1500,7 +1558,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 	int32 TotalComponents = 0;
 	int32 TotalInstances = 0;
 
-	auto AddBox = [&](const FVector& Centre, const FVector& Size, float MinDrawCm)
+	auto AddBox = [&](const FVector& Centre, const FVector& Size, float StartCm)
 	{
 		UStaticMeshComponent* Box = NewObject<UStaticMeshComponent>(this);
 		Box->SetMobility(EComponentMobility::Static);
@@ -1522,10 +1580,10 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			FacadeMaterials.Add(Material);
 		}
 		else if (BoxMaterials.Num() > 0) Box->SetMaterial(0, BoxMaterials[Index % BoxMaterials.Num()]);
-		// The view distance setting does not touch minimum draw distances.
-		Box->MinDrawDistance = MinDrawCm;
 		Box->RegisterComponent();
 		SkylineBoxes.Add(Box);
+		SkylineBoxStarts.Add(StartCm);
+		ApplyBoxDrawDistance(Index);
 	};
 
 	// Counts a tower's parts, and in the cheap city sets how far off each is drawn and stands a box in for it beyond that.
@@ -1534,7 +1592,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		TArray<UStaticMeshComponent*> Meshes;
 		Bldg.GetComponents<UStaticMeshComponent>(Meshes);
 		int32 Instances = 0;
-		const FBox Bounds = Bldg.GetComponentsBoundingBox(true);
+		const FBox Bounds = TowerBounds(Bldg);
 		// Each part's surface, to tell the walls from the rest.
 		const int32 FirstPart = SkylineParts.Num();
 		TArray<float> Surfaces;
@@ -1614,8 +1672,13 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		// Disable collision on skyline backdrop buildings to keep Chaos physics 100% focused on the highway.
 		Bldg->SetActorEnableCollision(false);
 
-		const FBox Bounds = Bldg->GetComponentsBoundingBox(true);
-		if (Bounds.IsValid)
+		const FBox Bounds = TowerBounds(*Bldg);
+		if (!Bounds.IsValid)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[VDSHighwayArena] Tower %s has no size, so it is left out."), *BldgClass->GetName());
+			Bldg->Destroy();
+			return;
+		}
 		{
 			FVector Adjusted = InitLoc;
 			// Flush base directly onto city ground plane (Z = 0).

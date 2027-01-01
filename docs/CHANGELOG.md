@@ -343,3 +343,10 @@
 ## 2027-01-01 (Dimmer building windows)
 
 - The lit windows of the towers and far-off boxes are much dimmer at every time of day. The towers' brightness is now set in stops, so `vds.WindowGlow` changes them too.
+
+## 2027-01-01 (Towers in their places)
+
+- Each tower is measured once its meshes are ready. The first of each kind was not, so its stand-in box could reach over the road.
+- Stand-in boxes start to show 475 m from their middle at every view distance setting. Before, some covered the real towers close to.
+- The layout check fails if a tower or its box reaches over the road.
+- Unreal's own test keys are off: `F5` and `F9` only save and load the scene.

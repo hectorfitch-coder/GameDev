@@ -82,6 +82,8 @@ namespace
 				}
 			}
 		}
+		const FString Tower = Arena.FindTowerOnRoad();
+		if (!Tower.IsEmpty()) return TEXT("on the road: ") + Tower;
 		return Arena.ValidateStagedLayout();
 	}
 

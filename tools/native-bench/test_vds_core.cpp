@@ -1417,6 +1417,15 @@ namespace
 		}
 		Check(bSame, "The view distance setting does not move where a tower part stops");
 		Check(std::isfinite(CityUnscaledCm(25500.0f, 0.0f)), "A view distance scale of nothing does not divide by nothing");
+		// The engine draws a box once its far edge is past the limit times the view distance scale.
+		const float BoxRadius = 12000.0f;
+		bool bStarts = CityBoxMinDrawCm(0.0f, BoxRadius, 0.6f) == 0.0f;
+		for (const float Scale : { 0.4f, 0.6f, 1.0f, 3.0f })
+		{
+			const float Limit = CityBoxMinDrawCm(BoxStart, BoxRadius, Scale) * Scale;
+			bStarts &= BoxStart - 10.0f + BoxRadius < Limit && BoxStart + 10.0f + BoxRadius > Limit;
+		}
+		Check(bStarts, "A box starts the same distance from its middle at every view distance setting");
 		Check(std::fabs(CityWindowExposure(3.0f, 1.0f) - 3.0f) < 0.001f && std::fabs(CityWindowExposure(3.0f, 0.25f) - 1.0f) < 0.001f
 			&& std::isfinite(CityWindowExposure(3.0f, 0.0f)) && CityWindowExposure(3.0f, 0.0f) < -8.0f,
 			"Window brightness is set in stops, and no light at all is still a number");
