@@ -62,7 +62,7 @@ namespace
 		{ TEXT("Shadows and fog High"),               TEXT(VDS_SHADOWS_HIGH) },
 		{ TEXT("Effects High"),                       TEXT("sg.EffectsQuality 2") },
 		{ TEXT("Post-processing High"),               TEXT("sg.PostProcessQuality 2") },
-		{ TEXT("No clouds"),                          TEXT("r.VolumetricCloud 0") },
+		{ TEXT("Computed sky and clouds"),            TEXT("vds.HDRISky 0") },
 		{ TEXT("No fog volume"),                      TEXT("r.VolumetricFog 0") },
 		{ TEXT("Lumen without ray tracing hardware"), TEXT("r.Lumen.HardwareRayTracing 0") },
 		{ TEXT("MegaLights on"),                      TEXT("r.MegaLights.Allowed 1; r.MegaLights.EnableForProject 1") },
@@ -80,7 +80,8 @@ namespace
 		{ TEXT("Hidden: instanced meshes"),           TEXT("ShowFlag.InstancedStaticMeshes 0") },
 		{ TEXT("Hidden: static and instanced"),       TEXT("ShowFlag.StaticMeshes 0") },
 		{ TEXT("Hidden: people's bodies and clothes"), TEXT("ShowFlag.SkeletalMeshes 0") },
-		// The look of the world. Compare each with the row before it.
+		// The look of the world. Compare each with the row before it. The old look still has the new surface materials, so
+		// these rows leave out what those cost: for that, compare with a build from before them.
 		{ TEXT("New look, golden hour"),              TEXT("vds.ForceTime 1; vds.ForceWeather 0"), false, true },
 		{ TEXT("Old look, golden hour"),              TEXT("vds.ForceTime 1; vds.ForceWeather 0; vds.Look 0"), false, true },
 		{ TEXT("New look, noon"),                     TEXT("vds.ForceTime 0; vds.ForceWeather 0"), false, true },
@@ -98,7 +99,7 @@ namespace
 	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars
 	constexpr double MeasureSeconds = 5.0;
 	constexpr double CrashSeconds = 12.0;
-	constexpr double MaxTestSeconds = 1200.0; // about four minutes is normal
+	constexpr double MaxTestSeconds = 1200.0; // about seven minutes is normal
 	constexpr int32 MinSamples = 20;       // for slow PCs, where five seconds hold few frames
 	constexpr int32 MinSettleFrames = 15;
 	constexpr float CrashSpeedCmS = 3300.0f; // 119 km/h

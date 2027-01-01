@@ -40,9 +40,9 @@ def custom(mat, description, kind, code, inputs, x=0, y=0):
     return node
 
 
-def world_noise(mat, size_cm, x=0, y=0, stretch=(1.0, 1.0, 1.0)):
-    """Procedural noise from -1 to 1 in world space, with lumps of about size_cm."""
-    place = expr(mat, "WorldPosition", x - 500, y)
+def world_noise(mat, size_cm, x=0, y=0, stretch=(1.0, 1.0, 1.0), local=False):
+    """Procedural noise from -1 to 1, with lumps of about size_cm. local keeps it still on things that move."""
+    place = expr(mat, "LocalPosition" if local else "WorldPosition", x - 500, y)
     if stretch != (1.0, 1.0, 1.0):
         scale = expr(mat, "Constant3Vector", x - 500, y + 100, constant=unreal.LinearColor(*stretch, 1.0))
         scaled = expr(mat, "Multiply", x - 250, y)

@@ -59,8 +59,9 @@ namespace
 	const FVector RainFallCmS(140.0, 60.0, -900.0);
 	constexpr int32 RainDrops = 2600;
 	constexpr int32 RainSplashes = 700;
-	constexpr float SprayEverySeconds = 0.07f;
-	constexpr int32 SprayVehicles = 5;
+	// At most about 25 puffs at a time, as they share 200 places with the smoke of crashes and fires.
+	constexpr float SprayEverySeconds = 0.12f;
+	constexpr int32 SprayVehicles = 4;
 	constexpr double SprayRangeCm = 6000.0;
 	constexpr float SprayMinKmh = 35.0f;
 
@@ -71,6 +72,8 @@ namespace
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSHDRISky.GetValueOnGameThread()));
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSSkyBrightness.GetValueOnGameThread()));
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSColourGrade.GetValueOnGameThread()));
+		static const IConsoleVariable* ShadowQuality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.ShadowQuality"));
+		Hash = HashCombine(Hash, GetTypeHash(ShadowQuality ? ShadowQuality->GetInt() : 0));
 		return HashCombine(Hash, GetTypeHash(CVarVDSMotionBlur.GetValueOnGameThread()));
 	}
 
@@ -485,7 +488,12 @@ void UVDSWorldLook::UpdateMirror(const FVector& Eye, const FRotator& Turn)
 		Mirror->CaptureSource = ESceneCaptureSource::SCS_SceneColorHDRNoAlpha;
 		Mirror->LODDistanceFactor = 2.0f;
 		Mirror->bUseCustomProjectionMatrix = true;
-		// What the puddle shows is faint and rippled, so only the plain scene is drawn.
+		Mirror->SetUsingAbsoluteLocation(true);
+		Mirror->SetUsingAbsoluteRotation(true);
+		Mirror->SetupAttachment(GetOwner()->GetRootComponent());
+		Mirror->RegisterComponent();
+		// What the puddle shows is faint and rippled, so only the plain scene is drawn. Registering a
+		// capture sets its flags afresh, so these come after.
 		FEngineShowFlags& Flags = Mirror->ShowFlags;
 		Flags.SetLumenGlobalIllumination(false);
 		Flags.SetLumenReflections(false);
@@ -498,10 +506,6 @@ void UVDSWorldLook::UpdateMirror(const FVector& Eye, const FRotator& Turn)
 		Flags.SetAntiAliasing(false);
 		Flags.SetBloom(false);
 		Flags.SetDecals(false);
-		Mirror->SetUsingAbsoluteLocation(true);
-		Mirror->SetUsingAbsoluteRotation(true);
-		Mirror->SetupAttachment(GetOwner()->GetRootComponent());
-		Mirror->RegisterComponent();
 	}
 	if (MirrorPicture->SizeX != Size.X || MirrorPicture->SizeY != Size.Y)
 	{

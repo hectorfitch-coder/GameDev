@@ -129,7 +129,7 @@ def add_tex_sample(mat, tex, uv_node, sampler_type, x=-550, y=0):
 
 def build_textured_pbr_material(mat_name: str, diff_tex, norm_tex, rough_tex, metal_tex=None,
                                 uv_tile=1.0, tint=(1.0, 1.0, 1.0), rough_scale=1.0,
-                                specular=0.45, metal_const=0.0, ao_tex=None, grime_cm=0.0, grime=0.0, two_sided=True):
+                                specular=0.45, metal_const=0.0, ao_tex=None, grime_cm=0.0, grime=0.0, two_sided=True, moves=False):
     """grime_cm and grime: the size and strength of procedural patches that break up the texture's repeats."""
     mat = create_or_reset_material(mat_name)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
@@ -138,7 +138,7 @@ def build_textured_pbr_material(mat_name: str, diff_tex, norm_tex, rough_tex, me
     uv = add_uv_tiling(mat, uv_tile, uv_tile)
 
     diff = add_tex_sample(mat, diff_tex, uv, unreal.MaterialSamplerType.SAMPLERTYPE_COLOR, -550, -250)
-    patches = world_noise(mat, grime_cm, -550, 700) if grime > 0.0 else None
+    patches = world_noise(mat, grime_cm, -550, 700, local=moves) if grime > 0.0 else None
     if patches:
         output(custom(mat, "Colour", OUTPUT.CMOT_FLOAT3,
                       f"return Map * float3({tint[0]}, {tint[1]}, {tint[2]}) * (1.0 + {grime} * Patches);",
@@ -374,10 +374,10 @@ def build_surfaces():
 
     concrete, concrete_ao = maps("Concrete")
     build_textured_pbr_material("M_VDS_Concrete", *concrete, tint=(0.72, 0.72, 0.70), rough_scale=1.0, specular=0.32,
-                                ao_tex=concrete_ao, grime_cm=180.0, grime=0.22)
+                                ao_tex=concrete_ao, grime_cm=180.0, grime=0.22, moves=True)
     steel, steel_ao = maps("Steel")
     build_textured_pbr_material("M_VDS_Steel", *steel, metal_tex=unreal.load_asset(f"{TEX_DEST}/T_Steel_Metallic"),
-                                tint=(0.68, 0.71, 0.75), rough_scale=0.85, specular=0.6, ao_tex=steel_ao, grime_cm=90.0, grime=0.16)
+                                tint=(0.68, 0.71, 0.75), rough_scale=0.85, specular=0.6, ao_tex=steel_ao, grime_cm=90.0, grime=0.16, moves=True)
     # One-sided, as the road is: see build_asphalt_with_wetness in wire_city_world.py.
     grass, grass_ao = maps("Grass")
     build_textured_pbr_material("M_VDS_Grass", *grass, tint=(0.52, 0.62, 0.42), rough_scale=1.05, specular=0.22,
