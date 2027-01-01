@@ -335,6 +335,34 @@ namespace
 		}
 		Baseline = Captured;
 	}
+
+	/**
+	 * Lower defaults for graphics without ray tracing: at the engine's default, Epic, the first frame hung the driver
+	 * of a laptop. The levels are the ones the low-spec launcher uses. What a launch script set stays as it is.
+	 */
+	void LowerDefaults()
+	{
+		if (GIsEditor || GRHISupportsRayTracing) return;
+		FBaseline Lowered = *Baseline;
+		for (const VDSGraphics::FGroup& Group : GroupTable)
+		{
+			if (!SetFromConsole(FindCVar(*FString::Printf(TEXT("sg.%s"), Group.Name))))
+			{
+				const bool bCostly = Group.Level == &FLevels::ShadowQuality || Group.Level == &FLevels::AntiAliasingQuality
+					|| Group.Level == &FLevels::EffectsQuality || Group.Level == &FLevels::PostProcessQuality;
+				Lowered.State.Levels.*Group.Level = bCostly ? 0 : 1;
+			}
+		}
+		if (!SetFromConsole(FindCVar(TEXT("r.ScreenPercentage")))) Lowered.State.ScreenPercentage = 75.0f;
+
+		// Applied while the old baseline is in place, so that the overrides take the values of the new levels.
+		ApplyQuality(Lowered.State);
+		for (int32 i = 0; i < UE_ARRAY_COUNT(Overrides); ++i)
+		{
+			if (const IConsoleVariable* CVar = FindCVar(Overrides[i].CVar)) Lowered.OverrideValues[i] = CVar->GetInt();
+		}
+		Baseline = Lowered;
+	}
 }
 
 namespace VDSGraphics
@@ -381,7 +409,13 @@ namespace VDSGraphics
 
 	void StartUp(bool bShowcase)
 	{
+		const bool bFirst = !Baseline.IsSet();
 		CaptureBaseline();
+		// Test runs keep the engine's defaults, so that their figures stay comparable.
+		if (bFirst && !bShowcase && !UVDSSpeedTestSubsystem::IsRequested())
+		{
+			LowerDefaults();
+		}
 		ApplyAntiAliasingMethod(Read().Levels.AntiAliasingQuality);
 		static bool bPreExitBound = false;
 		if (!bPreExitBound)
