@@ -21,7 +21,7 @@ sys.path[:0] = [HERE, os.path.dirname(HERE), os.path.join(os.path.dirname(HERE),
 import wire_city_world  # noqa: E402
 from build_look_assets import ASSET_TOOLS, finish, import_texture, new_material, save  # noqa: E402
 from split_gltf import split  # noqa: E402
-from surface_nodes import OUTPUT, SAMPLER, by_quality, custom, expr, number, output, texture, world_noise  # noqa: E402
+from surface_nodes import OUTPUT, SAMPLER, by_quality, custom, expr, link, number, output, texture, world_noise  # noqa: E402
 
 FOLDER = "/Game/UKMotorway"
 PROPERTY = unreal.MaterialProperty
@@ -40,6 +40,7 @@ def import_map(file, name, kind, opengl=False):
     compression, colours = MAPS[kind]
     tex = import_texture(file, f"{name}_{kind}", compression, unreal.TextureGroup.TEXTUREGROUP_WORLD, 2048, FOLDER)
     tex.set_editor_property("srgb", colours)
+    tex.set_editor_property("virtual_texture_streaming", False)  # Unreal may choose it for a 4K picture, and the materials can't read it
     tex.set_editor_property("flip_green_channel", opengl and kind == "Normal")
     save(tex, f"{FOLDER}/{name}_{kind}")
 
@@ -116,6 +117,7 @@ def import_fab(fab, zips, work):
     # VDSMotorwayDressing.cpp places it by these: posts at the start, beam along X, front towards +Y.
     size = mesh.get_bounding_box()
     if not (400.0 < size.max.x < 440.0 and -30.0 < size.min.x < 0.0 and 6.0 < size.max.y < 9.0 and size.min.y < -9.0):
+        unreal.EditorAssetLibrary.delete_asset(f"{FOLDER}/SM_UK_Rail")
         raise RuntimeError(f"[UKMotorway] SM_UK_Rail lies the wrong way: {size.min} to {size.max}")
 
 
@@ -179,14 +181,14 @@ def build_rail_material():
 
 
 def scattered(mat, name, cell, chance, size, sideways, seed):
-    """Where a mark's picture falls on the lanes: its own 0 to 1 on a mark, and -1 everywhere else.
+    """Where a mark's picture falls on the lanes: x and y run from 0 to 1 over a mark, and z is 1 on one and 0 elsewhere.
 
     One lane's length is cut into cells, and some cells hold one mark, clear of the cell's ends.
     """
-    return custom(mat, name, OUTPUT.CMOT_FLOAT2, f"""
+    return custom(mat, name, OUTPUT.CMOT_FLOAT3, f"""
 float Across = Place.y < 1045.0 ? -Place.y : Place.y - 2090.0;
 float Lane = floor((Across + 720.0) / 360.0);
-if (Lane < 0.0 || Lane > 3.0) return float2(-1.0, -1.0);
+if (Lane < 0.0 || Lane > 3.0) return float3(0.0, 0.0, 0.0);
 float Cell = floor(Place.x / {cell});
 float Key = Cell * 4.0 + Lane + (Place.y < 1045.0 ? 0.0 : 0.5) + {seed};
 float4 Chance = frac(sin(float4(Key * 12.99, Key * 39.35, Key * 73.16, Key * 27.17)) * 4375.85);
@@ -194,7 +196,7 @@ float2 Size = float2({size[0]}, {size[1]}) * lerp(0.6, 1.3, Chance.y);
 float2 Middle = float2(lerp(Size.x, {cell} - Size.x, Chance.z), Lane * 360.0 - 540.0 + (Chance.w - 0.5) * {sideways});
 float2 Spot = (float2(Place.x - Cell * {cell}, Across) - Middle) / Size + 0.5;
 bool Inside = all(Spot > 0.0) && all(Spot < 1.0) && Chance.x < {chance};
-return Inside ? Spot : float2(-1.0, -1.0);""", {"Place": expr(mat, "WorldPosition", -1700, seed * 100)}, -1400, seed * 100)
+return float3(Spot, Inside ? 1.0 : 0.0);""", {"Place": expr(mat, "WorldPosition", -1700, seed * 100)}, -1400, seed * 100)
 
 
 def marked_wear(mat, patches):
@@ -206,12 +208,14 @@ def marked_wear(mat, patches):
     crack_at = scattered(mat, "Crack place", 1700.0, 0.25, (260.0, 65.0), 220.0, 7)
 
     def read(name, sampler, at, y):
-        return texture(mat, unreal.load_asset(f"{FOLDER}/{name}"), sampler, at, -1100, y)
+        flat = expr(mat, "ComponentMask", -1250, y, r=True, g=True, b=False, a=False)
+        link(at, flat, "")
+        return texture(mat, unreal.load_asset(f"{FOLDER}/{name}"), sampler, flat, -1100, y)
 
     both = custom(mat, "Marks", OUTPUT.CMOT_FLOAT3, """
 // The stain's picture is about 0.034 bright around the stain. The crack's hollows are darker than 0.70.
-float Oil = step(0.0, OilAt.x) * OilShape * saturate(1.0 - dot(OilMap, 0.3333) / 0.034) * 0.75;
-float Crack = step(0.0, CrackAt.x) * saturate((0.68 - CrackMap) * 4.0) * 0.8;
+float Oil = OilAt.z * OilShape * saturate(1.0 - dot(OilMap, 0.3333) / 0.034) * 0.75;
+float Crack = CrackAt.z * saturate((0.68 - CrackMap) * 4.0) * 0.8;
 return float3(1.0 - (1.0 - Worn.x) * (1.0 - Oil) * (1.0 - Crack), Worn.y + 0.2 * Oil, 0.0);""",
                   {"Worn": worn, "OilAt": oil_at, "CrackAt": crack_at,
                    "OilMap": (read("T_UK_Oil_BaseColor", SAMPLER.SAMPLERTYPE_COLOR, oil_at, 100), "RGB"),
@@ -284,13 +288,13 @@ def main():
         for plant in sources["plants"]:
             for kind in ("Colour", "Alpha", "Normal", "ARM") + (("Dry",) if plant.get("dry") else ()):
                 import_map(os.path.join(source, f"T_UK_{plant['name']}_{kind}.jpg"), f"T_UK_{plant['name']}", kind)
-        if len(arguments) == 2:
-            import_fab(sources["fab"], arguments[1], source)
     for plant in sources["plants"]:
         material = build_plant_material(plant)
         if importing:
             import_plants(plant, os.path.join(source, plant["id"], f"{plant['id']}.gltf"), source, material)
     build_paint()
+    if importing and len(arguments) == 2:
+        import_fab(sources["fab"], arguments[1], source)
     if not importing and has("T_UK_Rail_BaseColor"):
         build_rail_material()
     if not importing and has("T_UK_WildGrass_Colour"):

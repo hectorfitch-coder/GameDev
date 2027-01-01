@@ -22,6 +22,7 @@ is on by default. `vds.UKMotorway 0` brings back the older city road from the ne
 
 - `Core/UKMotorway.h`: the rules for what stands where, tested in `tools/native-bench/test_vds_core.cpp`.
 - `VDSMotorwayDressing.cpp`: draws it. The Foliage setting chooses how many plants are shown; `vds.VergePlants` multiplies that.
+  Oil stains and cracks are shown from Medium Effects up.
 - `tools/assets/uk_motorway`: the road surface, paint and plants. Run `Get-UKSources.ps1`, then `build_uk_motorway.py`, once in
   each folder a release is built from. Give it a second folder holding the Fab zips below, or the road has Poly Haven's
   surface, no stains or cracks, and a plainer steel barrier. Git ignores the result, `Content/UKMotorway`. Without it the
