@@ -364,11 +364,19 @@ namespace
 		}
 		if (!SetFromConsole(FindCVar(TEXT("r.ScreenPercentage")))) Lowered.State.ScreenPercentage = 75.0f;
 
+		bool bFromScript[UE_ARRAY_COUNT(Overrides)];
+		for (int32 i = 0; i < UE_ARRAY_COUNT(Overrides); ++i)
+		{
+			bFromScript[i] = SetFromConsole(FindCVar(Overrides[i].CVar));
+		}
 		// Applied while the old baseline is in place, so that the overrides take the values of the new levels.
 		ApplyQuality(Lowered.State);
 		for (int32 i = 0; i < UE_ARRAY_COUNT(Overrides); ++i)
 		{
-			if (const IConsoleVariable* CVar = FindCVar(Overrides[i].CVar)) Lowered.OverrideValues[i] = CVar->GetInt();
+			IConsoleVariable* CVar = FindCVar(Overrides[i].CVar);
+			if (!CVar) continue;
+			if (bFromScript[i]) CVar->Set(Baseline->OverrideValues[i], ECVF_SetByConsole);
+			Lowered.OverrideValues[i] = CVar->GetInt();
 		}
 		Baseline = Lowered;
 	}
@@ -465,8 +473,8 @@ namespace VDSGraphics
 		if (bShowcase || UVDSSpeedTestSubsystem::IsRequested())
 		{
 			Settings->bShowFps = false; // in memory only: a showcase run never saves
-			// Screenshots stay comparable: the engine has already loaded the player's saved levels.
-			if (Settings->bGraphicsChosen)
+			// Screenshots stay comparable: the engine has already loaded the levels of the last run.
+			if (!GIsEditor || Settings->bGraphicsChosen)
 			{
 				ApplyQuality(Baseline->State);
 			}
@@ -486,6 +494,10 @@ namespace VDSGraphics
 			Saved.bRayTracing = Settings->bRayTracing;
 			ApplyQuality(Saved);
 			PushUserSettings(Saved);
+		}
+		else if (!GIsEditor && !SameQuality(Baseline->State, Read()))
+		{
+			ApplyQuality(Baseline->State); // the engine saved the levels of the last run, perhaps in the other DirectX
 		}
 
 		UGameUserSettings* User = UGameUserSettings::GetGameUserSettings();
