@@ -80,8 +80,9 @@ namespace
 		{ TEXT("Hidden: instanced meshes"),           TEXT("ShowFlag.InstancedStaticMeshes 0") },
 		{ TEXT("Hidden: static and instanced"),       TEXT("ShowFlag.StaticMeshes 0") },
 		{ TEXT("Hidden: people's bodies and clothes"), TEXT("ShowFlag.SkeletalMeshes 0") },
-		// The look of the world. Compare each with the row before it. The old look still has the new surface materials, so
-		// these rows leave out what those cost: for that, compare with a build from before them.
+		// The look of the world. Compare each old look with the new one before it, and each rain row with "Rain without the
+		// puddle mirror". The old look still has the new surface materials and headlights, so these rows leave out what
+		// those cost: for that, compare with a build from before them.
 		{ TEXT("New look, golden hour"),              TEXT("vds.ForceTime 1; vds.ForceWeather 0"), false, true },
 		{ TEXT("Old look, golden hour"),              TEXT("vds.ForceTime 1; vds.ForceWeather 0; vds.Look 0"), false, true },
 		{ TEXT("New look, noon"),                     TEXT("vds.ForceTime 0; vds.ForceWeather 0"), false, true },
@@ -102,10 +103,10 @@ namespace
 	};
 
 	constexpr double SettleSeconds = 2.5;
-	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars
+	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars, or the sky's light and the exposure after a change of time
 	constexpr double MeasureSeconds = 5.0;
 	constexpr double CrashSeconds = 12.0;
-	constexpr double MaxTestSeconds = 1200.0; // about seven minutes is normal
+	constexpr double MaxTestSeconds = 1200.0; // about ten minutes is normal
 	constexpr int32 MinSamples = 20;       // for slow PCs, where five seconds hold few frames
 	constexpr int32 MinSettleFrames = 15;
 	constexpr float CrashSpeedCmS = 3300.0f; // 119 km/h
@@ -386,7 +387,8 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		{
 			SetCloseView(*Player, ShotsTaken > 0 && ShotsTaken < WantedShots);
 		}
-		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
+		const bool bNewLight = ShotsTaken == 0 && FCString::Strstr(TestRows[Row].Commands, TEXT("vds.Force")) != nullptr;
+		if (Elapsed > (bFirstRow || bNewLight ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
 		{
 			bFirstRow = false;
 			StepStarted = Now;

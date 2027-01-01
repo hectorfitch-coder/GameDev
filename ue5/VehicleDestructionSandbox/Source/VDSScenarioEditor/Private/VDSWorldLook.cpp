@@ -51,6 +51,10 @@ static TAutoConsoleVariable<float> CVarVDSPlanarScale(
 	TEXT("vds.PlanarReflectionScale"), 0.0f,
 	TEXT("Size of the puddles' mirror picture against the window, 0.1 to 1. 0: as vds.PlanarReflections chooses."));
 
+static TAutoConsoleVariable<float> CVarVDSPlanarRange(
+	TEXT("vds.PlanarReflectionRange"), 0.0f,
+	TEXT("How far the puddles' mirror picture shows things, in cm. 0: as vds.PlanarReflections chooses."));
+
 namespace
 {
 	constexpr float WetEnoughForMirror = 0.5f;
@@ -125,16 +129,16 @@ namespace
 		switch (Time)
 		{
 		case EVDSTimeOfDay::Noon:
-			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Noon"), 0.34f, FLinearColor::White }
+			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Noon"), 0.21f, FLinearColor::White }
 				: FSkyChoice{ TEXT("MI_VDS_Sky_Overcast"), 0.26f, FLinearColor::White };
 		case EVDSTimeOfDay::Dusk:
-			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Dusk"), 0.035f, FLinearColor::White }
-				: FSkyChoice{ TEXT("MI_VDS_Sky_Overcast"), 0.022f, FLinearColor(0.80f, 0.86f, 1.10f) };
+			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Dusk"), 0.006f, FLinearColor(1.5f, 0.95f, 0.62f) }
+				: FSkyChoice{ TEXT("MI_VDS_Sky_Overcast"), 0.010f, FLinearColor(1.05f, 0.90f, 0.95f) };
 		case EVDSTimeOfDay::Midnight:
-			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Midnight"), 0.0025f, FLinearColor::White }
+			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Midnight"), 0.0008f, FLinearColor::White }
 				: FSkyChoice{ TEXT("MI_VDS_Sky_Overcast"), 0.0016f, FLinearColor(0.75f, 0.85f, 1.15f) };
 		default:
-			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_GoldenHour"), 0.14f, FLinearColor::White }
+			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_GoldenHour"), 0.11f, FLinearColor::White }
 				: FSkyChoice{ TEXT("MI_VDS_Sky_Overcast"), 0.10f, FLinearColor(1.05f, 1.0f, 0.94f) };
 		}
 	}
@@ -265,7 +269,8 @@ void UVDSWorldLook::ApplyLights(const FVDSLookInput& Input)
 	for (USpotLightComponent* Lamp : Input.RoadLamps)
 	{
 		if (!Lamp) continue;
-		Lamp->SetSourceRadius(bOn ? 22.0f : 0.0f);
+		// The older shadows' filter takes the lamp's own housing for a wide blocker and puts out the light below it.
+		Lamp->SetSourceRadius(bOn && GetWorld()->GetFeatureLevel() >= ERHIFeatureLevel::SM6 ? 22.0f : 0.0f);
 		Lamp->SetVolumetricScatteringIntensity(bOn ? 2.2f : 1.0f);
 	}
 }
@@ -411,6 +416,11 @@ void UVDSWorldLook::ApplyRain()
 void UVDSWorldLook::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	// The arena looks for changes on a timer, which stands still behind the pause menu.
+	if (GetWorld()->IsPaused() && SettingsChanged())
+	{
+		if (AVDSHighwayArena* Arena = Cast<AVDSHighwayArena>(GetOwner())) Arena->RefreshLook();
+	}
 	const APlayerController* Viewer = GetWorld()->GetFirstPlayerController();
 	if (!Viewer || !Viewer->PlayerCameraManager) return;
 	const FVector Eye = Viewer->PlayerCameraManager->GetCameraLocation();
@@ -547,7 +557,8 @@ void UVDSWorldLook::UpdateMirror(const FVector& Eye, const FRotator& Turn)
 	{
 		MirrorPicture->ResizeTarget(Size.X, Size.Y);
 	}
-	Mirror->MaxViewDistanceOverride = Detail.DistanceCm;
+	const float AskedRange = CVarVDSPlanarRange.GetValueOnGameThread();
+	Mirror->MaxViewDistanceOverride = AskedRange > 0.0f ? AskedRange : Detail.DistanceCm;
 	Mirror->LODDistanceFactor = Detail.LodFactor;
 	if (Rain) Mirror->HiddenComponents.AddUnique(Rain.Get());
 

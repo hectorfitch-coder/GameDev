@@ -1308,6 +1308,8 @@ namespace
 				"Medal and the amount to the next one");
 			Run.RecordDamage({ 2, false, false, S.Medals[3], 1.0f, 0, 0, 0.0f });
 			Check(Run.GetMedal() == VDS::ChallengeMedal::Platinum && Run.GetToNextMedal() == 0.0, "Platinum is the last medal");
+			Check(VDS::MedalForScore(S, 0.0) == 0 && VDS::MedalForScore(S, S.Medals[0]) == 1 && VDS::MedalForScore(S, S.Medals[2] - 1.0) == 2
+				&& VDS::MedalForScore(S, S.Medals[3] * 2.0) == 4, "A saved score gives the same medal as a run");
 		}
 		{
 			VDS::OrientedBox A{ { 0.0f, 0.0f, 0.0f }, { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } }, { 200.0f, 90.0f, 70.0f } };
@@ -1576,6 +1578,75 @@ namespace
 		Check(Holes == 0, "From every distance a tower of 50 to 400 m has its walls or its box", std::to_string(Holes).c_str());
 	}
 
+	void TestCityBackWall()
+	{
+		using namespace VDS;
+		std::vector<CityPiece> Pieces;
+		std::vector<bool> Expected;
+		// Walls of pieces 3 m square and 30 cm thick, up to Height, from Base.
+		const auto FlatWall = [&](float X0, float X1, float Y, float Base, float Height, bool bHidden)
+		{
+			for (float X = X0; X < X1 - 1.0f; X += 300.0f)
+				for (float Z = Base; Z < Height; Z += 300.0f)
+				{
+					Pieces.push_back({ X, X + 300.0f, Y - 15.0f, Y + 15.0f, Z, Z + 300.0f });
+					Expected.push_back(bHidden);
+				}
+		};
+		const auto SideWall = [&](float X, float Y0, float Y1, float Base, float Height)
+		{
+			for (float Y = Y0; Y < Y1 - 1.0f; Y += 300.0f)
+				for (float Z = Base; Z < Height; Z += 300.0f)
+				{
+					Pieces.push_back({ X - 15.0f, X + 15.0f, Y, Y + 300.0f, Z, Z + 300.0f });
+					Expected.push_back(false);
+				}
+		};
+		// A plain tower, with its roof.
+		FlatWall(0.0f, 3000.0f, 0.0f, 0.0f, 6000.0f, false);
+		FlatWall(0.0f, 3000.0f, 3000.0f, 0.0f, 6000.0f, true);
+		SideWall(0.0f, 0.0f, 3000.0f, 0.0f, 6000.0f);
+		SideWall(3000.0f, 0.0f, 3000.0f, 0.0f, 6000.0f);
+		Pieces.push_back({ 0.0f, 3000.0f, 0.0f, 1500.0f, 6000.0f, 6030.0f });
+		Expected.push_back(false);
+		Check(FindCityBackWall(Pieces) == Expected, "A plain tower loses its back wall and nothing else");
+
+		// An L: the wing at the right starts half way back, so its front shows, and so does a tower set back on a podium.
+		Pieces.clear();
+		Expected.clear();
+		FlatWall(0.0f, 1500.0f, 0.0f, 0.0f, 3000.0f, false);
+		FlatWall(1500.0f, 3000.0f, 1500.0f, 0.0f, 3000.0f, false);
+		FlatWall(0.0f, 3000.0f, 3000.0f, 0.0f, 3000.0f, true);
+		FlatWall(0.0f, 3000.0f, 2100.0f, 3000.0f, 6000.0f, false);
+		FlatWall(0.0f, 3000.0f, 3000.0f, 3000.0f, 6000.0f, true);
+		Check(FindCityBackWall(Pieces) == Expected, "Fronts that stand back from the road are kept");
+
+		// Two slabs, one behind the other: between them the far one's front shows from the side.
+		Pieces.clear();
+		Expected.clear();
+		FlatWall(0.0f, 3000.0f, 0.0f, 0.0f, 3000.0f, false);
+		FlatWall(0.0f, 3000.0f, 900.0f, 0.0f, 3000.0f, false);
+		FlatWall(0.0f, 3000.0f, 2100.0f, 0.0f, 3000.0f, false);
+		FlatWall(0.0f, 3000.0f, 3000.0f, 0.0f, 3000.0f, true);
+		// A thin free-standing screen has no back to lose.
+		FlatWall(6000.0f, 9000.0f, 0.0f, 0.0f, 3000.0f, false);
+		FlatWall(6000.0f, 9000.0f, 200.0f, 0.0f, 3000.0f, false);
+		Check(FindCityBackWall(Pieces) == Expected, "Of two slabs only the last wall goes, and a thin screen stays whole");
+		Check(FindCityBackWall({}).empty(), "A tower of no pieces is no trouble");
+
+		// At the back a slanting panel, one turned a little, and a corner block take part of a side with them.
+		Pieces.clear();
+		Expected.clear();
+		FlatWall(0.0f, 3000.0f, 0.0f, 0.0f, 3000.0f, false);
+		Pieces.push_back({ 0.0f, 290.0f, 2900.0f, 3050.0f, 0.0f, 300.0f });
+		Pieces.back().bSquare = false;
+		Pieces.push_back({ 300.0f, 580.0f, 2850.0f, 2980.0f, 300.0f, 600.0f });
+		Pieces.push_back({ 2600.0f, 3000.0f, 2800.0f, 3000.0f, 600.0f, 900.0f });
+		const std::vector<bool> Cut = FindCityBackWall(Pieces);
+		const std::size_t First = Expected.size();
+		Check(!Cut[First] && !Cut[First + 2], "Turned panels and corner blocks at the back are kept");
+	}
+
 	void TestCityDetail()
 	{
 		using namespace VDS;
@@ -1614,6 +1685,7 @@ namespace
 		Check(CityUsesTower(5342) && CityUsesTower(CityMaxTowerInstances) && !CityUsesTower(23669),
 			"The cheap city leaves out towers of very many pieces");
 		TestCityWallsMeetBoxes();
+		TestCityBackWall();
 	}
 
 	void TestHills()

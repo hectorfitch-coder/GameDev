@@ -3,6 +3,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
 
 namespace VDS
 {
@@ -86,5 +89,74 @@ namespace VDS
 	inline float CityWindowExposure(float OriginalStops, float Brightness)
 	{
 		return OriginalStops + std::log2(std::max(Brightness, 0.0001f));
+	}
+
+	/** The space one piece of a tower takes up. Y runs away from the road. */
+	struct CityPiece
+	{
+		float MinX = 0.0f, MaxX = 0.0f;
+		float MinY = 0.0f, MaxY = 0.0f;
+		float MinZ = 0.0f, MaxZ = 0.0f;
+		bool bSquare = true; // not turned from the line of the road
+	};
+
+	/**
+	 * Which pieces make up a tower's back wall: nobody on the road can see those. A back wall piece is flat to the
+	 * road and under 1 m deep, so no slanting wall or corner, has nothing of the kind behind it, and everywhere has another at least 4 m in front of it.
+	 */
+	inline std::vector<bool> FindCityBackWall(const std::vector<CityPiece>& Pieces)
+	{
+		static constexpr float CellCm = 200.0f;
+		static constexpr float SameWallCm = 150.0f;
+		static constexpr float DepthCm = 400.0f;
+		struct Column { float Nearest; float Farthest; };
+		std::unordered_map<std::int64_t, Column> Columns;
+
+		const auto IsFlat = [](const CityPiece& P)
+		{
+			const float Deep = P.MaxY - P.MinY;
+			return P.bSquare && Deep <= 100.0f && P.MaxX - P.MinX >= Deep * 2.0f && P.MaxZ - P.MinZ >= Deep / 1.5f;
+		};
+		// Calls Each for the columns a piece covers, until it returns false.
+		const auto ForColumns = [](const CityPiece& P, auto&& Each)
+		{
+			const int X0 = static_cast<int>(std::floor(P.MinX / CellCm + 0.25f));
+			const int X1 = std::max(X0, static_cast<int>(std::ceil(P.MaxX / CellCm - 0.25f)) - 1);
+			const int Z0 = static_cast<int>(std::floor(P.MinZ / CellCm + 0.25f));
+			const int Z1 = std::max(Z0, static_cast<int>(std::ceil(P.MaxZ / CellCm - 0.25f)) - 1);
+			for (int X = X0; X <= X1; ++X)
+			{
+				for (int Z = Z0; Z <= Z1; ++Z)
+				{
+					if (!Each(static_cast<std::int64_t>(X) * 1000000 + Z)) return false;
+				}
+			}
+			return true;
+		};
+
+		for (const CityPiece& P : Pieces)
+		{
+			if (!IsFlat(P)) continue;
+			const float Y = (P.MinY + P.MaxY) * 0.5f;
+			ForColumns(P, [&Columns, Y](std::int64_t Key)
+			{
+				const auto Found = Columns.emplace(Key, Column{ Y, Y }).first;
+				Found->second.Nearest = std::min(Found->second.Nearest, Y);
+				Found->second.Farthest = std::max(Found->second.Farthest, Y);
+				return true;
+			});
+		}
+		std::vector<bool> Out(Pieces.size(), false);
+		for (std::size_t i = 0; i < Pieces.size(); ++i)
+		{
+			if (!IsFlat(Pieces[i])) continue;
+			const float Y = (Pieces[i].MinY + Pieces[i].MaxY) * 0.5f;
+			Out[i] = ForColumns(Pieces[i], [&Columns, Y](std::int64_t Key)
+			{
+				const Column& At = Columns.find(Key)->second;
+				return Y >= At.Farthest - SameWallCm && At.Nearest <= Y - DepthCm;
+			});
+		}
+		return Out;
 	}
 }

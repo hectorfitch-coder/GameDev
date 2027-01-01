@@ -266,7 +266,7 @@ void VDSUKMotorway::BuildStretch(FRoadMeshBuilder& Mesh, float X0, float X1, FNe
 	{
 		for (const float Z : { 45.0f, 80.0f, 115.0f })
 		{
-			Mesh.AddRun(6, X0, X1, Y, EmbankmentTopZ + Z, 2.0f, 5.0f, TimberCol, 0.006f);
+			Mesh.AddRun(5, X0, X1, Y, EmbankmentTopZ + Z, 2.0f, 5.0f, TimberCol, 0.006f);
 		}
 	}
 
@@ -327,7 +327,7 @@ void VDSUKMotorway::BuildDetails(FRoadMeshBuilder& Mesh, float X0, float X1, int
 	{
 		for (const float Y : { -FenceY, FenceY })
 		{
-			Mesh.AddBox(6, FVector(X, Y, EmbankmentTopZ + 62.0f), FVector(6.0f, 6.0f, 66.0f), TimberCol, 0.006f);
+			Mesh.AddBox(5, FVector(X, Y, EmbankmentTopZ + 62.0f), FVector(6.0f, 6.0f, 66.0f), TimberCol, 0.006f);
 		}
 	});
 

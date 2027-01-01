@@ -459,8 +459,9 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 		{
 			Light->SetCastShadows(!bInAIControlled);
 			Light->SetAttenuationRadius(bInAIControlled ? 2500.0f : 6500.0f);
-			// Lamps as wide as a real one give soft edges, and the player's beams show in the air.
-			Light->SetSourceRadius(7.0f);
+			// Lamps as wide as a real one give soft edges, and the player's beams show in the air. The older shadows of DX11
+			// would take a bumper in front of a wide lamp for a wide blocker.
+			Light->SetSourceRadius(GetWorld() && GetWorld()->GetFeatureLevel() >= ERHIFeatureLevel::SM6 ? 7.0f : 0.0f);
 			Light->SetVolumetricScatteringIntensity(bInAIControlled ? 1.0f : 1.8f);
 		}
 	}
@@ -537,6 +538,11 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	PuddlesSpawned = 0;
 	FluidLeakAccum = 0.0f;
 	FireAccum = 0.0f;
+	FireScorchId = 0;
+	FireScorchAge = 0.0f;
+	FireRestSeconds = 0.0f;
+	FireScorchCount = 0;
+	bFireScorchTried = false;
 	SteeringBias = 0.0f;
 	bBonnetAttached = true;
 	bFrontBumperAttached = true;
@@ -555,6 +561,15 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	LooseParts.Reset();
 	LastColliderShrinkRatio = 0.0f;
 	CameraFovKick = 0.0f;
+	SpeedFov = 0.0f;
+	bScrapeContact = false;
+	ScrapeCorner = 0;
+	ScrapeSparkAccum = 0.0f;
+	RimContactMask = 0;
+	SmokeAge = -1.0f;
+	SmokeStage = 0;
+	SmokeAccum = 0.0f;
+	TrafficSmokeLeft = 0.0f;
 	CurrentMaxSlip = 0.0f;
 	bCurrentlyScraping = false;
 	ScrapeHold = 0.0f;
@@ -2463,6 +2478,7 @@ void AVDSDestructibleVehicle::UpdateAICruise()
 
 void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 {
+	RimContactMask = 0; // before any return: a car at rest drags nothing
 	UWorld* World = GetWorld();
 	if (!World || !ChassisBox->IsSimulatingPhysics())
 	{
@@ -2533,16 +2549,14 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 	UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>();
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(VDSSuspension), false, this);
 	Params.bFindInitialOverlaps = false; // a wheel pushed inside another car must not be fired upwards
+	float SmokingSlip = 0.0f; // of the traffic wheel sliding most, if any slides enough to smoke
+	FVector SmokingPoint = FVector::ZeroVector;
 
 	for (int32 i = 0; i < 4; ++i)
 	{
 		if (!bWheelAttached[i])
 		{
 			bHadLastSkid[i] = false;
-			if (SpeedKmh > 14.0f && Up.Z > 0.3f)
-			{
-				bCurrentlyScraping = true;
-			}
 			continue;
 		}
 
@@ -2571,11 +2585,10 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 			const float SurfaceGripScale = (bOnPuddle ? 0.40f : 1.0f) * (bTyreBlown[i] ? 0.45f : 1.0f);
 			if (bTyreBlown[i] && SpeedKmh > 10.0f)
 			{
+				// The rim is on the ground: UpdateScrapeSparks throws its sparks.
 				bCurrentlyScraping = true;
-				if (FX && ScrapeSparkAccum >= 0.06f)
-				{
-					FX->SpawnSparkBurst(Hit.ImpactPoint + FVector(0, 0, 5), FVector::UpVector, -PointVel * 0.45f, 3, 0.72f);
-				}
+				RimContactMask |= static_cast<uint8>(1 << i);
+				RimContacts[i] = Hit.ImpactPoint;
 			}
 
 			// Pacejka-style lateral slip curve: peaks cleanly then breaks away into slide + skid marks.
@@ -2619,6 +2632,11 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 					LastSkidPos[i] = Hit.ImpactPoint;
 				}
 				bHadLastSkid[i] = !bOnBody;
+				if (bAIControlled && SlipRatio > SmokingSlip)
+				{
+					SmokingSlip = SlipRatio;
+					SmokingPoint = Hit.ImpactPoint;
+				}
 				if (!bAIControlled && TyreSmokeAccum >= 0.06f)
 				{
 					FX->SpawnSmokePuff(Hit.ImpactPoint + FVector(0.0f, 0.0f, 14.0f), FVector(0.0f, 0.0f, 65.0f), FLinearColor(0.84f, 0.84f, 0.86f, 0.42f), 26.0f, 115.0f, 0.95f);
@@ -2658,6 +2676,20 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 	}
 	TyreSmokeAccum += DeltaSeconds;
 
+	// Traffic near the camera smokes too, from one wheel and less often than the player's car.
+	if (FX && SmokingSlip > 0.0f)
+	{
+		TrafficSmokeLeft -= DeltaSeconds;
+		if (TrafficSmokeLeft <= 0.0f)
+		{
+			TrafficSmokeLeft = 0.12f;
+			if (FX->DistanceToListener(SmokingPoint) <= 6000.0f)
+			{
+				FX->SpawnTrafficSmoke(SmokingPoint + FVector(0.0f, 0.0f, 14.0f));
+			}
+		}
+	}
+
 	if (GroundedWheels > 0 && bBoost && ThrottleInput > 0.2f && EngineHealth > 0.12f)
 	{
 		// Nitro Ram Overdrive helps hero SUVs/Lorries reach 150-190 km/h for massive pileups.
@@ -2679,7 +2711,6 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 	if (!World || !ChassisBox) return;
 
 	const FTransform T = ChassisBox->GetComponentTransform();
-	const FVector Up = T.GetUnitAxis(EAxis::Z);
 	const FVector Fwd = T.GetUnitAxis(EAxis::X);
 	const float ForwardSpeedCm = FVector::DotProduct(ChassisBox->GetPhysicsLinearVelocity(), Fwd);
 	const float DecelCmS = (LastForwardSpeedCm - ForwardSpeedCm) / FMath::Max(DeltaSeconds, 0.005f);
@@ -2794,8 +2825,8 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 			const FVector DripLoc = T.TransformPosition(FVector(RestChassisHalfCm.X * 0.58f, FMath::FRandRange(-25.0f, 25.0f), 0.0f));
 			const FLinearColor FluidCol = (PuddlesSpawned % 2 == 0)
 				? FLinearColor(0.015f, 0.015f, 0.02f, 0.88f)   // Glossy dark motor oil
-				: FLinearColor(0.04f, 0.24f, 0.12f, 0.80f);    // Coolant leak
-			FX->SpawnFluidPuddle(DripLoc, FluidCol, FMath::FRandRange(105.0f, 165.0f));
+				: FLinearColor(0.014f, 0.022f, 0.018f, 0.70f); // Coolant: a dark wet patch with a slight tint
+			FX->SpawnFluidPuddle(DripLoc, FluidCol, FMath::FRandRange(100.0f, 160.0f));
 		}
 	}
 
@@ -2807,36 +2838,194 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 		{
 			FireAccum = 0.0f;
 			const FVector FireOrigin = T.TransformPosition(FVector(RestChassisHalfCm.X * 0.65f, FMath::FRandRange(-35.0f, 35.0f), RestChassisHalfCm.Z * 0.48f));
-			FX->SpawnFirePuff(FireOrigin, ChassisBox->GetPhysicsLinearVelocity() * 0.12f + FVector(FMath::FRandRange(-30.0f, 30.0f), FMath::FRandRange(-30.0f, 30.0f), 140.0f), 34.0f, 92.0f, 0.52f);
+			FX->SpawnFirePuff(FireOrigin, ChassisBox->GetPhysicsLinearVelocity() * 0.12f + FVector(FMath::FRandRange(-30.0f, 30.0f), FMath::FRandRange(-30.0f, 30.0f), 60.0f), 34.0f, 92.0f, 0.52f);
 			FX->SpawnSmokePuff(FireOrigin + FVector(0, 0, 55), ChassisBox->GetPhysicsLinearVelocity() * 0.10f + FVector(0, 0, 175), FLinearColor(0.08f, 0.08f, 0.09f, 0.82f), 42.0f, 210.0f, 1.9f);
 		}
 	}
 
-	// Radiator steam / heavy dark engine smoke from crushed engine bay.
-	SmokeAccum += DeltaSeconds;
-	if (EngineHealth < 0.65f && SmokeAccum >= (EngineHealth < 0.35f ? 0.12f : 0.22f))
+	if (bEngineOnFire)
 	{
-		SmokeAccum = 0.0f;
-		const FVector NoseWorld = T.TransformPosition(FVector(RestChassisHalfCm.X * 0.72f, 0.0f, RestChassisHalfCm.Z * 0.45f));
-		const FLinearColor Tint = (EngineHealth < 0.35f)
-			? FLinearColor(0.14f, 0.14f, 0.16f, 0.72f)
-			: FLinearColor(0.86f, 0.88f, 0.90f, 0.50f);
-		FX->SpawnSmokePuff(NoseWorld, ChassisBox->GetPhysicsLinearVelocity() * 0.18f + FVector(0, 0, 120), Tint, 32.0f, 165.0f, 1.45f);
+		UpdateFireScorch(DeltaSeconds, *FX);
+	}
+	else
+	{
+		FireScorchId = 0;
+		FireRestSeconds = 0.0f;
+		FireScorchCount = 0;
+		bFireScorchTried = false;
 	}
 
-	// Flipped roof / bare wheel-rim tarmac scrape sparks.
-	const bool bInvertedScrape = (Up.Z < 0.55f && SpeedMps > 4.0f && GetActorLocation().Z < 240.0f);
-	if (bInvertedScrape || bCurrentlyScraping)
+	UpdateWreckSmoke(DeltaSeconds, *FX);
+	UpdateScrapeSparks(DeltaSeconds, *FX);
+}
+
+void AVDSDestructibleVehicle::UpdateFireScorch(float DeltaSeconds, UVDSCrashFXSubsystem& FX)
+{
+	const bool bAtRest = ChassisBox->GetPhysicsLinearVelocity().Size() * 0.036 < 3.0;
+	FireRestSeconds = bAtRest ? FireRestSeconds + DeltaSeconds : 0.0f;
+	const FVector EngineBay = ChassisBox->GetComponentTransform().TransformPosition(FVector(RestChassisHalfCm.X * 0.65f, 0.0f, 0.0f));
+	const double Moved = FVector::Dist2D(EngineBay, FireScorchAt);
+
+	if (FireScorchId != 0)
 	{
-		bCurrentlyScraping = true;
-		ScrapeSparkAccum += DeltaSeconds;
-		if (ScrapeSparkAccum >= 0.07f)
+		// From 40 to 130 cm over 15 s, and no further once the engine bay is a metre from it.
+		FireScorchAge += DeltaSeconds;
+		const float HalfCm = 40.0f + 90.0f * FMath::Min(FireScorchAge / 15.0f, 1.0f);
+		if (Moved > 100.0 || !FX.GrowScorch(FireScorchId, HalfCm) || FireScorchAge >= 15.0f)
 		{
-			ScrapeSparkAccum = 0.0f;
-			const FVector SparkOrigin(GetActorLocation().X, GetActorLocation().Y, 8.0f);
-			FX->SpawnSparkBurst(SparkOrigin, FVector::UpVector, -ChassisBox->GetPhysicsLinearVelocity() * 0.5f, 4, 0.65f);
+			FireScorchId = 0;
+		}
+		return;
+	}
+
+	// A mark after a second at rest, and one more if it comes to rest again well away. Each place is tried once.
+	if (FireRestSeconds >= 1.0f && FireScorchCount < 2 && (!bFireScorchTried || Moved > 150.0))
+	{
+		bFireScorchTried = true;
+		FireScorchAt = EngineBay;
+		FireScorchAge = 0.0f;
+		FireScorchId = FX.SpawnScorch(EngineBay, 40.0f);
+		if (FireScorchId != 0)
+		{
+			++FireScorchCount;
 		}
 	}
+}
+
+void AVDSDestructibleVehicle::UpdateWreckSmoke(float DeltaSeconds, UVDSCrashFXSubsystem& FX)
+{
+	// Radiator steam / heavy dark engine smoke from crushed engine bay.
+	SmokeAccum += DeltaSeconds;
+	const int32 Stage = EngineHealth < 0.35f ? 2 : EngineHealth < 0.65f ? 1 : 0;
+	if (Stage == 0)
+	{
+		return;
+	}
+	if (Stage > SmokeStage)
+	{
+		// It has started, or got worse: full again.
+		SmokeStage = Stage;
+		SmokeAge = 0.0f;
+	}
+	const VDS::WreckSmoke Calm = VDS::WreckSmokeAt(SmokeAge);
+	SmokeAge += DeltaSeconds;
+	if (SmokeAccum >= (Stage == 2 ? 0.12f : 0.22f) / Calm.Rate)
+	{
+		SmokeAccum = 0.0f;
+		const FTransform T = ChassisBox->GetComponentTransform();
+		const FVector NoseWorld = T.TransformPosition(FVector(RestChassisHalfCm.X * 0.72f, 0.0f, RestChassisHalfCm.Z * 0.45f));
+		FLinearColor Tint = (Stage == 2)
+			? FLinearColor(0.14f, 0.14f, 0.16f, 0.72f)
+			: FLinearColor(0.86f, 0.88f, 0.90f, 0.50f);
+		Tint.A *= Calm.Opacity;
+		FX.SpawnSmokePuff(NoseWorld, ChassisBox->GetPhysicsLinearVelocity() * 0.18f + FVector(0, 0, 120), Tint,
+			32.0f * Calm.Size, 165.0f * Calm.Size, 1.45f);
+	}
+}
+
+void AVDSDestructibleVehicle::UpdateScrapeSparks(float DeltaSeconds, UVDSCrashFXSubsystem& FX)
+{
+	UWorld* World = GetWorld();
+	const FTransform T = ChassisBox->GetComponentTransform();
+	const float UpZ = static_cast<float>(T.GetUnitAxis(EAxis::Z).Z);
+	const FVector Velocity = ChassisBox->GetPhysicsLinearVelocity();
+	const float SpeedKmh = static_cast<float>(Velocity.Size()) * 0.036f;
+
+	const bool bOverturned = UpZ < 0.55f && SpeedKmh > 14.4f;
+	const bool bWheelGone = !bWheelAttached[0] || !bWheelAttached[1] || !bWheelAttached[2] || !bWheelAttached[3];
+	const bool bBodyDragging = bOverturned || (bWheelGone && UpZ > 0.3f && SpeedKmh > 14.0f);
+	if (!bBodyDragging)
+	{
+		bScrapeContact = false;
+	}
+	if (!bBodyDragging && RimContactMask == 0)
+	{
+		return;
+	}
+
+	ScrapeSparkAccum += DeltaSeconds;
+	if (ScrapeSparkAccum >= 0.07f)
+	{
+		ScrapeSparkAccum = 0.0f;
+		const int32 Count = VDS::ScrapeSparkCount(SpeedKmh);
+		// The rims on the ground share one throw between them, and each has at least 2.
+		const int32 Rims = static_cast<int32>(FMath::CountBits(static_cast<uint32>(RimContactMask)));
+		const int32 PerRim = FMath::Max(2, Count / FMath::Max(1, Rims));
+		for (int32 i = 0; i < 4; ++i)
+		{
+			if (RimContactMask & (1 << i))
+			{
+				FX.SpawnScrapeSparks(RimContacts[i], FVector::UpVector, Velocity, PerRim);
+			}
+		}
+
+		// Where the body drags there must be ground close below. One short trace, and none so far off that
+		// the sparks would be dropped.
+		bScrapeContact = false;
+		if (bBodyDragging && VDS::EffectShare(FX.DistanceToListener(GetActorLocation()), 0.0f) > 0.0f)
+		{
+			FVector Lowest = FVector::ZeroVector;
+			FVector Second = FVector::ZeroVector;
+			// How far down the ground may be: close to bodywork, or within a missing wheel's reach.
+			double Reach = 25.0;
+			if (bOverturned)
+			{
+				FTransform Box;
+				FVector Half;
+				GetStrikeBox(Box, Half);
+				Lowest.Z = Second.Z = TNumericLimits<double>::Max();
+				for (int32 Corner = 0; Corner < 8; ++Corner)
+				{
+					const FVector At = Box.TransformPosition(FVector(
+						Corner & 1 ? Half.X : -Half.X, Corner & 2 ? Half.Y : -Half.Y, Corner & 4 ? Half.Z : -Half.Z));
+					if (At.Z < Lowest.Z)
+					{
+						Second = Lowest;
+						Lowest = At;
+					}
+					else if (At.Z < Second.Z)
+					{
+						Second = At;
+					}
+				}
+			}
+			else
+			{
+				// Under one missing wheel's corner at a time, in turn.
+				for (int32 Step = 0; Step < 4; ++Step)
+				{
+					ScrapeCorner = (ScrapeCorner + 1) % 4;
+					if (!bWheelAttached[ScrapeCorner])
+					{
+						break;
+					}
+				}
+				const FVector& Wheel = WheelLocalOffsets[ScrapeCorner];
+				Lowest = T.TransformPosition(Wheel);
+				Reach = SuspensionRestLengthCm + WheelRadiusCm + 10.0f;
+				Second = Lowest + FVector(0.0, 0.0, 1000.0); // no second
+			}
+
+			FHitResult Ground;
+			// The soft car's box is its undamaged outline, which may reach well below the road once it is crushed.
+			const double Lift = SoftBody && bOverturned ? 90.0 : 20.0;
+			bScrapeContact = World && UVDSCrashFXSubsystem::TraceScenery(*World, Lowest + FVector(0.0, 0.0, Lift),
+				Lowest - FVector(0.0, 0.0, Reach), Ground);
+			if (bScrapeContact)
+			{
+				// Two corners as good as level make an edge: both spark.
+				const bool bEdge = Second.Z - Lowest.Z < 12.0;
+				const int32 Each = bEdge ? (Count + 1) / 2 : Count;
+				FX.SpawnScrapeSparks(Ground.ImpactPoint, Ground.ImpactNormal, Velocity, Each);
+				if (bEdge)
+				{
+					FX.SpawnScrapeSparks(FVector(Second.X, Second.Y, Ground.ImpactPoint.Z), Ground.ImpactNormal, Velocity, Each);
+				}
+			}
+		}
+	}
+	// The scraping is heard while there is contact.
+	bCurrentlyScraping |= bScrapeContact;
 }
 
 void AVDSDestructibleVehicle::UpdateCameraEffects(float DeltaSeconds)
@@ -2876,7 +3065,9 @@ void AVDSDestructibleVehicle::UpdateCameraEffects(float DeltaSeconds)
 		}
 	}
 
-	const float TargetFov = 90.0f + CameraFovKick;
+	// The view widens with speed, which adds to the sense of it.
+	SpeedFov = FMath::FInterpTo(SpeedFov, VDS::SpeedFovDegrees(GetSpeedKmh()), DeltaSeconds, 1.7f);
+	const float TargetFov = 90.0f + SpeedFov + CameraFovKick;
 	if (ChaseCamera) ChaseCamera->SetFieldOfView(TargetFov);
 	if (FirstPersonCamera) FirstPersonCamera->SetFieldOfView(TargetFov);
 	if (ExteriorCamera) ExteriorCamera->SetFieldOfView(TargetFov);

@@ -115,7 +115,7 @@ struct FRoadMeshBuilder
 			TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
 			TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel"),
 			TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
-			TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
+			TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
 			TEXT("/Game/Materials/M_VDS_LampGlow.M_VDS_LampGlow")
 		};
 		for (int32 i = 0; i < 8; ++i)
@@ -125,7 +125,6 @@ struct FRoadMeshBuilder
 			Mesh->CreateMeshSection_LinearColor(i, S.Verts, S.Tris, S.Normals, S.UVs, S.Colors, S.Tangents, false);
 			UMaterialInterface* Mat = VDSUKMotorway::FindMaterial(i);
 			if (!Mat) Mat = LoadObject<UMaterialInterface>(nullptr, MatPaths[i]);
-			if (!Mat && i == 6) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"));
 			if (!Mat && i == 7) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Emissive.M_VDS_Emissive"));
 			if (!Mat) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 
