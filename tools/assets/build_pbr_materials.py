@@ -226,7 +226,7 @@ def build_car_paint():
     # A film of road dirt in patches that stay with the car, as they are placed from its own centre.
     dirt = expr(mat, "Noise", -700, 80, noise_function=unreal.NoiseFunction.NOISEFUNCTION_GRADIENT_TEX3D,
                 scale=1.0 / 60.0, levels=2, turbulence=False, output_min=-1.0, output_max=1.0)
-    link(expr(mat, "LocalPosition", -900, 80), dirt, "Position")
+    link(expr(mat, "LocalPosition", -900, 80), dirt, "")
     output(custom(mat, "Dirt", OUTPUT.CMOT_FLOAT1, "return 0.24 + 0.16 * smoothstep(-0.1, 0.5, Dirt);", {"Dirt": dirt}, -400, 80),
            unreal.MaterialProperty.MP_ROUGHNESS)
 

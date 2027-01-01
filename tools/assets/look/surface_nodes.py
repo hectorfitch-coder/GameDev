@@ -58,7 +58,7 @@ def world_noise(mat, size_cm, x=0, y=0, stretch=(1.0, 1.0, 1.0), local=False):
         place = scaled
     node = expr(mat, "Noise", x, y, noise_function=unreal.NoiseFunction.NOISEFUNCTION_GRADIENT_TEX3D,
                 scale=1.0 / size_cm, levels=2, turbulence=False, output_min=-1.0, output_max=1.0)
-    link(place, node, "Position")
+    link(place, node, "")  # its first input, Position, whose name follows the node's own settings
     return node
 
 
