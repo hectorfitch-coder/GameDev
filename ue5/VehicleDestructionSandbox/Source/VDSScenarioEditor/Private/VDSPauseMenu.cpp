@@ -484,9 +484,8 @@ void SVDSPauseMenu::BuildCreditsRows()
 	AddText(EKind::Info, TEXT("Pileup Lab"), TEXT("(c) 2026 Hector Fitch"));
 	AddText(EKind::Info, TEXT("Sound effects"),
 		TEXT("Made for this game, partly from Freesound recordings (CC0) by squareal, magnuswaker, SamsterBirdies, felix.blume, unfa, mgamabile, RutgerMuller, BehanSean, audible-edge and romanholtwick"));
-	AddText(EKind::Info, TEXT("Music"), TEXT("Abstraction (Tallbeard Studios), CC0"));
-	AddText(EKind::Info, TEXT("Lettering"), TEXT("Barlow Condensed, copyright 2017 The Barlow Project Authors, SIL Open Font License 1.1"));
 	AddText(EKind::Info, TEXT("Smoke and fire pictures"), TEXT("Unity Labs Paris, VFX image sequences (CC0)"));
+	AddText(EKind::Info, TEXT("Lettering"), TEXT("Barlow Condensed, copyright 2017 The Barlow Project Authors, SIL Open Font License 1.1"));
 	AddText(EKind::Header, TEXT("Epic Games and Fab"));
 	AddText(EKind::Info, TEXT("Unreal Engine"),
 		TEXT("Pileup Lab uses Unreal(R) Engine. Unreal(R) is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere. Unreal(R) Engine, Copyright 1998 - 2026, Epic Games, Inc. All rights reserved."));
