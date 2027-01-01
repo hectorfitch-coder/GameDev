@@ -499,7 +499,7 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 			Veh->ThrottleInput = 1.0f;
 			Veh->SteerInput = 0.0f;
 			Veh->bHandbrake = false;
-			Veh->bBoost = true;
+			Veh->bBoost = !FParse::Param(FCommandLine::Get(), TEXT("VDSNoNitro")); // test switch: the same drive without nitro
 		}
 	}
 
