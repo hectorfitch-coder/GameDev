@@ -44,5 +44,5 @@
 
 - **Resolved:** the London GPU limits are 8 vCPUs for Spot and 8 for on-demand, which is one `g7e.2xlarge`. Cars draw correctly on an RTX card.
 - **C++ runtime:** the game needs version 14.50.35719 or later. Branch `claude/project-thread-bdg3ae` makes the launchers check for it (not packaged yet). Shipping the installer waits on Microsoft's licence terms.
-- **Streaming (resolved):** the owner does not want the one-hour GameLift Streams trial for now.
+- **Streaming (resolved):** tried on 1 January 2027 without GameLift Streams, see `tools/aws-test/STREAMING.md`. Open: how much delay it adds, and whether the menu should offer Cine at all.
 - **Destructible SUV:** it still breaks up too easily, side airbags block part of the view, and sparks close to the camera look like flat shards.

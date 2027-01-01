@@ -257,3 +257,9 @@
 - The first rows of the speed test are low while shaders compile: "Maximum" read 75 fps, and 132 when repeated. Don't compare early rows with late ones.
 - **Fault:** on a fresh PC the game won't start without a C++ runtime of 14.50.35719 or later. 14.44 failed and 14.52 works. The package has no prerequisite installer.
 - Added `tools/aws-test`, the scripts for the run. A warmed-up repeat of the test was lost because the server was deleted too early.
+
+## 2027-01-01 (Test 5 played in Chrome from AWS)
+
+- The owner played test 5 in Chrome, streamed from an AWS RTX server by the `PixelStreaming2` plugin already in the package. Setup: `tools/aws-test/STREAMING.md`.
+- It was slow. The log shows most graphics groups on Cine (above Epic) from 20:55: about 105 to 119 fps before, mostly 38 to 74 after, at 1080p with DLSS on and frame generation off. The graphics card and all eight processor threads were heavily loaded.
+- Not recorded: the connection delay, and game, render and graphics thread times.

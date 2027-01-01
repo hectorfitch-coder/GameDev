@@ -7,6 +7,7 @@
 
 ## Where Things Stand
 
+- **Test 5 was also played in Chrome from AWS** (1 January 2027): `tools/aws-test/STREAMING.md`. It was slow with graphics on Cine; the figures are in the changelog.
 - **Test 5 was checked on an AWS RTX server** (1 January 2027): see the changelog. To test the next build, follow `tools/aws-test/README.md`
   after the owner agrees the cost. Before packaging test 6, include the launcher check for the C++ runtime.
 - **`test-3` is published** (31 December 2026) and the owner's brother is testing it on his RTX PC.
