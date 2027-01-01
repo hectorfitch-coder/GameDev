@@ -12,17 +12,23 @@ namespace VDS
 		// Which side of the player traffic comes from. Near an end of the road there may be room on one side only.
 		const float FirstX = std::max(PlayerX - FeedDistanceCm, Road::MinX + 2000.0f);
 		const float LastX = std::min(PlayerX + FeedDistanceCm, Road::MaxX - EndZoneCm - 2000.0f);
-		const bool bBehind = PlayerSpeedXMps <= TrafficSpeedMps + 3.0f;
+		const bool bBehind = PlayerSpeedXMps <= TrafficSpeedMps - 2.0f;
 		const bool bFits = bBehind ? PlayerX - FirstX >= FeedMinDistanceCm : LastX - PlayerX >= FeedMinDistanceCm;
 		if (!bFits) return Step;
 		const float Side = bBehind ? -1.0f : 1.0f;
 		Step.X = bBehind ? FirstX : LastX;
+		Step.SpeedMps = bBehind ? std::max(TrafficSpeedMps, PlayerSpeedXMps + FeedClosingMps)
+			: std::clamp(PlayerSpeedXMps - FeedClosingMps, 0.5f * TrafficSpeedMps, TrafficSpeedMps);
+		const auto IsArriving = [PlayerSpeedXMps, Side](const FeedVehicle& V)
+		{
+			return V.bCruising && !V.bFixed && (PlayerSpeedXMps - V.SpeedMps) * Side >= FeedArrivingMps;
+		};
 
 		int OnTheWay = 0;
 		for (const FeedVehicle& V : Vehicles)
 		{
 			const float Away = (V.X - PlayerX) * Side;
-			if (V.bCruising && Away > 0.0f && Away <= FeedDistanceCm + FeedClearCm) ++OnTheWay;
+			if (IsArriving(V) && Away > 0.0f && Away <= FeedDistanceCm + FeedClearCm) ++OnTheWay;
 		}
 		if (OnTheWay >= FeedOnTheWay) return Step;
 
@@ -52,8 +58,9 @@ namespace VDS
 		{
 			const FeedVehicle& V = Vehicles[i];
 			const float Away = (V.X - PlayerX) * Side;
-			const bool bUsed = Away < -FeedPassedCm || Away > FeedDistanceCm + FeedClearCm;
-			if (V.bCruising && bUsed && std::fabs(Away) > Furthest)
+			const bool bIdle = !IsArriving(V) && !V.bInView && std::fabs(Away) > FeedWreckUnseenCm; // keeping pace with the player
+			const bool bUsed = Away < -FeedPassedCm || Away > FeedDistanceCm + FeedClearCm || bIdle;
+			if (V.bCruising && !V.bFixed && bUsed && std::fabs(Away) > Furthest)
 			{
 				Furthest = std::fabs(Away);
 				Step.What = FeedStep::Kind::Move;
@@ -61,8 +68,8 @@ namespace VDS
 			}
 		}
 		if (Step.What != FeedStep::Kind::None) return Step;
-		const auto Props = std::count_if(Vehicles.begin(), Vehicles.end(), [](const FeedVehicle& V) { return V.bProp; });
-		if (static_cast<int>(Vehicles.size() - static_cast<size_t>(Props)) < MaxVehicles)
+		const auto Fixed = std::count_if(Vehicles.begin(), Vehicles.end(), [](const FeedVehicle& V) { return V.bFixed; });
+		if (static_cast<int>(Vehicles.size() - static_cast<size_t>(Fixed)) < MaxVehicles)
 		{
 			Step.What = FeedStep::Kind::Add;
 			return Step;
@@ -71,7 +78,7 @@ namespace VDS
 		{
 			const FeedVehicle& V = Vehicles[i];
 			const float Away = std::fabs(V.X - PlayerX);
-			if (!V.bCruising && !V.bProp && V.SpeedMps < 0.5f && Away > (V.bInView ? FeedWreckFarCm : FeedWreckUnseenCm) && Away > Furthest)
+			if (!V.bCruising && !V.bFixed && V.SpeedMps < 0.5f && Away > (V.bInView ? FeedWreckFarCm : FeedWreckUnseenCm) && Away > Furthest)
 			{
 				Furthest = Away;
 				Step.What = FeedStep::Kind::Replace;

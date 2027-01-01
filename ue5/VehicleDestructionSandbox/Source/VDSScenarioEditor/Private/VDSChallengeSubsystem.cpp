@@ -365,7 +365,7 @@ void UVDSChallengeSubsystem::PlayCues()
 	if (!FX) return;
 	if (Run.IsTargetWrecked() && !bCuedTarget) FX->PlayUICue(EVDSUICue::TargetHit);
 	bCuedTarget = Run.IsTargetWrecked();
-	if (Run.GetBlastsHeld() > CuedBlasts) FX->PlayUICue(EVDSUICue::BlastReady);
+	if (Run.GetBlastsHeld() > CuedBlasts && !Run.IsFinalSettle()) FX->PlayUICue(EVDSUICue::BlastReady);
 	CuedBlasts = Run.GetBlastsHeld();
 
 	// The last five seconds to drive, or to crash at all.

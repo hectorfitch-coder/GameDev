@@ -87,9 +87,9 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
 - **Range:** 20 to 160 km/h in steps of 5; 5 to 150 vehicles, stepping through multiples of 5 and the standard number.
 - **More vehicles** make longer lines, never tighter ones. **Higher speed** stretches the spacing in proportion above the standard speed; lower speed does not
   shrink it. Junction traffic goes round a loop whose length follows from the vehicles in a lane, their spacing and the present gap.
-- **Rush Hour's traffic** never runs out. Once the player is on the main road or in the crash, it comes from 220 m behind the player, or from ahead when the player is faster, instead of
-  going round the loop. Every 2 s at most, if fewer than six are on the way, one more is sent: an undamaged one 150 m past the player, else a new one (12 more than the layout's own at most),
-  else one in place of the furthest wreck that is at rest, out of view and 30 m off, or 200 m off. What a wreck scored stays; its injuries leave the injury panel. The rule is in `Core/TrafficFeed`.
+- **Rush Hour's traffic** never runs out. Once the player is on the main road or in the crash, it comes from 220 m behind the player, or from ahead when the player is about as fast or faster, instead of
+  going round the loop, and at a speed at least 8 m/s from the player's where half to one and a half times its usual speed allows. Every 2 s at most, if fewer than six are on the way, one more is sent: an undamaged one 150 m past the player, else a new one (12 more than the layout's own at most),
+  else one in place of the furthest wreck (never a vehicle the player placed) that is at rest, out of view and 30 m off, or 200 m off. What a wreck scored stays; its injuries leave the injury panel. The rule is in `Core/TrafficFeed`.
   Within 120 m of the road's west end none can come up from behind.
 - **Kept for each layout** in the player settings, and used whenever that layout is loaded.
 - **Where:** two rows under "Crash layout" in the pause menu's Game setup, showing and changing the values of the layout selected there, and a third that restores its standard settings.

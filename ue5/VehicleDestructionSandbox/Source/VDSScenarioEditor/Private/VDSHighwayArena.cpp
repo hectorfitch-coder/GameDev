@@ -1038,6 +1038,7 @@ void AVDSHighwayArena::FeedTraffic()
 		// One that is held up counts as standing in the way, not as on its way.
 		Entry.bCruising = V->bAIControlled && !V->bYieldedToPhysics && V->TargetCruiseSpeedMps > 0.1f && Entry.SpeedMps > 3.0f
 			&& V->GetDamagePercent() <= 0.0f && FMath::Abs(V->GetActorRotation().Yaw) <= 20.0f;
+		Entry.bFixed = StagedVehicles.ContainsByPredicate([V](const FVDSStagedVehicleDef& Def) { return Def.bPlaced && Def.Actor.Get() == V; });
 		// Within 60 degrees of where the camera looks.
 		Entry.bInView = FVector::DotProduct((Location - ViewLocation).GetSafeNormal(), ViewDirection) > 0.5;
 		FTransform Body;
@@ -1056,7 +1057,7 @@ void AVDSHighwayArena::FeedTraffic()
 		Entry.X = static_cast<float>(Prop->GetActorLocation().X);
 		Entry.Y = static_cast<float>(Prop->GetActorLocation().Y);
 		Entry.HalfAcrossCm = 250.0f;
-		Entry.bProp = true;
+		Entry.bFixed = true;
 		Vehicles.push_back(Entry);
 	}
 
@@ -1077,6 +1078,7 @@ void AVDSHighwayArena::FeedTraffic()
 		AVDSDestructibleVehicle* V = Traffic[Step.Index];
 		const FVector Location(Step.X, Step.LaneY, V->GetActorLocation().Z);
 		V->LaneCenterYCm = Step.LaneY;
+		V->TargetCruiseSpeedMps = Step.SpeedMps;
 		V->SetActorLocationAndRotation(Location, FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
 		V->SetDesiredHeading(0.0f, Location);
 		V->ChassisBox->SetPhysicsLinearVelocity(FVector(V->TargetCruiseSpeedMps * 100.0f, 0.0f, 0.0f));
@@ -1099,9 +1101,11 @@ void AVDSHighwayArena::FeedTraffic()
 		// The engine uses ids again, so this may have a wreck's.
 		Challenge->ForgetVehicle(V->GetUniqueID());
 		if (UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>()) Scoring->ForgetVehicle(V->GetUniqueID());
+		V->TargetCruiseSpeedMps = Step.SpeedMps;
+		V->ChassisBox->SetPhysicsLinearVelocity(FVector(Step.SpeedMps * 100.0f, 0.0f, 0.0f));
 		ActiveVehicleCount = SpawnedVehicles.Num();
-		UpdateVehicleHeadlights();
 	}
+	UpdateVehicleHeadlights();
 	FedAt = Now;
 	++FedCount;
 }
@@ -2419,6 +2423,15 @@ void AVDSHighwayArena::SetLayoutSettings(EVDSCrashPreset Preset, const VDS::Layo
 			V->TargetCruiseSpeedMps = CruiseMps;
 		}
 	}
+	// Vehicles sent in Rush Hour are not in the staged list.
+	if (!bFeeding) return;
+	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
+	{
+		if (!V || !V->bAIControlled
+			|| StagedVehicles.ContainsByPredicate([V](const FVDSStagedVehicleDef& Def) { return Def.Actor.Get() == V; })) continue;
+		if (float* Stopped = StoppedAtEnd.Find(V)) *Stopped = StagedTrafficSpeedMps;
+		else V->TargetCruiseSpeedMps = StagedTrafficSpeedMps;
+	}
 }
 
 void AVDSHighwayArena::RebuildSoon()
@@ -3366,10 +3379,24 @@ void AVDSHighwayArena::UpdateVehicleHeadlights()
 	const float Intensity = (ActiveTimeOfDay == EVDSTimeOfDay::Midnight) ? 58000.0f
 		: (ActiveTimeOfDay == EVDSTimeOfDay::Dusk ? 40000.0f : 22000.0f);
 
-	int32 EnabledCount = 0;
+	TArray<AVDSDestructibleVehicle*> Vehicles;
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
-		if (!V) continue;
+		if (V) Vehicles.Add(V);
+	}
+	// Vehicles sent in Rush Hour come last in the list, so there the lights go to the nearest that still drive.
+	if (bFeeding && PlayerVehicle.IsValid())
+	{
+		const FVector Player = PlayerVehicle->GetActorLocation();
+		Vehicles.StableSort([&Player](const AVDSDestructibleVehicle& A, const AVDSDestructibleVehicle& B)
+		{
+			if (A.bYieldedToPhysics != B.bYieldedToPhysics) return !A.bYieldedToPhysics;
+			return FVector::DistSquared(A.GetActorLocation(), Player) < FVector::DistSquared(B.GetActorLocation(), Player);
+		});
+	}
+	int32 EnabledCount = 0;
+	for (AVDSDestructibleVehicle* V : Vehicles)
+	{
 		const bool bEnable = bNeedLights && (!V->bAIControlled || EnabledCount < 12);
 		V->SetHeadlightsEnabled(bEnable, Intensity);
 		if (bEnable && V->bAIControlled) ++EnabledCount;

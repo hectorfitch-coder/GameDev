@@ -1978,7 +1978,7 @@ namespace
 
 	struct FeedResult
 	{
-		float LongestWait = 0.0f; // between two vehicles reaching the player, or, for a moving player, with none near
+		float LongestWait = 0.0f; // between two vehicles reaching the player
 		int Most = 0;
 		bool bClear = true;
 		int Wrecks = 0;
@@ -2008,7 +2008,9 @@ namespace
 			{
 				if (!V.bCruising) continue;
 				const float Before = V.X;
-				V.X += Cruise * 100.0f * Dt;
+				V.X += V.SpeedMps * 100.0f * Dt;
+				const float PlayerBefore = PlayerX - PlayerSpeed * 100.0f * Dt;
+				if (PlayerSpeed != 0.0f && (Before < PlayerBefore) != (V.X < PlayerX)) bNews = true;
 				bool bHit = PlayerSpeed == 0.0f && Before < PlayerX && V.X >= PlayerX;
 				for (const VDS::FeedVehicle& W : Cars)
 				{
@@ -2020,10 +2022,6 @@ namespace
 				V.SpeedMps = 0.0f;
 				bNews = true;
 				++Out.Wrecks;
-			}
-			if (PlayerSpeed != 0.0f)
-			{
-				for (const VDS::FeedVehicle& V : Cars) bNews |= V.bCruising && std::abs(V.X - PlayerX) < 25000.0f;
 			}
 			Wait = bNews ? 0.0f : Wait + Dt;
 			Out.LongestWait = std::max(Out.LongestWait, Wait);
@@ -2042,7 +2040,7 @@ namespace
 						Out.bClear &= std::abs(V.Y - Step.LaneY) > 200.0f || std::abs(V.X - Step.X) >= VDS::FeedClearCm;
 					}
 					Out.bClear &= std::abs(Step.X - PlayerX) >= VDS::FeedMinDistanceCm && Step.X > VDS::Road::MinX && Step.X < VDS::Road::MaxX - VDS::EndZoneCm;
-					Cars.push_back({ Step.X, Step.LaneY, Cruise, true, false });
+					Cars.push_back({ Step.X, Step.LaneY, Step.SpeedMps, true, false });
 				}
 			}
 			Out.Most = std::max(Out.Most, static_cast<int>(Cars.size()));
@@ -2056,13 +2054,14 @@ namespace
 		for (int Layout = 0; Layout < 2; ++Layout)
 		{
 			const int Count = VDS::GetStandardSettings(Layout).Vehicles;
-			for (const float Speed : { 0.0f, -15.0f, -45.0f, 10.0f, 19.0f, 24.0f, 50.0f })
+			for (const float Speed : { 0.0f, -15.0f, -45.0f, 5.0f, 10.0f, 15.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f, 24.0f, 30.0f, 50.0f })
 			{
 				const FeedResult Without = RunFeed(Layout, 8000.0f, Speed, false);
 				const FeedResult With = RunFeed(Layout, 8000.0f, Speed, true);
 				std::cout << "  " << Names[Layout] << ", player at " << Speed << " m/s: longest wait " << Without.LongestWait << " s without the feed, "
 					<< With.LongestWait << " s with it; " << With.Wrecks << " run into something, at most " << With.Most << " vehicles\n";
-				Check(With.LongestWait <= 15.0f && With.bClear && With.Most <= Count + VDS::FeedExtraVehicles,
+				// Standing still, or meeting traffic, is never quiet for long. One sent takes up to half a minute to reach a player near its own speed.
+				Check(With.LongestWait <= (Speed <= 0.0f ? 10.0f : 30.0f) && With.bClear && With.Most <= Count + VDS::FeedExtraVehicles,
 					(std::string(Names[Layout]) + ": Rush Hour traffic keeps coming, clear of other vehicles and the player").c_str());
 			}
 		}
@@ -2085,7 +2084,7 @@ namespace
 		VDS::FeedVehicle Drums;
 		Drums.X = Lorry.X + 500.0f;
 		Drums.Y = 540.0f;
-		Drums.bProp = true;
+		Drums.bFixed = true;
 		Lorry.HalfAcrossCm = 500.0f;
 		bool bPastBoth = true;
 		for (int Turn = 0; Turn < 4; ++Turn)

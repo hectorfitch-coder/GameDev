@@ -17,6 +17,8 @@ namespace VDS
 	constexpr float FeedWreckUnseenCm = 3000.0f; // a wreck out of view goes only when at least this far off
 	constexpr float FeedWreckFarCm = 20000.0f;  // and one in view when this far
 
+	constexpr float FeedClosingMps = 8.0f;      // how fast one sent nears the player
+	constexpr float FeedArrivingMps = 4.0f;     // one nearing more slowly than this is not on its way
 	constexpr float FeedHalfWidthCm = 140.0f;   // room for the widest vehicle sent, and a little over
 
 	struct FeedVehicle
@@ -27,7 +29,7 @@ namespace VDS
 		bool bCruising = false; // undamaged traffic under way along the road; anything else is in the way or wrecked
 		bool bInView = false;
 		float HalfAcrossCm = 100.0f; // half of what it covers across the road, as it lies now
-		bool bProp = false; // a ramp, barrier or drums: only in the way
+		bool bFixed = false; // a prop, or a vehicle the player placed: only in the way
 	};
 
 	struct FeedStep
@@ -37,11 +39,13 @@ namespace VDS
 		int Index = -1;      // the vehicle to move, or the one to take away
 		float X = 0.0f;
 		float LaneY = 0.0f;
+		float SpeedMps = 0.0f;
 	};
 
 	/**
 	 * The next vehicle to send, all traffic driving towards +X. Vehicles leaves out the player's.
-	 * It comes up behind the player, or from ahead when the player is the faster. Turn goes up by one for each sent.
+	 * It comes up behind the player, or from ahead when the player is about as fast or faster, at a speed that differs
+	 * from the player's. Turn goes up by one for each sent.
 	 */
 	VDS_CORE_API FeedStep PlanTrafficFeed(const std::vector<FeedVehicle>& Vehicles, float PlayerX, float PlayerSpeedXMps,
 		float TrafficSpeedMps, int MaxVehicles, int Turn);
