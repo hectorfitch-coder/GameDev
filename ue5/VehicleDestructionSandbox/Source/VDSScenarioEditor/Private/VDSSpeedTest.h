@@ -8,6 +8,7 @@
 class ACameraActor;
 class AVDSDestructibleVehicle;
 class AVDSSandboxPlayerController;
+class UTexture2D;
 
 /**
  * -VDSSpeedTest: measures the game on this PC with nobody at the controls, writes Saved/SpeedTest/*.txt and exits.
@@ -15,6 +16,7 @@ class AVDSSandboxPlayerController;
  * Then the player's car is sent into that traffic, to measure a crash.
  * -VDSSpeedTestRows=1,2,9 runs only those rows of the table.
  * -VDSSpeedTestShot also saves a picture of each row and of the crash.
+ * -VDSSpeedTestTextures logs every texture that changes detail during the crash. It slows the frames a little.
  * -VDSSpeedTestKeepSettings starts every row from the launcher's settings, for PCs too slow for Maximum.
  */
 UCLASS()
@@ -54,6 +56,7 @@ private:
 	void BuildScene(AVDSSandboxPlayerController& Player);
 	void SetCVars(const TCHAR* Commands);
 	void RestoreCVars();
+	void LogTextureChanges(double Elapsed, float FrameMs);
 	bool IsRowWanted(int32 Row) const;
 	void AddResult(const TCHAR* Name);
 	/** Written again after every row, so that a crash on the way loses nothing. Only the last one opens the folder. */
@@ -74,6 +77,7 @@ private:
 	TArray<FSample> Samples;
 	TArray<int32> WantedRows;
 	TArray<FString> Lines;
+	TMap<TWeakObjectPtr<UTexture2D>, int32> TextureMips;
 	FString CurrentStep;
 	TArray<TPair<FString, FString>> Changed; // cvar and the value to put back
 };

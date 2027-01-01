@@ -11,6 +11,7 @@
 #include "Components/BoxComponent.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
@@ -30,6 +31,7 @@
 #include "RHIStats.h"
 #include "UnrealClient.h"
 #include "UnrealEngine.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
@@ -241,6 +243,26 @@ void UVDSSpeedTestSubsystem::SetCloseView(AVDSSandboxPlayerController& Player, b
 	}
 }
 
+void UVDSSpeedTestSubsystem::LogTextureChanges(double Elapsed, float FrameMs)
+{
+	static const bool bWanted = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestTextures"));
+	if (!bWanted) return;
+	const bool bFirst = TextureMips.Num() == 0;
+	for (TObjectIterator<UTexture2D> It; It; ++It)
+	{
+		if (It->IsCurrentlyVirtualTextured()) continue;
+		const int32 Mips = It->GetNumResidentMips();
+		int32* Before = TextureMips.Find(*It);
+		if (Before && *Before == Mips) continue;
+		if (!bFirst)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] Texture at %.2f s, frame %.0f ms: %s, %d to %d of %d mips, full size %d x %d"),
+				Elapsed, FrameMs, *It->GetPathName(), Before ? *Before : 0, Mips, It->GetNumMips(), It->GetSizeX(), It->GetSizeY());
+		}
+		TextureMips.Add(*It, Mips);
+	}
+}
+
 void UVDSSpeedTestSubsystem::EndRow()
 {
 	AddResult(TestRows[Row].Name);
@@ -386,6 +408,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	case EStep::Crash:
 	{
 		Samples.Add(Sample);
+		LogTextureChanges(Elapsed, FrameMs);
 		const UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
 		const int32 Damaged = Scoring ? Scoring->GetDamageTelemetry().VehiclesDamaged : 0;
 		AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn());
