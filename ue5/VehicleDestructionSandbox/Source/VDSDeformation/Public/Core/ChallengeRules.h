@@ -114,8 +114,15 @@ namespace VDS
 	}
 
 	/**
+	 * Off the junctions: true once a marked vehicle is more than 10 m behind the player, along the way the run started,
+	 * so that another is to be marked if the player has not been involved yet.
+	 */
+	VDS_CORE_API bool IsMarkLeftBehind(float PlayerX, float PlayerY, float PlayerHeadingDeg, float MarkX, float MarkY, int Layout);
+
+	/**
 	 * The vehicle to mark, or 0 if there is none ahead of the player's start. Each attempt takes the next of those the
-	 * player can reach, so two attempts running differ whenever two or more fit. One behind a parked vehicle is not marked.
+	 * player can reach, so two attempts running differ whenever two or more fit. One behind a parked vehicle is not marked,
+	 * and one coming the other way that passes the player's place within 5 s only when no other fits.
 	 */
 	VDS_CORE_API uint32_t PickTarget(const TargetCandidate* Vehicles, size_t Count, float PlayerX, float PlayerY,
 		float PlayerHeadingDeg, int Layout, int Attempt);

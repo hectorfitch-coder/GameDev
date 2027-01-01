@@ -1710,7 +1710,7 @@ namespace
 
 			// Every mark over a full cycle of attempts: nothing parked in the way, and at a junction due at the right time.
 			const bool bJunction = Layout == Layouts::TBone || Layout == Layouts::SlipRoad;
-			bool bOpen = true, bTimed = true;
+			bool bOpen = true, bTimed = true, bLasting = true, bAgain = true;
 			for (int Attempt = 0; Attempt <= static_cast<int>(All.size()); ++Attempt)
 			{
 				const uint32_t Id = Pick(Attempt);
@@ -1724,7 +1724,18 @@ namespace
 					const LayoutBox Lane{ (Player.X + V.X) * 0.5f, V.Y, 0.0f, { (V.X - Player.X) * 0.5f, 90.0f } };
 					bOpen &= !BoxesTouch(Box, Lane, 0.0f);
 				}
-				if (!bJunction) continue;
+				if (!bJunction)
+				{
+					// None of the standard layouts has to fall back on one that is soon gone.
+					if (std::cos(V.HeadingDeg * 3.14159265f / 180.0f) < 0.0f) bLasting &= V.X - Player.X >= V.SpeedMps * 500.0f - 0.01f;
+					// Driven past before anything is touched: the next mark is ahead of the player again.
+					const float Past = V.X + 1100.0f;
+					bAgain &= IsMarkLeftBehind(Past, Player.Y, Player.YawDeg, V.X, V.Y, Layout)
+						&& !IsMarkLeftBehind(V.X + 900.0f, Player.Y, Player.YawDeg, V.X, V.Y, Layout);
+					const uint32_t Next = PickTarget(All.data(), All.size(), Past, Player.Y, Player.YawDeg, Layout, Attempt);
+					bAgain &= Next != Id && (Next == 0 || All[Next - 1].X > Past);
+					continue;
+				}
 				const float Heading = Player.YawDeg * 3.14159265f / 180.0f;
 				const float PlayerCm = (V.Y - Player.Y) / std::sin(Heading);
 				const float Theirs = (Player.X + PlayerCm * std::cos(Heading) - V.X) / (V.SpeedMps * 100.0f);
@@ -1732,6 +1743,11 @@ namespace
 				bTimed &= Theirs >= 0.6f * Mine - 0.01f && Theirs <= 1.6f * Mine + 0.01f;
 			}
 			Check(bOpen, (Name + ": nothing parked stands before a marked vehicle").c_str());
+			if (!bJunction)
+			{
+				Check(bLasting, (Name + ": no oncoming mark is gone within 5 s").c_str());
+				Check(bAgain, (Name + ": a mark left behind gives way to one ahead").c_str());
+			}
 			if (bJunction) Check(bTimed, (Name + ": every mark crosses when the player can be there").c_str());
 
 			std::set<uint32_t> Marked;
@@ -1780,6 +1796,18 @@ namespace
 		Check(Pick({ Wall, At(2, 5000.0f, 2), At(3, 9000.0f, 0) }, 0) == 3, "One behind a parked vehicle across its lane is not marked");
 		Check(Pick({ Wall, At(2, 1000.0f, 2), At(3, 9000.0f, 0) }, 0) == 2, "One short of the parked vehicle can be");
 
+		auto Coming = [&At](uint32_t Id, float X)
+		{
+			TargetCandidate V = At(Id, X, 2);
+			V.HeadingDeg = 180.0f;
+			return V;
+		};
+		Check(Pick({ Coming(1, 6000.0f), At(2, 5000.0f, 3) }, 0) == 2 && Pick({ Coming(1, 6000.0f), At(2, 5000.0f, 3) }, 1) == 2,
+			"An oncoming vehicle soon past is passed over");
+		Check(Pick({ Coming(1, 12000.0f) , Coming(2, 6000.0f) }, 0) == 1, "One with 5 s still to come is marked first");
+		Check(Pick({ Coming(1, 6000.0f) }, 0) == 1, "One soon past is marked when none other fits");
+		Check(!IsMarkLeftBehind(0.0f, -3200.0f, 90.0f, -5000.0f, -5000.0f, Layouts::TBone), "Junction marks come round again");
+
 		// At the T-Bone junction nothing due at the right time: the nearest still coming.
 		const LayoutVehicle Hero = GetHeroStart(Layouts::TBone);
 		const std::vector<TargetCandidate> Far = { At(1, -60000.0f, 0), At(2, -30000.0f, 1), At(3, 9000.0f, 2) };
@@ -1821,6 +1849,7 @@ namespace
 
 	// A drive at a layout's traffic until the first thing touched: a plain car, everything else carrying on as it started.
 	// `aim` steers with the same random errors as the test bot; `flat` is full throttle and straight. True for the mark.
+	// Off the junctions a mark left behind is replaced, as in the game.
 	bool TouchesMarkFirst(int Layout, int Seed, bool bAim)
 	{
 		using namespace VDS;
@@ -1841,7 +1870,7 @@ namespace
 			Objects.push_back({ { V.X, V.Y, V.YawDeg, Sizes[i] }, std::cos(Angle) * Along, std::sin(Angle) * Along, false });
 		}
 		for (const LayoutProp& P : Plan.Props) Objects.push_back({ { P.X, P.Y, P.YawDeg, GetPropHalfSize(P.Type) }, 0.0f, 0.0f, false });
-		const uint32_t Mark = PickTarget(Candidates.data(), Candidates.size(), Player.X, Player.Y, Player.YawDeg, Layout, Seed);
+		uint32_t Mark = PickTarget(Candidates.data(), Candidates.size(), Player.X, Player.Y, Player.YawDeg, Layout, Seed);
 		if (Mark == 0) return false;
 		Objects[Mark - 1].bMark = true;
 
@@ -1855,7 +1884,9 @@ namespace
 		In.StartY = Player.Y;
 		In.StartYawDeg = Player.YawDeg;
 		In.Layout = Layout;
-		In.DelaySeconds = bAim ? Between(0.0f, 0.6f) : 0.0f;
+		// On the Head-On layout, as slow to set off as a person may be.
+		const bool bSlow = Layout == Layouts::HeadOn;
+		In.DelaySeconds = bAim ? Between(bSlow ? 0.3f : 0.0f, bSlow ? 3.0f : 0.6f) : 0.0f;
 
 		BotAimCommand Command;
 		float SetOffAt = bJunction && bAim ? -1.0f : In.DelaySeconds;
@@ -1908,6 +1939,17 @@ namespace
 			for (const BotObject& Object : Objects)
 			{
 				if (BoxesTouch(Own, Object.Box, 0.0f)) return Object.bMark;
+			}
+			if (Mark != 0 && IsMarkLeftBehind(In.Car.X, In.Car.Y, Player.YawDeg, Objects[Mark - 1].Box.X, Objects[Mark - 1].Box.Y, Layout))
+			{
+				for (size_t i = 0; i < Candidates.size(); ++i)
+				{
+					Candidates[i].X = Objects[i].Box.X;
+					Candidates[i].Y = Objects[i].Box.Y;
+				}
+				Objects[Mark - 1].bMark = false;
+				Mark = PickTarget(Candidates.data(), Candidates.size(), In.Car.X, In.Car.Y, Player.YawDeg, Layout, Seed);
+				if (Mark != 0) Objects[Mark - 1].bMark = true;
 			}
 			if (!bJunction && std::fabs(In.Car.Y) + In.Half.Y > Road::HalfW) return false;
 		}

@@ -208,10 +208,15 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 			Run.NotePosition(ToCore(Player->GetActorLocation()));
 		}
 		CheckContact(*Current);
-		// Mark another if it is taken away before it is wrecked, or damaged before the player is involved.
+		// Mark another if it is taken away before it is wrecked, or, before the player is involved, is damaged or, off
+		// the junctions, is left behind.
 		const AVDSDestructibleVehicle* Target = Marked.Get();
+		const AVDSDestructibleVehicle* Driver = Current->GetPlayerVehicle();
+		const bool bLeftBehind = Target && Driver && VDS::IsMarkLeftBehind(
+			static_cast<float>(Driver->GetActorLocation().X), static_cast<float>(Driver->GetActorLocation().Y), RunStartYawDeg,
+			static_cast<float>(Target->GetActorLocation().X), static_cast<float>(Target->GetActorLocation().Y), Run.GetSpec().Layout);
 		if (Run.GetTarget() != 0 && !Run.IsTargetWrecked()
-			&& (!Target || (!Run.IsInvolved() && (Target->GetDamagePercent() > 0.0f || Target->bYieldedToPhysics))))
+			&& (!Target || (!Run.IsInvolved() && (Target->GetDamagePercent() > 0.0f || Target->bYieldedToPhysics || bLeftBehind))))
 		{
 			MarkVehicle(*Current);
 		}

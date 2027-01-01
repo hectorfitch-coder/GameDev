@@ -420,6 +420,13 @@ namespace VDS
 		return Next < 4 ? std::max(0.0, Spec.Medals[Next] - GetScore()) : 0.0;
 	}
 
+	bool IsMarkLeftBehind(float PlayerX, float PlayerY, float PlayerHeadingDeg, float MarkX, float MarkY, int Layout)
+	{
+		if (Layout == Layouts::TBone || Layout == Layouts::SlipRoad) return false;
+		const float Heading = PlayerHeadingDeg * 3.14159265f / 180.0f;
+		return (MarkX - PlayerX) * std::cos(Heading) + (MarkY - PlayerY) * std::sin(Heading) < -1000.0f;
+	}
+
 	uint32_t PickTarget(const TargetCandidate* Vehicles, size_t Count, float PlayerX, float PlayerY,
 		float PlayerHeadingDeg, int Layout, int Attempt)
 	{
@@ -433,6 +440,7 @@ namespace VDS
 		const bool bAllParked = std::all_of(Vehicles, Vehicles + Count, [](const TargetCandidate& V) { return V.bParked; });
 
 		std::vector<const TargetCandidate*> Fit;
+		std::vector<const TargetCandidate*> Brief; // fit, but here and gone
 		const TargetCandidate* Nearest[2] = {}; // in another lane, in the player's
 		float NearestSquared[2] = {};
 		for (size_t i = 0; i < Count; ++i)
@@ -455,6 +463,7 @@ namespace VDS
 			const bool bOwnLane = bHasLane && std::fabs(V.Y) <= Road::HalfW && NearLaneIndex(V.Y) == NearLaneIndex(PlayerY);
 			bool bAhead = Dx * ForwardX + Dy * ForwardY > 0.0f;
 			bool bInReach = true;
+			bool bBrief = false;
 			if (bJunction && !V.bParked)
 			{
 				// Ahead means still short of where its way crosses the player's, which is due in about the player's time.
@@ -469,6 +478,8 @@ namespace VDS
 				// Along the road: one that takes over 10 s to catch is marked only when none is nearer.
 				const float Along = std::cos((V.HeadingDeg - PlayerHeadingDeg) * DegToRad);
 				bInReach = SecondsToCatch(Dx * ForwardX + Dy * ForwardY, V.SpeedMps * 100.0f * Along, 0.92f) <= 10.0f;
+				// Oncoming: it must not be past the player before there is time to get going and reach it.
+				bBrief = !V.bParked && Along < -0.5f && Dx * ForwardX + Dy * ForwardY < V.SpeedMps * 100.0f * 5.0f;
 			}
 			if (!bAhead) continue;
 
@@ -479,9 +490,10 @@ namespace VDS
 				Nearest[Own] = &V;
 				NearestSquared[Own] = Squared;
 			}
-			if (bInReach && !bOwnLane) Fit.push_back(&V);
+			if (bInReach && !bOwnLane) (bBrief ? Brief : Fit).push_back(&V);
 		}
 
+		if (Fit.empty()) Fit = Brief;
 		if (!Fit.empty())
 		{
 			// By place, which stays the same from one restart to the next, unlike the ids.
