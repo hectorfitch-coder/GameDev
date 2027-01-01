@@ -21,6 +21,29 @@ moves every effect except the four with a row of their own.
 **Puddle mirror is off by default.** It draws the scene a second time in rain. Without it, puddles use the engine's own
 reflections.
 
+## What they cost
+
+Measured at `145b888` on the laptop, DX11, uncooked, 1280 x 720 at 75% scale, effects at Epic. Average frame in ms. Use them
+to compare rows only: DX12 and RTX cards haven't been measured.
+
+| Scene | `vds.Look 0` | New look |
+|---|---|---|
+| Golden hour | 51.6 | 52.8 |
+| Noon | 52.3 | 52.2 |
+| Dusk | 57.8 | 59.5 |
+| Midnight | 57.3 | 58.7 |
+| Rain at dusk, mirror off | 58.5 | 60.8 |
+
+- Rain with the mirror at Low, Medium, High: 71.5, 86.5, 111.5.
+- Rain with effects, shadows and post-processing at Low, Medium, High: 45.3, 50.3, 58.4.
+- `vds.Look 0` keeps the new surface materials, so their own cost isn't in this table.
+
+## Known faults
+
+- In uncooked runs, any edit to the sky material's shader text made the photographed sky disappear. The cause isn't known, so
+  check the sky in every packaged build. `vds.HDRISky 0` goes back to the computed sky.
+- In DX11, soft shadows look speckled on the barrier beside the road at dusk.
+
 ## Rules for changing them
 
 - The road's puddles are mirrored by a camera below the road. Anything lying on the road must be one-sided, face up and
