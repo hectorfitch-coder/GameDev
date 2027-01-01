@@ -641,16 +641,18 @@ void UVDSSoftBodyComponent::UpdateAirbags()
 		}
 	}
 
-	// Full in 40 ms, then the vents let it sag.
-	const float Fill = FMath::Clamp(Damage->AirbagTime / 0.04f, 0.02f, 1.0f);
-	const float Soft = FMath::Clamp((Damage->AirbagTime - 0.12f) / 1.5f, 0.0f, 1.0f);
+	// As ASUVDestructibleCar: quick to fill; the front bags vent at once to a limp shape and are then hidden.
+	const float T = Damage->AirbagTime;
+	const float Fill = FMath::Clamp(T / SUVAirbag::Get().FillTime, 0.02f, 1.0f);
+	const float FrontSoft = FMath::Clamp((T - SUVAirbag::Get().FrontVentStart) / SUVAirbag::Get().FrontVentTime, 0.0f, 1.0f);
+	const float CurtainSoft = FMath::Clamp((T - SUVAirbag::Get().CurtainVentStart) / SUVAirbag::Get().CurtainVentTime, 0.0f, 1.0f);
 	const FSUVCage& Cage = Damage->GetCage();
 	for (int32 Bag = 0; Bag < Airbags.Num(); ++Bag)
 	{
 		const bool bFront = Bag < 2;
-		const FVector Full = bFront ? FVector(0.32, 0.62, 0.60) : FVector(0.46, 0.12, 0.42);
-		const FVector Flat = bFront ? FVector(0.10, 0.50, 0.36) : FVector(0.42, 0.03, 0.32);
-		const FVector Size = FMath::Lerp(Full, Flat, static_cast<double>(Soft)) * Fill;
+		const double Soft = bFront ? FrontSoft : CurtainSoft;
+		const FVector Size = FMath::Lerp(bFront ? SUVAirbag::Get().FrontFull : SUVAirbag::Get().CurtainFull, bFront ? SUVAirbag::Get().FrontLimp : SUVAirbag::Get().CurtainLimp, Soft) * Fill;
+		Airbags[Bag]->SetVisibility(!bFront || T < SUVAirbag::Get().FrontHideAfter);
 		Airbags[Bag]->SetRelativeScale3D(Size);
 
 		// Bags give way when the door beside them is pushed in.
@@ -669,6 +671,7 @@ void UVDSSoftBodyComponent::UpdateAirbags()
 		}
 		const double Inner = FMath::Max(bFront ? 5.0 : 20.0, Room - 50.0 * Size.Y - 2.0);
 		Place.Y = Side * (bFront ? FMath::Min(FMath::Abs(Place.Y), Inner) : Inner);
+		if (bFront) Place.Z -= SUVAirbag::Get().FrontDrop * FrontSoft;
 		Airbags[Bag]->SetRelativeLocation(Place - FVector(0.0, 0.0, VDSSoftBody::CoreHeightCm));
 	}
 }
