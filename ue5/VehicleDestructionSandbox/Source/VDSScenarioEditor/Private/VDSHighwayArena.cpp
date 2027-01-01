@@ -1447,10 +1447,10 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 			Small.Apply(Detail, this, AsphaltMID);
 			Detail->SetCullDistance(DetailCullCm);
 		}
-		MotorwayDressing->BuildPlants(Stretch, LayoutOf(Layout));
+		MotorwayDressing->Build(Stretch, LayoutOf(Layout), X0, X1, NearGap);
 		return;
 	}
-	MotorwayDressing->ClearPlants(Stretch);
+	MotorwayDressing->Clear(Stretch);
 
 	// Section 3: Concrete barriers (1.05m tall): near side, central and outer, and across both ends.
 	const FLinearColor ConcreteCol(0.46f, 0.48f, 0.51f);

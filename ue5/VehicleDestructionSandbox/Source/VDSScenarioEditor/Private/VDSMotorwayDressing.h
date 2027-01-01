@@ -39,22 +39,26 @@ namespace VDSUKMotorway
 	UMaterialInterface* FindMaterial(int32 Section);
 }
 
-/** The plants beside the road, from meshes that tools/assets/uk_motorway imports. Without them none are shown. */
+/** Plants and steel barriers made of many copies of meshes that tools/assets/uk_motorway imports. Without the plants' none
+ *  are shown; without the barrier's, BuildStretch and BuildDetails draw a plainer one. */
 UCLASS()
 class UVDSMotorwayDressing : public UActorComponent
 {
 	GENERATED_BODY()
 
 public:
-	/** Replaces the plants beside one stretch. */
-	void BuildPlants(int32 Stretch, int32 Layout);
-	void ClearPlants(int32 Stretch);
+	/** Replaces the plants and barriers beside one stretch, which runs from X0 to X1. */
+	void Build(int32 Stretch, int32 Layout, float X0, float X1, VDSUKMotorway::FNearGap NearGap);
+	void Clear(int32 Stretch);
 
 private:
-	struct FPlantSet
+	void BuildPlants(int32 Stretch, int32 Layout);
+	void BuildRails(int32 Stretch, float X0, float X1, VDSUKMotorway::FNearGap NearGap);
+
+	struct FSet
 	{
 		int32 Stretch;
 		TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;
 	};
-	TArray<FPlantSet> Sets;
+	TArray<FSet> Sets;
 };

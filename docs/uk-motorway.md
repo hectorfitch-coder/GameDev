@@ -23,8 +23,9 @@ is on by default. `vds.UKMotorway 0` brings back the older city road from the ne
 - `Core/UKMotorway.h`: the rules for what stands where, tested in `tools/native-bench/test_vds_core.cpp`.
 - `VDSMotorwayDressing.cpp`: draws it. The Foliage setting chooses how many plants are shown; `vds.VergePlants` multiplies that.
 - `tools/assets/uk_motorway`: the road surface, paint and plants. Run `Get-UKSources.ps1`, then `build_uk_motorway.py`, once in
-  each folder a release is built from. Git ignores the result, `Content/UKMotorway`. Without it the road keeps its older
-  surface and has no plants.
+  each folder a release is built from. Give it a second folder holding the Fab zips below, or the road has Poly Haven's
+  surface, no stains or cracks, and a plainer steel barrier. Git ignores the result, `Content/UKMotorway`. Without it the
+  road keeps its older surface and has no plants.
 
 After any change, run the layout check with `vds.UKMotorway` at 0 and at 1.
 
@@ -35,3 +36,14 @@ After any change, run the layout check with `vds.UKMotorway` at 0 and at 1.
 - Poly Haven files are CC0. They are listed in `tools/assets/uk_motorway/sources.json`.
 - Fab files may be built into the game but never put in this repository. The [Fab licence](https://www.fab.com/eula) also says
   that players must be told not to take them out of the game, so the download page needs a line saying so.
+
+### Fab files
+
+All by Quixel Megascans, price Free, Fab Standard License, AI use allowed, downloaded 1 January 2027. Take the format named.
+
+| Piece | Used for | Zip |
+|---|---|---|
+| [Asphalt Road](https://www.fab.com/listings/fc52e5d3-8c95-4e0e-af45-0763cbd3ffd9) | Road surface | `asphalt_road_tiggcjdo_2k.zip` (textures, 2K) |
+| [Large Oil Stain](https://www.fab.com/listings/8845f17c-0a46-4d74-9474-099956172ebb) | Stains in the lanes | `large_oil_stain_seqlq3d_2k.zip` (textures, 2K) |
+| [Road Crack](https://www.fab.com/listings/58ea4b71-bb82-447c-a873-8ff962d114c9) | Cracks in the lanes | `road_crack_sfisjpg_2k.zip` (textures, 2K) |
+| [Modular Metal Guardrail Kit](https://www.fab.com/listings/e9c477ce-b9e7-47c0-946a-d6a9b9b7ac4f) | Steel barriers beside the hard shoulders, made 1.2 times taller | `modular_metal_guardrail_kit_uh5gcflfa_gltf_high.zip` (glTF, high) |

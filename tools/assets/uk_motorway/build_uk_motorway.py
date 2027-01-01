@@ -1,15 +1,18 @@
 """Imports the M1's plants and road surface and builds their materials in /Game/UKMotorway (UE 5.9 editor Python).
 
   1. Get-UKSources.ps1 -OutDir <folder outside the repository>
-  2. UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_uk_motorway.py <that folder>" -unattended -nosplash -dx11 -AllowCommandletRendering
+  2. Optional: put the zips named in sources.json under "fab" in another folder (docs/uk-motorway.md says where from).
+  3. UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_uk_motorway.py <first folder> [<second folder>]" -unattended -nosplash -dx11 -AllowCommandletRendering
 
 Git ignores /Game/UKMotorway: run this once in each folder the game is built from. Without it the road keeps its
-older surface and has no plants. Add --materials after the folder to rebuild the materials only.
+older surface and has no plants. Without the Fab zips it has the Poly Haven surface, no stains or cracks and a plainer
+steel barrier. Add --materials to rebuild the materials only, from what was imported before.
 """
 
 import json
 import os
 import sys
+import zipfile
 
 import unreal
 
@@ -18,7 +21,7 @@ sys.path[:0] = [HERE, os.path.dirname(HERE), os.path.join(os.path.dirname(HERE),
 import wire_city_world  # noqa: E402
 from build_look_assets import ASSET_TOOLS, finish, import_texture, new_material, save  # noqa: E402
 from split_gltf import split  # noqa: E402
-from surface_nodes import OUTPUT, SAMPLER, custom, expr, number, output, texture, world_noise  # noqa: E402
+from surface_nodes import OUTPUT, SAMPLER, by_quality, custom, expr, number, output, texture, world_noise  # noqa: E402
 
 FOLDER = "/Game/UKMotorway"
 PROPERTY = unreal.MaterialProperty
@@ -28,23 +31,24 @@ MAPS = {
     "BaseColor": (COMPRESSION.TC_DEFAULT, True), "Colour": (COMPRESSION.TC_DEFAULT, True), "Dry": (COMPRESSION.TC_DEFAULT, True),
     "Normal": (COMPRESSION.TC_NORMALMAP, False),
     "Roughness": (COMPRESSION.TC_MASKS, False), "AO": (COMPRESSION.TC_MASKS, False), "Alpha": (COMPRESSION.TC_MASKS, False), "ARM": (COMPRESSION.TC_MASKS, False),
+    "Opacity": (COMPRESSION.TC_MASKS, False), "Cavity": (COMPRESSION.TC_MASKS, False),
 }
 
 
-def import_map(source, name, kind):
+def import_map(file, name, kind, opengl=False):
+    """opengl: the normal map's green points up the picture, not down as Unreal reads it."""
     compression, colours = MAPS[kind]
-    tex = import_texture(os.path.join(source, f"{name}_{kind}.jpg"), f"{name}_{kind}", compression,
-                         unreal.TextureGroup.TEXTUREGROUP_WORLD, 2048, FOLDER)
-    if colours:
-        tex.set_editor_property("srgb", True)
-        save(tex, f"{FOLDER}/{name}_{kind}")
+    tex = import_texture(file, f"{name}_{kind}", compression, unreal.TextureGroup.TEXTUREGROUP_WORLD, 2048, FOLDER)
+    tex.set_editor_property("srgb", colours)
+    tex.set_editor_property("flip_green_channel", opengl and kind == "Normal")
+    save(tex, f"{FOLDER}/{name}_{kind}")
 
 
-def import_plant(source, plant, index, material):
-    name = f"SM_UK_{plant['name']}_{'ABC'[index]}"
+def import_model(source, model, name, work, scale, material, levels):
+    """One model from a .gltf file as the static mesh called name. levels: the share of triangles and the screen size of each."""
     path = f"{FOLDER}/{name}"
-    file = os.path.join(source, "split", f"{name}.gltf")
-    height = split(os.path.join(source, plant["id"], f"{plant['id']}.gltf"), plant["models"][index], file, plant["scale"])
+    file = os.path.join(work, "split", f"{name}.gltf")
+    height = split(source, model, file, scale)
     task = unreal.AssetImportTask()
     for key, value in {"filename": file, "destination_path": FOLDER, "destination_name": name,
                        "automated": True, "replace_existing": True, "save": False}.items():
@@ -61,21 +65,47 @@ def import_plant(source, plant, index, material):
     for slot in range(len(mesh.static_materials)):
         mesh.set_material(slot, material)
 
-    # Nanite, on by default for imports, would thin the leaves where it isn't supported.
+    # Nanite, on by default for imports, would thin leaves where it isn't supported, and DX11 would get its one fallback.
     meshes = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
     nanite = meshes.get_nanite_settings(mesh)
     nanite.set_editor_property("enabled", False)
     meshes.set_nanite_settings(mesh, nanite, True)
-    # Plants are drawn by the hundred, so they lose detail early.
     options = unreal.StaticMeshReductionOptions()
     options.set_editor_property("auto_compute_lod_screen_size", False)
-    options.set_editor_property("reduction_settings", [
-        unreal.StaticMeshReductionSettings(percent, size) for percent, size in ((1.0, 1.0), (0.4, 0.12), (0.12, 0.04))])
-    levels = meshes.set_lods(mesh, options)
-    if levels != 3:
-        raise RuntimeError(f"[UKMotorway] {name} got {levels} levels of detail, not 3")
+    options.set_editor_property("reduction_settings", [unreal.StaticMeshReductionSettings(percent, size) for percent, size in levels])
+    made = meshes.set_lods(mesh, options)
+    if made != len(levels):
+        raise RuntimeError(f"[UKMotorway] {name} got {made} levels of detail, not {len(levels)}")
     save(mesh, path)
-    unreal.log(f"[UKMotorway] {name}: {top:.0f} cm tall, triangles {[mesh.get_num_triangles(i) for i in range(levels)]}")
+    size = mesh.get_bounding_box()
+    unreal.log(f"[UKMotorway] {name}: from {size.min} to {size.max}, triangles {[mesh.get_num_triangles(i) for i in range(made)]}")
+    return mesh
+
+
+def unpack(zips, each, work):
+    """A Fab zip in a folder of its own. Returns that folder."""
+    folder = os.path.join(work, "fab", each["name"])
+    with zipfile.ZipFile(os.path.join(zips, each["zip"])) as file:
+        file.extractall(folder)
+    return folder
+
+
+def import_fab(fab, zips, work):
+    for each in fab["textures"]:
+        folder = unpack(zips, each, work)
+        for kind in each["maps"]:
+            import_map(os.path.join(folder, f"{each['files']}_{kind}.jpg"), each["name"], kind, opengl=True)
+    rail = fab["rail"]
+    folder = unpack(zips, rail, work)
+    for kind, file in rail["maps"].items():
+        import_map(os.path.join(folder, file), "T_UK_Rail", kind, opengl=True)
+    # About 23,000 triangles as scanned, and there are 3,000 of them along the road.
+    mesh = import_model(os.path.join(folder, rail["gltf"]), rail["model"], "SM_UK_Rail", work, rail["scale"], build_rail_material(),
+                        ((0.35, 1.0), (0.08, 0.35), (0.02, 0.12), (0.006, 0.045)))
+    # VDSMotorwayDressing.cpp places it by these: posts at the start, beam along X, front towards +Y.
+    size = mesh.get_bounding_box()
+    if not (400.0 < size.max.x < 440.0 and -30.0 < size.min.x < 0.0 and 6.0 < size.max.y < 9.0 and size.min.y < -9.0):
+        raise RuntimeError(f"[UKMotorway] SM_UK_Rail lies the wrong way: {size.min} to {size.max}")
 
 
 def build_plant_material(plant):
@@ -108,6 +138,73 @@ return lerp(Green, Dry, smoothstep(0.45, 0.95, Own)) * lerp(0.75, 1.1, Other);""
     output(number(mat, 0.3, -400, 300), PROPERTY.MP_SPECULAR)
     output((read("Alpha", SAMPLER.SAMPLERTYPE_MASKS, 400), "R"), PROPERTY.MP_OPACITY_MASK)
     return finish(mat)
+
+
+def has(name):
+    return unreal.EditorAssetLibrary.does_asset_exist(f"{FOLDER}/{name}")
+
+
+def build_rail_material():
+    mat = new_material("M_UK_Rail", folder=FOLDER)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("used_with_instanced_static_meshes", True)
+
+    def read(kind, sampler, y):
+        return texture(mat, unreal.load_asset(f"{FOLDER}/T_UK_Rail_{kind}"), sampler, None, -900, y)
+
+    arm = read("ARM", SAMPLER.SAMPLERTYPE_MASKS, 200)
+    # The scan repeats every 4 m, so each length is a little lighter or darker than the next.
+    output(custom(mat, "Colour", OUTPUT.CMOT_FLOAT3, "return Map * lerp(1.15, 1.6, Own);",
+                  {"Map": (read("BaseColor", SAMPLER.SAMPLERTYPE_COLOR, -200), "RGB"), "Own": expr(mat, "PerInstanceRandom", -900, 500)},
+                  -400, -200), PROPERTY.MP_BASE_COLOR)
+    output((read("Normal", SAMPLER.SAMPLERTYPE_NORMAL, 0), "RGB"), PROPERTY.MP_NORMAL)
+    output((arm, "R"), PROPERTY.MP_AMBIENT_OCCLUSION)
+    output((arm, "G"), PROPERTY.MP_ROUGHNESS)
+    output(number(mat, 0.6, -400, 300), PROPERTY.MP_METALLIC)
+    return finish(mat)
+
+
+def scattered(mat, name, cell, chance, size, sideways, seed):
+    """Where a mark's picture falls on the lanes: its own 0 to 1 on a mark, and -1 everywhere else.
+
+    One lane's length is cut into cells, and some cells hold one mark, clear of the cell's ends.
+    """
+    return custom(mat, name, OUTPUT.CMOT_FLOAT2, f"""
+float Across = Place.y < 1045.0 ? -Place.y : Place.y - 2090.0;
+float Lane = floor((Across + 720.0) / 360.0);
+if (Lane < 0.0 || Lane > 3.0) return float2(-1.0, -1.0);
+float Cell = floor(Place.x / {cell});
+float Key = Cell * 4.0 + Lane + (Place.y < 1045.0 ? 0.0 : 0.5) + {seed};
+float4 Chance = frac(sin(float4(Key * 12.99, Key * 39.35, Key * 73.16, Key * 27.17)) * 4375.85);
+float2 Size = float2({size[0]}, {size[1]}) * lerp(0.6, 1.3, Chance.y);
+float2 Middle = float2(lerp(Size.x, {cell} - Size.x, Chance.z), Lane * 360.0 - 540.0 + (Chance.w - 0.5) * {sideways});
+float2 Spot = (float2(Place.x - Cell * {cell}, Across) - Middle) / Size + 0.5;
+bool Inside = all(Spot > 0.0) && all(Spot < 1.0) && Chance.x < {chance};
+return Inside ? Spot : float2(-1.0, -1.0);""", {"Place": expr(mat, "WorldPosition", -1700, seed * 100)}, -1400, seed * 100)
+
+
+def marked_wear(mat, patches):
+    """Traffic's wear, with scanned oil stains and cracks where they have been imported. None at Low effects."""
+    worn = traffic_wear(mat, patches)
+    if not (has("T_UK_Oil_BaseColor") and has("T_UK_Crack_Cavity")):
+        return worn
+    oil_at = scattered(mat, "Oil place", 2900.0, 0.3, (200.0, 100.0), 60.0, 1)
+    crack_at = scattered(mat, "Crack place", 1700.0, 0.25, (260.0, 65.0), 220.0, 7)
+
+    def read(name, sampler, at, y):
+        return texture(mat, unreal.load_asset(f"{FOLDER}/{name}"), sampler, at, -1100, y)
+
+    both = custom(mat, "Marks", OUTPUT.CMOT_FLOAT3, """
+// The stain's picture is about 0.034 bright around the stain. The crack's hollows are darker than 0.70.
+float Oil = step(0.0, OilAt.x) * OilShape * saturate(1.0 - dot(OilMap, 0.3333) / 0.034) * 0.75;
+float Crack = step(0.0, CrackAt.x) * saturate((0.68 - CrackMap) * 4.0) * 0.8;
+return float3(1.0 - (1.0 - Worn.x) * (1.0 - Oil) * (1.0 - Crack), Worn.y + 0.2 * Oil, 0.0);""",
+                  {"Worn": worn, "OilAt": oil_at, "CrackAt": crack_at,
+                   "OilMap": (read("T_UK_Oil_BaseColor", SAMPLER.SAMPLERTYPE_COLOR, oil_at, 100), "RGB"),
+                   "OilShape": (read("T_UK_Oil_Opacity", SAMPLER.SAMPLERTYPE_MASKS, oil_at, 300), "R"),
+                   "CrackMap": (read("T_UK_Crack_Cavity", SAMPLER.SAMPLERTYPE_MASKS, crack_at, 700), "R")}, -800, 100)
+    return by_quality(mat, both, both, worn, -600, 100)
 
 
 def traffic_wear(mat, patches):
@@ -161,8 +258,8 @@ return lerp(Paint * (0.82 + 0.12 * Dirt), float3(0.10, 0.10, 0.105), Gone);""",
 
 def main():
     arguments = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(arguments) != 1:
-        raise RuntimeError("[UKMotorway] Give the folder that Get-UKSources.ps1 filled.")
+    if len(arguments) not in (1, 2):
+        raise RuntimeError("[UKMotorway] Give the folder that Get-UKSources.ps1 filled, and if you have them, the one with the Fab zips.")
     source = arguments[0]
     with open(os.path.join(HERE, "sources.json"), encoding="utf-8") as file:
         sources = json.load(file)
@@ -170,18 +267,27 @@ def main():
     if importing:
         for each in sources["textures"]:
             for kind in each["maps"]:
-                import_map(source, each["name"], kind)
+                import_map(os.path.join(source, f"{each['name']}_{kind}.jpg"), each["name"], kind)
         for plant in sources["plants"]:
             for kind in ("Colour", "Alpha", "Normal", "ARM") + (("Dry",) if plant.get("dry") else ()):
-                import_map(source, f"T_UK_{plant['name']}", kind)
+                import_map(os.path.join(source, f"T_UK_{plant['name']}_{kind}.jpg"), f"T_UK_{plant['name']}", kind)
+        if len(arguments) == 2:
+            import_fab(sources["fab"], arguments[1], source)
     for plant in sources["plants"]:
         material = build_plant_material(plant)
         for index in range(len(plant["models"]) if importing else 0):
-            import_plant(source, plant, index, material)
+            # Plants are drawn by the hundred, so they lose detail early.
+            import_model(os.path.join(source, plant["id"], f"{plant['id']}.gltf"), plant["models"][index],
+                         f"SM_UK_{plant['name']}_{'ABC'[index]}", source, plant["scale"], material, ((1.0, 1.0), (0.4, 0.12), (0.12, 0.04)))
     build_paint()
-    # The picture is about 0.22 bright and worn British asphalt about 0.11: an estimate, to be judged in the game.
-    if not wire_city_world.build_asphalt_with_wetness("M_UK_Asphalt", FOLDER, f"{FOLDER}/T_UK_Asphalt", dry=(0.47, 0.50, 0.53),
-                                                       wetted=(0.22, 0.235, 0.25), wear=traffic_wear):
+    if not importing and has("T_UK_Rail_BaseColor"):
+        build_rail_material()
+    # Worn British asphalt is about 0.11 bright (an estimate, to be judged in the game). Fab's picture is about 0.09 and
+    # brownish, and covers 2 m. Poly Haven's is about 0.22 and covers 4 m.
+    fab = has("T_UK_FabAsphalt_BaseColor")
+    look = ({"maps": f"{FOLDER}/T_UK_FabAsphalt", "dry": (1.12, 1.20, 1.33), "wetted": (0.52, 0.56, 0.62), "tiles": 2.0} if fab else
+            {"maps": f"{FOLDER}/T_UK_Asphalt", "dry": (0.47, 0.50, 0.53), "wetted": (0.22, 0.235, 0.25)})
+    if not wire_city_world.build_asphalt_with_wetness("M_UK_Asphalt", FOLDER, wear=marked_wear, **look):
         raise RuntimeError("[UKMotorway] The road surface was not saved.")
     unreal.log("[UKMotorway] Done: every texture, mesh and material is saved.")
 

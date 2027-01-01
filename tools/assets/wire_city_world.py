@@ -131,14 +131,14 @@ def finalize_material(mat, mat_name: str, folder: str = MAT_DEST):
 
 
 def build_asphalt_with_wetness(name="M_VDS_Asphalt", folder=MAT_DEST, maps=f"{TEX_DEST}/T_Asphalt",
-                               dry=(0.28, 0.29, 0.32), wetted=(0.13, 0.14, 0.16), wear=None):
+                               dry=(0.28, 0.29, 0.32), wetted=(0.13, 0.14, 0.16), wear=None, tiles=1.0):
     """The road: worn and patchy when dry, with puddles that mirror what stands over them when wet.
 
     Wetness runs from 0 to 1. MirrorTexture and MirrorStrength are set by UVDSWorldLook, which draws the scene
     upside down from under the road; at strength 0 puddles are left to the engine's own reflections.
     At Low effects the road has no noise, and so no puddles: it is evenly wet.
     maps is where the four textures' names start, dry and wetted colour them, and wear makes a node that gives how
-    much darker (x) and smoother (y) traffic has made each place.
+    much darker (x) and smoother (y) traffic has made each place. tiles repeats the textures more often.
     """
     names = ("BaseColor", "Normal", "Roughness", "AO")
     diff_tex, norm_tex, rough_tex, ao_tex = (unreal.load_asset(f"{maps}_{kind}") for kind in names)
@@ -151,7 +151,7 @@ def build_asphalt_with_wetness(name="M_VDS_Asphalt", folder=MAT_DEST, maps=f"{TE
     # One-sided: the mirror looks up at the road from below and has to see past it.
     mat.set_editor_property("two_sided", False)
 
-    uv = expr(mat, "TextureCoordinate", -1400, 0)
+    uv = expr(mat, "TextureCoordinate", -1400, 0, u_tiling=tiles, v_tiling=tiles)
     near_uv = expr(mat, "TextureCoordinate", -1400, 200, u_tiling=5.3, v_tiling=5.3)
     wet = expr(mat, "ScalarParameter", -1400, 400, parameter_name="Wetness", default_value=0.0)
     mirror_strength = expr(mat, "ScalarParameter", -1400, 500, parameter_name="MirrorStrength", default_value=0.0)

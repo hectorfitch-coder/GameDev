@@ -201,6 +201,16 @@ namespace
 		return LoadObject<T>(nullptr, *FString::Printf(TEXT("%s.%s"), *Package, Name));
 	}
 
+	/** The scanned steel barrier: one length of beam with two posts, its front towards +Y. Null if it isn't imported. */
+	UStaticMesh* FindRail()
+	{
+		return FindOwnAsset<UStaticMesh>(TEXT("SM_UK_Rail"));
+	}
+	constexpr float RailLength = 400.0f;  // from one to the next; the beams overlap a little beyond it
+	constexpr float RailFront = 7.5f;     // its front from its origin
+	constexpr float RailTaller = 1.2f;    // lifts its beam to about the height of a British one
+	constexpr float RailSunk = 6.0f;      // its posts' feet below the road's surface
+
 	/** The share of plants that the player's Foliage setting shows. */
 	float PlantShare()
 	{
@@ -255,8 +265,11 @@ void VDSUKMotorway::BuildStretch(FRoadMeshBuilder& Mesh, float X0, float X1, FNe
 	AddStrip(Mesh, 3, X0, X1, FVector2D(Middle.X - 33.0, 105.0), FVector2D(Middle.X + 33.0, 105.0), Middle, ConcreteCol);
 
 	// Steel barriers beside the hard shoulders.
-	OutsideGap(X0, X1, VDS::Road::HalfW, VDS::Road::HalfW + 2.0f * VDS::Road::BarrierHalfW, NearGap, [&](float From, float To) { AddSteelBeam(Mesh, From, To, true); });
-	AddSteelBeam(Mesh, X0, X1, false);
+	if (!FindRail())
+	{
+		OutsideGap(X0, X1, VDS::Road::HalfW, VDS::Road::HalfW + 2.0f * VDS::Road::BarrierHalfW, NearGap, [&](float From, float To) { AddSteelBeam(Mesh, From, To, true); });
+		AddSteelBeam(Mesh, X0, X1, false);
+	}
 
 	// Timber rails along the top of both banks.
 	for (const float Y : { -FenceY, FenceY })
@@ -312,7 +325,7 @@ void VDSUKMotorway::BuildDetails(FRoadMeshBuilder& Mesh, float X0, float X1, int
 	}
 
 	// Posts under the steel beams, and under the timber rails.
-	ForEachAlong(X0, X1, BarrierPostSpacing, [&](float X)
+	if (!FindRail()) ForEachAlong(X0, X1, BarrierPostSpacing, [&](float X)
 	{
 		if (!InGap(X, VDS::Road::HalfW, VDS::Road::HalfW + 2.0f * VDS::Road::BarrierHalfW))
 		{
@@ -378,7 +391,7 @@ TArray<VDSUKMotorway::FSignText> VDSUKMotorway::SignTexts()
 	return Result;
 }
 
-void UVDSMotorwayDressing::ClearPlants(int32 Stretch)
+void UVDSMotorwayDressing::Clear(int32 Stretch)
 {
 	for (int32 i = Sets.Num() - 1; i >= 0; --i)
 	{
@@ -388,9 +401,51 @@ void UVDSMotorwayDressing::ClearPlants(int32 Stretch)
 	}
 }
 
+void UVDSMotorwayDressing::Build(int32 Stretch, int32 Layout, float X0, float X1, VDSUKMotorway::FNearGap NearGap)
+{
+	Clear(Stretch);
+	BuildRails(Stretch, X0, X1, NearGap);
+	BuildPlants(Stretch, Layout);
+}
+
+void UVDSMotorwayDressing::BuildRails(int32 Stretch, float X0, float X1, VDSUKMotorway::FNearGap NearGap)
+{
+	UStaticMesh* Rail = FindRail();
+	AActor* Owner = GetOwner();
+	if (!Rail || !Owner) return;
+
+	TArray<FTransform> Places;
+	auto AddLine = [&](float From, float To, bool bNear)
+	{
+		if (To - From < RailLength * 0.25f) return;
+		// A whole number of lengths, each stretched a little to fit.
+		const int32 Count = FMath::Max(1, FMath::RoundToInt32((To - From) / RailLength));
+		const float Step = (To - From) / Count;
+		const FVector Scale(Step / RailLength, 1.0f, RailTaller);
+		for (int32 i = 0; i < Count; ++i)
+		{
+			// The far side's are turned to face the traffic, so each starts at its other end.
+			Places.Add(bNear
+				? FTransform(FRotator::ZeroRotator, FVector(From + i * Step, NearFace - RailFront, -RailSunk), Scale)
+				: FTransform(FRotator(0.0f, 180.0f, 0.0f), FVector(From + (i + 1) * Step, FarFace + RailFront, -RailSunk), Scale));
+		}
+	};
+	OutsideGap(X0, X1, VDS::Road::HalfW, VDS::Road::HalfW + 2.0f * VDS::Road::BarrierHalfW, NearGap, [&](float From, float To) { AddLine(From, To, true); });
+	AddLine(X0, X1, false);
+	if (Places.Num() == 0) return;
+
+	UHierarchicalInstancedStaticMeshComponent* Set = NewObject<UHierarchicalInstancedStaticMeshComponent>(Owner);
+	Set->SetupAttachment(Owner->GetRootComponent());
+	Set->SetStaticMesh(Rail);
+	Set->SetCollisionEnabled(ECollisionEnabled::NoCollision); // the arena's own solid barrier stops cars
+	Set->bAffectDistanceFieldLighting = false;
+	Set->RegisterComponent();
+	Set->AddInstances(Places, false, true);
+	Sets.Add({ Stretch, Set });
+}
+
 void UVDSMotorwayDressing::BuildPlants(int32 Stretch, int32 Layout)
 {
-	ClearPlants(Stretch);
 	const float Share = PlantShare();
 	AActor* Owner = GetOwner();
 	if (Share <= 0.0f || !Owner) return;
