@@ -169,6 +169,7 @@ bool UVDSFarTraffic::Build(const AVDSHighwayArena& Arena)
 
 	CullScale = ViewScale();
 	TArray<FString> Seen;
+	TArray<FString> PartKeys; // as PartMeshes
 	std::vector<VDS::FarLook> Kinds;
 	for (const AVDSDestructibleVehicle* Vehicle : Arena.GetVehicles())
 	{
@@ -208,18 +209,30 @@ bool UVDSFarTraffic::Build(const AVDSHighwayArena& Arena)
 			if (i >= 2) WheelBottom = FMath::Min(WheelBottom, PartBounds.Min.Z);
 			if (i == 1 && !CanInstance(*Source)) continue;
 
-			UInstancedStaticMeshComponent* Copy = MakeMeshes(Source->GetStaticMesh());
-			for (int32 Slot = 0; Slot < Source->GetNumMaterials(); ++Slot)
-			{
-				Copy->SetMaterial(Slot, Source->GetMaterial(Slot));
-			}
+			// Parts that look the same share a component, so that all the wheels of a kind are drawn at once.
 			const TArray<float>& Data = Source->GetCustomPrimitiveData().Data;
-			for (int32 Index = 0; Index < Data.Num(); ++Index)
+			FString PartKey = i == 0 ? TEXT("body ") : TEXT("part ");
+			if (FromCar.GetDeterminant() < 0.0) PartKey += TEXT("mirrored ");
+			PartKey += Source->GetStaticMesh()->GetPathName();
+			for (int32 Slot = 0; Slot < Source->GetNumMaterials(); ++Slot) PartKey += TEXT(" ") + GetPathNameSafe(Source->GetMaterial(Slot));
+			for (const float Value : Data) PartKey += FString::Printf(TEXT(" %.3f"), Value);
+			int32 Component = PartKeys.IndexOfByKey(PartKey);
+			if (Component == INDEX_NONE)
 			{
-				Copy->SetCustomPrimitiveDataFloat(Index, Data[Index]);
+				UInstancedStaticMeshComponent* Copy = MakeMeshes(Source->GetStaticMesh());
+				for (int32 Slot = 0; Slot < Source->GetNumMaterials(); ++Slot)
+				{
+					Copy->SetMaterial(Slot, Source->GetMaterial(Slot));
+				}
+				for (int32 Index = 0; Index < Data.Num(); ++Index)
+				{
+					Copy->SetCustomPrimitiveDataFloat(Index, Data[Index]);
+				}
+				if (i == 0) Copy->SetCastShadow(true);
+				Component = PartMeshes.Add(Copy);
+				PartKeys.Add(PartKey);
 			}
-			if (i == 0) Copy->SetCastShadow(true);
-			FPart Part{ PartMeshes.Add(Copy), Look, FromCar };
+			FPart Part{ Component, Look, FromCar };
 			if (i >= 2)
 			{
 				// The axle lies along the mesh's Y, so its radius is the larger of the other two half sizes.
@@ -354,17 +367,21 @@ void UVDSFarTraffic::Draw(bool bStill)
 		}
 		return InCar * CarTransform(Car);
 	};
-	for (const FPart& Part : Parts)
+	for (int32 Component = 0; Component < PartMeshes.Num(); ++Component)
 	{
 		Places.Reset();
 		Previous.Reset();
-		for (size_t i = 0; i < Cars.size(); ++i)
+		for (const FPart& Part : Parts)
 		{
-			if (Cars[i].Look != Part.Look) continue;
-			Places.Add(PartPlace(Part, Cars[i]));
-			Previous.Add(PartPlace(Part, Before[i]));
+			if (Part.Component != Component) continue;
+			for (size_t i = 0; i < Cars.size(); ++i)
+			{
+				if (Cars[i].Look != Part.Look) continue;
+				Places.Add(PartPlace(Part, Cars[i]));
+				Previous.Add(PartPlace(Part, Before[i]));
+			}
 		}
-		if (Places.Num() > 0) Update(*PartMeshes[Part.Component], Places, Previous);
+		if (Places.Num() > 0) Update(*PartMeshes[Component], Places, Previous);
 	}
 
 	if (!FrontLamps || !RearLamps || Cars.empty()) return;
