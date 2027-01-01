@@ -86,6 +86,8 @@ public:
 	 */
 	void LoadKept();
 	void SaveKept() const;
+	/** Set when the player picks gore or menu movement, which an older copy of the game must not put back. */
+	bool bKeepChoices = false;
 
 	/** Sets the volumes, vds.Gore and vds.RoadPeople from the saved choices. A later console or -ExecCmds value still wins. */
 	void ApplyGameplayCvars() const;

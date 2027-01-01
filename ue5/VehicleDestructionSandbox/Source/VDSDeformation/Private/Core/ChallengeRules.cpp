@@ -166,9 +166,9 @@ namespace VDS
 				const Vec3 Points[3] = { { 0.0f, -Size.y * 0.1f, Size.z * 0.5f }, { 0.0f, -Size.y * 0.1f, -Size.z * 0.5f }, { Size.x * 0.5f, 0.0f, Size.z * 0.11f } };
 				const Vec3 Pushes[3] = { { 0.0f, 0.0f, -1.0f }, { 0.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 0.0f } };
 				const float CarKg = GetVehicleSpec(VehicleCategory::Car).MassKg;
-				// The game gives 1.3 times the real push, in several contacts.
+				// The game gives 1.3 times the real push.
 				const float PushNs = 1.3f * CarKg * Hit.MassKg / (CarKg + Hit.MassKg) * (60.0f / 3.6f);
-				constexpr int Contacts = 5;
+				constexpr int Contacts = 2; // the lattice ignores a contact that changes a vehicle's speed by less than 0.45 m/s
 				float Sum = 0.0f;
 				for (int Face = 0; Face < 3; ++Face)
 				{
@@ -185,7 +185,7 @@ namespace VDS
 					}
 					Sum += Lattice.GetTotalDamageRatio();
 				}
-				Out.push_back(std::clamp(Sum / 3.0f, 0.00001f, 0.05f));
+				Out.push_back(std::clamp(Sum / 3.0f, 0.0001f, 0.05f));
 			}
 			return Out;
 		}();

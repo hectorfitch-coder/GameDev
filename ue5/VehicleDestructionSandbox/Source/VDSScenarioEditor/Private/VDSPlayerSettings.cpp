@@ -118,15 +118,18 @@ void UVDSPlayerSettings::SaveKept() const
 	if (FApp::IsUnattended()) return;
 	// Another copy of the game may have added to the file since it was read.
 	VDS::Progress Kept;
-	VDSKept::Read(Kept);
+	if (VDSKept::Read(Kept) && Kept.Rules > VDS::JobRulesVersion) return; // a newer game's
 	for (int32 i = 0; i < VDS::JobCount; ++i)
 	{
 		const FString Key = VDSKept::GetKey(i);
 		Kept.Best[i] = FMath::Max(Kept.Best[i], VDSKept::Find(BestScores, Key));
 		Kept.Aims[i] |= static_cast<int32>(VDSKept::Find(JobAims, Key));
 	}
-	if (bGoreAsked) Kept.Gore = GoreLevel;
-	Kept.bCalmMenus = bCalmMenus;
+	if (bGoreAsked && (bKeepChoices || Kept.Gore < 0))
+	{
+		Kept.Gore = GoreLevel;
+		Kept.bCalmMenus = bCalmMenus;
+	}
 	FFileHelper::SaveStringToFile(FString(VDS::WriteProgress(Kept).c_str()), *VDSKept::GetPath());
 }
 

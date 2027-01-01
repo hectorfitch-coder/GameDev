@@ -500,6 +500,7 @@ void AVDSSandboxPlayerController::MenuBegin(int32 Gore)
 	UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
 	Settings->GoreLevel = Gore;
 	Settings->bGoreAsked = true;
+	Settings->bKeepChoices = true;
 	if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.Gore"))) Variable->Set(Gore, ECVF_SetByConsole);
 	if (!bMenuShots) VDSGraphics::Save();
 	SelectJob(VDS::FindJob(VDS::ChallengeMode::PileUp, 2));

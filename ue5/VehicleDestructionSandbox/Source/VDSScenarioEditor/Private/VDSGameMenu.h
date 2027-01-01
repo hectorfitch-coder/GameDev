@@ -146,4 +146,5 @@ private:
 	int32 MedalToSound = 0;
 	int32 AimsToSound = 0;
 	bool bSounded = false;
+	bool bCounted = false;
 };

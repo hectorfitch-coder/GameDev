@@ -209,9 +209,12 @@ void SVDSGameMenu::ShowScreen()
 		Shown = Screen;
 		ScreenAge = 0.0f;
 		SlideAge = UVDSPlayerSettings::Get()->bCalmMenus ? VDSGameMenuParts::SlideSeconds : 0.0f;
-		CountAge = UVDSPlayerSettings::Get()->bCalmMenus ? VDSGameMenuParts::CountSeconds : 0.0f;
-		NextTickAge = 0.0f;
-		bSounded = false;
+		if (Screen == VDS::MenuScreen::Results && !bCounted)
+		{
+			// Once for each run: the widget goes when driving starts, and coming back from another screen doesn't count again.
+			bCounted = true;
+			CountAge = UVDSPlayerSettings::Get()->bCalmMenus ? VDSGameMenuParts::CountSeconds : 0.0f;
+		}
 		bQuitArmed = false;
 		for (bool& bKey : bHeld) bKey = false;
 		DragLook = FVector2f::ZeroVector;
@@ -1125,12 +1128,14 @@ void SVDSGameMenu::BuildOptions()
 		UVDSPlayerSettings* Saved = UVDSPlayerSettings::Get();
 		Saved->GoreLevel = Value;
 		Saved->bGoreAsked = true;
+		Saved->bKeepChoices = true;
 		if (IConsoleVariable* Gore = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.Gore"))) Gore->Set(Value, ECVF_SetByConsole);
 		VDSGraphics::Save();
 	});
 	Row(TEXT("Menu movement"), TEXT("movement"), MakeArrayView(Movements), Settings->bCalmMenus ? 0 : 1, [](int32 Value)
 	{
 		UVDSPlayerSettings::Get()->bCalmMenus = Value == 0;
+		UVDSPlayerSettings::Get()->bKeepChoices = true;
 		VDSGraphics::Save();
 	});
 	Row(TEXT("People near the road"), TEXT("people"), MakeArrayView(People), RoadPeople(), [](int32 Value)
@@ -1682,7 +1687,7 @@ void SVDSGameMenu::Tick(const FGeometry& AllottedGeometry, const double InCurren
 		{
 			bSounded = true;
 			if (MedalToSound > 0) VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("medal"));
-			for (int32 i = 0; i < AimsToSound; ++i) VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("aim"));
+			if (AimsToSound > 0) VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("aim"));
 		}
 	}
 

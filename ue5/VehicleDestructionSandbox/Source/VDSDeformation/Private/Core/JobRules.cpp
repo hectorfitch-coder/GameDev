@@ -225,13 +225,13 @@ namespace VDS
 		int Format = 0;
 		if (!(In >> Word >> Format) || Word != "pileup-lab-progress" || Format != 1) return false;
 		Progress Read;
-		int Rules = 0;
+		Read.Rules = 0;
 		for (std::string Line; std::getline(In, Line);)
 		{
 			std::istringstream Values(Line);
 			int Number = 0;
 			if (!(Values >> Word >> Number)) continue;
-			if (Word == "rules") Rules = Number;
+			if (Word == "rules") Read.Rules = Number;
 			else if (Word == "gore") Read.Gore = std::clamp(Number, -1, 2);
 			else if (Word == "calm") Read.bCalmMenus = Number != 0;
 			else if (Word == "job" && Number >= 0 && Number < JobCount)
@@ -239,7 +239,7 @@ namespace VDS
 				double Best = 0.0;
 				int Aims = 0;
 				if (!(Values >> Best >> Aims)) continue;
-				Read.Best[Number] = Rules == JobRulesVersion ? std::clamp(Best, 0.0, 1.0e12) : 0.0;
+				Read.Best[Number] = Read.Rules == JobRulesVersion ? std::clamp(Best, 0.0, 1.0e12) : 0.0;
 				Read.Aims[Number] = Aims & 7;
 			}
 		}

@@ -64,6 +64,7 @@ namespace VDS
 	/** What is kept for the player outside the game's folder, so that the next download starts from it. */
 	struct Progress
 	{
+		int Rules = JobRulesVersion;
 		int Gore = -1; // -1 until it has been asked
 		bool bCalmMenus = false;
 		double Best[JobCount] = {};

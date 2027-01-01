@@ -2061,7 +2061,7 @@ namespace
 		// Each kind of vehicle has its own damage at which it is wrecked.
 		const float BusLimit = GetWreckRatio(VehicleCategory::Bus);
 		Check(GetWreckRatio(VehicleCategory::Car) >= BusLimit && GetWreckRatio(VehicleCategory::Van) >= BusLimit
-			&& GetWreckRatio(VehicleCategory::Car) <= 0.05f && GetWreckRatio(VehicleCategory::Lorry) > 0.0f, "A heavier vehicle is wrecked by less damage, never by none");
+			&& GetWreckRatio(VehicleCategory::Car) <= 0.05f && BusLimit > 0.0001f && GetWreckRatio(VehicleCategory::Lorry) > 0.0001f, "A heavier vehicle is wrecked by less damage, never by none");
 		{
 			ChallengeRun Crash = DrivenRun(ChallengeMode::PileUp, 0);
 			Crash.SetInvolved();
