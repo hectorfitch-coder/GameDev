@@ -1166,6 +1166,20 @@ namespace
 			const float Left = Cross.GetChainLeft();
 			Cross.NoteContact(42, { 900.0f, 900.0f, 0.0f }, { 0.0f, 1900.0f, 0.0f }, { 0.0f, -1.0f, 0.0f });
 			Check(bCross && Cross.GetChainLeft() == Left, "Driving across the path of traffic is the player's hit, being pushed along by it is not");
+			// At a stand, hit by a lorry that pushes them along for two seconds and into the path of another.
+			VDS::ChallengeRun Pushed = Run;
+			for (int i = 0; i < 20; ++i)
+			{
+				Pushed.NoteInput(1.0f, false);
+				Pushed.NoteContact(43, i == 0 ? Still : VDS::Vec3(0.0f, 900.0f, 0.0f), { 0.0f, i == 0 ? 1900.0f : 900.0f, 0.0f }, { 0.0f, -1.0f, 0.0f });
+				Advance(Pushed, 0.1f);
+			}
+			Pushed.NoteContact(44, { 0.0f, 900.0f, 0.0f }, { -1900.0f, 0.0f, 0.0f }, Ahead);
+			const bool bPushed = !Pushed.IsChainLive();
+			Advance(Pushed, 5.0f); // dragging the lorry does not count as a push for ever
+			Pushed.NoteInput(1.0f, false);
+			Pushed.NoteContact(45, Driving, Still, Ahead);
+			Check(bPushed && Pushed.IsChainLive(), "What a car that is being pushed meets is not its driver's hit");
 			// Number 3 once ran into the player; driving into it later is a hit, once.
 			Run.NoteContact(3, Driving, Still, Ahead);
 			const bool bHit = Run.IsChainLive();

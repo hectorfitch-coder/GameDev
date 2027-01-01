@@ -276,7 +276,8 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 		bUsePlan = bGo && bDriving && Marked != nullptr;
 	}
 	// All but those who do nothing, or stay where they crashed, go for another car.
-	if (!Run.CanTakeFreshCar()) Bot.FreshAt = -1.0f;
+	// One that blasts does that first, as the key does.
+	if (!Run.CanTakeFreshCar() || (Run.GetBlastsHeld() > 0 && Bot.Driver != FVDSModeBot::EDriver::NoBlast && Bot.Driver != FVDSModeBot::EDriver::Flat)) Bot.FreshAt = -1.0f;
 	else if (Bot.Driver != FVDSModeBot::EDriver::Idle && Bot.Driver != FVDSModeBot::EDriver::Stop)
 	{
 		if (Bot.FreshAt < 0.0f) Bot.FreshAt = Run.GetElapsed() + (bHuman ? Bot.Blasting.FRandRange(0.5f, 2.0f) : 0.5f);

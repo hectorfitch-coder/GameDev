@@ -347,13 +347,18 @@ namespace VDS
 		Contact& Met = Added.first->second;
 		const bool bNew = Added.second || Elapsed - Met.TouchedAt > ContactGapSeconds;
 		Met.TouchedAt = Elapsed;
-		if (!bNew) return;
+		if (!bNew)
+		{
+			if (Elapsed <= Met.ShovingUntil) ShovedAt = Elapsed;
+			return;
+		}
 
 		const float Own = Dot(PlayerVelocity, Towards);
 		const float Theirs = -Dot(VehicleVelocity, Towards);
 		const bool bTheirs = Theirs >= OwnHitCmPerSec && Theirs > Own;
 		const bool bDriving = bDriven && Elapsed - LastInputAt <= OwnHitInputSeconds && Elapsed - ShovedAt > ShovedSeconds;
 		if (bTheirs) ShovedAt = Elapsed;
+		Met.ShovingUntil = bTheirs ? Elapsed + PushSeconds : -1.0f;
 		const float Speed = std::sqrt(PlayerVelocity.x * PlayerVelocity.x + PlayerVelocity.y * PlayerVelocity.y);
 		const bool bOwn = bTheirs ? Speed >= OwnPathCmPerSec : Own >= OwnHitCmPerSec && Own + Theirs >= OwnHitCmPerSec;
 		if (Met.bHit || !bDriving || !bOwn) return;

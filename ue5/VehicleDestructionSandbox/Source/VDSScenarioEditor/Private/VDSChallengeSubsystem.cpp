@@ -219,9 +219,13 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 		{
 			Run.NoteInput(Player->ThrottleInput, Player->bBoost);
 			Run.NotePosition(ToCore(Player->GetActorLocation()));
-			if (Player->ChassisBox) Run.NoteVelocity(ToCore(Player->ChassisBox->GetPhysicsLinearVelocity()), DeltaTime);
 		}
 		CheckContact(*Current);
+		// After the contacts, so that the jolt of a hit does not pass for a shove before it.
+		if (const AVDSDestructibleVehicle* Player = Current->GetPlayerVehicle(); Player && Player->ChassisBox)
+		{
+			Run.NoteVelocity(ToCore(Player->ChassisBox->GetPhysicsLinearVelocity()), DeltaTime);
+		}
 		if (Run.GetSpec().ChainSeconds > 0.0f)
 		{
 			LastVelocities.Reset();

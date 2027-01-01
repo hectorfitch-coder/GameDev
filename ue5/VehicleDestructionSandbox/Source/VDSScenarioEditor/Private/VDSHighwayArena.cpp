@@ -2796,6 +2796,7 @@ bool AVDSHighwayArena::FindFreshCarPlace(FVector& OutLocation) const
 		VDS::LayoutBox Box = Start;
 		Box.X += static_cast<float>(Back.X) * 300.0f * Try; // T-Bone's side road ends 12 m behind the start
 		Box.Y += static_cast<float>(Back.Y) * 300.0f * Try;
+		if (Try > 0 && ActivePreset == EVDSCrashPreset::JunctionTBone && Box.Y - Box.Half.X < VDS::Road::SideRoadEndY) break;
 		const bool bTaken = SpawnedVehicles.ContainsByPredicate([&](const AVDSDestructibleVehicle* V)
 		{
 			if (!IsValid(V) || V == PlayerVehicle.Get()) return false;
