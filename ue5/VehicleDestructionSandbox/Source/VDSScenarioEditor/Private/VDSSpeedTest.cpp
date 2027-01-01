@@ -87,8 +87,6 @@ namespace
 		{ TEXT("Old look, golden hour"),              TEXT("vds.ForceTime 1; vds.ForceWeather 0; vds.Look 0"), false, true },
 		{ TEXT("New look, noon"),                     TEXT("vds.ForceTime 0; vds.ForceWeather 0"), false, true },
 		{ TEXT("Old look, noon"),                     TEXT("vds.ForceTime 0; vds.ForceWeather 0; vds.Look 0"), false, true },
-		{ TEXT("Natural colours, golden hour"),       TEXT("vds.ForceTime 1; vds.ForceWeather 0; vds.Style 0"), false, true },
-		{ TEXT("Natural colours, noon"),              TEXT("vds.ForceTime 0; vds.ForceWeather 0; vds.Style 0"), false, true },
 		{ TEXT("New look, dusk"),                     TEXT("vds.ForceTime 2; vds.ForceWeather 0"), false, true },
 		{ TEXT("Old look, dusk"),                     TEXT("vds.ForceTime 2; vds.ForceWeather 0; vds.Look 0"), false, true },
 		{ TEXT("New look, midnight"),                 TEXT("vds.ForceTime 3; vds.ForceWeather 0"), false, true },
@@ -102,6 +100,10 @@ namespace
 		{ TEXT("Rain, effects High"),                 TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 2; sg.PostProcessQuality 2; sg.ShadowQuality 2; r.VolumetricFog 1; r.VolumetricFog.GridPixelSize 16; r.VolumetricFog.GridSizeZ 64"), false, true },
 		{ TEXT("Rain, effects Medium"),               TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 1; sg.PostProcessQuality 1; sg.ShadowQuality 1; r.VolumetricFog 0"), false, true },
 		{ TEXT("Rain, effects Low"),                  TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 0; sg.PostProcessQuality 0; sg.ShadowQuality 0; r.VolumetricFog 0"), false, true },
+		// Last, so that the rows above keep their numbers. Compare with the new look at the same time of day.
+		// The traffic keeps the paint it was given: for a picture of that too, start the game with vds.Style 0.
+		{ TEXT("Natural colours, golden hour"),       TEXT("vds.ForceTime 1; vds.ForceWeather 0; vds.Style 0"), false, true },
+		{ TEXT("Natural colours, noon"),              TEXT("vds.ForceTime 0; vds.ForceWeather 0; vds.Style 0"), false, true },
 	};
 
 	constexpr double SettleSeconds = 2.5;
