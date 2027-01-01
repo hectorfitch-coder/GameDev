@@ -495,10 +495,6 @@ namespace VDSGraphics
 			ApplyQuality(Saved);
 			PushUserSettings(Saved);
 		}
-		else if (!GIsEditor && !SameQuality(Baseline->State, Read()))
-		{
-			ApplyQuality(Baseline->State); // the engine saved the levels of the last run, perhaps in the other DirectX
-		}
 
 		UGameUserSettings* User = UGameUserSettings::GetGameUserSettings();
 		if (User && Settings->bWindowChosen && CanChangeWindow() && Settings->ResolutionX > 0 && Settings->ResolutionY > 0)
