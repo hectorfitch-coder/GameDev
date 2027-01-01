@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
 #include "VDSSpeedTest.h"
+#include "VDSCrashSkip.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxGameMode.h"
@@ -184,11 +185,7 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 	StepFrames = 0;
 	if (Row >= UE_ARRAY_COUNT(TestRows))
 	{
-		Announce(TEXT("Crash into the 30 cars"));
-		SetCVars(NoFrameGeneration);
-		SetCVars(TEXT("VDS.FXAuto 0")); // or a slow PC would draw fewer effects, and two crashes could not be compared
-		BuildScene(Player);
-		Step = EStep::CrashSettle;
+		BeginCrash(Player);
 		return;
 	}
 	Announce(TestRows[Row].Name);
@@ -200,6 +197,55 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 		BuildScene(Player);
 	}
 	Step = EStep::Settle;
+}
+
+void UVDSSpeedTestSubsystem::BeginCrash(AVDSSandboxPlayerController& Player)
+{
+	Samples.Reset();
+	HitSample = INDEX_NONE;
+	StepStarted = FPlatformTime::Seconds();
+	StepFrames = 0;
+	const int32 Skip = CrashSkips.IsValidIndex(CrashIndex) ? CrashSkips[CrashIndex] : 0;
+	Announce(Skip ? *FString::Printf(TEXT("Crash without parts %d"), Skip) : TEXT("Crash into the 30 cars"));
+	SetCVars(NoFrameGeneration);
+	SetCVars(TEXT("VDS.FXAuto 0")); // or a slow PC would draw fewer effects, and two crashes could not be compared
+	SetCVars(*FString::Printf(TEXT("vds.CrashSkip %d"), Skip));
+	BuildScene(Player);
+	Step = EStep::CrashSettle;
+}
+
+void UVDSSpeedTestSubsystem::AddLongestFrames()
+{
+	if (HitSample == INDEX_NONE)
+	{
+		Lines.Add(TEXT("  nothing was hit"));
+		return;
+	}
+	struct FNear { int32 Index; float AfterHitMs; };
+	TArray<FNear> Near;
+	int32 Made = 0, Sent = 0;
+	float AfterMs = 0.0f;
+	for (int32 i = FMath::Max(0, HitSample - 2); i < Samples.Num() && AfterMs < 3000.0f; ++i)
+	{
+		if (i > HitSample) AfterMs += Samples[i].FrameMs;
+		Near.Add({ i, AfterMs });
+		Made += Samples[i].VerticesMade;
+		Sent += Samples[i].VerticesSent;
+	}
+	Lines.Add(FString::Printf(TEXT("  vertices in 3 s: %d in new buffers, %d over old ones"), Made, Sent));
+	Near.Sort([this](const FNear& A, const FNear& B) { return Samples[A.Index].FrameMs > Samples[B.Index].FrameMs; });
+	for (int32 n = 0; n < FMath::Min(4, Near.Num()); ++n)
+	{
+		const FSample& S = Samples[Near[n].Index];
+		// The render, RHI and GPU times and the vertices can belong to a frame or two earlier.
+		Lines.Add(FString::Printf(TEXT("  frame %+d, %4.0f ms after the hit: %6.1f ms (game %.0f, render %.0f, RHI %.0f, GPU %.0f), vertices new %d, sent %d, frame before new %d, sent %d"),
+			Near[n].Index - HitSample, Near[n].AfterHitMs, S.FrameMs, S.GameMs, S.RenderMs, S.RhiMs, S.GpuMs, S.VerticesMade, S.VerticesSent,
+			Near[n].Index > 0 ? Samples[Near[n].Index - 1].VerticesMade : 0, Near[n].Index > 0 ? Samples[Near[n].Index - 1].VerticesSent : 0));
+	}
+	for (int32 i = Lines.Num() - FMath::Min(4, Near.Num()) - 1; i < Lines.Num(); ++i)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] %s"), *Lines[i]);
+	}
 }
 
 bool UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
@@ -333,6 +379,12 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			RowList.ParseIntoArray(Parts, TEXT(","));
 			for (const FString& Part : Parts) WantedRows.Add(FCString::Atoi(*Part));
 		}
+		if (FParse::Value(FCommandLine::Get(), TEXT("VDSSpeedTestCrashes="), RowList, false))
+		{
+			TArray<FString> Parts;
+			RowList.ParseIntoArray(Parts, TEXT(","));
+			for (const FString& Part : Parts) CrashSkips.Add(FCString::Atoi(*Part));
+		}
 		// The same speed of time for everyone, and no keys: a click would place another car.
 		Player->bAutoImpactSlowMo = false;
 		Player->DisableInput(Player);
@@ -347,6 +399,10 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	Sample.RhiMs = FPlatformTime::ToMilliseconds(GRHIThreadTime);
 	Sample.GpuMs = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0));
 	Sample.DrawCalls = GNumDrawCallsRHI[0];
+	Sample.VerticesMade = VDSCrashSkip::VerticesMade;
+	Sample.VerticesSent = VDSCrashSkip::VerticesSent;
+	VDSCrashSkip::VerticesMade = 0;
+	VDSCrashSkip::VerticesSent = 0;
 
 	switch (Step)
 	{
@@ -394,8 +450,9 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		break;
 
 	case EStep::CrashSettle:
-		if (Elapsed > SettleSeconds && StepFrames >= MinSettleFrames)
+		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
 		{
+			bFirstRow = false;
 			Player->LaunchDrivingMode();
 			Player->SetIgnoreLookInput(true);
 			if (AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn()))
@@ -413,6 +470,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		LogTextureChanges(Elapsed, FrameMs);
 		const UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
 		const int32 Damaged = Scoring ? Scoring->GetDamageTelemetry().VehiclesDamaged : 0;
+		if (Damaged > 0 && HitSample == INDEX_NONE) HitSample = Samples.Num() - 1;
 		AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn());
 		if (Car && Damaged == 0 && Elapsed < 4.0)
 		{
@@ -423,9 +481,15 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		}
 		if (Elapsed > CrashSeconds && Samples.Num() >= MinSamples)
 		{
-			AddResult(TEXT("Crash into the 30 cars"));
+			AddResult(*CurrentStep);
 			Lines.Add(FString::Printf(TEXT("Vehicles damaged in the crash: %d"), Damaged));
+			AddLongestFrames();
 			RestoreCVars();
+			if (++CrashIndex < CrashSkips.Num())
+			{
+				BeginCrash(*Player);
+				break;
+			}
 			WriteReport(true);
 			TakeShot(TEXT("Crash"));
 			Step = EStep::Exit;

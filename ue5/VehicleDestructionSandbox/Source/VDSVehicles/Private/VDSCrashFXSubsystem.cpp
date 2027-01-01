@@ -1,4 +1,5 @@
 #include "VDSCrashFXSubsystem.h"
+#include "VDSCrashSkip.h"
 #include "VDSDestructibleVehicle.h"
 #include "AudioMixerBlueprintLibrary.h"
 #include "Camera/CameraActor.h"
@@ -325,7 +326,7 @@ namespace
 	 */
 	void SubmitVDSQuads(UProceduralMeshComponent* Mesh, FVDSQuadBatch& Batch, int32& Capacity, UMaterialInterface* Material)
 	{
-		const int32 Used = Batch.Num();
+		const int32 Used = VDSCrashSkip::Is(VDSCrashSkip::Effects) ? 0 : Batch.Num();
 		if (Used == 0)
 		{
 			if (Capacity > 0)
@@ -1445,7 +1446,7 @@ bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm, double Groun
 
 void AVDSCrashFXActor::Flash(const FVector& Pos, float Scale, float Seconds)
 {
-	if (Lights.Num() <= FlashLights)
+	if (Lights.Num() <= FlashLights || VDSCrashSkip::Is(VDSCrashSkip::Flash))
 	{
 		return;
 	}

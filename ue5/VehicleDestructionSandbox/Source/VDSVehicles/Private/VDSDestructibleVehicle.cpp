@@ -7,6 +7,7 @@
 #include "Misc/Parse.h"
 #include "VDSCarMeshComponent.h"
 #include "VDSCrashFXSubsystem.h"
+#include "VDSCrashSkip.h"
 #include "VDSCrashProp.h"
 #include "VDSDebrisPiece.h"
 #include "VDSDeformationComponent.h"
@@ -286,7 +287,7 @@ void AVDSDestructibleVehicle::SetPersonHullActive(bool bActive)
 void AVDSDestructibleVehicle::UpdateDriverCrash(float DeltaSeconds)
 {
 	const FVector Velocity = ChassisBox->GetPhysicsLinearVelocity();
-	if (CrashWindowLeft > 0.0f)
+	if (CrashWindowLeft > 0.0f && !VDSCrashSkip::Is(VDSCrashSkip::Drivers))
 	{
 		PeakDeltaVCm = FMath::Max(PeakDeltaVCm, static_cast<float>((Velocity - PreCrashVelocity).Size()));
 		// The soft car crushes over many frames, so its hits are judged by the speed lost and not by one push.
@@ -1448,7 +1449,7 @@ void AVDSDestructibleVehicle::ShowIntactBody()
 
 void AVDSDestructibleVehicle::ShowDeformableBody()
 {
-	if (!bIntactBodyShown)
+	if (!bIntactBodyShown || VDSCrashSkip::Is(VDSCrashSkip::OwnBody))
 	{
 		return;
 	}
@@ -1461,6 +1462,7 @@ void AVDSDestructibleVehicle::ShowDeformableBody()
 	IntactBody->SetVisibility(false);
 	IntactGlass->SetVisibility(false);
 	BodyMesh->SetVisibility(true);
+	for (int32 i = 0; i < BodyMesh->GetNumSections(); ++i) VDSCrashSkip::VerticesMade += BodyMesh->GetProcMeshSection(i)->ProcVertexBuffer.Num();
 }
 
 bool AVDSDestructibleVehicle::BuildAndBindDeformableBody()
@@ -3425,6 +3427,7 @@ namespace
 
 void AVDSDestructibleVehicle::ReleaseLooseParts()
 {
+	if (VDSCrashSkip::Is(VDSCrashSkip::LooseParts)) LooseParts.Reset();
 	if (LooseParts.Num() == 0)
 	{
 		return;
@@ -3506,6 +3509,7 @@ void AVDSDestructibleVehicle::SpawnLoosePart(
 	FBox Bounds(ForceInit);
 	for (const FVDSCutSection& Section : Sections)
 	{
+		VDSCrashSkip::VerticesMade += Section.Verts.Num();
 		Bounds += FBox(Section.Verts);
 	}
 	if (!Bounds.IsValid || Bounds.GetExtent().GetMax() < 8.0)
@@ -3531,10 +3535,12 @@ void AVDSDestructibleVehicle::SpawnLoosePart(
 void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector LocalCentre)
 {
 	UWorld* World = GetWorld();
-	if (!World) return;
+	if (!World || VDSCrashSkip::Is(VDSCrashSkip::Glass)) return;
 
 	if (!bGlassCrackedMaterialApplied && BodyMesh)
 	{
+		// A new material makes the whole body's buffers again.
+		for (int32 i = 0; i < BodyMesh->GetNumSections(); ++i) VDSCrashSkip::VerticesMade += BodyMesh->GetProcMeshSection(i)->ProcVertexBuffer.Num();
 		bGlassCrackedMaterialApplied = true;
 		UMaterialInterface* CrackedMat = nullptr;
 		if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())

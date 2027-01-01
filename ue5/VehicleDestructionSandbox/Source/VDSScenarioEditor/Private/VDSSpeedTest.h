@@ -17,6 +17,8 @@ class UTexture2D;
  * -VDSSpeedTestRows=1,2,9 runs only those rows of the table.
  * -VDSSpeedTestShot also saves a picture of each row and of the crash.
  * -VDSSpeedTestTextures logs every texture that changes detail during the crash. It slows the frames a little.
+ * -VDSSpeedTestCrashes=0,1,63 has one crash for each number, with vds.CrashSkip set to it, and lists the longest frames
+ * near each first hit. With -VDSSpeedTestRows=99 there are only crashes. The first one in a run is also the first ever.
  * -VDSSpeedTestKeepSettings starts every row from the launcher's settings, for PCs too slow for Maximum.
  */
 UCLASS()
@@ -44,12 +46,17 @@ private:
 		float RhiMs = 0.0f;
 		float GpuMs = 0.0f;
 		int32 DrawCalls = 0;
+		int32 VerticesMade = 0;
+		int32 VerticesSent = 0;
 	};
 
 	enum class EStep : uint8 { Load, Settle, Measure, CrashSettle, Crash, Exit, Done };
 
 	void BeginRow(AVDSSandboxPlayerController& Player);
 	void EndRow();
+	void BeginCrash(AVDSSandboxPlayerController& Player);
+	/** The longest frames from just before the first hit until three seconds after it. */
+	void AddLongestFrames();
 	bool TakeShot(const FString& Name);
 	/** Looks at the nearest parked car and its driver from close by, or goes back to the usual view. */
 	void SetCloseView(AVDSSandboxPlayerController& Player, bool bClose);
@@ -76,6 +83,9 @@ private:
 	TWeakObjectPtr<ACameraActor> CloseCamera;
 	TArray<FSample> Samples;
 	TArray<int32> WantedRows;
+	TArray<int32> CrashSkips; // empty: one crash with nothing left out
+	int32 CrashIndex = 0;
+	int32 HitSample = INDEX_NONE;
 	TArray<FString> Lines;
 	TMap<TWeakObjectPtr<UTexture2D>, int32> TextureMips;
 	FString CurrentStep;
