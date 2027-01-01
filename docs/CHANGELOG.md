@@ -392,7 +392,7 @@
 
 - In the four layouts without a contraflow, cars now pass the other way on the far carriageway. They are scenery: they never count as vehicles, score or start a crash.
 - They keep their distance, stop short of anything in their lane, turn solid beside a vehicle that has crossed over, and have lamps at dusk and midnight.
-- `vds.FarTraffic` sets how many (default 40, at most 60, 0 for none) from the next layout build.
+- `vds.FarTraffic` sets how many (at most 60; off by default, because 40 cost about 550 draw calls a frame) from the next layout build.
 - They are drawn with the shared meshes of undamaged traffic. Without those there is no far traffic.
 
 ## 2027-01-01 (A marked vehicle in Pile-Up; not compiled in Unreal yet)

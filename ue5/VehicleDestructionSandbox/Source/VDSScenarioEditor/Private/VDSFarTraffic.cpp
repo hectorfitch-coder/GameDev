@@ -18,8 +18,8 @@
 #include "UObject/ConstructorHelpers.h"
 
 static TAutoConsoleVariable<int32> CVarVDSFarTraffic(
-	TEXT("vds.FarTraffic"), 40,
-	TEXT("Cars passing on the far carriageway, 0 to 60. Applies on the next layout build or restart."));
+	TEXT("vds.FarTraffic"), 0,
+	TEXT("Cars passing on the far carriageway, 0 to 60. Off by default: 40 add about 550 draw calls a frame. Applies on the next layout build or restart."));
 
 namespace VDSFarTrafficSetup
 {

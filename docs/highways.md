@@ -125,7 +125,7 @@ gap short of where the one in front comes to rest. Junction layouts keep their o
 Cars passing the other way, so that the far side is not an empty road. They are scenery: they never count as vehicles, score or start a crash.
 
 - **Where:** the four layouts that are not a contraflow. In a contraflow the far carriageway is closed, so there is none.
-- **Number:** `vds.FarTraffic`, default 40, at most 60, 0 for none. Applied at the next layout build. Spread over the four lanes.
+- **Number:** `vds.FarTraffic`, off by default, at most 60. 40 cost about 550 draw calls a frame on a laptop without an RTX card. Applied at the next layout build. Spread over the four lanes.
 - **Speed:** towards -X, 88 km/h in the lane nearest the verge, then 100, 110 and 118 towards the central barrier, each car within 4% of its lane's.
 - **Following:** a car keeps at least 1.5 s behind the one in front and brakes at up to 7 m/s2. It stops 8 m short of a wreck, a vehicle, a prop or a large piece of
   debris in its lane, and drives on when the lane clears. It halts at once only for something that appears ahead too close to brake for.
