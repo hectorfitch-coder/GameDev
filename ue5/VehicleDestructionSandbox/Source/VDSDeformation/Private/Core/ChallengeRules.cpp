@@ -105,6 +105,13 @@ namespace VDS
 		return Out;
 	}
 
+	int MedalForScore(const ChallengeSpec& Spec, double Score)
+	{
+		int Medal = 0;
+		while (Medal < 4 && Spec.Medals[Medal] > 0.0 && Score >= Spec.Medals[Medal]) ++Medal;
+		return Medal;
+	}
+
 	int SetPieceCost(int Brush)
 	{
 		static const int Costs[8] = { 1, 1, 2, 4, 5, 2, 1, 3 };
@@ -494,10 +501,7 @@ namespace VDS
 	ChallengeMedal ChallengeRun::GetMedal() const
 	{
 		if (EndReason == ChallengeEnd::NoCrash) return ChallengeMedal::None;
-		int Medal = 0;
-		const double Score = GetScore();
-		while (Medal < 4 && Spec.Medals[Medal] > 0.0 && Score >= Spec.Medals[Medal]) ++Medal;
-		return static_cast<ChallengeMedal>(Medal);
+		return static_cast<ChallengeMedal>(MedalForScore(Spec, GetScore()));
 	}
 
 	double ChallengeRun::GetToNextMedal() const

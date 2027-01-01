@@ -225,6 +225,14 @@ void SVDSPauseMenu::AddText(EKind Kind, const FString& Label, const FString& Val
 	Row.Value = [Value]() { return Value; };
 }
 
+void SVDSPauseMenu::AddInfo(const FString& Label, TFunction<FString()> Value)
+{
+	FRow& Row = Rows.AddDefaulted_GetRef();
+	Row.Kind = EKind::Info;
+	Row.Label = Label;
+	Row.Value = MoveTemp(Value);
+}
+
 void SVDSPauseMenu::ShowPage(int32 SelectRow)
 {
 	Rows.Reset();
@@ -394,6 +402,35 @@ void SVDSPauseMenu::BuildSetupRows()
 			Owner->PendingSetup.Preset.Reset();
 			if (Next != WeakArena->ActivePreset) Owner->PendingSetup.Preset = Next;
 		});
+
+	// What the mode and layout shown above ask for, and how the player has done at them.
+	AddInfo(TEXT("Goal and best score"), [ShownMode, ShownPreset]()
+	{
+		const int32 Layout = UVDSChallengeSubsystem::GetLayoutIndex(ShownPreset());
+		const VDS::ChallengeSpec Spec = VDS::GetChallengeSpec(ShownMode(), Layout);
+		if (Spec.Mode == VDS::ChallengeMode::FreePlay) return FString(TEXT("None in free play"));
+		const double Best = UVDSChallengeSubsystem::GetBestScore(Spec.Mode, Layout);
+		const int32 Medal = VDS::MedalForScore(Spec, Best);
+		FString Text = UVDSChallengeSubsystem::GetModeGoal(Spec) + LINE_TERMINATOR;
+		Text += Best > 0.0 ? FString::Printf(TEXT("Best: %s (%s)"), *UVDSChallengeSubsystem::GetMoneyText(Best), UVDSChallengeSubsystem::GetMedalName(Medal)) : FString(TEXT("Not scored yet"));
+		if (Medal < 4) Text += FString::Printf(TEXT(". %s: %s"), UVDSChallengeSubsystem::GetMedalName(Medal + 1), *UVDSChallengeSubsystem::GetMoneyText(Spec.Medals[Medal]));
+		return Text;
+	});
+	int32 Runs = 0;
+	int32 Won[5] = {};
+	for (int32 Mode = 0; Mode < VDS::ChallengeModeCount; ++Mode)
+	{
+		for (int32 Layout = 0; Layout < AVDSSandboxPlayerController::PresetOrder().Num(); ++Layout)
+		{
+			const VDS::ChallengeMode Each = static_cast<VDS::ChallengeMode>(Mode);
+			const VDS::ChallengeSpec Spec = VDS::GetChallengeSpec(Each, Layout);
+			if (Each == VDS::ChallengeMode::FreePlay || !VDS::ModeSupportsLayout(Each, Layout)) continue;
+			++Runs;
+			++Won[VDS::MedalForScore(Spec, UVDSChallengeSubsystem::GetBestScore(Each, Layout))];
+		}
+	}
+	AddText(EKind::Info, TEXT("Your medals"), FString::Printf(TEXT("%d of %d: %d bronze, %d silver, %d gold, %d platinum"),
+		Runs - Won[0], Runs, Won[1], Won[2], Won[3], Won[4]));
 
 	// The traffic settings of the layout shown above. Speed applies at once; a new number needs a rebuild.
 	const auto ShownTraffic = [WeakArena, ShownPreset]() { return WeakArena->GetLayoutSettings(ShownPreset()); };
@@ -746,7 +783,7 @@ void SVDSPauseMenu::BuildCreditsRows()
 	AddText(EKind::Header, TEXT("Game"));
 	AddText(EKind::Info, TEXT("Pileup Lab"), TEXT("(c) 2026 Hector Fitch"));
 	AddText(EKind::Info, TEXT("Sound effects"),
-		TEXT("Made for this game, partly from Freesound recordings (CC0) by squareal, magnuswaker, SamsterBirdies, felix.blume, unfa, mgamabile, RutgerMuller, BehanSean, audible-edge and romanholtwick"));
+		TEXT("Made for this game, partly from Freesound recordings (CC0) by squareal, magnuswaker, SamsterBirdies, felix.blume, unfa, mgamabile, RutgerMuller, BehanSean, audible-edge, romanholtwick, SamuelGremaud and flood-mix"));
 	AddText(EKind::Info, TEXT("Smoke and fire pictures"), TEXT("Unity Labs Paris, VFX image sequences (CC0)"));
 	AddText(EKind::Header, TEXT("Epic Games and Fab"));
 	AddText(EKind::Info, TEXT("Unreal Engine"),

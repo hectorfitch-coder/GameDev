@@ -62,6 +62,7 @@ private:
 	FRow& AddAction(const FString& Label, const FString& Hint, TFunction<void()> Activate);
 	FRow& AddSelector(const FString& Label, const FString& Hint, TFunction<FString()> Value, TFunction<void(int32)> Step);
 	void AddText(EKind Kind, const FString& Label, const FString& Value = FString());
+	void AddInfo(const FString& Label, TFunction<FString()> Value);
 
 	/** Rebuilds the rows for the current page or confirmation and selects SelectRow if it can be. */
 	void ShowPage(int32 SelectRow = INDEX_NONE);

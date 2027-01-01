@@ -563,18 +563,6 @@ def synth_rumble(rng, variant):
     return thud + tail * 0.6 + echoes * 0.25
 
 
-def synth_steam(rng, _variant):
-    """Pressurised steam from a holed radiator: a hiss, mostly 2 to 9 kHz, that flutters slowly."""
-    period = n_of(4.0)
-    n = period + n_of(LOOP_CROSS)  # so the finished loop is exactly one period
-    hiss = normalise(noise(rng, n, 2000.0, 9000.0, 2))
-    jet = normalise(noise(rng, n, 3000.0, 5500.0, 2))
-    turn = 2.0 * np.pi * times(n) * SR / period
-    # Whole turns to a loop, so that the flutter repeats with it; cosines, so that it is level across the join.
-    flutter = 1.0 + 0.14 * np.cos(11 * turn) - 0.08 * np.cos(23 * turn) + 0.06 * np.cos(5 * turn)
-    return (hiss + jet * 0.4) * flutter
-
-
 def synth_hotmetal(rng, variant):
     """One tick or ping of metal shrinking as it cools."""
     seconds, base, tau = ((0.06, 3900.0, 0.006), (0.14, 2600.0, 0.022), (0.23, 1850.0, 0.04))[variant]
@@ -659,7 +647,7 @@ SYNTHS = {
     "fire": synth_fire, "road": synth_road, "panel": synth_panel, "wheel": synth_wheel,
     "debris": synth_debris, "thud": synth_thud, "grit": synth_grit,
     "wind": synth_wind, "rumble": synth_rumble,
-    "steam": synth_steam, "hotmetal": synth_hotmetal, "horn": synth_horn,
+    "hotmetal": synth_hotmetal, "horn": synth_horn,
     "truck_idle": lambda rng, _v: synth_truck(rng, 600.0, 4.0),
     "truck_high": lambda rng, _v: synth_truck(rng, 1900.0, 4.0),
 }

@@ -212,7 +212,7 @@ namespace VDS
 
 	float SteamHissVolume(float Seconds)
 	{
-		return 0.3f * FeedbackClamp((20.0f - FeedbackPositive(Seconds)) / 5.0f, 0.0f, 1.0f);
+		return 0.45f * FeedbackClamp((20.0f - FeedbackPositive(Seconds)) / 5.0f, 0.0f, 1.0f);
 	}
 
 	float HornPitch(float Age, float Seconds, float SagSemitones)
@@ -325,6 +325,27 @@ namespace VDS
 	void NearestPair::Reset()
 	{
 		*this = NearestPair();
+	}
+
+	int ScrapeSparkCount(float SpeedKmh)
+	{
+		const float Share = FeedbackClamp((FeedbackPositive(SpeedKmh) - 15.0f) / 85.0f, 0.0f, 1.0f);
+		return 3 + static_cast<int>(7.0f * Share + 0.5f);
+	}
+
+	WreckSmoke WreckSmokeAt(float Seconds)
+	{
+		const float Calm = FeedbackClamp((FeedbackPositive(Seconds) - 20.0f) / 40.0f, 0.0f, 1.0f);
+		WreckSmoke Smoke;
+		Smoke.Rate = 1.0f - 0.5f * Calm;
+		Smoke.Size = 1.0f - 0.4f * Calm;
+		Smoke.Opacity = 1.0f - 0.4f * Calm;
+		return Smoke;
+	}
+
+	float SpeedFovDegrees(float SpeedKmh)
+	{
+		return 6.0f * FeedbackClamp((FeedbackPositive(SpeedKmh) - 60.0f) / 120.0f, 0.0f, 1.0f);
 	}
 
 	int ChooseDebrisToStop(const DebrisCandidate* Pieces, int Count, int Limit, int* OutIndices)
