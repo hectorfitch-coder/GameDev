@@ -2074,17 +2074,15 @@ void AVDSCrashFXActor::RebuildLitterBlock(int32 Block)
 		return;
 	}
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
-	FBox Spread(ForceInit);
 	for (const FBitParticle& B : Litter[Block])
 	{
 		// A half: a glint that still catches the light, and gives off none. Just over, as the vertex colour
 		// is stored in 255 steps and rounded down.
 		AddVDSBitQuad(Batch, B, B.bGlint && bBitsGlint ? 0.505f : 1.0f);
-		Spread += B.Pos;
 	}
 	SubmitVDSQuads(Mesh, Batch, LitterQuads[Block], BitsMat);
-	// The distance is measured to the middle of the block, whose pieces may lie far apart.
-	Mesh->SetCullDistance(VDSLitterDrawCm + (Spread.IsValid ? static_cast<float>(Spread.GetExtent().Size()) : 0.0f));
+	// Unreal measures this to the edge of the block's bounds.
+	Mesh->SetCullDistance(VDSLitterDrawCm);
 }
 
 void AVDSCrashFXActor::UpdateLights(float DeltaSeconds)

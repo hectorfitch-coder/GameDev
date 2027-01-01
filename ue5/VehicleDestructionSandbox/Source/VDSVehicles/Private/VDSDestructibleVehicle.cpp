@@ -2611,7 +2611,7 @@ void AVDSDestructibleVehicle::UpdateScrapeSparks(float DeltaSeconds, UVDSCrashFX
 		ScrapeSparkAccum = 0.0f;
 		const int32 Count = VDS::ScrapeSparkCount(SpeedKmh);
 		// The rims on the ground share one throw between them, and each has at least 2.
-		const int32 Rims = static_cast<int32>(FMath::CountBits(RimContactMask));
+		const int32 Rims = static_cast<int32>(FMath::CountBits(static_cast<uint32>(RimContactMask)));
 		const int32 PerRim = FMath::Max(2, Count / FMath::Max(1, Rims));
 		for (int32 i = 0; i < 4; ++i)
 		{
