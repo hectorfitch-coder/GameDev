@@ -616,6 +616,39 @@ void SVDSPauseMenu::BuildGraphicsRows()
 			[this](int32) { Draft.bRayTracing = !Draft.bRayTracing; });
 	}
 
+	auto SaveLook = []()
+	{
+		UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
+		const IConsoleVariable* Blur = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.MotionBlur"));
+		if (Blur) Settings->MotionBlur = Blur->GetFloat();
+		Settings->bPlanarReflections = CVarInt(TEXT("vds.PlanarReflections"), 1) != 0;
+		Settings->bLookChosen = true;
+		VDSGraphics::Save();
+	};
+	AddSelector(TEXT("Motion blur"), TEXT("Shown when you resume; needs Post-processing at Medium or higher"),
+		[]()
+		{
+			const IConsoleVariable* Blur = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.MotionBlur"));
+			const float Strength = Blur ? Blur->GetFloat() : 0.0f;
+			return FString(Strength <= 0.0f ? TEXT("Off") : Strength < 0.3f ? TEXT("Low") : Strength < 0.5f ? TEXT("Medium") : TEXT("High"));
+		},
+		[SaveLook](int32 Direction)
+		{
+			if (IConsoleVariable* Blur = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.MotionBlur")))
+			{
+				// In hundredths, as StepValue takes numbers less than a half apart for the same.
+				Blur->Set(StepValue({ 0.0f, 20.0f, 35.0f, 60.0f }, Blur->GetFloat() * 100.0f, Direction) / 100.0f, ECVF_SetByConsole);
+				SaveLook();
+			}
+		});
+	AddSelector(TEXT("Puddle mirror"), TEXT("Draws the scene twice in rain; needs Reflections at High or higher"),
+		[]() { return FString(CVarInt(TEXT("vds.PlanarReflections"), 1) != 0 ? TEXT("On") : TEXT("Off")); },
+		[SaveLook](int32)
+		{
+			SetCVarInt(TEXT("vds.PlanarReflections"), CVarInt(TEXT("vds.PlanarReflections"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+
 	AddSelector(TEXT("FPS counter"), TEXT("Shown when you resume; no need to apply"),
 		[]() { return FString(UVDSPlayerSettings::Get()->bShowFps ? TEXT("On") : TEXT("Off")); },
 		[](int32)

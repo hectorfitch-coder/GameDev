@@ -58,7 +58,19 @@ UVDSPlayerSettings* UVDSPlayerSettings::Get()
 void UVDSPlayerSettings::ApplyGameplayCvars() const
 {
 	// The speed test measures what the launcher set, not this player's saved choices.
-	if (!bGameplayChosen || UVDSSpeedTestSubsystem::IsRequested()) return;
+	if (UVDSSpeedTestSubsystem::IsRequested()) return;
+	if (bLookChosen)
+	{
+		if (IConsoleVariable* Blur = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.MotionBlur")))
+		{
+			Blur->Set(FMath::Clamp(MotionBlur, 0.0f, 1.0f), ECVF_SetByGameSetting);
+		}
+		if (IConsoleVariable* Planar = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.PlanarReflections")))
+		{
+			Planar->Set(bPlanarReflections ? 1 : 0, ECVF_SetByGameSetting);
+		}
+	}
+	if (!bGameplayChosen) return;
 	if (IConsoleVariable* Gore = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.Gore")))
 	{
 		Gore->Set(bGore ? 1 : 0, ECVF_SetByGameSetting);

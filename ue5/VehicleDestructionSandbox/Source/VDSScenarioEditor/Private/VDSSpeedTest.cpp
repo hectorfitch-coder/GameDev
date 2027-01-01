@@ -80,6 +80,18 @@ namespace
 		{ TEXT("Hidden: instanced meshes"),           TEXT("ShowFlag.InstancedStaticMeshes 0") },
 		{ TEXT("Hidden: static and instanced"),       TEXT("ShowFlag.StaticMeshes 0") },
 		{ TEXT("Hidden: people's bodies and clothes"), TEXT("ShowFlag.SkeletalMeshes 0") },
+		// The look of the world. Compare each with the row before it.
+		{ TEXT("New look, golden hour"),              TEXT("vds.ForceTime 1; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, golden hour"),              TEXT("vds.ForceTime 1; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("New look, noon"),                     TEXT("vds.ForceTime 0; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, noon"),                     TEXT("vds.ForceTime 0; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("New look, dusk"),                     TEXT("vds.ForceTime 2; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, dusk"),                     TEXT("vds.ForceTime 2; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("New look, midnight"),                 TEXT("vds.ForceTime 3; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, midnight"),                 TEXT("vds.ForceTime 3; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("Rain with the puddle mirror"),        TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.ReflectionQuality 2"), false, true },
+		{ TEXT("Rain without the puddle mirror"),     TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.ReflectionQuality 2; vds.PlanarReflections 0"), false, true },
+		{ TEXT("Rain, old look"),                     TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.ReflectionQuality 2; vds.Look 0"), false, true },
 	};
 
 	constexpr double SettleSeconds = 2.5;

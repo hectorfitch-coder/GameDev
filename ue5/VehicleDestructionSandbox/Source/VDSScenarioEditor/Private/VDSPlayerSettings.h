@@ -35,6 +35,10 @@ public:
 	UPROPERTY(config) int32 WindowMode = 0;
 	UPROPERTY(config) bool bShowFps = false;
 
+	UPROPERTY(config) bool bLookChosen = false;
+	UPROPERTY(config) float MotionBlur = 0.35f;
+	UPROPERTY(config) bool bPlanarReflections = true;
+
 	UPROPERTY(config) bool bGore = true;
 	UPROPERTY(config) int32 RoadPeople = 1;
 	UPROPERTY(config) bool bAutoSlowMo = true;
@@ -52,7 +56,7 @@ public:
 
 	static UVDSPlayerSettings* Get();
 
-	/** Sets vds.Gore and vds.RoadPeople from the saved choice. A later console or -ExecCmds value still wins. */
+	/** Sets vds.Gore, vds.RoadPeople, vds.MotionBlur and vds.PlanarReflections from the saved choice. A later console or -ExecCmds value still wins. */
 	void ApplyGameplayCvars() const;
 };
 

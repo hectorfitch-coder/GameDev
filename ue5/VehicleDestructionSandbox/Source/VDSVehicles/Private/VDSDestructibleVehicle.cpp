@@ -459,6 +459,9 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 		{
 			Light->SetCastShadows(!bInAIControlled);
 			Light->SetAttenuationRadius(bInAIControlled ? 2500.0f : 6500.0f);
+			// Lamps as wide as a real one give soft edges, and the player's beams show in the air.
+			Light->SetSourceRadius(7.0f);
+			Light->SetVolumetricScatteringIntensity(bInAIControlled ? 1.0f : 1.8f);
 		}
 	}
 
