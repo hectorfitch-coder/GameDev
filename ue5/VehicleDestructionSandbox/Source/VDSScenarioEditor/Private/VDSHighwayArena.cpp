@@ -447,7 +447,18 @@ static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 static TAutoConsoleVariable<int32> CVarVDSCityTrim(
 	TEXT("vds.CityTrim"), 3,
 	TEXT("Savings in the cheap city, added together. 1: leave out the towers' back walls, which the road never sees. 2: plain boxes cast each tower's shadow. ")
-	TEXT("Applies on the next layout build or restart."));
+	TEXT("Only on DirectX 11. Applies on the next layout build or restart."));
+namespace
+{
+	/**
+	 * Shader model 6 (DirectX 12) can have Nanite, which draws the towers' pieces cheaply, and Lumen, whose rays would
+	 * find a missing back wall. So the towers stay whole there.
+	 */
+	int32 WantedCityTrim(const UWorld& World)
+	{
+		return World.GetFeatureLevel() < ERHIFeatureLevel::SM6 ? CVarVDSCityTrim.GetValueOnGameThread() : 0;
+	}
+}
 #if !UE_BUILD_SHIPPING
 static TAutoConsoleVariable<int32> CVarVDSSceneryReport(
 	TEXT("vds.SceneryReport"), 0,
@@ -1729,7 +1740,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 	SkylineViewScale = ViewDistanceScale();
 
 	CityDetailBuilt = CVarVDSCityDetail.GetValueOnGameThread();
-	CityTrimBuilt = CVarVDSCityTrim.GetValueOnGameThread();
+	CityTrimBuilt = WantedCityTrim(*World);
 	TrimmedPieces = 0;
 	const bool bCheap = CityDetailBuilt == 1;
 	if (CityDetailBuilt <= 0) return;
@@ -2820,7 +2831,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::BuildScenario(int32 VehicleCount)
 AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeForStaging)
 {
 	bIsStagingFrozen = bFreezeForStaging;
-	if (CityDetailBuilt >= 0 && (CityDetailBuilt != CVarVDSCityDetail.GetValueOnGameThread() || CityTrimBuilt != CVarVDSCityTrim.GetValueOnGameThread()))
+	if (CityDetailBuilt >= 0 && (CityDetailBuilt != CVarVDSCityDetail.GetValueOnGameThread() || CityTrimBuilt != WantedCityTrim(*GetWorld())))
 	{
 		BuildUrbanSkyline();
 	}
