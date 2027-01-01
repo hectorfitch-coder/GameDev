@@ -35,7 +35,7 @@ namespace VDS
 		bool bCruising = false; // undamaged traffic under way along the road; anything else is in the way or wrecked
 		bool bInView = false;
 		float HalfAcrossCm = 100.0f; // half of what it covers across the road, as it lies now
-		bool bFixed = false; // a prop, or a vehicle the player placed: only in the way
+		bool bFixed = false; // a prop, a vehicle the player placed or a runaway lorry: never moved or taken away
 		bool bQueued = false; // undamaged traffic that is standing because it must: it will move on, so it is no wreck
 	};
 

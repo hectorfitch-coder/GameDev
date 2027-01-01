@@ -20,6 +20,7 @@ namespace VDS
 	constexpr float FlowStandingMps = 2.0f;
 	constexpr float FlowChangeWaitSec = 3.0f;     // between two lane changes
 	constexpr float FlowSidewaysMps = 1.8f;       // across the road, at most
+	constexpr float FlowLongSidewaysMps = 1.2f;   // for a long vehicle
 	constexpr float FlowMostTurnDeg = 30.0f;      // off the road's direction, when slow
 	constexpr float FlowLongCm = 350.0f;          // half length from which a vehicle turns too slowly to pull out from a stand
 	constexpr float FlowLongRoomCm = 4500.0f;     // and wants this much road to change lane in,
@@ -33,6 +34,7 @@ namespace VDS
 		float HalfAlongCm = 220.0f;  // half of what it covers along and across the road, as it lies now; for one that drives, as if straight
 		float HalfAcrossCm = 95.0f;
 		float SpeedMps = 0.0f;       // along the road, now
+		float YawDeg = 0.0f;         // off the road's direction, now
 		float WantedMps = 0.0f;      // what it drives at with nothing in its way
 		float LaneY = 0.0f;          // the lane it is in or moving to
 		float SinceChangeSec = 1000.0f;
@@ -46,8 +48,7 @@ namespace VDS
 	{
 		float TargetMps = 0.0f;      // what to hand to the cruise control: 0 is brakes on
 		float LaneY = 0.0f;
-		float TrackY = 0.0f;         // where across the road to steer for now, and which way to face: 0 is along it
-		float HeadingDeg = 0.0f;
+		float HeadingDeg = 0.0f;     // to ask for from where it is now: 0 is along the road. Further than wanted for a long vehicle, which answers slowly
 		bool bChangesLane = false;   // from this step on
 	};
 

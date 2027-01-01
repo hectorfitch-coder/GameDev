@@ -1208,6 +1208,7 @@ void AVDSHighwayArena::FeedTraffic()
 		Entry.bQueued = bDriving && !Entry.bCruising && Flow;
 		if (Entry.bCruising) Entry.SpeedMps = CruiseMps;
 		Entry.bFixed = StagedVehicles.ContainsByPredicate([V](const FVDSStagedVehicleDef& Def) { return Def.bPlaced && Def.Actor.Get() == V; });
+		if (const FFlowState* Any = bFlowing ? FlowStates.Find(V) : nullptr) Entry.bFixed |= !Any->bPlans && !V->bYieldedToPhysics; // a runaway
 		FTransform Body;
 		FVector Half;
 		V->GetStrikeBox(Body, Half);
@@ -1394,6 +1395,7 @@ void AVDSHighwayArena::FlowTraffic()
 			{
 				Entry.bDrives = Flow->WantedMps > 0.1f && FMath::Abs(V->GetActorRotation().Yaw) <= 60.0f;
 				Entry.WantedMps = Flow->WantedMps;
+				Entry.YawDeg = static_cast<float>(V->GetActorRotation().Yaw);
 				Entry.LaneY = V->LaneCenterYCm;
 				Entry.SinceChangeSec = Flow->SinceChangeSec;
 				Entry.bLate = Flow->bLate;
@@ -1414,7 +1416,7 @@ void AVDSHighwayArena::FlowTraffic()
 	}
 	for (const AVDSCrashProp* Prop : SpawnedProps)
 	{
-		if (!Prop) continue;
+		if (!Prop || Prop->bIsBreakablePole) continue; // the poles stand beside the road
 		const VDS::Size2 Half = VDS::GetPropHalfSize(static_cast<VDS::LayoutPropType>(Prop->PropType));
 		const double Yaw = FMath::DegreesToRadians(Prop->GetActorRotation().Yaw);
 		const double Sin = FMath::Abs(FMath::Sin(Yaw));
@@ -1437,7 +1439,7 @@ void AVDSHighwayArena::FlowTraffic()
 		FFlowState& Flow = FlowStates[V];
 		Flow.SinceChangeSec = Order.bChangesLane ? 0.0f : Flow.SinceChangeSec + VDS::FlowStepSec;
 		V->LaneCenterYCm = Order.LaneY;
-		V->SetDesiredHeading(Order.HeadingDeg, FVector(V->GetActorLocation().X, Order.TrackY, 0.0));
+		V->SetDesiredHeading(Order.HeadingDeg, V->GetActorLocation());
 		// One that waits is let go to sleep, so it has to be woken.
 		if (V->TargetCruiseSpeedMps <= 0.1f && Order.TargetMps > 0.1f) V->ChassisBox->WakeAllRigidBodies();
 		V->TargetCruiseSpeedMps = Order.TargetMps;
@@ -2761,12 +2763,21 @@ void AVDSHighwayArena::SetLayoutSettings(EVDSCrashPreset Preset, const VDS::Layo
 	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
 	{
 		AVDSDestructibleVehicle* V = Cast<AVDSDestructibleVehicle>(Def.Actor.Get());
-		if (!V || !V->bAIControlled) continue;
+		if (!V || !V->bAIControlled || FindFlowState(V)) continue;
 		const float CruiseMps = StagedTrafficSpeedMps * Def.SpeedFactor;
 		SetCruiseSpeed(V, CruiseMps);
 	}
 	// Vehicles sent after the player are not in the staged list.
-	if (!bFeeding && !bFlowing) return;
+	if (bFlowing)
+	{
+		// Each keeps its share of the speed. Runaways keep theirs whole.
+		for (auto& Flow : FlowStates)
+		{
+			if (Flow.Value.bPlans) Flow.Value.WantedMps *= Clamped.SpeedKmh / Before.SpeedKmh;
+		}
+		return;
+	}
+	if (!bFeeding) return;
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
 		if (!V || !V->bAIControlled

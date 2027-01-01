@@ -2337,6 +2337,9 @@ namespace
 			float Yaw = 0.0f; // radians
 			float YawRate = 0.0f;
 			float Still = 0.0f;
+			bool bShoved = false; // the player has driven into it
+			float FromX = 0.0f; // where it was given its order
+			float FromY = 0.0f;
 		};
 		std::vector<VDS::FlowVehicle> Cars; // the player first
 		std::vector<Motion> Moves;          // as Cars
@@ -2358,20 +2361,30 @@ namespace
 			V.X = X;
 			V.Y = V.LaneY = Y;
 			V.HalfAlongCm = HalfAlong;
-			V.HalfAcrossCm = HalfAlong > 400.0f ? 125.0f : 95.0f;
+			V.HalfAcrossCm = HalfAlong > 400.0f ? 128.0f : 95.0f;
 			V.SpeedMps = V.WantedMps = Speed;
 			V.bDrives = true;
 			const float Draw = 0.618034f * static_cast<float>(++Drivers);
 			V.bLate = Draw - std::floor(Draw) < LateShare;
 			Cars.push_back(V);
 		};
-		for (const VDS::LayoutVehicle& V : VDS::DesignLayout(Layout, Count, SpeedKmh, VDS::VehicleCategory::SUV).Vehicles)
+		const auto HalfLength = [](VDS::VehicleCategory Category)
 		{
+			return Category == VDS::VehicleCategory::Lorry ? 825.0f : Category == VDS::VehicleCategory::Bus ? 600.0f : Category == VDS::VehicleCategory::Van ? 290.0f : 235.0f;
+		};
+		std::vector<VDS::VehicleCategory> Kinds;
+		VDS::TrafficPlan Plan = VDS::DesignLayout(Layout, Count, SpeedKmh, VDS::VehicleCategory::SUV);
+		std::vector<VDS::Size2> Sizes;
+		for (const VDS::LayoutVehicle& V : Plan.Vehicles) Sizes.push_back({ HalfLength(V.Category), 110.0f });
+		VDS::SpaceLayout(Plan, Sizes, {});
+		for (const VDS::LayoutVehicle& V : Plan.Vehicles)
+		{
+			if (!V.bPlayer) Kinds.push_back(V.Category);
 			if (V.bPlayer || V.SpeedShare <= 0.0f) continue;
 			bool bFree = std::abs(V.X - PlayerX) > 1500.0f || std::abs(V.Y - PlayerY) > 250.0f;
 			for (const VDS::FlowVehicle& W : Lying) bFree &= std::abs(W.Y - V.Y) > 400.0f || (std::abs(W.X - V.X) > 1500.0f && (W.X < V.X || W.X - V.X > VDS::RoomNeededCm(Cruise, 0.0f) + 1000.0f));
 			if (PlayerSpeed < 1.0f && V.X < PlayerX && PlayerX - V.X < VDS::RoomNeededCm(Cruise, 0.0f) + 1000.0f) bFree = false;
-			if (bFree) AddCar(V.X, V.Y, Cruise * V.SpeedShare, 230.0f);
+			if (bFree) AddCar(V.X, V.Y, Cruise * V.SpeedShare, HalfLength(V.Category));
 		}
 		for (const VDS::FlowVehicle& W : Lying) Cars.push_back(W);
 		std::vector<VDS::FlowOrder> Orders;
@@ -2426,10 +2439,16 @@ namespace
 				{
 					for (const VDS::FlowVehicle& V : Cars) Out.bPlacedWell &= std::abs(V.Y - Step.LaneY) > 200.0f || std::abs(V.X - Step.X) >= VDS::FeedClearCm;
 					Out.bPlacedWell &= Step.X > VDS::Road::MinX && Step.X < VDS::Road::MaxX - VDS::EndZoneCm;
-					AddCar(Step.X, Step.LaneY, Step.SpeedMps, Turn % 7 == 0 ? 600.0f : 230.0f);
+					AddCar(Step.X, Step.LaneY, Step.SpeedMps, HalfLength(Kinds[static_cast<size_t>(Turn) % Kinds.size()]));
 					Moves.emplace_back();
 				}
 				Since += VDS::FlowStepSec;
+				for (size_t i = 1; i < Cars.size(); ++i)
+				{
+					Cars[i].YawDeg = Moves[i].Yaw * 57.29578f;
+					Moves[i].FromX = Cars[i].X;
+					Moves[i].FromY = Cars[i].Y;
+				}
 				Orders = VDS::PlanTrafficFlow(Cars, Grip);
 				for (size_t i = 1; i < Cars.size(); ++i)
 				{
@@ -2455,7 +2474,7 @@ namespace
 				// Its steering and the torque that turns it, against the tyres. The steering holds for the frame.
 				Motion& M = Moves[i];
 				const float Heading = Orders[i].HeadingDeg / 57.29578f;
-				const float Lateral = (Orders[i].TrackY - V.Y) * std::cos(Heading);
+				const float Lateral = (M.FromY - V.Y) * std::cos(Heading) - (M.FromX - V.X) * std::sin(Heading);
 				const float Steer = Target <= 0.1f ? 0.0f : std::clamp(0.002f * Lateral + 0.025f * (Heading - M.Yaw) * 57.29578f, -0.6f, 0.6f);
 				const float Inertia = (V.HalfAlongCm * V.HalfAlongCm + V.HalfAcrossCm * V.HalfAcrossCm) / 3.0f;
 				const float Arm = 0.62f * V.HalfAlongCm;
@@ -2483,7 +2502,8 @@ namespace
 					if (k == i || std::abs(W.X - V.X) > W.HalfAlongCm + V.HalfAlongCm + 200.0f
 						|| !VDS::BoxesTouch({ V.X, V.Y, M.Yaw * 57.29578f, { V.HalfAlongCm, V.HalfAcrossCm } },
 							{ W.X, W.Y, Moves[k].Yaw * 57.29578f, { W.HalfAlongCm, W.HalfAcrossCm } }, 0.0f)) continue;
-					if (k == 0 && PlayerSpeed > V.SpeedMps) continue; // the player's own doing
+					if (k == 0 && PlayerSpeed > V.SpeedMps) M.bShoved = true;
+					if (k == 0 && M.bShoved) continue; // the player's own doing, and it goes on inside the player here
 					const VDS::FlowVehicle* Cause = W.X > V.X || !W.bDrives ? &V : &W;
 					if (k == 0) ++Out.HitPlayer;
 					if (Cause->bLate) ++Out.LateHits;

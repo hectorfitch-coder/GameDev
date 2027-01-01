@@ -48,8 +48,9 @@ namespace VDS
 			return ItsMin < MyMax + FlowSideGapCm && ItsMax > MyMin - FlowSideGapCm;
 		}
 
-		/** The fastest the vehicle can go if it keeps to, or moves to, the lane at LaneY. OutGap is how far off what holds it up is. */
-		float LaneSpeed(const std::vector<FlowVehicle>& Vehicles, size_t Index, float LaneY, float Brake, bool bMoving, float* OutGap = nullptr)
+		/** The fastest the vehicle can go if it keeps to, or moves to, the lane at LaneY, or will have to LeadCm further on. OutGap is how far off what holds it up is. */
+		float LaneSpeed(const std::vector<FlowVehicle>& Vehicles, size_t Index, float LaneY, float Brake, bool bMoving,
+			float LeadCm = 0.0f, float* OutGap = nullptr)
 		{
 			const FlowVehicle& Me = Vehicles[Index];
 			FlowVehicle InLane = Me;
@@ -63,12 +64,12 @@ namespace VDS
 				// Already side by side and only brushing past: nothing ahead to stop for.
 				if (Gap < 0.0f && Other.X - Me.X < 0.5f * Me.HalfAlongCm) continue;
 				const bool bLeaving = bMoving && !IsInWay(InLane, LaneY, Other);
-				float Stop = Other.bObstacle ? FlowObstacleGapCm : FlowQueueGapCm;
-				if (bLeaving) Stop = Me.SinceChangeSec > FlowStuckSec ? 0.5f * FlowPassingGapCm : FlowPassingGapCm;
 				const bool bStanding = Other.SpeedMps < FlowStandingMps;
+				float Stop = Other.bObstacle || (Other.bPlayer && bStanding) ? FlowObstacleGapCm : FlowQueueGapCm;
+				if (bLeaving) Stop = Me.SinceChangeSec > FlowStuckSec ? 0.5f * FlowPassingGapCm : FlowPassingGapCm;
 				if (Me.bLate && !Other.bPlayer && (Other.bObstacle || bStanding)
 					&& Gap > FlowLateShare * 100.0f * Me.SpeedMps * Me.SpeedMps / (2.0f * Brake)) continue;
-				const float Safe = SafeSpeedMps(Gap - Stop, Other.SpeedMps, Brake);
+				const float Safe = SafeSpeedMps(Gap - Stop - LeadCm, Other.SpeedMps, Brake);
 				if (Safe >= Speed) continue;
 				Speed = Safe;
 				if (OutGap) *OutGap = Gap;
@@ -106,27 +107,30 @@ namespace VDS
 		{
 			FlowVehicle& Me = Vehicles[i];
 			FlowOrder& Order = Orders[i];
-			Order = { Me.WantedMps, Me.LaneY, Me.LaneY, 0.0f, false };
+			Order = { Me.WantedMps, Me.LaneY, 0.0f, false };
 			if (!Me.bDrives) continue;
 
 			bool bChanging = IsChanging(Me);
-			float Gap = 1.0e9f;
-			float Safe = LaneSpeed(Vehicles, i, Me.LaneY, Brake, bChanging, &Gap);
+			float Safe = LaneSpeed(Vehicles, i, Me.LaneY, Brake, bChanging);
+			// A long vehicle looks for another lane sooner.
 			const bool bLong = Me.HalfAlongCm > FlowLongCm;
+			const float Lead = bLong ? FlowLongRoomCm : 0.0f;
+			float Gap = 1.0e9f;
+			const float Ahead = LaneSpeed(Vehicles, i, Me.LaneY, Brake, bChanging, Lead, &Gap);
 			const bool bStuck = bChanging && Me.SpeedMps < 0.5f && Me.SinceChangeSec >= FlowStuckSec && Safe < 1.0f;
-			const bool bHeldUp = !bChanging && Me.SinceChangeSec >= FlowChangeWaitSec && Safe < 0.75f * Me.WantedMps && Gap < FlowLookCm
+			const bool bHeldUp = !bChanging && Me.SinceChangeSec >= FlowChangeWaitSec && Ahead < 0.75f * Me.WantedMps && Gap < FlowLookCm
 				&& (bLong ? Gap > FlowLongRoomCm && Me.SpeedMps >= FlowLongMps : Gap > 0.8f * FlowObstacleGapCm);
 			if (bStuck || (bHeldUp && !Me.bLate))
 			{
 				const int Lane = NearLaneIndex(Me.LaneY);
-				float Best = std::max(Safe + 2.0f, 1.3f * Safe);
+				float Best = std::max(Ahead + 2.0f, 1.3f * Ahead);
 				for (const int Next : { Lane + 1, Lane - 1 })
 				{
 					if (Next < 0 || Next > 3) continue;
 					// As if already across, for what the lane offers; then whether it can get there.
 					const float Y = Me.Y;
 					Me.Y = Road::LaneY[Next];
-					const float Offers = LaneSpeed(Vehicles, i, Road::LaneY[Next], Brake, false);
+					const float Offers = LaneSpeed(Vehicles, i, Road::LaneY[Next], Brake, false, Lead);
 					Me.Y = Y;
 					if (Offers <= Best || !HasRoomBehind(Vehicles, i, Road::LaneY[Next])) continue;
 					if (LaneSpeed(Vehicles, i, Road::LaneY[Next], Brake, true) < std::min(FlowStandingMps + 0.5f, Me.SpeedMps)) continue;
@@ -142,11 +146,12 @@ namespace VDS
 				}
 			}
 
-			// Across the road at a steady pace, straightening up over the last of the way.
-			const float Across = Me.LaneY - Me.Y;
-			const float Turn = std::min(FlowMostTurnDeg, std::asin(std::min(1.0f, FlowSidewaysMps / std::max(Me.SpeedMps, FlowSidewaysMps))) * 57.29578f);
-			Order.HeadingDeg = bChanging || std::fabs(Across) > 30.0f ? Turn * std::clamp(Across / 120.0f, -1.0f, 1.0f) : 0.0f;
-			Order.TrackY = Me.Y + std::clamp(Across, -60.0f, 60.0f);
+			// Across the road at a steady pace, easing off over the last of the way.
+			const float Pace = (bLong ? 0.5f : 0.9f) * 0.01f * (Me.LaneY - Me.Y);
+			const float Most = bLong ? FlowLongSidewaysMps : FlowSidewaysMps;
+			const float Turn = std::clamp(57.29578f * std::asin(std::clamp(std::clamp(Pace, -Most, Most) / std::max(Me.SpeedMps, 1.0f), -1.0f, 1.0f)), -FlowMostTurnDeg, FlowMostTurnDeg);
+			const float Push = std::clamp(Me.HalfAlongCm * Me.HalfAlongCm / (240.0f * 240.0f), 1.0f, 10.0f);
+			Order.HeadingDeg = std::clamp(Me.YawDeg + Push * (Turn - Me.YawDeg), -60.0f, 60.0f);
 
 			if (Safe >= Me.SpeedMps)
 			{
