@@ -248,3 +248,12 @@
   3 vehicles hit and 34 to 35 parts. The menu opened, moved to Controls and closed by keyboard. Native tests 53 of 53. DX12, an
   RTX card, a controller and changing graphics settings were not tested.
 - **DLSS packaging script** calls the engine's x64 .NET directly, because the batch files pick the ARM one on this laptop.
+
+## 2027-01-01 (Test 5 on an AWS RTX server)
+
+- Ran `dlss-suv-test-5` on one `g7e.2xlarge` Spot server in London (RTX PRO 6000 Blackwell, driver 621.47, DX12). It cost about $1 and has been deleted.
+- In the pictures, parked cars appear and are painted with both launchers. DLSS and frame generation (x2) switched on.
+- At maximum settings, 1080p, no frame generation: parked traffic 132 fps with shared meshes, 85 with the Safe launcher. Crash into traffic: 114 and 87.
+- The first rows of the speed test are low while shaders compile: "Maximum" read 75 fps, and 132 when repeated. Don't compare early rows with late ones.
+- **Fault:** on a fresh PC the game won't start without a C++ runtime newer than 14.44. Version 14.52 works. The package has no prerequisite installer.
+- Added `tools/aws-test`, the scripts for the run. A warmed-up repeat of the test was lost because the server was deleted too early.

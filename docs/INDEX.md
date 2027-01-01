@@ -5,6 +5,7 @@
 
 ## Status Snapshot
 
+- **RTX check (1 January 2027, `ADR-026`):** test 5 draws its cars correctly on an RTX card. Scripts: `tools/aws-test`. Fix the missing C++ runtime before test 6.
 - **Playable build:** GitHub release `test-3` (real broken parts, less bounce, ragdolls and injuries, traffic variety, pause menu). Not measured on an RTX card.
 - **In progress:** DLSS build (`feature/dlss`, separate release) and the fully destructible SUV (`feature/destructible-suv`).
 - **Next:** feedback from the RTX PC, the DLSS test there, then the short cloud streaming test.

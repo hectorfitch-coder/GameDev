@@ -215,3 +215,9 @@ it has been tested on an RTX card. The cloud streaming test uses the normal buil
 The owner asked for the `SUVDamage` car from the SUV session to be drivable in the game, with its known faults left for later.
 It is about 800,000 triangles with one detail level, so traffic keeps the simpler merged SUV. Its source files and plugin are
 kept out of the public repository unless the owner decides otherwise. Work is on `feature/destructible-suv`.
+
+## ADR-026: AWS is for testing graphics; builds stay on the laptop (1 January 2027)
+
+- **Decision (owner):** use AWS for now only to test finished builds at high graphics. The laptop builds overnight.
+- The owner agrees the cost before each run. SUV originals and the damage plugin's source stay off AWS.
+- This replaces the hold on AWS use from 31 December 2026 for these tests only.
