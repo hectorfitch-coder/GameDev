@@ -310,6 +310,15 @@ namespace VDS
 		if (!bStruck && X * X + Y * Y > DrivenMoveCm * DrivenMoveCm) bDriven = true;
 	}
 
+	void ChallengeRun::NoteVelocity(const Vec3& Velocity, float DeltaSeconds)
+	{
+		if (!IsRunning()) return;
+		const float Speed = std::sqrt(Velocity.x * Velocity.x + Velocity.y * Velocity.y);
+		const bool bOwnBlast = LastBlastAt >= 0.0f && Elapsed - LastBlastAt < 0.5f;
+		if (LastSpeed >= 0.0f && !bOwnBlast && Speed - LastSpeed > ShoveCmPerSec + EngineCmPerSec2 * DeltaSeconds) ShovedAt = Elapsed;
+		LastSpeed = Speed;
+	}
+
 	void ChallengeRun::SetInvolved()
 	{
 		if (!IsRunning()) return;
@@ -338,7 +347,7 @@ namespace VDS
 			ShovedAt = Elapsed;
 			return;
 		}
-		if (Met.bHit || !bDriven || Own < OwnHitCmPerSec
+		if (Met.bHit || !bDriven || Own < OwnHitCmPerSec || Own + Theirs < OwnHitCmPerSec
 			|| Elapsed - LastInputAt > OwnHitInputSeconds || Elapsed - ShovedAt <= ShovedSeconds) return;
 		Met.bHit = true;
 		KeepChain();

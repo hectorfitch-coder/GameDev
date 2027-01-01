@@ -187,6 +187,12 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 		Bot.StartY = static_cast<float>(Vehicle->GetActorLocation().Y);
 	}
 
+	if (const bool bScoring = Run.IsInvolved() && Run.IsChainLive(); Run.GetSpec().ChainSeconds > 0.0f && bScoring != Bot.bScoring)
+	{
+		Bot.bScoring = bScoring;
+		UE_LOG(LogTemp, Display, TEXT("[VDSModeBot] Scoring %s at %.1f s, score %.0f, wrecks %d"),
+			bScoring ? TEXT("on") : TEXT("off"), Run.GetElapsed(), Run.GetScore(), Run.GetWrecks());
+	}
 	if (Run.GetState() == VDS::ChallengeState::Finished)
 	{
 		UE_LOG(LogTemp, Display, TEXT("[VDSModeBot] %s,%s,%s,%d,%d,%.0f,%s,%d,%d,%d,%.2f,%s,%.3f,%d"),

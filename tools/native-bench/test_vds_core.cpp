@@ -1169,6 +1169,23 @@ namespace
 			const bool bOnce = !Run.IsChainLive();
 			Run.NoteContact(22, Driving, { -700.0f, 0.0f, 0.0f }, Ahead);
 			Damage(Run, 22);
+			const bool bHeadOn = Run.IsChainLive();
+			Advance(Run, Chain + 0.5f);
+			// At rest against a wreck that is rammed, and so jolted into the next; then nudging traffic at its own speed.
+			Run.NoteInput(1.0f, false);
+			Run.NoteVelocity(Still, 0.033f);
+			Run.NoteVelocity({ 30.0f, 0.0f, 0.0f }, 0.033f);
+			Run.NoteVelocity(Driving, 0.033f);
+			Run.NoteContact(25, Driving, Still, Ahead);
+			const bool bJolted = !Run.IsChainLive();
+			Advance(Run, 2.0f);
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(26, { 1950.0f, 0.0f, 0.0f }, { 1900.0f, 0.0f, 0.0f }, Ahead);
+			const bool bNudge = !Run.IsChainLive();
+			// Pulling away hard is no shove, and nor is the kick of a blast.
+			for (float Speed = 800.0f; Speed < 1500.0f; Speed += 40.0f) Run.NoteVelocity({ Speed, 0.0f, 0.0f }, 0.033f);
+			Run.NoteContact(27, Driving, Still, Ahead);
+			Check(bHeadOn && bJolted && bNudge && Run.IsChainLive(), "A jolt into another vehicle is not the player's hit, nor is a nudge at its own speed");
 			Check(bShoved && bPassing && bHit && bOnce && Run.IsChainLive() && Run.GetWrecks() == 3,
 				"Only driving into another vehicle starts them scoring again, not being run into, shoved or passing by");
 			Check(bNoCashIn, "What was wrecked while nothing scored earns no wreck bonus or blast later");

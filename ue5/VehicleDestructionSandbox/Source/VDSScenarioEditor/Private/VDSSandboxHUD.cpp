@@ -350,7 +350,7 @@ void AVDSSandboxHUD::DrawHUD()
 				if (Spec.ChainSeconds > 0.0f && Run.IsInvolved() && !Run.IsFinalSettle())
 				{
 					if (Run.IsChainLive()) AddBanner(FString::Printf(TEXT("Crashes score for %.0f s"), FMath::CeilToFloat(Run.GetChainLeft())), FLinearColor(0.45f, 0.96f, 0.62f));
-					else AddBanner(TEXT("NOT SCORING: hit another or blast"), FLinearColor(1.0f, 0.45f, 0.36f));
+					else AddBanner(Run.GetBlastsHeld() > 0 ? TEXT("NOT SCORING: hit another or blast") : TEXT("NOT SCORING: hit another vehicle"), FLinearColor(1.0f, 0.45f, 0.36f));
 				}
 				const int32 Medal = static_cast<int32>(Run.GetMedal());
 				AddBanner(!Challenge->IsStandardSettings() ? FString(CustomSettingsText)
@@ -541,7 +541,9 @@ void AVDSSandboxHUD::DrawHUD()
 			MarkerLabel = FString::Printf(TEXT("%d m"), WholeMetres);
 			GetTextSize(MarkerLabel, MarkerSize.X, MarkerSize.Y, Font);
 		}
-		const FVector2f LabelAt = Tip - Way * (Length + 12.0f * S);
+		// Clear of the arrow whichever way it points.
+		const float LabelHalf = 0.5f * (FMath::Abs(Way.X) * MarkerSize.X + FMath::Abs(Way.Y) * MarkerSize.Y);
+		const FVector2f LabelAt = Tip - Way * (Length + 4.0f * S + LabelHalf);
 		DrawText(MarkerLabel, TitleColor, LabelAt.X - MarkerSize.X * 0.5f, LabelAt.Y - MarkerSize.Y * 0.5f, Font);
 	}
 

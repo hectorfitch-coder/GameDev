@@ -368,7 +368,7 @@ void UVDSFarTraffic::Draw(bool bStill)
 	}
 
 	if (!FrontLamps || !RearLamps || Cars.empty()) return;
-	const FVector LampScale(0.06f, 0.26f, 0.1f); // of a 1 m cube
+	const FVector LampScale(0.06f, 0.2f, 0.1f); // of a 1 m cube
 	for (const bool bFront : { true, false })
 	{
 		Places.Reset();
@@ -378,7 +378,7 @@ void UVDSFarTraffic::Draw(bool bStill)
 			const FBox& Bounds = LookBounds[Cars[i].Look];
 			const double Along = bFront ? Bounds.Max.X - 2.0 : Bounds.Min.X + 2.0;
 			const double Height = Bounds.Min.Z + FMath::Min(75.0, Bounds.GetSize().Z * 0.45);
-			const double Across = Bounds.GetSize().Y * 0.3;
+			const double Across = Bounds.GetSize().Y * 0.25; // the size takes in the mirrors, and the nose narrows
 			for (const double Side : { -Across, Across })
 			{
 				const FTransform Lamp(FQuat::Identity, FVector(Along, Side, Height), LampScale);

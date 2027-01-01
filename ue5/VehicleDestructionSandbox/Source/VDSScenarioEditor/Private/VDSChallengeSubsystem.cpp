@@ -219,6 +219,7 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 		{
 			Run.NoteInput(Player->ThrottleInput, Player->bBoost);
 			Run.NotePosition(ToCore(Player->GetActorLocation()));
+			if (Player->ChassisBox) Run.NoteVelocity(ToCore(Player->ChassisBox->GetPhysicsLinearVelocity()), DeltaTime);
 		}
 		CheckContact(*Current);
 		if (Run.GetSpec().ChainSeconds > 0.0f)
@@ -324,7 +325,13 @@ void UVDSChallengeSubsystem::NoteContact(const VDS::OrientedBox& PlayerBox, cons
 		const FVector* Last = LastVelocities.Find(Of.GetUniqueID());
 		return ToCore(Last ? *Last : Of.ChassisBox ? Of.ChassisBox->GetPhysicsLinearVelocity() : FVector::ZeroVector);
 	};
-	Run.NoteContact(Vehicle.GetUniqueID(), Before(Player), Before(Vehicle), VDS::ContactDirection(PlayerBox, GetBodyBox(Vehicle)));
+	// By now they may be some way into each other, so see which faces were to meet from where they were a frame ago.
+	const float Frame = GetWorld()->GetDeltaSeconds();
+	VDS::OrientedBox From = PlayerBox;
+	VDS::OrientedBox To = GetBodyBox(Vehicle);
+	From.Centre -= Before(Player) * Frame;
+	To.Centre -= Before(Vehicle) * Frame;
+	Run.NoteContact(Vehicle.GetUniqueID(), Before(Player), Before(Vehicle), VDS::ContactDirection(From, To));
 }
 
 void UVDSChallengeSubsystem::UpdateFacts(const AVDSHighwayArena& InArena)

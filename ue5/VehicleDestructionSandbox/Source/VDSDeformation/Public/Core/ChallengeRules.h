@@ -25,6 +25,8 @@ namespace VDS
 	/** A contact is the player's own hit when their car was closing at least this fast and had been driven this lately. */
 	constexpr float OwnHitCmPerSec = 300.0f;
 	constexpr float OwnHitInputSeconds = 3.0f;
+	constexpr float ShoveCmPerSec = 80.0f; // gained in a frame, beyond what the engine gives
+	constexpr float EngineCmPerSec2 = 1500.0f;
 	constexpr float ShovedSeconds = 1.5f;  // once run into, where the player's car goes is not their doing for this long
 	constexpr float ContactGapSeconds = 0.3f; // apart for this long, and touching again is a new contact
 
@@ -154,6 +156,8 @@ namespace VDS
 		/** Where the player's car is. Give it often, and before looking for contact. */
 		void NotePosition(const Vec3& Position);
 		bool HasDriven() const { return bDriven; }
+		/** How the player's car is moving. Give it every frame, before looking for contact: a jolt forwards is a shove. */
+		void NoteVelocity(const Vec3& Velocity, float DeltaSeconds);
 		/**
 		 * The player has touched traffic or set off drums. It counts only once they have driven, so that a parked car
 		 * that is run into involves nobody. Traffic damage before this counts for nothing.
@@ -252,6 +256,7 @@ namespace VDS
 		};
 		std::unordered_map<uint32_t, Contact> Contacts;
 		float ShovedAt = -1000.0f;
+		float LastSpeed = -1.0f; // below zero: not known yet
 		float ChainUntil = -1.0f;
 		float LastInputAt = -1000.0f;
 		bool bInvolved = false;

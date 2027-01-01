@@ -56,7 +56,7 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 
 - **Rush Hour** and **Roadblock** need traffic that keeps coming, which only the two junction layouts have. In Rush Hour more keeps being sent (docs/highways.md section 4).
 - **Rush Hour** scores crashes only within `ChainSeconds` (6 s, a first guess) of the player's last hit or blast, so parking in the traffic wins little.
-  A hit is the first time the player drives into each vehicle, closing at 3 m/s or more and faster than it closes on them; being run into, or shoved into another within 1.5 s, does not count.
+  A hit is the first time the player drives into each vehicle, closing at 3 m/s or more and faster than it closes on them; being run into, or going into another within 1.5 s of a shove, does not count.
   A vehicle wrecked while nothing scores earns no blast and no wreck bonus later.
   The last blast and what follows it always score. `-VDSChainSeconds=` changes the time in test builds.
 - **Roadblock** score adds `EscapeBonus` for each of the eight allowed escapes not used. The line is 60 m past the junction.
