@@ -6,10 +6,13 @@
 #include "VDSSandboxGameMode.h"
 #include "VDSSandboxPlayerController.h"
 #include "VDSScoringSubsystem.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMemory.h"
 #include "HAL/PlatformMisc.h"
@@ -35,6 +38,7 @@ namespace
 		const TCHAR* Name;
 		const TCHAR* Commands;  // "cvar value; cvar value", put back afterwards
 		bool bRebuild = false;  // the cars must be made again to feel it
+		bool bCloseUp = false;  // also takes a picture of one car and its driver from close by
 	};
 
 	#define VDS_SHADOWS_HIGH "sg.ShadowQuality 2; r.VolumetricFog.GridPixelSize 16; r.VolumetricFog.GridSizeZ 64"
@@ -50,7 +54,7 @@ namespace
 	const FSpeedTestRow TestRows[] = {
 		{ TEXT("As launched"),                        TEXT("r.VSync 0; t.MaxFPS 0") },
 		{ TEXT("As launched, no frame generation"),   TEXT("") },
-		{ TEXT("Maximum"),                            TEXT("") },
+		{ TEXT("Maximum"),                            TEXT(""), false, true },
 		{ TEXT("Global illumination High"),           TEXT("sg.GlobalIlluminationQuality 2") },
 		{ TEXT("Reflections High"),                   TEXT("sg.ReflectionQuality 2") },
 		{ TEXT("Shadows and fog High"),               TEXT(VDS_SHADOWS_HIGH) },
@@ -63,11 +67,15 @@ namespace
 		{ TEXT("Far objects not ray traced"),         TEXT("r.RayTracing.Culling.Radius 10000; r.RayTracing.Culling.Angle 2") },
 		{ TEXT("Real-time sky capture off"),          TEXT("r.SkyLight.RealTimeReflectionCapture 0") },
 		{ TEXT("Half resolution before upscaling"),   TEXT("r.ScreenPercentage 50") },
-		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true },
+		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true, true },
 		{ TEXT("Maximum again"),                      TEXT(""), true },
 		{ TEXT("View distance Medium"),               TEXT("sg.ViewDistanceQuality 1"), true },
 		{ TEXT("No DLSS (TSR instead)"),              TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 4") },
 		{ TEXT("No DLSS, and TAA instead of TSR"),    TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 2") },
+		// Not settings for players: each hides one kind of object, to show what it costs. 2 is "not forced".
+		{ TEXT("Without repeated scenery"),           TEXT("ShowFlag.InstancedStaticMeshes 0") },
+		{ TEXT("Without people"),                     TEXT("ShowFlag.SkeletalMeshes 0") },
+		{ TEXT("Without other solid objects"),        TEXT("ShowFlag.StaticMeshes 0") },
 	};
 
 	constexpr double SettleSeconds = 2.5;
@@ -167,7 +175,7 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 	do { ++Row; } while (Row < UE_ARRAY_COUNT(TestRows) && !IsRowWanted(Row));
 
 	Samples.Reset();
-	bShotTaken = false;
+	ShotsTaken = 0;
 	StepStarted = FPlatformTime::Seconds();
 	StepFrames = 0;
 	if (Row >= UE_ARRAY_COUNT(TestRows))
@@ -195,6 +203,42 @@ bool UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
 	if (!FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestShot"))) return false;
 	FScreenshotRequest::RequestScreenshot(RunFile(TEXT("-") + Name + TEXT(".png")), false, false);
 	return true;
+}
+
+void UVDSSpeedTestSubsystem::SetCloseView(AVDSSandboxPlayerController& Player, bool bClose)
+{
+	if (bClose == CloseCamera.IsValid()) return;
+	if (!bClose)
+	{
+		Player.SetViewTarget(Player.GetPawn());
+		CloseCamera->Destroy();
+		CloseCamera.Reset();
+		return;
+	}
+	FVector From;
+	FRotator Unused;
+	Player.GetPlayerViewPoint(From, Unused);
+	const AVDSDestructibleVehicle* Nearest = nullptr;
+	for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
+	{
+		if (It->bAIControlled && (!Nearest || FVector::DistSquared(It->GetActorLocation(), From) < FVector::DistSquared(Nearest->GetActorLocation(), From)))
+		{
+			Nearest = *It;
+		}
+	}
+	if (!Nearest) return;
+	// High enough to clear the next car in a queue, and looking down through the windscreen.
+	const FVector Eye = Nearest->GetActorTransform().TransformPositionNoScale(FVector(270.0f, 130.0f, 210.0f));
+	const FVector Target = Nearest->GetActorTransform().TransformPositionNoScale(FVector(0.0f, 0.0f, 35.0f));
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	CloseCamera = GetWorld()->SpawnActor<ACameraActor>(Eye, (Target - Eye).Rotation(), Params);
+	if (CloseCamera.IsValid())
+	{
+		CloseCamera->GetCameraComponent()->bConstrainAspectRatio = false;
+		CloseCamera->GetCameraComponent()->SetFieldOfView(65.0f);
+		Player.SetViewTarget(CloseCamera.Get());
+	}
 }
 
 void UVDSSpeedTestSubsystem::EndRow()
@@ -291,21 +335,30 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		break;
 
 	case EStep::Settle:
+	{
+		// In a full run, only the rows where the picture can show a fault.
+		const bool bWorthAShot = WantedRows.Num() > 0 || TestRows[Row].bCloseUp || TestRows[Row].bRebuild;
+		const int32 WantedShots = bWorthAShot ? (TestRows[Row].bCloseUp ? 2 : 1) : 0;
+		if (StepFrames == 3) // the picture just asked for is taken by now
+		{
+			SetCloseView(*Player, ShotsTaken > 0 && ShotsTaken < WantedShots);
+		}
 		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
 		{
 			bFirstRow = false;
 			StepStarted = Now;
 			StepFrames = 0;
-			// In a full run, only the rows where the picture can show a fault.
-			const bool bWorthAShot = WantedRows.Num() > 0 || Row == FirstMaximumRow || TestRows[Row].bRebuild;
-			if (bWorthAShot && !bShotTaken && TakeShot(FString::Printf(TEXT("Row%02d-%s"), Row, *FString(TestRows[Row].Name).Replace(TEXT(" "), TEXT("-")))))
+			const FString ShotName = FString::Printf(TEXT("Row%02d-%s%s"), Row, *FString(TestRows[Row].Name).Replace(TEXT(" "), TEXT("-")),
+				ShotsTaken > 0 ? TEXT("-close") : TEXT(""));
+			if (ShotsTaken < WantedShots && TakeShot(ShotName))
 			{
-				bShotTaken = true; // settle once more: saving a picture takes time
+				++ShotsTaken; // settle once more: saving a picture takes time
 				break;
 			}
 			Step = EStep::Measure;
 		}
 		break;
+	}
 
 	case EStep::Measure:
 		Samples.Add(Sample);

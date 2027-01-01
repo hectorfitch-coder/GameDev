@@ -5,6 +5,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "VDSSpeedTest.generated.h"
 
+class ACameraActor;
 class AVDSDestructibleVehicle;
 class AVDSSandboxPlayerController;
 
@@ -48,6 +49,8 @@ private:
 	void BeginRow(AVDSSandboxPlayerController& Player);
 	void EndRow();
 	bool TakeShot(const FString& Name);
+	/** Looks at the nearest parked car and its driver from close by, or goes back to the usual view. */
+	void SetCloseView(AVDSSandboxPlayerController& Player, bool bClose);
 	void BuildScene(AVDSSandboxPlayerController& Player);
 	void SetCVars(const TCHAR* Commands);
 	void RestoreCVars();
@@ -66,7 +69,8 @@ private:
 	double LastFrame = 0.0;
 	bool bSceneIsCurrent = false;
 	bool bFirstRow = true;
-	bool bShotTaken = false;
+	int32 ShotsTaken = 0;
+	TWeakObjectPtr<ACameraActor> CloseCamera;
 	TArray<FSample> Samples;
 	TArray<int32> WantedRows;
 	TArray<FString> Lines;
