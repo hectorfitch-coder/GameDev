@@ -353,7 +353,14 @@ void UVDSChallengeSubsystem::NoteContact(const VDS::OrientedBox& PlayerBox, cons
 	VDS::OrientedBox To = GetBodyBox(Vehicle);
 	From.Centre -= Before(Player) * Frame;
 	To.Centre -= Before(Vehicle) * Frame;
-	Run.NoteContact(Vehicle.GetUniqueID(), Before(Player), Before(Vehicle), VDS::ContactDirection(From, To));
+	const VDS::ContactVerdict Verdict = Run.NoteContact(Vehicle.GetUniqueID(), Before(Player), Before(Vehicle), VDS::ContactDirection(From, To));
+	static const bool bLog = FCString::Strifind(FCommandLine::Get(), TEXT("-VDSModeBot=")) != nullptr;
+	if (bLog && Verdict.bNew)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VDSModeBot] Contact at %.2f s with %s: %s; own %.1f, theirs %.1f, speed %.1f m/s, driving %d, hit before %d, yielded %d, fresh cars %d"),
+			Run.GetElapsed(), *Vehicle.GetName(), Verdict.bCounted ? TEXT("counted") : TEXT("not counted"), Verdict.Own / 100.0f, Verdict.Theirs / 100.0f,
+			Verdict.Speed / 100.0f, Verdict.bDriving ? 1 : 0, Verdict.bHitBefore ? 1 : 0, Vehicle.bYieldedToPhysics ? 1 : 0, Run.GetFreshCars());
+	}
 }
 
 void UVDSChallengeSubsystem::UpdateFacts(const AVDSHighwayArena& InArena)

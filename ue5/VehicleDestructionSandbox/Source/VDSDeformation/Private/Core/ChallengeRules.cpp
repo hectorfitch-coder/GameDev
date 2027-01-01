@@ -347,9 +347,10 @@ namespace VDS
 		bInvolved = true;
 	}
 
-	void ChallengeRun::NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards)
+	ContactVerdict ChallengeRun::NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards)
 	{
-		if (!IsRunning()) return;
+		ContactVerdict Out;
+		if (!IsRunning()) return Out;
 		const auto Added = Contacts.try_emplace(VehicleId);
 		Contact& Met = Added.first->second;
 		const bool bNew = Added.second || Elapsed - Met.TouchedAt > ContactGapSeconds;
@@ -357,7 +358,7 @@ namespace VDS
 		if (!bNew)
 		{
 			if (Elapsed <= Met.ShovingUntil) ShovedAt = Elapsed;
-			return;
+			return Out;
 		}
 
 		const float Own = Dot(PlayerVelocity, Towards);
@@ -368,9 +369,11 @@ namespace VDS
 		Met.ShovingUntil = bTheirs ? Elapsed + PushSeconds : -1.0f;
 		const float Speed = std::sqrt(PlayerVelocity.x * PlayerVelocity.x + PlayerVelocity.y * PlayerVelocity.y);
 		const bool bOwn = bTheirs ? Speed >= OwnPathCmPerSec : Own >= OwnHitCmPerSec && Own + Theirs >= OwnHitCmPerSec;
-		if (Met.bHit || !bDriving || !bOwn) return;
+		Out = { true, !Met.bHit && bDriving && bOwn, bDriving, Met.bHit, Own, Theirs, Speed };
+		if (!Out.bCounted) return Out;
 		Met.bHit = true;
 		KeepChain();
+		return Out;
 	}
 
 	void ChallengeRun::TrackRoadVehicle(uint32_t VehicleId, float PastJunctionCm, bool bYielded)

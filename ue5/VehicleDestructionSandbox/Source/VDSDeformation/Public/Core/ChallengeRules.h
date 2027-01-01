@@ -33,6 +33,18 @@ namespace VDS
 	constexpr float PushSeconds = 4.0f;    // and while what hit them stays against them, up to this long
 	constexpr float ContactGapSeconds = 0.3f; // apart for this long, and touching again is a new contact
 
+	/** How a contact was judged, for the test log. Speeds are along the line from the player to the vehicle. */
+	struct ContactVerdict
+	{
+		bool bNew = false;     // not the same touch going on
+		bool bCounted = false; // the player's own hit, so the crash goes on scoring
+		bool bDriving = false; // driven lately, and not just run into
+		bool bHitBefore = false;
+		float Own = 0.0f;
+		float Theirs = 0.0f;
+		float Speed = 0.0f;
+	};
+
 	struct ChallengeSpec
 	{
 		ChallengeMode Mode = ChallengeMode::FreePlay;
@@ -174,7 +186,7 @@ namespace VDS
 		 * and the direction from the player to the vehicle. The first time the player drives into each vehicle or
 		 * across its path, rather than being run into at a stand or shoved, the crash goes on scoring for ChainSeconds more.
 		 */
-		void NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards);
+		ContactVerdict NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards);
 		/** Keeps the crash scoring for ChainSeconds more. */
 		void KeepChain() { ChainUntil = Elapsed + Spec.ChainSeconds; }
 		/** Whether crashes score now. Always, unless the mode has a ChainSeconds. */
