@@ -154,14 +154,15 @@ namespace
 			AddUVs(Corners, Corners, 0.0f);
 		}
 
-		void AddUVs(const FVector2D (&FrameA)[4], const FVector2D (&FrameB)[4], float Blend)
+		/** Kind is UV3.x, which the combined material reads: 0 smoke, 1 flame. */
+		void AddUVs(const FVector2D (&FrameA)[4], const FVector2D (&FrameB)[4], float Blend, float Kind = 0.0f)
 		{
 			for (int32 k = 0; k < 4; ++k)
 			{
 				UV0.Add(FrameA[k]);
 				UV1.Add(FrameB[k]);
 				UV2.Add(FVector2D(Blend, 0.0f));
-				UV3.Add(FVector2D::ZeroVector);
+				UV3.Add(FVector2D(Kind, 0.0f));
 			}
 		}
 	};
@@ -184,10 +185,14 @@ namespace
 	/** The corners of one flipbook cell, in the order of a billboard's corners: bottom left, bottom right, top right, top left. */
 	void GetVDSFlipUVs(int32 Frame, int32 Columns, int32 Rows, bool bMirror, FVector2D (&Out)[4])
 	{
-		const double U0 = static_cast<double>(Frame % Columns) / Columns;
-		const double V0 = static_cast<double>((Frame / Columns) % Rows) / Rows;
-		const double U1 = U0 + 1.0 / Columns;
-		const double V1 = V0 + 1.0 / Rows;
+		// Half a pixel of a 1024 sheet inside the cell on each side, so that no line of the next frame shows.
+		constexpr double Inset = 0.5 / 1024.0;
+		const double CellU = static_cast<double>(Frame % Columns) / Columns;
+		const double CellV = static_cast<double>((Frame / Columns) % Rows) / Rows;
+		const double U0 = CellU + Inset;
+		const double V0 = CellV + Inset;
+		const double U1 = CellU + 1.0 / Columns - Inset;
+		const double V1 = CellV + 1.0 / Rows - Inset;
 		const double Left = bMirror ? U1 : U0;
 		const double Right = bMirror ? U0 : U1;
 		Out[0] = FVector2D(Left, V1);
@@ -206,6 +211,56 @@ namespace
 		GetVDSFlipUVs(Whole % Count, Columns, Rows, bMirror, OutA);
 		GetVDSFlipUVs((Whole + 1) % Count, Columns, Rows, bMirror, OutB);
 		return FMath::Clamp(Frame - static_cast<float>(Whole), 0.0f, 1.0f);
+	}
+
+	/** The camera's directions, as the flames need them. */
+	struct FVDSFlameView
+	{
+		FVector Right;
+		FVector Facing;
+		/** The world's up as it lies on the screen, and the direction across it. */
+		FVector Upright;
+		FVector Sideways;
+
+		explicit FVDSFlameView(const FRotator& CamRot)
+		{
+			const FVector Forward = FRotationMatrix(CamRot).GetUnitAxis(EAxis::X);
+			Right = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Y);
+			Facing = -Forward;
+			Upright = (FVector::UpVector - Forward * Forward.Z).GetSafeNormal();
+			// Looking straight down there is none, so the screen's up serves.
+			if (Upright.IsNearlyZero()) Upright = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
+			Sideways = FVector::CrossProduct(Upright, Forward).GetSafeNormal();
+		}
+	};
+
+	/**
+	 * One flame or fireball drawn from the flame sheet: a tongue of the sheet's own shape, twice as high as wide,
+	 * standing on its base, or for a fireball centred on its place at a third of the brightness.
+	 */
+	template <typename ParticleType>
+	void AddVDSFlameQuad(FVDSQuadBatch& Batch, const ParticleType& F, const FVDSFlameView& View, float Kind)
+	{
+		const float T = F.Age / F.Lifetime;
+		const float Size = FMath::Lerp(F.StartSizeCm, F.EndSizeCm, FMath::Sqrt(T));
+		const bool bBall = F.Drag > 0.0f;
+		const float Cos = FMath::Cos(F.Rotation);
+		const float Sin = FMath::Sin(F.Rotation);
+		const float HalfWidth = Size * (bBall ? 0.5f : 0.375f);
+		const FVector Along = View.Upright * Cos + View.Sideways * Sin;
+		const FVector Across = (View.Sideways * Cos - View.Upright * Sin) * HalfWidth;
+		const FVector Bottom = F.Pos - Along * (bBall ? HalfWidth * 2.0f : Size * 0.25f);
+		const FVector Top = Bottom + Along * (HalfWidth * 4.0f);
+		// Only alpha is used: the sheet has its own colours.
+		const float Alpha = FMath::Clamp(T * 6.0f, 0.0f, 1.0f) * FMath::Pow(FMath::Max(1.0f - T, 0.0f), 0.8f)
+			* (bBall ? 1.0f / 3.0f : 1.0f);
+		const FLinearColor Col(1.0f, 1.0f, 1.0f, Alpha);
+		Batch.Add(Bottom - Across, Bottom + Across, Top + Across, Top - Across, View.Facing, FProcMeshTangent(View.Right, false), Col, Col);
+
+		FVector2D UVsA[4];
+		FVector2D UVsB[4];
+		const float Blend = GetVDSFlipBlend(F.StartFrame, F.Age, VDSFireFlipColumns, VDSFireFlipRows, F.bMirror, UVsA, UVsB);
+		Batch.AddUVs(UVsA, UVsB, Blend, Kind);
 	}
 
 	/**
@@ -675,6 +730,13 @@ void AVDSCrashFXActor::ApplyMaterials()
 		if (!bSmokeFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_SmokeFlip is missing, so the smoke is the plain kind."));
 		if (!bFireFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_FlameFlip is missing, so the fire is the plain kind."));
 		if (!bBlastFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_ExplosionFlip is missing, so explosions are made of fireballs."));
+	}
+	// Smoke and flames in one mesh, sorted together. Without this material they stay apart, flames in front.
+	if (UMaterialInterface* Both = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SmokeFlameFlip.M_VDS_SmokeFlameFlip"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		SmokeMat = Both;
+		bSmokeFlipbook = true;
+		bSmokeWithFlames = true;
 	}
 	BitsMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_CrashBits.M_VDS_CrashBits"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	bBitsGlint = BitsMat != nullptr; // only this material reads the glint from vertex alpha
@@ -1327,8 +1389,10 @@ void AVDSCrashFXActor::RebuildSmokeMesh()
 	const FVector Right = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Y);
 	const FVector Up = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
 	const FVector Facing = -FRotationMatrix(CamRot).GetUnitAxis(EAxis::X);
+	const FVDSFlameView FlameView(CamRot);
 
-	// Far to near, so that the puffs blend over each other properly.
+	// Far to near, so that the puffs blend over each other properly. With the combined material the flames
+	// are sorted in among them, numbered after the smoke.
 	SortOrder.Reset();
 	SortDistanceSq.Reset();
 	for (int32 i = 0; i < Smoke.Num(); ++i)
@@ -1336,11 +1400,29 @@ void AVDSCrashFXActor::RebuildSmokeMesh()
 		SortOrder.Add(i);
 		SortDistanceSq.Add(FVector::DistSquared(CamLoc, Smoke[i].Pos));
 	}
+	const int32 SmokeNum = Smoke.Num();
+	FlameIndices.Reset();
+	for (int32 i = 0; bSmokeWithFlames && i < Fire.Num(); ++i)
+	{
+		const FFireParticle& F = Fire[i];
+		// Fireballs stay in the fire mesh.
+		if (F.Drag > 0.0f) continue;
+		// By its middle, which is above the place it stands on.
+		const float Size = FMath::Lerp(F.StartSizeCm, F.EndSizeCm, FMath::Sqrt(F.Age / F.Lifetime));
+		FlameIndices.Add(i);
+		SortOrder.Add(SortDistanceSq.Num());
+		SortDistanceSq.Add(FVector::DistSquared(CamLoc, F.Pos + FVector(0.0f, 0.0f, Size * 0.5f)));
+	}
 	SortOrder.Sort([this](int32 A, int32 B) { return SortDistanceSq[A] > SortDistanceSq[B]; });
 
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	for (const int32 Index : SortOrder)
 	{
+		if (Index >= SmokeNum)
+		{
+			AddVDSFlameQuad(Batch, Fire[FlameIndices[Index - SmokeNum]], FlameView, 1.0f);
+			continue;
+		}
 		const FSmokeParticle& P = Smoke[Index];
 		const float T = P.Age / P.Lifetime;
 		const float HalfSize = FMath::Lerp(P.StartSizeCm, P.EndSizeCm, FMath::Sqrt(T)) * 0.5f;
@@ -1713,22 +1795,20 @@ void AVDSCrashFXActor::RebuildFireMesh()
 	FVector CamLoc = FVector::ZeroVector;
 	FRotator CamRot = FRotator::ZeroRotator;
 	GetVDSViewPoint(GetWorld(), CamLoc, CamRot);
-	const FVector Forward = FRotationMatrix(CamRot).GetUnitAxis(EAxis::X);
-	const FVector Right = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Y);
+	const FVDSFlameView View(CamRot);
 	const FVector Up = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
-	const FVector Facing = -Forward;
-	// The world's up as it lies on the screen. Looking straight down there is none, so the screen's up serves.
-	FVector Upright = (FVector::UpVector - Forward * Forward.Z).GetSafeNormal();
-	if (Upright.IsNearlyZero()) Upright = Up;
-	const FVector Sideways = FVector::CrossProduct(Upright, Forward).GetSafeNormal();
 
-	// Far to near, as the flames are translucent and cover one another.
+	// Far to near, as the flames are translucent and cover one another. With the combined material only the
+	// fireballs are drawn here, and the flames with the smoke.
 	SortOrder.Reset();
 	SortDistanceSq.Reset();
 	for (int32 i = 0; i < Fire.Num(); ++i)
 	{
-		SortOrder.Add(i);
 		SortDistanceSq.Add(FVector::DistSquared(CamLoc, Fire[i].Pos));
+		if (!bSmokeWithFlames || Fire[i].Drag > 0.0f)
+		{
+			SortOrder.Add(i);
+		}
 	}
 	SortOrder.Sort([this](int32 A, int32 B) { return SortDistanceSq[A] > SortDistanceSq[B]; });
 
@@ -1736,51 +1816,32 @@ void AVDSCrashFXActor::RebuildFireMesh()
 	for (const int32 Index : SortOrder)
 	{
 		const FFireParticle& F = Fire[Index];
-		const float T = F.Age / F.Lifetime;
-		const float Size = FMath::Lerp(F.StartSizeCm, F.EndSizeCm, FMath::Sqrt(T));
-		// Fireballs stand in for a missing explosion sheet, at a third of the brightness.
-		const bool bBall = F.Drag > 0.0f;
-		const float Brightness = bBall ? 1.0f / 3.0f : 1.0f;
-		const float Cos = FMath::Cos(F.Rotation);
-		const float Sin = FMath::Sin(F.Rotation);
-
 		if (bFireFlipbook)
 		{
-			// A tongue of the sheet's own shape, twice as high as wide, standing on its base.
-			const float HalfWidth = Size * (bBall ? 0.5f : 0.375f);
-			const FVector Along = Upright * Cos + Sideways * Sin;
-			const FVector Across = (Sideways * Cos - Upright * Sin) * HalfWidth;
-			const FVector Bottom = F.Pos - Along * (bBall ? HalfWidth * 2.0f : Size * 0.25f);
-			const FVector Top = Bottom + Along * (HalfWidth * 4.0f);
-			// Only alpha is used: the sheet has its own colours.
-			const float Alpha = FMath::Clamp(T * 6.0f, 0.0f, 1.0f) * FMath::Pow(FMath::Max(1.0f - T, 0.0f), 0.8f) * Brightness;
-			const FLinearColor Col(1.0f, 1.0f, 1.0f, Alpha);
-			Batch.Add(Bottom - Across, Bottom + Across, Top + Across, Top - Across, Facing, FProcMeshTangent(Right, false), Col, Col);
-
-			FVector2D UVsA[4];
-			FVector2D UVsB[4];
-			const float Blend = GetVDSFlipBlend(F.StartFrame, F.Age, VDSFireFlipColumns, VDSFireFlipRows, F.bMirror, UVsA, UVsB);
-			Batch.AddUVs(UVsA, UVsB, Blend);
+			AddVDSFlameQuad(Batch, F, View, 0.0f);
+			continue;
 		}
-		else
-		{
-			// Shift hot yellow-white -> vivid orange -> deep ember as flame climbs.
-			const FLinearColor HotCol(1.0f, 0.92f, 0.35f, 1.0f);
-			const FLinearColor MidCol(1.0f, 0.38f, 0.04f, 0.85f);
-			const FLinearColor EmberCol(0.55f, 0.08f, 0.01f, 0.0f);
-			FLinearColor Col = (T < 0.4f)
-				? FMath::Lerp(HotCol, MidCol, T / 0.4f)
-				: FMath::Lerp(MidCol, EmberCol, (T - 0.4f) / 0.6f);
-			Col.R *= Brightness;
-			Col.G *= Brightness;
-			Col.B *= Brightness;
-			const float HalfSize = Size * 0.5f;
-			const FVector Across = (Right * Cos + Up * Sin) * HalfSize;
-			const FVector Upward = (Up * Cos - Right * Sin) * HalfSize;
-			Batch.Add(F.Pos - Across - Upward, F.Pos + Across - Upward, F.Pos + Across + Upward, F.Pos - Across + Upward,
-				Facing, FProcMeshTangent(Right, false), Col, Col);
-			Batch.AddPlainUVs();
-		}
+		const float T = F.Age / F.Lifetime;
+		// Fireballs stand in for a missing explosion sheet, at a third of the brightness.
+		const float Brightness = F.Drag > 0.0f ? 1.0f / 3.0f : 1.0f;
+		const float Cos = FMath::Cos(F.Rotation);
+		const float Sin = FMath::Sin(F.Rotation);
+		// Shift hot yellow-white -> vivid orange -> deep ember as flame climbs.
+		const FLinearColor HotCol(1.0f, 0.92f, 0.35f, 1.0f);
+		const FLinearColor MidCol(1.0f, 0.38f, 0.04f, 0.85f);
+		const FLinearColor EmberCol(0.55f, 0.08f, 0.01f, 0.0f);
+		FLinearColor Col = (T < 0.4f)
+			? FMath::Lerp(HotCol, MidCol, T / 0.4f)
+			: FMath::Lerp(MidCol, EmberCol, (T - 0.4f) / 0.6f);
+		Col.R *= Brightness;
+		Col.G *= Brightness;
+		Col.B *= Brightness;
+		const float HalfSize = FMath::Lerp(F.StartSizeCm, F.EndSizeCm, FMath::Sqrt(T)) * 0.5f;
+		const FVector Across = (View.Right * Cos + Up * Sin) * HalfSize;
+		const FVector Upward = (Up * Cos - View.Right * Sin) * HalfSize;
+		Batch.Add(F.Pos - Across - Upward, F.Pos + Across - Upward, F.Pos + Across + Upward, F.Pos - Across + Upward,
+			View.Facing, FProcMeshTangent(View.Right, false), Col, Col);
+		Batch.AddPlainUVs();
 	}
 
 	SubmitVDSQuads(FireMesh, Batch, FireQuads, FireMat);

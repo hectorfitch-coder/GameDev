@@ -248,3 +248,10 @@
   3 vehicles hit and 34 to 35 parts. The menu opened, moved to Controls and closed by keyboard. Native tests 53 of 53. DX12, an
   RTX card, a controller and changing graphics settings were not tested.
 - **DLSS packaging script** calls the engine's x64 .NET directly, because the batch files pick the ARM one on this laptop.
+
+## 2027-01-01 (Crash Sounds and Effects)
+
+- **Sound:** 65 new sounds from CC0 Freesound recordings and synthesis, built by `tools/assets/crash_fx`. Crashes are layered, fall off with distance and share a limited number of voices. Concrete, bending metal, wind, traffic and far crashes have their own sounds. A limiter keeps the whole mix from distorting.
+- **Effects:** smoke, flames and explosions use CC0 Unity Labs flipbooks. Sparks, fragments and marks use fixed buffers, and at most 150 loose pieces move at once. Far effects are thinned.
+- **Feel:** hits shake every camera and rumble the gamepad by their force.
+- **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit]` shows, pictures and times every effect, and `VDS.RecordAudio <seconds> <name>` records the sound.

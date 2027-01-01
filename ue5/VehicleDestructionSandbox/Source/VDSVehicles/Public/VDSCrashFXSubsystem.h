@@ -311,6 +311,8 @@ private:
 	// Kept between frames, so that sorting far to near allocates nothing.
 	TArray<int32> SortOrder;
 	TArray<double> SortDistanceSq;
+	/** Which flames are sorted in with the smoke. */
+	TArray<int32> FlameIndices;
 	TArray<FLoopReport> LoopReports;
 	FLoopVoice Voices[MaxLoopVoices];
 	float FlashLeft[FlashLights] = { 0.0f, 0.0f };
@@ -334,6 +336,8 @@ private:
 	int32 BurstTraces = 0;
 	bool bSmokeFlipbook = false;
 	bool bFireFlipbook = false;
+	/** Flames are drawn in the smoke mesh, by the combined material. */
+	bool bSmokeWithFlames = false;
 	bool bBlastFlipbook = false;
 	bool bBitsGlint = false;
 	/** Seconds for which either exposure speed is still overridden. */

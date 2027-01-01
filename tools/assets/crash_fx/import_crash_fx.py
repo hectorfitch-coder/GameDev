@@ -2,14 +2,16 @@
 import_crash_fx.py
 
 UE 5.9 Editor Python: imports the crash sounds and the smoke and fire flipbooks,
-and builds the five materials that draw them. Touches no other asset and no config.
+and builds the six materials that draw them. Touches no other asset and no config.
 
     UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=<this file>
 
 VDS_FX_WAVS and VDS_FX_TEXTURES override the input folders (default: wavs and
 sources beside this script). VDS_FX_ONLY takes sound banks, such as WindLoop,Groan,
-and Flipbooks for the three textures, their materials and M_VDS_CrashBits: only what is
-named is imported, because every import saves its assets again. The game's volume for a
+Flipbooks for the three textures, their materials and M_VDS_CrashBits, and the name of a
+single texture or material, such as M_VDS_SmokeFlameFlip: only what is named is imported
+or built, because every import saves its assets again. A material whose texture is not
+imported in the same run uses the one already in the project. The game's volume for a
 light crash is set for the CrashLight recording as it is built now, so import it together
 with the textures (VDS_FX_ONLY=Flipbooks,CrashLight) unless it has been already.
 Any failure is logged and raised at the end.
@@ -135,7 +137,7 @@ def import_sounds(folder, only=()):
 
     for bank in only:
         if bank not in LOOP_BANKS + ONE_SHOT_BANKS:
-            fail(f"VDS_FX_ONLY: no sound bank called {bank}")
+            fail(f"VDS_FX_ONLY: no sound bank, texture or material called {bank}")
     ensure_dir(AUDIO_DEST)
     for name, path in found.items():
         if only and name[4:-3] not in only:
@@ -296,10 +298,8 @@ def depth_fade(mat, distance_cm, opacity, x, y):
     return fade
 
 
-def build_smoke_flip(mat, texture):
-    setup(mat, unreal.MaterialShadingModel.MSM_DEFAULT_LIT, unreal.BlendMode.BLEND_TRANSLUCENT)
-    set_prop(mat, ("translucency_lighting_mode",),
-             unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_PER_VERTEX_NON_DIRECTIONAL)
+def smoke_look(mat, texture):
+    """The smoke's base colour, and its opacity before the depth fade."""
     colour, alpha = flipbook(mat, texture)
     vc = node(mat, unreal.MaterialExpressionVertexColor, -600, -350)
     # The sheet is a dark grey (about 0.1 in linear light), which would turn white tyre smoke black.
@@ -309,30 +309,69 @@ def build_smoke_flip(mat, texture):
     shade = node(mat, unreal.MaterialExpressionClamp, -400, -350, min_default=0.0, max_default=1.0)
     link(lifted, OUT, shade, ("", "Input"))
     base = multiply(mat, vc, shade, -350, -250, a_out=RGB)
-    output(base, OUT, unreal.MaterialProperty.MP_BASE_COLOR)
-    output(constant(mat, 0.95, -350, -100), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
     # Cut the faintest haze and firm up the rest, so that a puff has an edge.
     trimmed = binary(mat, unreal.MaterialExpressionSubtract, alpha, constant(mat, 0.1, -500, 200), -450, 150)
     firmed = node(mat, unreal.MaterialExpressionClamp, -300, 150, min_default=0.0, max_default=1.0)
     link(multiply(mat, trimmed, constant(mat, 1.6, -450, 250), -380, 150), OUT, firmed, ("", "Input"))
-    opacity = multiply(mat, firmed, vc, -250, 100, b_out=ALPHA)
-    output(depth_fade(mat, 60.0, opacity, -150, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
+    return base, multiply(mat, firmed, vc, -250, 100, b_out=ALPHA)
 
 
-def build_flame_flip(mat, texture):
-    """Fire and explosions: their own colours, brighter where hotter, covering what is behind them."""
-    setup(mat, unreal.MaterialShadingModel.MSM_UNLIT, unreal.BlendMode.BLEND_TRANSLUCENT)
+def flame_look(mat, texture):
+    """A flame's own light, brighter where hotter, and its opacity before the depth fade."""
     colour, alpha = flipbook(mat, texture)
     red, green, blue = (channel(mat, colour, name, -450, -550 + i * 80) for i, name in enumerate("rgb"))
     hottest = binary(mat, unreal.MaterialExpressionMax,
                      binary(mat, unreal.MaterialExpressionMax, red, green, -320, -550), blue, -220, -500)
     gain = binary(mat, unreal.MaterialExpressionAdd, multiply(mat, hottest, constant(mat, FLAME_GLOW, -220, -380), -120, -450),
                   constant(mat, 1.0, -120, -340), -40, -400)
-    output(multiply(mat, colour, gain, -50, -150), OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    emissive = multiply(mat, colour, gain, -50, -150)
     # The particle comes and goes by vertex alpha. The vertex colour is not used.
     vc = node(mat, unreal.MaterialExpressionVertexColor, -600, -350)
-    opacity = multiply(mat, alpha, vc, -350, 100, b_out=ALPHA)
+    return emissive, multiply(mat, alpha, vc, -350, 100, b_out=ALPHA)
+
+
+def lit_translucent(mat):
+    setup(mat, unreal.MaterialShadingModel.MSM_DEFAULT_LIT, unreal.BlendMode.BLEND_TRANSLUCENT)
+    set_prop(mat, ("translucency_lighting_mode",),
+             unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_PER_VERTEX_NON_DIRECTIONAL)
+    output(constant(mat, 0.95, -350, -100), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+
+
+def faded_opacity(mat, opacity):
     output(depth_fade(mat, 60.0, opacity, -150, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
+
+
+def build_smoke_flip(mat, texture):
+    lit_translucent(mat)
+    base, opacity = smoke_look(mat, texture)
+    output(base, OUT, unreal.MaterialProperty.MP_BASE_COLOR)
+    faded_opacity(mat, opacity)
+
+
+def build_flame_flip(mat, texture):
+    """Fire and explosions: their own colours, covering what is behind them."""
+    setup(mat, unreal.MaterialShadingModel.MSM_UNLIT, unreal.BlendMode.BLEND_TRANSLUCENT)
+    emissive, opacity = flame_look(mat, texture)
+    output(emissive, OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    faded_opacity(mat, opacity)
+
+
+def build_smoke_flame_flip(mat, smoke_texture, flame_texture):
+    """Smoke and flames in one material, so that one mesh can sort them together. UV3.x is 0 for smoke
+    and 1 for a flame. Smoke looks as in M_VDS_SmokeFlip; a flame is black to the lights and glows."""
+    lit_translucent(mat)
+    base, smoke_opacity = smoke_look(mat, smoke_texture)
+    emissive, flame_opacity = flame_look(mat, flame_texture)
+    kind = channel(mat, uv(mat, 3, -500, 500), "r", -350, 500)
+    smoke = node(mat, unreal.MaterialExpressionOneMinus, -250, 450)
+    link(kind, OUT, smoke, ("", "Input"))
+    output(multiply(mat, base, smoke, -150, -250), OUT, unreal.MaterialProperty.MP_BASE_COLOR)
+    output(multiply(mat, emissive, kind, -20, -150), OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    opacity = node(mat, unreal.MaterialExpressionLinearInterpolate, -220, 100)
+    link(smoke_opacity, OUT, opacity, ("A",))
+    link(flame_opacity, OUT, opacity, ("B",))
+    link(kind, OUT, opacity, ("Alpha",))
+    faded_opacity(mat, opacity)
 
 
 def build_crash_bits(mat):
@@ -399,33 +438,61 @@ def build_material(mat_name, builder, *args):
         fail(f"material {mat_name}: {e}")
 
 
+# Each material's builder and the flipbooks it samples.
+MATERIALS = {
+    "M_VDS_SmokeFlip": (build_smoke_flip, ("smoke",)),
+    "M_VDS_FlameFlip": (build_flame_flip, ("fire",)),
+    "M_VDS_ExplosionFlip": (build_flame_flip, ("explosion",)),
+    "M_VDS_SmokeFlameFlip": (build_smoke_flame_flip, ("smoke", "fire")),
+    "M_VDS_CrashBits": (build_crash_bits, ()),
+    "M_VDS_SkidMark": (build_skid_mark, ()),
+}
+
+
+def project_texture(key):
+    """The texture an earlier run imported."""
+    path = f"{TEX_DEST}/{FLIPBOOKS[key][0]}"
+    texture = unreal.load_asset(path) if EDITOR_LIB.does_asset_exist(path) else None
+    if not texture:
+        raise RuntimeError(f"{path} is not in the project: import it in the same run")
+    return texture
+
+
 def main():
     ERRORS.clear()
     wavs = os.environ.get("VDS_FX_WAVS") or os.path.join(SCRIPT_DIR, "wavs")
-    textures = os.environ.get("VDS_FX_TEXTURES") or os.path.join(SCRIPT_DIR, "sources")
+    folder = os.environ.get("VDS_FX_TEXTURES") or os.path.join(SCRIPT_DIR, "sources")
 
     only = tuple(b.strip() for b in os.environ.get("VDS_FX_ONLY", "").split(",") if b.strip())
 
-    banks = tuple(name for name in only if name != "Flipbooks")
+    assets = {"Flipbooks", *MATERIALS, *(flipbook_asset[0] for flipbook_asset in FLIPBOOKS.values())}
+    banks = tuple(name for name in only if name not in assets)
     if banks or not only:
         import_sounds(wavs, banks)
 
-    flipbooks = (("smoke", "M_VDS_SmokeFlip", build_smoke_flip),
-                 ("fire", "M_VDS_FlameFlip", build_flame_flip),
-                 ("explosion", "M_VDS_ExplosionFlip", build_flame_flip))
-    for key, mat_name, builder in flipbooks if not only or "Flipbooks" in only else ():
-        try:
-            texture = import_flipbook(textures, *FLIPBOOKS[key])
-        except Exception as e:
-            # Without its texture the material is left alone: the game then keeps the plain one.
-            fail(f"{key} flipbook: {e}")
-            continue
-        build_material(mat_name, builder, texture)
+    everything, books = not only, "Flipbooks" in only
+    # A texture that fails here is None, and the materials that need it are left alone.
+    imported = {}
+    for key, (asset_name, source, grid) in FLIPBOOKS.items():
+        if everything or books or asset_name in only:
+            try:
+                imported[key] = import_flipbook(folder, asset_name, source, grid)
+            except Exception as e:
+                imported[key] = None
+                fail(f"{key} flipbook: {e}")
 
-    if not only or "Flipbooks" in only:
-        build_material("M_VDS_CrashBits", build_crash_bits)
-    if not only:
-        build_material("M_VDS_SkidMark", build_skid_mark)
+    for mat_name, (builder, keys) in MATERIALS.items():
+        if not (everything or mat_name in only or (books and mat_name != "M_VDS_SkidMark")):
+            continue
+        # Without its texture a material is not touched: the game then keeps what it had.
+        if any(key in imported and imported[key] is None for key in keys):
+            continue
+        try:
+            textures = [imported[key] if key in imported else project_texture(key) for key in keys]
+        except Exception as e:
+            fail(f"material {mat_name}: {e}")
+            continue
+        build_material(mat_name, builder, *textures)
 
     if ERRORS:
         raise RuntimeError(f"[VDS] Crash FX import failed with {len(ERRORS)} error(s):\n" + "\n".join(ERRORS))
