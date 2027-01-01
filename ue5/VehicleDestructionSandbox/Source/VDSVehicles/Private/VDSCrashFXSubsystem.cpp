@@ -114,6 +114,10 @@ namespace
 	constexpr float VDSFlashCandelas = 1500.0f;
 	constexpr float VDSFireCandelas = 350.0f;
 
+	/** How long the slow adaptation to brightness outlasts a flash or explosion, and the quick return after that. */
+	constexpr float VDSExposureUpSeconds = 0.5f;
+	constexpr float VDSExposureDownSeconds = 6.0f;
+
 	constexpr float VDSBitLifeSeconds = 14.0f;
 	constexpr float VDSBitShrinkSeconds = 2.0f;
 
@@ -578,20 +582,26 @@ AVDSCrashFXActor::AVDSCrashFXActor()
 	BitsMesh->bVisibleInRayTracing = false;
 	BitsMesh->bUseAsyncCooking = false;
 
+	// The three are separate meshes, which would otherwise be drawn in no fixed order.
+	SmokeMesh->TranslucencySortPriority = 0;
+	FireMesh->TranslucencySortPriority = 1;
+
 	BlastMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("BlastMesh"));
 	BlastMesh->SetupAttachment(Root);
 	BlastMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	BlastMesh->SetCastShadow(false);
 	BlastMesh->bVisibleInRayTracing = false;
 	BlastMesh->bUseAsyncCooking = false;
+	BlastMesh->TranslucencySortPriority = 2;
 
-	// Nothing else is overridden, so the level's own post-process settings stand.
+	// Nothing else is overridden, so the level's own post-process settings stand. These two are switched on by
+	// HoldExposure, only around a flash or an explosion.
 	ExposureSpeeds = CreateDefaultSubobject<UPostProcessComponent>(TEXT("ExposureSpeeds"));
 	ExposureSpeeds->SetupAttachment(Root);
 	ExposureSpeeds->bUnbound = true;
-	ExposureSpeeds->Settings.bOverride_AutoExposureSpeedUp = true;
+	ExposureSpeeds->Settings.bOverride_AutoExposureSpeedUp = false;
 	ExposureSpeeds->Settings.AutoExposureSpeedUp = 0.8f; // adapting to a brighter scene
-	ExposureSpeeds->Settings.bOverride_AutoExposureSpeedDown = true;
+	ExposureSpeeds->Settings.bOverride_AutoExposureSpeedDown = false;
 	ExposureSpeeds->Settings.AutoExposureSpeedDown = 3.0f; // and back to a darker one
 
 	for (int32 i = 0; i <= FlashLights; ++i)
@@ -650,7 +660,7 @@ void AVDSCrashFXActor::ApplyMaterials()
 		SmokeMat = Flip;
 		bSmokeFlipbook = true;
 	}
-	if (UMaterialInterface* Flip = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_FireFlip.M_VDS_FireFlip"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	if (UMaterialInterface* Flip = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_FlameFlip.M_VDS_FlameFlip"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
 		FireMat = Flip;
 		bFireFlipbook = true;
@@ -658,6 +668,14 @@ void AVDSCrashFXActor::ApplyMaterials()
 	// Without it an explosion is made of fireballs instead.
 	BlastMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_ExplosionFlip.M_VDS_ExplosionFlip"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	bBlastFlipbook = BlastMat != nullptr;
+	static bool bWarned = false;
+	if (!bWarned)
+	{
+		bWarned = true;
+		if (!bSmokeFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_SmokeFlip is missing, so the smoke is the plain kind."));
+		if (!bFireFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_FlameFlip is missing, so the fire is the plain kind."));
+		if (!bBlastFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_ExplosionFlip is missing, so explosions are made of fireballs."));
+	}
 	BitsMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_CrashBits.M_VDS_CrashBits"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	bBitsGlint = BitsMat != nullptr; // only this material reads the glint from vertex alpha
 	if (!BitsMat)
@@ -822,6 +840,20 @@ void AVDSCrashFXActor::AddFireball(const FVector& Pos, const FVector& Vel, float
 	if (AddFire(Pos, Vel, StartSizeCm, EndSizeCm, Lifetime))
 	{
 		Fire.Last().Drag = 3.0f;
+	}
+}
+
+void AVDSCrashFXActor::HoldExposure(float DeltaSeconds)
+{
+	// A flash, an explosion sheet or the fireballs that stand in for it.
+	const bool bBlazing = FlashLeft[0] > 0.0f || FlashLeft[1] > 0.0f || Blasts.Num() > 0
+		|| Fire.ContainsByPredicate([](const FFireParticle& F) { return F.Drag > 0.0f; });
+	ExposureLeft = bBlazing ? VDSExposureUpSeconds + VDSExposureDownSeconds : FMath::Max(ExposureLeft - DeltaSeconds, 0.0f);
+	if (ExposureSpeeds)
+	{
+		// Slow to darken while it burns and just after, then quick to brighten again, then the level's own.
+		ExposureSpeeds->Settings.bOverride_AutoExposureSpeedUp = ExposureLeft > VDSExposureDownSeconds;
+		ExposureSpeeds->Settings.bOverride_AutoExposureSpeedDown = ExposureLeft > 0.0f;
 	}
 }
 
@@ -1028,6 +1060,12 @@ void AVDSCrashFXActor::ClearAll()
 	Fire.Reset();
 	Bits.Reset();
 	Blasts.Reset();
+	ExposureLeft = 0.0f;
+	if (ExposureSpeeds)
+	{
+		ExposureSpeeds->Settings.bOverride_AutoExposureSpeedUp = false;
+		ExposureSpeeds->Settings.bOverride_AutoExposureSpeedDown = false;
+	}
 	LoopReports.Reset();
 	StopLoopVoices();
 	for (int32 i = 0; i < FlashLights; ++i)
@@ -1180,6 +1218,7 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 			bBitsDirty = false;
 		}
 	}
+	HoldExposure(Dt); // before the lights, which count the flashes down
 	UpdateLights(Dt);
 	if (UWorld* World = GetWorld())
 	{
@@ -1362,7 +1401,7 @@ void AVDSCrashFXActor::RebuildBitsMesh()
 		Colour.A = 1.0f;
 		if (B.bGlint && bBitsGlint)
 		{
-			// Alpha below one makes the material add the colour again as light.
+			// Alpha below one makes the material smoother and shinier.
 			const float Turn = static_cast<float>(FMath::DegreesToRadians(B.Rotation.Pitch + B.Rotation.Roll));
 			Colour.A = 1.0f - FMath::Square(FMath::Square(FMath::Sin(Turn)));
 		}
@@ -1759,7 +1798,8 @@ void AVDSCrashFXActor::RebuildBlastMesh()
 	GetVDSViewPoint(GetWorld(), CamLoc, CamRot);
 	const FVector Right = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Y);
 	const FVector Up = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
-	const FVector Facing = -FRotationMatrix(CamRot).GetUnitAxis(EAxis::X);
+	const FVector Forward = FRotationMatrix(CamRot).GetUnitAxis(EAxis::X);
+	const FVector Facing = -Forward;
 
 	// Thrown out fast and slowing, and rising a little.
 	const auto Centre = [](const FBlastParticle& P)
@@ -1785,12 +1825,18 @@ void AVDSCrashFXActor::RebuildBlastMesh()
 		const float T = FMath::Clamp(P.Age / P.Lifetime, 0.0f, 1.0f);
 		const float HalfSize = P.RadiusCm * P.SizeScale * (1.1f + 0.9f * FMath::Sqrt(T)) * 0.5f;
 		const FVector Middle = Centre(P);
+		// One that the camera is in or next to would fill the screen: fade it from 4 m ahead, gone at 1 m.
+		const float Near = FMath::Clamp((static_cast<float>(FVector::DotProduct(Middle - CamLoc, Forward)) - 100.0f) / 300.0f, 0.0f, 1.0f);
+		if (Near <= 0.0f)
+		{
+			continue;
+		}
 		const float Cos = FMath::Cos(P.Roll);
 		const float Sin = FMath::Sin(P.Roll);
 		const FVector Across = (Right * Cos + Up * Sin) * HalfSize;
 		const FVector Upward = (Up * Cos - Right * Sin) * HalfSize;
 		// The sheet's last frames still have smoke in them: fade it out rather than cut it off.
-		const FLinearColor Col(1.0f, 1.0f, 1.0f, FMath::Clamp((1.0f - T) * 5.0f, 0.0f, 1.0f));
+		const FLinearColor Col(1.0f, 1.0f, 1.0f, FMath::Clamp((1.0f - T) * 5.0f, 0.0f, 1.0f) * Near);
 		Batch.Add(Middle - Across - Upward, Middle + Across - Upward, Middle + Across + Upward, Middle - Across + Upward,
 			Facing, FProcMeshTangent(Right, false), Col, Col);
 

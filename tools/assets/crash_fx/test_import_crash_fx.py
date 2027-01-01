@@ -143,7 +143,7 @@ def script_names():
 def main():
     s = script_names()
     loops, shots, cues = s["LOOP_BANKS"], s["ONE_SHOT_BANKS"], s["UI_CUES"]
-    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FireFlip", "CrashBits", "SkidMark", "ExplosionFlip")]
+    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip")]
 
     with tempfile.TemporaryDirectory() as root:
         wavs, tex = os.path.join(root, "wavs"), os.path.join(root, "tex")
@@ -171,7 +171,7 @@ def main():
         assert "/Game/Audio/stray" not in good.assets
         for bank in loops + shots:
             assert good.assets[f"/Game/Audio/SFX_{bank}_01"].props["looping"] == (bank in loops), bank
-        textures = [f"/Game/Textures/T_VDS_{n}Flip" for n in ("Smoke", "Fire", "Explosion")]
+        textures = [f"/Game/Textures/T_VDS_{n}Flip" for n in ("Smoke", "Flame", "Explosion")]
         for path in textures:
             props = good.assets[path].props
             assert props["never_stream"] is True
@@ -190,7 +190,12 @@ def main():
         assert coords[materials[0]] == coords[materials[1]] == coords[materials[4]] == {0, 1, 2}
         emissive = {t for t in materials for source, _, target, pin in good.links
                     if target is None and source.path == t and pin.endswith("MP_EMISSIVE_COLOR")}
-        assert emissive == {materials[1], materials[2], materials[4]}
+        assert emissive == {materials[1], materials[4]}
+        # A glint is a smoother, shinier fragment, not a light of its own.
+        bits = {pin.split(".")[-1]: source for source, _, target, pin in good.links
+                if target is None and source.path == materials[2]}
+        assert set(bits) == {"MP_BASE_COLOR", "MP_ROUGHNESS", "MP_SPECULAR"}, set(bits)
+        assert bits["MP_ROUGHNESS"].kind == bits["MP_SPECULAR"].kind == "LinearInterpolate"
 
         # Every single connection is checked: refuse each in turn, under all its spellings.
         def key(source, target, pin):
@@ -209,7 +214,7 @@ def main():
         assert alt.run() is None
 
         # A failed import is not hidden by the asset from an earlier run.
-        for path in ("/Game/Audio/SFX_Crunch_01", "/Game/Textures/T_VDS_FireFlip"):
+        for path in ("/Game/Audio/SFX_Crunch_01", "/Game/Textures/T_VDS_FlameFlip"):
             bad = Fake(no_import=[path], existing=[path])
             assert bad.run() is not None and path not in bad.saved
         assert materials[1] not in bad.saved and materials[0] in bad.saved

@@ -8,8 +8,11 @@ and builds the five materials that draw them. Touches no other asset and no conf
 
 VDS_FX_WAVS and VDS_FX_TEXTURES override the input folders (default: wavs and
 sources beside this script). VDS_FX_ONLY takes sound banks, such as WindLoop,Groan,
-and Flipbooks for the three textures and their materials: only what is named is
-imported, because every import saves its assets again. Any failure is logged and raised at the end.
+and Flipbooks for the three textures, their materials and M_VDS_CrashBits: only what is
+named is imported, because every import saves its assets again. The game's volume for a
+light crash is set for the CrashLight recording as it is built now, so import it together
+with the textures (VDS_FX_ONLY=Flipbooks,CrashLight) unless it has been already.
+Any failure is logged and raised at the end.
 """
 
 import os
@@ -25,7 +28,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 # The grids must equal VDSSmokeFlip*/VDSFireFlip*/VDSBlastFlip* in VDSCrashFXSubsystem.cpp, which works out the UVs.
 FLIPBOOKS = {
     "smoke": ("T_VDS_SmokeFlip", "WispySmoke01", (8, 8)),
-    "fire": ("T_VDS_FireFlip", "Flame02", (16, 4)),
+    "fire": ("T_VDS_FlameFlip", "Flame02", (16, 4)),
     "explosion": ("T_VDS_ExplosionFlip", "Explosion00", (5, 5)),
 }
 
@@ -336,11 +339,15 @@ def build_crash_bits(mat):
     setup(mat, unreal.MaterialShadingModel.MSM_DEFAULT_LIT, unreal.BlendMode.BLEND_OPAQUE)
     vc = node(mat, unreal.MaterialExpressionVertexColor, -400, -100)
     output(vc, RGB, unreal.MaterialProperty.MP_BASE_COLOR)
-    output(constant(mat, 0.45, -400, 80), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
-    # Glass that glints: the C++ lowers vertex alpha, and the colour is added again as light.
-    glint = node(mat, unreal.MaterialExpressionOneMinus, -250, 200)
-    link(vc, ALPHA, glint, ("", "Input"))
-    output(multiply(mat, vc, glint, -150, 180, a_out=RGB), OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    # Glass that glints: the C++ lowers vertex alpha, which makes a fragment smoother and shinier, so that it
+    # catches whatever light there is. Vertex alpha 1 is the ordinary matt fragment.
+    for i, (glinting, matt, prop) in enumerate(((0.08, 0.45, unreal.MaterialProperty.MP_ROUGHNESS),
+                                                (1.0, 0.5, unreal.MaterialProperty.MP_SPECULAR))):
+        lerp = node(mat, unreal.MaterialExpressionLinearInterpolate, -200, 60 + i * 200)
+        link(constant(mat, glinting, -400, 60 + i * 200), OUT, lerp, ("A",))
+        link(constant(mat, matt, -400, 140 + i * 200), OUT, lerp, ("B",))
+        link(vc, ALPHA, lerp, ("Alpha",))
+        output(lerp, OUT, prop)
 
 
 def build_skid_mark(mat):
@@ -404,7 +411,7 @@ def main():
         import_sounds(wavs, banks)
 
     flipbooks = (("smoke", "M_VDS_SmokeFlip", build_smoke_flip),
-                 ("fire", "M_VDS_FireFlip", build_flame_flip),
+                 ("fire", "M_VDS_FlameFlip", build_flame_flip),
                  ("explosion", "M_VDS_ExplosionFlip", build_flame_flip))
     for key, mat_name, builder in flipbooks if not only or "Flipbooks" in only else ():
         try:

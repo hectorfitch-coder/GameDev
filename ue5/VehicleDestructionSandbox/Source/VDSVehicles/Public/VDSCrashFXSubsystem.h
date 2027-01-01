@@ -279,6 +279,8 @@ private:
 	void RebuildBloodMesh();
 	void RebuildBitsMesh();
 	void RebuildBlastMesh();
+	/** Overrides the exposure speeds around flashes and explosions only. */
+	void HoldExposure(float DeltaSeconds);
 	void UpdateLights(float DeltaSeconds);
 	void UpdateLoopVoices(float RealDeltaSeconds);
 	void UpdateSoundSpeed();
@@ -334,6 +336,8 @@ private:
 	bool bFireFlipbook = false;
 	bool bBlastFlipbook = false;
 	bool bBitsGlint = false;
+	/** Seconds for which either exposure speed is still overridden. */
+	float ExposureLeft = 0.0f;
 	int32 BloodWriteIndex = 0;
 	bool bBloodDirty = false;
 	int32 SkidWriteIndex = 0;
