@@ -400,8 +400,13 @@ void UVDSSoftBodyComponent::PreDrive(float DeltaSeconds)
 		{
 			const double Side = FMath::Sign(SideHitKmh);
 			const FVector Right = Vehicle->GetActorRightVector() * Side, Half(100.0, 50.0, 80.0);
-			const FVector At = Vehicle->GetActorLocation() + Right * (Vehicle->ChassisBox->GetScaledBoxExtent().Y + 40.0 + Half.Y);
-			AActor* Wall = World->SpawnActor<AActor>();
+			// As the plugin's side50 picture test: 40 cm clear of the body's 91 cm half-width, standing on the ground.
+			// (The game car's chassis box is only the cabin core, narrower than its body.)
+			FVector At = Vehicle->GetActorLocation() + Right * (91.0 + 40.0 + Half.Y);
+			At.Z += Half.Z - VDSSoftBody::CoreHeightCm;
+			FActorSpawnParameters Named;
+			Named.Name = TEXT("VDSSideHitWall");
+			AActor* Wall = World->SpawnActor<AActor>(Named);
 			UBoxComponent* Box = NewObject<UBoxComponent>(Wall);
 			Box->SetBoxExtent(Half);
 			Box->SetCollisionObjectType(ECC_WorldStatic);
@@ -753,7 +758,7 @@ void UVDSSoftBodyComponent::UpdateAirbags()
 			static double Least[2] = { 1e9, 1e9 };
 			const int32 Which = Place.Y > 0 ? 1 : 0;
 			const double Face = FMath::Abs(Place.Y) - 50.0 * Size.Y; // the cushion's edge nearest the middle of the car
-			if (Face < Least[Which] - 0.5)
+			if (Face < Least[Which] - 0.05)
 			{
 				Least[Which] = Face;
 				UE_LOG(LogTemp, Log, TEXT("[SUVCurtain] t=%.3f %s curtain comes to %.1f cm from the centreline"), GetWorld()->GetTimeSeconds(), Which ? TEXT("driver-side") : TEXT("passenger-side"), Face);
