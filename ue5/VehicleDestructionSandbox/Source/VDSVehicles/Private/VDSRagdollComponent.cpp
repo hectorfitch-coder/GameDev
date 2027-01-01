@@ -506,9 +506,27 @@ void UVDSRagdollComponent::HandleBodyHit(UPrimitiveComponent* /*HitComponent*/, 
 	bInjuryPending |= Injuries.ApplyImpact(Impact) > Before;
 
 	const bool bBlood = Injuries.MaxAis() >= 2 && UVDSInjurySubsystem::IsGoreEnabled();
-	if (ContactCount < MaxContacts && (DeltaV >= 4.0f || bBlood))
+	if (DeltaV >= 4.0f || bBlood)
 	{
-		FContact& Contact = Contacts[ContactCount++];
+		int32 Slot = ContactCount;
+		if (ContactCount < MaxContacts)
+		{
+			++ContactCount;
+		}
+		else
+		{
+			// The hardest few are kept.
+			Slot = 0;
+			for (int32 i = 1; i < MaxContacts; ++i)
+			{
+				Slot = Contacts[i].SpeedMps < Contacts[Slot].SpeedMps ? i : Slot;
+			}
+			if (Contacts[Slot].SpeedMps >= DeltaV)
+			{
+				return;
+			}
+		}
+		FContact& Contact = Contacts[Slot];
 		Contact.Point = Hit.ImpactPoint;
 		Contact.Normal = Hit.ImpactNormal;
 		Contact.Other = OtherComp;
@@ -890,6 +908,25 @@ void UVDSRagdollComponent::SeverLimb(VDS::LimbCut Cut)
 	}
 }
 
+bool UVDSRagdollComponent::HasLostLimb(VDS::BodyRegion Region) const
+{
+	using VDS::BodyRegion;
+	using VDS::LimbCut;
+	auto Off = [this](LimbCut Cut) { return (SeveredMask & (1u << static_cast<uint32>(Cut))) != 0; };
+	switch (Region)
+	{
+	case BodyRegion::UpperArmL: return Off(LimbCut::ShoulderL);
+	case BodyRegion::UpperArmR: return Off(LimbCut::ShoulderR);
+	case BodyRegion::ForearmL:  return Off(LimbCut::ElbowL) || Off(LimbCut::ShoulderL);
+	case BodyRegion::ForearmR:  return Off(LimbCut::ElbowR) || Off(LimbCut::ShoulderR);
+	case BodyRegion::ThighL:    return Off(LimbCut::HipL);
+	case BodyRegion::ThighR:    return Off(LimbCut::HipR);
+	case BodyRegion::ShinL:     return Off(LimbCut::KneeL) || Off(LimbCut::HipL);
+	case BodyRegion::ShinR:     return Off(LimbCut::KneeR) || Off(LimbCut::HipR);
+	default:                    return false;
+	}
+}
+
 void UVDSRagdollComponent::HideWoundCaps()
 {
 	StumpCount = 0;
@@ -904,7 +941,7 @@ void UVDSRagdollComponent::HideWoundCaps()
 
 void UVDSRagdollComponent::Update(float DeltaTime)
 {
-	// Only which limbs come off depends on this, never how badly anyone is hurt.
+	// The same blow hurts as much at every level. A body that has lost a limb may still fall another way.
 	Injuries.SetSeverEase(UVDSInjurySubsystem::CanSever() ? 0.65f : 1.0f);
 	if (StumpCount > 0)
 	{
@@ -942,7 +979,15 @@ void UVDSRagdollComponent::Update(float DeltaTime)
 	const bool bStill = !Root || Root->GetUnrealWorldVelocity().SizeSquared() < 64.0;
 	StillSeconds = bStill ? StillSeconds + DeltaTime : 0.0f;
 	// Rest is measured the same at every gore level, and any moving about comes after it.
-	bAtRest |= StillSeconds >= 1.0f;
+	if (!bAtRest && StillSeconds >= 1.0f)
+	{
+		bAtRest = true;
+		// All but the ground passes through, as through a frozen body. Only those lying on the ground stay moving.
+		for (const ECollisionChannel Channel : { ECC_WorldDynamic, ECC_PhysicsBody, ECC_VDSPerson })
+		{
+			Body->SetCollisionResponseToChannel(Channel, ECR_Ignore);
+		}
+	}
 	if (bAtRest)
 	{
 		UpdateTwitch(DeltaTime);

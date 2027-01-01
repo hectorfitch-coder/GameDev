@@ -644,7 +644,7 @@ namespace
 				}
 			}
 		}
-		Check(bSame, "Sever ease changes no injury level, fracture, death or score");
+		Check(bSame, "The same blows give the same injuries, deaths and score with the ease");
 		Check(bOnlyMore && Extra > 0, "Sever ease only takes more limbs off");
 
 		auto ShinOff = [](float Ease, float Kmh)
