@@ -63,18 +63,27 @@ namespace
 
 	// The City Sample windows glare as they come, so their material is dimmed by the time of day. Its files are left alone.
 	const TCHAR* const WindowMaterialPackage = TEXT("/Game/CitySampleBuildings/Material/Window/M_Window");
-	// The scalar or vector parameters that set how bright its lit windows are. The log lists what it really has.
-	const TCHAR* const WindowGlowParameters[] = { TEXT("EmissiveColor") };
-	// The far-off boxes' Glow for each unit of the windows' factor, so that the two look alike.
-	constexpr float BoxGlowPerWindowFactor = 1.7f;
-
-	bool IsWindowGlowParameter(FName Name)
+	// What is done with its scalar parameters, at noon, golden hour, dusk and midnight. The log lists what it really has.
+	struct FWindowSetting
 	{
-		for (const TCHAR* Listed : WindowGlowParameters)
+		const TCHAR* Name;
+		bool bAtLeast;  // true: raised to this if it came lower. False: multiplied by this and by vds.WindowGlow.
+		float ByTime[4];
+	};
+	const FWindowSetting WindowSettings[] = {
+		{ TEXT("AmountOff"), true, { 0.97f, 0.90f, 0.60f, 0.0f } }, // the share of rooms with their lights off
+		{ TEXT("Exposure"), false, { 0.1f, 0.2f, 0.5f, 0.8f } },
+	};
+	// The far-off boxes' Glow at the same times, before vds.WindowGlow.
+	constexpr float BoxGlowByTime[4] = { 0.034f, 0.1f, 0.6f, 1.2f };
+
+	int32 WindowSettingIndex(FName Name)
+	{
+		for (int32 i = 0; i < UE_ARRAY_COUNT(WindowSettings); ++i)
 		{
-			if (Name == Listed) return true;
+			if (Name == WindowSettings[i].Name) return i;
 		}
-		return false;
+		return INDEX_NONE;
 	}
 
 	constexpr float MaxAimCm = 22000.0f;
@@ -654,7 +663,8 @@ UMaterialInstanceDynamic* AVDSHighwayArena::MakeWindowMaterial(UMaterialInterfac
 		float Value = 0.0f;
 		if (!Source.GetScalarParameterValue(FHashedMaterialParameterInfo(Info), Value)) continue;
 		Listing += FString::Printf(TEXT(" [scalar %s = %g]"), *Info.Name.ToString(), Value);
-		if (IsWindowGlowParameter(Info.Name)) Found.Add({ nullptr, Info, false, Value, FLinearColor::Black });
+		const int32 Setting = WindowSettingIndex(Info.Name);
+		if (Setting != INDEX_NONE) Found.Add({ nullptr, Info, Setting, Value });
 	}
 	TArray<FMaterialParameterInfo> Vectors;
 	TArray<FGuid> VectorIds;
@@ -664,7 +674,6 @@ UMaterialInstanceDynamic* AVDSHighwayArena::MakeWindowMaterial(UMaterialInterfac
 		FLinearColor Value = FLinearColor::Black;
 		if (!Source.GetVectorParameterValue(FHashedMaterialParameterInfo(Info), Value)) continue;
 		Listing += FString::Printf(TEXT(" [vector %s = %s]"), *Info.Name.ToString(), *Value.ToString());
-		if (IsWindowGlowParameter(Info.Name)) Found.Add({ nullptr, Info, true, 0.0f, Value });
 	}
 	TArray<FMaterialParameterInfo> Switches;
 	TArray<FGuid> SwitchIds;
@@ -690,7 +699,7 @@ UMaterialInstanceDynamic* AVDSHighwayArena::MakeWindowMaterial(UMaterialInterfac
 	}
 	else
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[VDSHighwayArena] Window material %s has no listed glow parameter, so it is left as it is."), *Source.GetPathName());
+		UE_LOG(LogTemp, Warning, TEXT("[VDSHighwayArena] Window material %s has no listed parameter, so it is left as it is."), *Source.GetPathName());
 	}
 	// Nothing is kept for one left alone, so that it is not looked at again.
 	WindowMaterials.Add(&Source, Material);
@@ -700,24 +709,20 @@ UMaterialInstanceDynamic* AVDSHighwayArena::MakeWindowMaterial(UMaterialInterfac
 void AVDSHighwayArena::ApplyWindowGlow()
 {
 	WindowGlowApplied = CVarVDSWindowGlow.GetValueOnGameThread();
-	const float Factor = WindowFactor * FMath::Max(0.0f, WindowGlowApplied);
+	const float Multiplier = FMath::Max(0.0f, WindowGlowApplied);
+	const int32 Time = FMath::Clamp(static_cast<int32>(ActiveTimeOfDay), 0, 3);
 	// Always from the value the material came with.
 	for (const FWindowGlowValue& Value : WindowGlowValues)
 	{
 		UMaterialInstanceDynamic* Material = Value.Material.Get();
 		if (!Material) continue;
-		if (Value.bVector)
-		{
-			FLinearColor Dimmed = Value.Vector * Factor;
-			Dimmed.A = Value.Vector.A;
-			Material->SetVectorParameterValueByInfo(Value.Info, Dimmed);
-		}
-		else
-		{
-			Material->SetScalarParameterValueByInfo(Value.Info, Value.Scalar * Factor);
-		}
+		const FWindowSetting& Setting = WindowSettings[Value.Setting];
+		const float Now = Setting.bAtLeast
+			? FMath::Max(Value.Original, Setting.ByTime[Time])
+			: FMath::Max(0.0f, Value.Original * Setting.ByTime[Time] * Multiplier);
+		Material->SetScalarParameterValueByInfo(Value.Info, Now);
 	}
-	FacadeGlow = Factor * BoxGlowPerWindowFactor;
+	FacadeGlow = BoxGlowByTime[Time] * Multiplier;
 	for (UMaterialInstanceDynamic* Material : FacadeMaterials)
 	{
 		if (Material) Material->SetScalarParameterValue(TEXT("Glow"), FacadeGlow);
@@ -3060,22 +3065,20 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 	float SkyIntensity = 1.0f;
 	float FogDensity = 0.012f;
 	float GantryIntensity = 18000.0f;
-	// What is left of the glow of the towers' lit windows.
-	float Windows = 0.06f;
 
 	switch (ActiveTimeOfDay)
 	{
 	case EVDSTimeOfDay::Noon:
-		Pitch = -56.0f; Yaw = -28.0f; SunIntensity = 5.4f; SunCol = FLinearColor(1.0f, 0.98f, 0.94f); SkyIntensity = 1.15f; FogDensity = 0.0032f; GantryIntensity = 0.0f; Windows = 0.02f;
+		Pitch = -56.0f; Yaw = -28.0f; SunIntensity = 5.4f; SunCol = FLinearColor(1.0f, 0.98f, 0.94f); SkyIntensity = 1.15f; FogDensity = 0.0032f; GantryIntensity = 0.0f;
 		break;
 	case EVDSTimeOfDay::GoldenHour:
-		Pitch = -17.0f; Yaw = -38.0f; SunIntensity = 3.45f; SunCol = FLinearColor(1.0f, 0.84f, 0.66f); SkyIntensity = 0.88f; FogDensity = 0.0040f; GantryIntensity = 0.0f; Windows = 0.06f;
+		Pitch = -17.0f; Yaw = -38.0f; SunIntensity = 3.45f; SunCol = FLinearColor(1.0f, 0.84f, 0.66f); SkyIntensity = 0.88f; FogDensity = 0.0040f; GantryIntensity = 0.0f;
 		break;
 	case EVDSTimeOfDay::Dusk:
-		Pitch = -4.5f; Yaw = -45.0f; SunIntensity = 1.5f; SunCol = FLinearColor(0.98f, 0.48f, 0.30f); SkyIntensity = 0.48f; FogDensity = 0.011f; GantryIntensity = 65000.0f; Windows = 0.35f;
+		Pitch = -4.5f; Yaw = -45.0f; SunIntensity = 1.5f; SunCol = FLinearColor(0.98f, 0.48f, 0.30f); SkyIntensity = 0.48f; FogDensity = 0.011f; GantryIntensity = 65000.0f;
 		break;
 	case EVDSTimeOfDay::Midnight:
-		Pitch = 35.0f; Yaw = -45.0f; SunIntensity = 0.28f; SunCol = FLinearColor(0.45f, 0.58f, 0.92f); SkyIntensity = 0.22f; FogDensity = 0.012f; GantryIntensity = 115000.0f; Windows = 0.7f;
+		Pitch = 35.0f; Yaw = -45.0f; SunIntensity = 0.28f; SunCol = FLinearColor(0.45f, 0.58f, 0.92f); SkyIntensity = 0.22f; FogDensity = 0.012f; GantryIntensity = 115000.0f;
 		break;
 	}
 
@@ -3102,7 +3105,7 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 		AsphaltMID->SetScalarParameterValue(TEXT("Wetness"), AsphaltWetness);
 	}
 
-	WindowFactor = Windows;
+	// The lit windows of the towers and of the far-off boxes.
 	ApplyWindowGlow();
 
 	if (SunLight.IsValid())

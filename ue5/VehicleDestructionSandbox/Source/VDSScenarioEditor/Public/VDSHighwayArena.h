@@ -290,19 +290,18 @@ private:
 	void WrapTrafficAtRoadEnds();
 	/** Moves the spotlights to the lamp columns nearest the camera, with shadows from the two closest. */
 	void UpdateRoadLights();
-	/** A glow parameter of a window material, with the value it came with. */
+	/** A listed parameter of a window material, with the value it came with. */
 	struct FWindowGlowValue
 	{
 		TWeakObjectPtr<UMaterialInstanceDynamic> Material;
 		FMaterialParameterInfo Info;
-		bool bVector = false;
-		float Scalar = 0.0f;
-		FLinearColor Vector = FLinearColor::Black;
+		int32 Setting = 0; // which of the listed ones
+		float Original = 0.0f;
 	};
 
 	/** Swaps the window materials on a tower's part for shared ones that can be dimmed. */
 	void DimWindows(UStaticMeshComponent& Mesh);
-	/** The shared instance for a window material, or none if it has no glow parameter. Logs what it has. */
+	/** The shared instance for a window material, or none if it has no listed parameter. Logs what it has. */
 	UMaterialInstanceDynamic* MakeWindowMaterial(UMaterialInterface& Source);
 	/** Sets the windows' and boxes' glow for the time of day and vds.WindowGlow. */
 	void ApplyWindowGlow();
@@ -438,8 +437,7 @@ private:
 	UPROPERTY()
 	TMap<TObjectPtr<UMaterialInterface>, TObjectPtr<UMaterialInstanceDynamic>> WindowMaterials;
 	TArray<FWindowGlowValue> WindowGlowValues;
-	/** What is left of the windows' glow at this time of day, and the vds.WindowGlow last used with it. */
-	float WindowFactor = 0.06f;
+	/** The vds.WindowGlow last applied. */
 	float WindowGlowApplied = 1.0f;
 	TArray<FTowerPart> SkylineParts;
 	/** The r.ViewDistanceScale that the parts' draw distances were last divided by. */
