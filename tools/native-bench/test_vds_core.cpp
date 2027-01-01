@@ -1644,28 +1644,6 @@ namespace
 		const std::vector<bool> Cut = FindCityBackWall(Pieces);
 		const std::size_t First = Expected.size();
 		Check(!Cut[First] && !Cut[First + 2], "Turned panels and corner blocks at the back are kept");
-
-		// A wide podium with a narrow tower on it.
-		Pieces.clear();
-		Expected.clear();
-		FlatWall(0.0f, 6000.0f, 0.0f, 0.0f, 3000.0f, false);
-		FlatWall(0.0f, 6000.0f, 6000.0f, 0.0f, 3000.0f, true);
-		FlatWall(1500.0f, 3000.0f, 1500.0f, 3000.0f, 18000.0f, false);
-		FlatWall(1500.0f, 3000.0f, 3000.0f, 3000.0f, 18000.0f, true);
-		const std::vector<CityPiece> Shade = MakeCityShadowBoxes(Pieces);
-		Check(Shade.size() == 6 && Shade[0].MaxX - Shade[0].MinX >= 6000.0f && Shade[1].MaxX - Shade[1].MinX < 1600.0f
-			&& Shade[5].MaxZ > 17990.0f && MakeCityShadowBoxes({}).empty(), "The shadow boxes follow a tower that steps in");
-		// The same with the step part way up the second layer, and a wide cornice near the top.
-		Pieces.clear();
-		FlatWall(0.0f, 6000.0f, 0.0f, 0.0f, 4800.0f, false);
-		FlatWall(0.0f, 6000.0f, 6000.0f, 0.0f, 4800.0f, false);
-		FlatWall(1500.0f, 3000.0f, 3000.0f, 4800.0f, 18000.0f, false);
-		FlatWall(1500.0f, 3000.0f, 1500.0f, 4800.0f, 18000.0f, false);
-		Pieces.push_back({ 0.0f, 4500.0f, 1000.0f, 3500.0f, 16400.0f, 16600.0f });
-		bool bNarrow = true;
-		const std::vector<CityPiece> Stepped = MakeCityShadowBoxes(Pieces);
-		for (std::size_t i = 1; i < Stepped.size(); ++i) bNarrow &= Stepped[i].MaxX - Stepped[i].MinX < 1600.0f;
-		Check(Stepped.size() == 6 && bNarrow, "No shadow box stands out round a step or for a cornice");
 	}
 
 	void TestCityDetail()

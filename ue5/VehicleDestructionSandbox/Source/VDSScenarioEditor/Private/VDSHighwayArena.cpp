@@ -116,7 +116,7 @@ namespace
 	constexpr float WaveSpeedMps = 36.0f; // ~130 km/h runaway convoy
 	constexpr int32 WaveFrameGap = 3;
 
-	/** The space each piece of a tower takes up: every instance, mesh by mesh, and then the meshes that have none. */
+	/** The space each piece of a tower takes up: every instance, mesh by mesh. */
 	std::vector<VDS::CityPiece> MeasureTower(const AActor& Tower, int32 SideSign)
 	{
 		std::vector<VDS::CityPiece> Pieces;
@@ -146,12 +146,6 @@ namespace
 				const double Turn = FMath::Min(FMath::Abs(Along.X), FMath::Abs(Along.Y));
 				Add(bPlaced ? Shape.TransformBy(Instance) : FBox(ForceInit), Turn < 0.05);
 			}
-		}
-		TArray<UStaticMeshComponent*> Meshes;
-		Tower.GetComponents<UStaticMeshComponent>(Meshes);
-		for (const UStaticMeshComponent* Mesh : Meshes)
-		{
-			if (!Mesh->IsA<UInstancedStaticMeshComponent>() && Mesh->GetStaticMesh()) Add(Mesh->Bounds.GetBox(), true);
 		}
 		return Pieces;
 	}
@@ -445,8 +439,8 @@ static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 	TEXT("City towers. 2: in full. 1: small parts stop drawing at a distance, plain boxes stand in beyond, and the further groups are boxes only. ")
 	TEXT("0: none. Applies on the next layout build or restart."));
 static TAutoConsoleVariable<int32> CVarVDSCityTrim(
-	TEXT("vds.CityTrim"), 3,
-	TEXT("Savings in the cheap city, added together. 1: leave out the towers' back walls, which the road never sees. 2: plain boxes cast each tower's shadow. 4: the second row is boxes only. ")
+	TEXT("vds.CityTrim"), 1,
+	TEXT("Savings in the cheap city, added together. 1: leave out the towers' back walls, which the road never sees. 2: the second row is boxes only. ")
 	TEXT("Only on DirectX 11. Applies on the next layout build or restart."));
 namespace
 {
@@ -457,6 +451,12 @@ namespace
 	int32 WantedCityTrim(const UWorld& World)
 	{
 		return World.GetFeatureLevel() < ERHIFeatureLevel::SM6 ? CVarVDSCityTrim.GetValueOnGameThread() : 0;
+	}
+
+	bool HasShadows()
+	{
+		const IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ShadowQuality"));
+		return !Variable || Variable->GetInt() > 0;
 	}
 }
 #if !UE_BUILD_SHIPPING
@@ -1555,7 +1555,7 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 	Paint.Apply(RoadPaint[Stretch], this, AsphaltMID);
 
 	// Small parts: footway seams, railing posts and marker posts.
-	const FLinearColor KerbStripCol(0.20f, 0.22f, 0.25f);
+	const FLinearColor KerbStripCol(0.05f, 0.05f, 0.05f);
 	auto InNearGap = [&](float X, float InnerY, float OuterY)
 	{
 		float GapMin = 0.0f, GapMax = 0.0f;
@@ -1730,11 +1730,6 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		if (Box) Box->DestroyComponent();
 	}
 	SkylineBoxes.Reset();
-	for (UStaticMeshComponent* Box : SkylineShadowBoxes)
-	{
-		if (Box) Box->DestroyComponent();
-	}
-	SkylineShadowBoxes.Reset();
 	SkylineBoxStarts.Reset();
 	SkylineParts.Reset();
 	SkylineViewScale = ViewDistanceScale();
@@ -1895,10 +1890,8 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		Bldg.GetComponents<UStaticMeshComponent>(Meshes);
 		int32 Instances = 0;
 		const FBox Bounds = TowerBounds(Bldg);
-		const std::vector<VDS::CityPiece> Pieces = bCheap && CityTrimBuilt > 0 ? MeasureTower(Bldg, SideSign) : std::vector<VDS::CityPiece>();
-		const bool bBoxShadow = bKeepShadow && bCheap && BoxMesh && (CityTrimBuilt & 2) != 0;
-		// A tower that casts its own shadow needs its back wall for that.
-		if (bCheap && (CityTrimBuilt & 1) != 0 && (!bKeepShadow || bBoxShadow)) RemoveBackWall(Bldg, Pieces);
+		// A tower that casts a shadow needs its back wall for that.
+		if (bCheap && (CityTrimBuilt & 1) != 0 && (!bKeepShadow || !HasShadows())) RemoveBackWall(Bldg, MeasureTower(Bldg, SideSign));
 		// Each part's surface, to tell the walls from the rest.
 		const int32 FirstPart = SkylineParts.Num();
 		TArray<float> Surfaces;
@@ -1935,7 +1928,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			TotalSurface += Surface;
 			const float PartCm = VDS::CityDrawDistanceCm(Radius);
 			SkylineParts.Add({ Mesh, PartCm, PartCm }); // measured to the component's near edge, so no part is closer
-			if (!bKeepShadow || bBoxShadow) Mesh->SetCastShadow(false);
+			if (!bKeepShadow) Mesh->SetCastShadow(false);
 		}
 		for (int32 i = FirstPart; i < SkylineParts.Num(); ++i)
 		{
@@ -1965,25 +1958,6 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			TowerShapes.Add(BldgClass, { Offset.RotateAngleAxis(-Bldg.GetActorRotation().Yaw, FVector::UpVector), Bounds.GetSize() });
 		}
 		AddBox(Bounds.GetCenter(), Bounds.GetSize(), VDS::CityBoxStartCm(VDS::CityMaxDrawDistanceCm));
-		if (!bBoxShadow) return;
-		for (const VDS::CityPiece& Layer : VDS::MakeCityShadowBoxes(Pieces))
-		{
-			const FVector Min(Layer.MinX, SideSign > 0 ? Layer.MinY : -Layer.MaxY, Layer.MinZ);
-			const FVector Max(Layer.MaxX, SideSign > 0 ? Layer.MaxY : -Layer.MinY, Layer.MaxZ);
-			UStaticMeshComponent* Shade = NewObject<UStaticMeshComponent>(this);
-			Shade->SetMobility(EComponentMobility::Static);
-			Shade->SetStaticMesh(BoxMesh);
-			Shade->SetRelativeLocation((Min + Max) * 0.5);
-			// A little inside the walls, so that it does not darken them.
-			Shade->SetRelativeScale3D((Max - Min) * FVector(0.9, 0.9, 1.0) / 100.0);
-			Shade->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			MakeCheapToDraw(*Shade);
-			Shade->SetCastShadow(true);
-			Shade->SetHiddenInGame(true);
-			Shade->bCastHiddenShadow = true;
-			Shade->RegisterComponent();
-			SkylineShadowBoxes.Add(Shade);
-		}
 	};
 
 	auto SpawnAlignedBuilding = [&](UClass* BldgClass, float WorldX, float TargetNearY, int32 SideSign, float YawDeg, bool bCenterOnY = false, bool bKeepShadow = false)
@@ -2100,7 +2074,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			const float NearEdgeY = Side * (SidewalkOuterY + 4600.0f + (k % 2) * 1200.0f);
 			const float Yaw = ((k & 1) ? 90.0f : 0.0f) + ((Side > 0) ? 180.0f : 0.0f);
 			// Mostly behind the front row, so a box will do where triangles cost most.
-			if (bCheap && (CityTrimBuilt & 4) != 0) AddDistantTower(TallClass, X, NearEdgeY, Side, Yaw);
+			if (bCheap && (CityTrimBuilt & 2) != 0) AddDistantTower(TallClass, X, NearEdgeY, Side, Yaw);
 			else SpawnAlignedBuilding(TallClass, X, NearEdgeY, Side, Yaw, false, Side > 0);
 		}
 	}

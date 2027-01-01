@@ -457,10 +457,6 @@ private:
 	/** One plain box for each tower in the cheap city, drawn only from far off. */
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> SkylineBoxes;
-
-	/** Unseen boxes that cast the near towers' shadows in place of their many pieces. */
-	UPROPERTY()
-	TArray<TObjectPtr<UStaticMeshComponent>> SkylineShadowBoxes;
 	/** How far off each of those starts to be drawn; 0 for always. */
 	TArray<float> SkylineBoxStarts;
 	/** One wall material for each box, when /Game/Scenery has the wall. */
