@@ -85,6 +85,7 @@ namespace
 		VDSGraphics::FState State;
 		int32 OverrideValues[UE_ARRAY_COUNT(Overrides)] = {};
 		int32 PoolSizeCeiling = 0; // set when a launch script chose the pool size
+		int32 AntiAliasingMethod = -1; // set when a launch script chose it
 	};
 	// TOptional: FQualityLevels must not be constructed during static initialisation.
 	TOptional<FBaseline> Baseline;
@@ -103,6 +104,25 @@ namespace
 	bool SetFromConsole(const IConsoleVariable* CVar)
 	{
 		return CVar && (static_cast<uint32>(CVar->GetFlags()) & static_cast<uint32>(ECVF_SetByMask)) == static_cast<uint32>(ECVF_SetByConsole);
+	}
+
+	/** TAA at the two lowest levels. The project's default, TSR, took most of each frame on a laptop's graphics chip. */
+	void ApplyAntiAliasingMethod(int32 Level)
+	{
+		IConsoleVariable* Method = FindCVar(TEXT("r.AntiAliasingMethod"));
+		if (!Method || !Baseline.IsSet()) return;
+		constexpr int32 TAA = 2;
+		int32 Value = TAA;
+		if (Level == Baseline->State.Levels.AntiAliasingQuality && Baseline->AntiAliasingMethod >= 0)
+		{
+			Value = Baseline->AntiAliasingMethod;
+		}
+		else if (Level >= 2)
+		{
+			Value = 4;
+			GConfig->GetInt(TEXT("/Script/Engine.RendererSettings"), TEXT("r.AntiAliasingMethod"), Value, GEngineIni);
+		}
+		Method->Set(Value, ECVF_SetByConsole);
 	}
 
 	void ApplyQuality(const VDSGraphics::FState& State)
@@ -139,6 +159,7 @@ namespace
 			}
 			CVar->Set(Value, ECVF_SetByConsole);
 		}
+		ApplyAntiAliasingMethod(Levels.AntiAliasingQuality);
 
 		if (IConsoleVariable* ScreenPercentage = FindCVar(TEXT("r.ScreenPercentage")))
 		{
@@ -267,6 +288,10 @@ namespace
 		{
 			if (SetFromConsole(Pool)) Captured.PoolSizeCeiling = Pool->GetInt();
 		}
+		if (const IConsoleVariable* Method = FindCVar(TEXT("r.AntiAliasingMethod")))
+		{
+			if (SetFromConsole(Method)) Captured.AntiAliasingMethod = Method->GetInt();
+		}
 
 		// The window a fresh install would open with these command-line arguments.
 		if (const UGameUserSettings* User = UGameUserSettings::GetGameUserSettings())
@@ -330,6 +355,7 @@ namespace VDSGraphics
 	void StartUp(bool bShowcase)
 	{
 		CaptureBaseline();
+		ApplyAntiAliasingMethod(Read().Levels.AntiAliasingQuality);
 		static bool bPreExitBound = false;
 		if (!bPreExitBound)
 		{
