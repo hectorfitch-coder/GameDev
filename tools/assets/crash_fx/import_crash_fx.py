@@ -1,14 +1,14 @@
 """
 import_crash_fx.py
 
-UE 5.9 Editor Python: imports the crash sounds and the smoke and fire flipbooks,
-and builds the nine materials that draw them. Touches no other asset and no config.
+UE 5.9 Editor Python: imports the crash sounds, the smoke and fire flipbooks and the
+sheet of blood shapes, and builds the eleven materials that draw them. Touches no other asset and no config.
 
     UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=<this file>
 
 VDS_FX_WAVS and VDS_FX_TEXTURES override the input folders (default: wavs and
 sources beside this script). VDS_FX_ONLY takes sound banks, such as WindLoop,Groan,
-Flipbooks for the three textures, their materials and M_VDS_CrashBits, and the name of a
+Flipbooks for the four textures, their materials and M_VDS_CrashBits, and the name of a
 single texture or material, such as M_VDS_SmokeFlameFlip: only what is named is imported
 or built, because every import saves its assets again. A material whose texture is not
 imported in the same run uses the one already in the project. The game's volume for a
@@ -32,7 +32,11 @@ FLIPBOOKS = {
     "smoke": ("T_VDS_SmokeFlip", "WispySmoke01", (8, 8)),
     "fire": ("T_VDS_FlameFlip", "Flame02", (16, 4)),
     "explosion": ("T_VDS_ExplosionFlip", "Explosion00", (5, 5)),
+    # Drawn by make_blood_sheet.py. Its grid must equal VDSBloodColumns and VDSBloodRows.
+    "blood": ("T_VDS_BloodSheet", "blood_sheet", (4, 4)),
 }
+# Sheets that hold a thickness and no colour.
+MASKS = ("T_VDS_BloodSheet",)
 
 AUDIO_DEST = "/Game/Audio"
 TEX_DEST = "/Game/Textures"
@@ -43,7 +47,7 @@ LOOP_BANKS = ("TyreScreech", "MetalScrape", "FireLoop", "EngineIdle", "EngineLow
               "EngineHigh", "TruckIdle", "TruckHigh", "RoadNoise", "WindLoop", "SteamHiss", "HornStuck")
 ONE_SHOT_BANKS = ("CrashLight", "CrashMedium", "CrashHeavy", "Crunch", "DebrisTail", "LowBoom",
                   "GlassBreak", "GlassTinkle", "PanelDrop", "WheelDrop", "TyreBlowout", "Explosion",
-                  "ScenicHit", "Groan", "CrashRumble", "HotMetal")
+                  "ScenicHit", "Groan", "CrashRumble", "HotMetal", "BodyHit")
 UI_CUES = ("CountdownTick", "BlastReady", "TargetHit", "ResultNone", "ResultBronze",
            "ResultSilver", "ResultGold", "ResultPlatinum")
 
@@ -178,7 +182,9 @@ def find_flipbook(folder, source, cpp_grid):
 
     grid = re.search(r"(\d+)x(\d+)", os.path.basename(matches[0])[len(source):])
     if not grid:
-        unreal.log_warning(f"[VDS] {matches[0]} names no grid; assuming {cpp_grid[0]}x{cpp_grid[1]}")
+        # The blood sheet is drawn here, to the C++ grid.
+        if source != FLIPBOOKS["blood"][1]:
+            unreal.log_warning(f"[VDS] {matches[0]} names no grid; assuming {cpp_grid[0]}x{cpp_grid[1]}")
     elif (int(grid[1]), int(grid[2])) != cpp_grid:
         raise RuntimeError(f"{matches[0]} is {grid[1]}x{grid[2]} but the C++ reads {cpp_grid[0]}x{cpp_grid[1]}; "
                            "choose another flipbook in FLIPBOOKS or change the C++ constants")
@@ -193,7 +199,10 @@ def import_flipbook(folder, asset_name, source, cpp_grid):
         renamed = os.path.join(work, asset_name + os.path.splitext(path)[1].lower())
         shutil.copyfile(path, renamed)
         texture = import_file(renamed, TEX_DEST, asset_name)
-    set_prop(texture, ("srgb",), True)
+    mask = asset_name in MASKS
+    set_prop(texture, ("srgb",), not mask)
+    if mask:
+        set_prop(texture, ("compression_settings",), unreal.TextureCompressionSettings.TC_MASKS)
     set_prop(texture, ("address_x",), unreal.TextureAddress.TA_CLAMP)
     set_prop(texture, ("address_y",), unreal.TextureAddress.TA_CLAMP)
     set_prop(texture, ("max_texture_size",), 2048)
@@ -259,6 +268,8 @@ def output(source, outputs, prop):
 OUT = ("",)
 RGB = ("RGB", "")
 ALPHA = ("A",)
+# DecalColor's, whose spelling is not certain.
+DECAL_ALPHA = ("A", "Alpha", "a")
 
 
 def binary(mat, expr_class, a, b, x, y, a_out=OUT, b_out=OUT):
@@ -577,6 +588,57 @@ def build_wet_patch(mat, smoke_texture):
            unreal.MaterialProperty.MP_OPACITY)
 
 
+# Blood where it is thin and where it is thick.
+BLOOD_THIN = (0.14, 0.006, 0.004)
+BLOOD_THICK = (0.030, 0.001, 0.001)
+
+
+def blood_look(mat, texture, coords, strength, strength_out):
+    """Colour and opacity from the thickness in the blood sheet at these UVs."""
+    sample = node(mat, unreal.MaterialExpressionTextureSample, -900, 0,
+                  texture=texture, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    link(coords, OUT, sample, ("UVs", "Coordinates"))
+    thick = channel(mat, sample, "r", -720, 0)
+    colours = [node(mat, unreal.MaterialExpressionConstant3Vector, -600, -300 + i * 100,
+                    constant=unreal.LinearColor(*colour, 1.0)) for i, colour in enumerate((BLOOD_THIN, BLOOD_THICK))]
+    colour = node(mat, unreal.MaterialExpressionLinearInterpolate, -420, -260)
+    link(colours[0], OUT, colour, ("A",))
+    link(colours[1], OUT, colour, ("B",))
+    link(thick, OUT, colour, ("Alpha",))
+    output(colour, OUT, unreal.MaterialProperty.MP_BASE_COLOR)
+    share = binary(mat, unreal.MaterialExpressionDivide,
+                   binary(mat, unreal.MaterialExpressionSubtract, thick, constant(mat, 0.08, -600, 100), -540, 40),
+                   constant(mat, 0.42, -540, 140), -420, 40)
+    faded = multiply(mat, smooth(mat, share, -320, 40), strength, 60, 60, b_out=strength_out)
+    output(multiply(mat, faded, constant(mat, 0.95, 60, 180), 180, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
+
+
+def build_blood_mark(mat, sheet):
+    """Blood on the road: wet, its shape from the cell of the blood sheet that the C++ puts in UV0, its strength
+    from vertex alpha."""
+    setup(mat, unreal.MaterialShadingModel.MSM_DEFAULT_LIT, unreal.BlendMode.BLEND_TRANSLUCENT)
+    set_prop(mat, ("translucency_lighting_mode",),
+             unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    output(constant(mat, 0.16, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+    output(constant(mat, 0.5, -400, -120), OUT, unreal.MaterialProperty.MP_SPECULAR)
+    vc = node(mat, unreal.MaterialExpressionVertexColor, -300, 200)
+    blood_look(mat, sheet, uv(mat, 0, -1100, 0), vc, ALPHA)
+
+
+def build_blood_stain(mat, sheet):
+    """Blood on cars, walls and clothing: a deferred decal. The C++ picks the cell through the decal's colour,
+    R its column / 4 and G its row / 4, and A is its strength."""
+    set_prop(mat, ("material_domain",), unreal.MaterialDomain.MD_DEFERRED_DECAL)
+    set_prop(mat, ("blend_mode",), unreal.BlendMode.BLEND_TRANSLUCENT)
+    output(constant(mat, 0.25, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+    picked = node(mat, unreal.MaterialExpressionDecalColor, -1300, 200)
+    corner = node(mat, unreal.MaterialExpressionComponentMask, -1150, 200, r=True, g=True, b=False, a=False)
+    link(picked, OUT, corner, ("", "Input"))
+    within = multiply(mat, uv(mat, 0, -1300, 0), constant(mat, 0.25, -1300, 80), -1150, 0)
+    coords = binary(mat, unreal.MaterialExpressionAdd, within, corner, -1040, 100)
+    blood_look(mat, sheet, coords, picked, DECAL_ALPHA)
+
+
 def build_material(mat_name, builder, *args):
     """Saves only a complete graph, so a failed run leaves the material on disk as it was."""
     try:
@@ -601,6 +663,8 @@ MATERIALS = {
     "M_VDS_Scorch": (build_scorch, ("smoke",)),
     "M_VDS_WetPatch": (build_wet_patch, ("smoke",)),
     "M_VDS_SparkStreak": (build_spark_streak, ()),
+    "M_VDS_BloodMark": (build_blood_mark, ("blood",)),
+    "M_VDS_BloodStain": (build_blood_stain, ("blood",)),
 }
 
 

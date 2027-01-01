@@ -436,3 +436,10 @@
 - **31i against the plugin in build 3,** ten crashes each: 33 parts lost against 32, and frame times level. Ten are too few to rule out a small difference.
 - All 21 layouts, the four modes, saving and loading, effects with sound, a crash recording, parked traffic (3 of 3) and both play launchers passed on the published package. Not tried on an RTX card.
 - New tests: `-VDSReleaseAfterHit` lets go of the throttle 0.3 s after the first damage (`Test-Build.ps1 -ReleaseAfterHit`), and each lost part's log line names the vehicles touching it.
+
+## 2027-01-01 (More gore, on three levels)
+
+- `vds.Gore`: 0 no blood, 1 blood (still the default), 2 more of it, and limbs come off, more easily than before. Nobody is hurt more or less at any level. The pause menu still offers only 0 and 1, so 2 is set in the console.
+- Bursts of drops that land and leave marks, ground marks from a sheet of 16 shapes, stains on cars, walls, clothing and drivers, tyre prints through pools, spurting stumps, bleeding limbs, some movement after landing, and a body-hit sound.
+- `VDS.GoreTest [quit]` shows the shapes, both levels, two people struck and two stains on the car, with pictures and frame times.
+- Native core tests, the importer test and the sound test pass. The C++ has not been compiled or run in Unreal. Run `import_crash_fx.py` in the editor to make the new sound, texture and materials.

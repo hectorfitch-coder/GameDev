@@ -288,6 +288,17 @@
       [
         {"synth": "horn"}
       ]
+    ]},
+    "BodyHit": {"loudness": -18, "variants": [
+      [
+        {"synth": "bodyhit", "lowpass": 2800}
+      ],
+      [
+        {"synth": "bodyhit", "lowpass": 2800}
+      ],
+      [
+        {"synth": "bodyhit", "lowpass": 2800}
+      ]
     ]}
   },
   "ui": {"loudness": -18, "cues": {

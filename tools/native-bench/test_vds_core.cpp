@@ -586,6 +586,85 @@ namespace
 		LimbCut Cut = LimbCut::Count;
 		Check(M.MaxAis() == 0 && M.InjurySeverityScore() == 0 && M.Status() == Consciousness::Unhurt && !M.ConsumeSever(Cut), "Reset clears every injury");
 	}
+	void TestSeverEase()
+	{
+		using namespace VDS;
+
+		// The same blows with and without the ease: only which limbs are off may differ, and only by more.
+		bool bSame = true;
+		bool bOnlyMore = true;
+		int Extra = 0;
+		for (const bool bFemale : { false, true })
+		{
+			for (const float Tolerance : { 0.8f, 1.0f, 1.25f })
+			{
+				for (int Step = 0; Step <= 120; ++Step)
+				{
+					BodyProfile Profile;
+					Profile.bFemale = bFemale;
+					Profile.Tolerance = Tolerance;
+					InjuryModel Plain, Eased;
+					Plain.Reset(Profile);
+					Eased.SetSeverEase(0.65f);
+					Eased.Reset(Profile);
+					StrikeInput In;
+					In.SpeedMps = Step * 0.5f;
+					In.bFlatFront = (Step & 1) != 0;
+					const StrikeResult Res = MakeVehicleStrike(In);
+					for (int i = 0; i < Res.Count; ++i)
+					{
+						Plain.ApplyImpact(Res.Impacts[i]);
+						Eased.ApplyImpact(Res.Impacts[i]);
+					}
+					for (int r = 0; r < RegionCount; ++r)
+					{
+						RegionImpact Edge;
+						Edge.Region = static_cast<BodyRegion>(r);
+						Edge.DeltaVMps = Step * 0.4f;
+						Edge.bEdgeContact = true;
+						RegionImpact Wheel;
+						Wheel.Region = Edge.Region;
+						Wheel.Kind = ImpactKind::Crush;
+						Wheel.ForceN = Step * 300.0f;
+						for (const RegionImpact& Impact : { Edge, Wheel })
+						{
+							bSame = bSame && Plain.ApplyImpact(Impact) == Eased.ApplyImpact(Impact);
+						}
+					}
+					for (int r = 0; r < RegionCount; ++r)
+					{
+						const RegionInjury& A = Plain.Get(static_cast<BodyRegion>(r));
+						const RegionInjury& B = Eased.Get(static_cast<BodyRegion>(r));
+						bSame = bSame && A.Ais == B.Ais && A.bFractured == B.bFractured && A.PeakG == B.PeakG
+							&& A.PeakForceN == B.PeakForceN && A.Metric == B.Metric;
+						bOnlyMore = bOnlyMore && (B.bSevered || !A.bSevered);
+						Extra += B.bSevered && !A.bSevered ? 1 : 0;
+					}
+					bSame = bSame && Plain.Status() == Eased.Status() && Plain.InjurySeverityScore() == Eased.InjurySeverityScore();
+				}
+			}
+		}
+		Check(bSame, "Sever ease changes no injury level, fracture, death or score");
+		Check(bOnlyMore && Extra > 0, "Sever ease only takes more limbs off");
+
+		auto ShinOff = [](float Ease, float Kmh)
+		{
+			InjuryModel M;
+			M.SetSeverEase(Ease);
+			M.Reset(BodyProfile{});
+			RegionImpact I;
+			I.Region = BodyRegion::ShinL;
+			I.Kind = ImpactKind::Padded;
+			I.DeltaVMps = Kmh / 3.6f;
+			I.bEdgeContact = true;
+			M.ApplyImpact(I);
+			return M.Get(BodyRegion::ShinL).bSevered;
+		};
+		Check(!ShinOff(0.65f, 59.0f) && ShinOff(0.65f, 61.0f) && !ShinOff(1.0f, 91.0f) && ShinOff(1.0f, 93.0f),
+			"A shin goes at about 60 km/h with the ease, 92 without");
+		Check(ShinOff(0.0f, 38.0f) && !ShinOff(0.0f, 36.0f) && !ShinOff(3.0f, 91.0f), "Sever ease is held between 0.4 and 1");
+	}
+
 	/** A run in which the player has driven but touched nothing. */
 	VDS::ChallengeRun DrivenRun(VDS::ChallengeMode Mode, int Layout)
 	{
@@ -2794,6 +2873,7 @@ int main(int argc, char** argv)
 		TestChainReactionScoringAndSimulator,
 		TestStrainStressAndDeformedBounds,
 		TestInjuryModel,
+		TestSeverEase,
 		TestChallengeRules,
 		TestChallengeFacts,
 		TestChallengeInvolvement,

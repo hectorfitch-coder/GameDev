@@ -541,6 +541,16 @@ def synth_grit(rng, variant):
                   lambda: normalise(noise(rng, n_of(0.014), 500.0, 3000.0)) * decay(n_of(0.014), 0.003))
 
 
+def synth_bodyhit(rng, variant):
+    """A person struck: a dull low thud and a short soft crunch, with no ring and little high up."""
+    n = n_of(0.36)
+    thud = sweep(n, 140.0 - 18 * variant, 70.0, 30.0) * decay(n, 0.055, 0.003)
+    flesh = normalise(noise(rng, n, 70.0, 420.0, 2)) * decay(n, 0.045, 0.002) * 0.7
+    crunch = grains(rng, n, 14 + 3 * variant, 0.004, 0.07,
+                    lambda: normalise(noise(rng, n_of(0.012), 300.0, 2200.0, 2)) * decay(n_of(0.012), 0.003, 0.001))
+    return thud + flesh + normalise(crunch) * 0.35 * decay(n, 0.09)
+
+
 def synth_wind(rng, _variant):
     """Air rushing past: soft broad noise with slow gusts and no tones."""
     period = n_of(3.5)
@@ -647,7 +657,7 @@ SYNTHS = {
     "fire": synth_fire, "road": synth_road, "panel": synth_panel, "wheel": synth_wheel,
     "debris": synth_debris, "thud": synth_thud, "grit": synth_grit,
     "wind": synth_wind, "rumble": synth_rumble,
-    "hotmetal": synth_hotmetal, "horn": synth_horn,
+    "hotmetal": synth_hotmetal, "horn": synth_horn, "bodyhit": synth_bodyhit,
     "truck_idle": lambda rng, _v: synth_truck(rng, 600.0, 4.0),
     "truck_high": lambda rng, _v: synth_truck(rng, 1900.0, 4.0),
 }

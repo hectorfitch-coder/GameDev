@@ -37,7 +37,7 @@ STEAM = (462922, 413475)
 ENGINES = {391671: 140.0}  # made-up firing frequency of the fake
 AT_LEAST = dict(CrashLight=4, CrashMedium=4, CrashHeavy=4, GlassBreak=4, PanelDrop=4, Crunch=3, DebrisTail=3,
                 GlassTinkle=3, Explosion=3, LowBoom=2, WheelDrop=2, TyreBlowout=2, ScenicHit=4, Groan=3, CrashRumble=2,
-                HotMetal=3)
+                HotMetal=3, BodyHit=3)
 LOOPS = ("TyreScreech", "MetalScrape", "FireLoop", "EngineIdle", "EngineLow", "EngineHigh",
          "TruckIdle", "TruckHigh", "RoadNoise", "WindLoop", "SteamHiss", "HornStuck")
 FIRING = dict(EngineIdle=900 / 15, EngineLow=2600 / 30, EngineHigh=5000 / 30, TruckIdle=600 / 20,
@@ -159,7 +159,7 @@ def main():
         table = re.search(r"static const FBankName Names\[\] =\s*\{(.*?)\n\t\};", handle.read(), re.S).group(1)
     named = re.findall(r'\{\s*TEXT\("(\w+)"\)', table)
     assert named == banks, f"Names[] in LoadSoundBanks is not in the order of EVDSSound: {named}"
-    assert len(banks) == 28 and len(cues) == 8, (banks, cues)
+    assert len(banks) == 29 and len(cues) == 8, (banks, cues)
     assert set(recipes["banks"]) == set(banks), set(recipes["banks"]) ^ set(banks)
     assert set(recipes["ui"]["cues"]) == set(cues)
     for bank in banks:
@@ -292,6 +292,12 @@ def main():
         power, hz = spectrum("SFX_SteamHiss_01")
         assert power[(hz >= 2000) & (hz <= 9000)].sum() > 0.85 * power.sum(), "the steam lost its hiss on the way through"
         assert all(0.04 <= seconds[f"SFX_HotMetal_{i:02d}"] <= 0.25 for i in (1, 2, 3))
+        # A body struck: dull, and short.
+        for i in (1, 2, 3):
+            name = f"SFX_BodyHit_{i:02d}"
+            power, hz = spectrum(name)
+            assert 0.25 <= seconds[name] <= 0.4, (name, seconds[name])
+            assert power[hz > 3000].sum() < 0.02 * power.sum() and power[hz < 300].sum() > 0.5 * power.sum(), name
         assert 1.9 <= seconds["SFX_HornStuck_01"] <= 2.1
         power, hz = spectrum("SFX_HornStuck_01")
         for note in (400, 500):
