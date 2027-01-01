@@ -388,6 +388,7 @@
 - **Feel:** hits shake every camera and rumble the gamepad by their force. The view widens a little with speed.
 - **After a crash:** fragments stay on the road until the scene is reset, wrecks steam and smoke less after a while, and dragging metal sparks where it touches the ground. Sliding traffic near the camera smokes. Explosions leave a scorch mark, small fires and a rising column of smoke, and a car burning where it stands scorches the road under it. Oil and coolant lie as ragged wet patches that reflect the sky and lamps (`M_VDS_WetPatch`).
 - **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit] [record]` shows, pictures and times every effect and can record its sound, and `VDS.RecordAudio <seconds> <name>` records the sound.
+- **Checked on the laptop (DX11, low settings):** the effects test, a showcase crash and recorded play ran without errors or clipping. Effects cost 0.06 to 0.44 ms a frame, and puddles nothing measurable. Not checked: DX12, an RTX card, puddles from a real leak, and whether steam is loud enough beside the engine.
 
 ## 2027-01-01 (Traffic on the far carriageway; not compiled in Unreal yet)
 
