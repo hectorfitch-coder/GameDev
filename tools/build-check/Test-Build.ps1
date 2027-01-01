@@ -200,6 +200,9 @@ function Save-Results {
                 elseif ($M.Minimum -le $Was.Maximum -and $Was.Minimum -le $M.Maximum) { 'no clear difference' }
                 else { $Percent = [math]::Round(100 * ($Average / (Get-Median $Old.avgFrameMs) - 1), 1); "$([math]::Abs($Percent))% $(if ($Percent -gt 0) { 'slower' } else { 'faster' })" }
             if ($Change -like 'not comparable*') { $NotCompared++ }
+            # A crash worth far less than before means damage is not being counted, however fast it runs.
+            $Worth = Get-Median $Good.damageValue; $WorthThen = Get-Median $Old.damageValue
+            if ($Worth -and $WorthThen -and $Worth -lt 0.7 * $WorthThen) { $Change += ". DAMAGE TOO LOW: $Worth against $WorthThen"; $NotCompared++ }
         }
         $Text += "| $($Group.Name) | $($Good.Count) of $($Group.Count) good | $Range | $(& $Show (Get-Median $Good.worstFrameMs)) | $(if ($Average) { [math]::Round(1000 / $Average, 1) }) | $Then | $Change |"
     }
