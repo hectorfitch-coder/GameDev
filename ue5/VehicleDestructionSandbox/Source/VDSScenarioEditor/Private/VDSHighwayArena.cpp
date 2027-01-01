@@ -37,6 +37,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
@@ -59,6 +60,22 @@ namespace
 	using VDS::EmbankmentToeY;
 	constexpr float SideRoadGapHalfW = VDS::Road::SideRoadGapHalfW;
 	constexpr float MergeTaperCm = 2600.0f;
+
+	// The City Sample windows glare as they come, so their material is dimmed by the time of day. Its files are left alone.
+	const TCHAR* const WindowMaterialPackage = TEXT("/Game/CitySampleBuildings/Material/Window/M_Window");
+	// The scalar or vector parameters that set how bright its lit windows are. The log lists what it really has.
+	const TCHAR* const WindowGlowParameters[] = { TEXT("EmissiveColor") };
+	// The far-off boxes' Glow for each unit of the windows' factor, so that the two look alike.
+	constexpr float BoxGlowPerWindowFactor = 1.7f;
+
+	bool IsWindowGlowParameter(FName Name)
+	{
+		for (const TCHAR* Listed : WindowGlowParameters)
+		{
+			if (Name == Listed) return true;
+		}
+		return false;
+	}
 
 	constexpr float MaxAimCm = 22000.0f;
 	constexpr float RelayoutQuietSec = 0.3f;
@@ -342,6 +359,10 @@ static TAutoConsoleVariable<float> CVarVDSSkyFill(
 	TEXT("vds.SkyFill"), 1.0f,
 	TEXT("Multiplies the sky light at noon and golden hour, to lighten what is in shade. Applies within a quarter of a second."));
 
+static TAutoConsoleVariable<float> CVarVDSWindowGlow(
+	TEXT("vds.WindowGlow"), 1.0f,
+	TEXT("Multiplies the glow of the towers' lit windows at every time of day. Applies within a quarter of a second."));
+
 static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 	TEXT("vds.CityDetail"), 1,
 	TEXT("City towers. 2: in full. 1: small parts stop drawing at a distance, plain boxes stand in beyond, and the further groups are boxes only. ")
@@ -563,6 +584,10 @@ void AVDSHighwayArena::UpdateRoad()
 {
 	UpdateRoadLights();
 	UpdateSkylineDrawDistances();
+	if (WindowGlowApplied != CVarVDSWindowGlow.GetValueOnGameThread())
+	{
+		ApplyWindowGlow();
+	}
 	// Looked at here, four times a second, so that a new value shows without changing the time of day.
 	if (SkyFillApplied != CVarVDSSkyFill.GetValueOnGameThread())
 	{
@@ -598,6 +623,105 @@ void AVDSHighwayArena::ApplyTowerDrawDistance(const FTowerPart& Part) const
 		Instanced->SetCullDistances(Cull, Cull);
 	}
 	Mesh->SetCullDistance(VDS::CityUnscaledCm(Part.ComponentCm, SkylineViewScale));
+}
+
+void AVDSHighwayArena::DimWindows(UStaticMeshComponent& Mesh)
+{
+	for (int32 Slot = 0; Slot < Mesh.GetNumMaterials(); ++Slot)
+	{
+		UMaterialInterface* Source = Mesh.GetMaterial(Slot);
+		// A dynamic instance cannot be the parent of another.
+		if (!Source || Source->IsA<UMaterialInstanceDynamic>()) continue;
+		const UMaterial* Base = Source->GetBaseMaterial();
+		if (!Base || Base->GetPackage()->GetName() != WindowMaterialPackage) continue;
+
+		// One instance for each source, shared by every tower, so that draws still batch.
+		const TObjectPtr<UMaterialInstanceDynamic>* Known = WindowMaterials.Find(Source);
+		UMaterialInstanceDynamic* Material = Known ? Known->Get() : MakeWindowMaterial(*Source);
+		if (Material) Mesh.SetMaterial(Slot, Material);
+	}
+}
+
+UMaterialInstanceDynamic* AVDSHighwayArena::MakeWindowMaterial(UMaterialInterface& Source)
+{
+	TArray<FWindowGlowValue> Found;
+	FString Listing;
+	TArray<FMaterialParameterInfo> Scalars;
+	TArray<FGuid> ScalarIds;
+	Source.GetAllScalarParameterInfo(Scalars, ScalarIds);
+	for (const FMaterialParameterInfo& Info : Scalars)
+	{
+		float Value = 0.0f;
+		if (!Source.GetScalarParameterValue(FHashedMaterialParameterInfo(Info), Value)) continue;
+		Listing += FString::Printf(TEXT(" [scalar %s = %g]"), *Info.Name.ToString(), Value);
+		if (IsWindowGlowParameter(Info.Name)) Found.Add({ nullptr, Info, false, Value, FLinearColor::Black });
+	}
+	TArray<FMaterialParameterInfo> Vectors;
+	TArray<FGuid> VectorIds;
+	Source.GetAllVectorParameterInfo(Vectors, VectorIds);
+	for (const FMaterialParameterInfo& Info : Vectors)
+	{
+		FLinearColor Value = FLinearColor::Black;
+		if (!Source.GetVectorParameterValue(FHashedMaterialParameterInfo(Info), Value)) continue;
+		Listing += FString::Printf(TEXT(" [vector %s = %s]"), *Info.Name.ToString(), *Value.ToString());
+		if (IsWindowGlowParameter(Info.Name)) Found.Add({ nullptr, Info, true, 0.0f, Value });
+	}
+	TArray<FMaterialParameterInfo> Switches;
+	TArray<FGuid> SwitchIds;
+	Source.GetAllStaticSwitchParameterInfo(Switches, SwitchIds);
+	for (const FMaterialParameterInfo& Info : Switches)
+	{
+		bool bValue = false;
+		FGuid Expression;
+		if (!Source.GetStaticSwitchParameterValue(FHashedMaterialParameterInfo(Info), bValue, Expression)) continue;
+		Listing += FString::Printf(TEXT(" [switch %s = %d]"), *Info.Name.ToString(), bValue ? 1 : 0);
+	}
+	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Window material %s:%s"), *Source.GetPathName(), *Listing);
+
+	UMaterialInstanceDynamic* Material = nullptr;
+	if (Found.Num() > 0)
+	{
+		Material = UMaterialInstanceDynamic::Create(&Source, this);
+		for (FWindowGlowValue& Value : Found)
+		{
+			Value.Material = Material;
+			WindowGlowValues.Add(Value);
+		}
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[VDSHighwayArena] Window material %s has no listed glow parameter, so it is left as it is."), *Source.GetPathName());
+	}
+	// Nothing is kept for one left alone, so that it is not looked at again.
+	WindowMaterials.Add(&Source, Material);
+	return Material;
+}
+
+void AVDSHighwayArena::ApplyWindowGlow()
+{
+	WindowGlowApplied = CVarVDSWindowGlow.GetValueOnGameThread();
+	const float Factor = WindowFactor * FMath::Max(0.0f, WindowGlowApplied);
+	// Always from the value the material came with.
+	for (const FWindowGlowValue& Value : WindowGlowValues)
+	{
+		UMaterialInstanceDynamic* Material = Value.Material.Get();
+		if (!Material) continue;
+		if (Value.bVector)
+		{
+			FLinearColor Dimmed = Value.Vector * Factor;
+			Dimmed.A = Value.Vector.A;
+			Material->SetVectorParameterValueByInfo(Value.Info, Dimmed);
+		}
+		else
+		{
+			Material->SetScalarParameterValueByInfo(Value.Info, Value.Scalar * Factor);
+		}
+	}
+	FacadeGlow = Factor * BoxGlowPerWindowFactor;
+	for (UMaterialInstanceDynamic* Material : FacadeMaterials)
+	{
+		if (Material) Material->SetScalarParameterValue(TEXT("Glow"), FacadeGlow);
+	}
 }
 
 void AVDSHighwayArena::UpdateRoadLights()
@@ -1419,6 +1543,10 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		float TotalSurface = 0.0f;
 		for (UStaticMeshComponent* Mesh : Meshes)
 		{
+			DimWindows(*Mesh);
+		}
+		for (UStaticMeshComponent* Mesh : Meshes)
+		{
 			UInstancedStaticMeshComponent* Instanced = Cast<UInstancedStaticMeshComponent>(Mesh);
 			const int32 Count = Instanced ? Instanced->GetInstanceCount() : 1;
 			Instances += Count;
@@ -1611,6 +1739,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		SkylineBuildings.Num(), LoadedClasses.Num());
 	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] City detail %d: %d mesh components, %d instances, %d boxes."),
 		CityDetailBuilt, TotalComponents, TotalInstances, SkylineBoxes.Num());
+	ApplyWindowGlow();
 }
 
 void AVDSHighwayArena::BuildSignText()
@@ -2927,22 +3056,22 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 	float SkyIntensity = 1.0f;
 	float FogDensity = 0.012f;
 	float GantryIntensity = 18000.0f;
-	// The lit windows of the far-off towers.
-	float Glow = 0.0f;
+	// What is left of the glow of the towers' lit windows.
+	float Windows = 0.06f;
 
 	switch (ActiveTimeOfDay)
 	{
 	case EVDSTimeOfDay::Noon:
-		Pitch = -56.0f; Yaw = -28.0f; SunIntensity = 5.4f; SunCol = FLinearColor(1.0f, 0.98f, 0.94f); SkyIntensity = 1.15f; FogDensity = 0.0032f; GantryIntensity = 0.0f; Glow = 0.0f;
+		Pitch = -56.0f; Yaw = -28.0f; SunIntensity = 5.4f; SunCol = FLinearColor(1.0f, 0.98f, 0.94f); SkyIntensity = 1.15f; FogDensity = 0.0032f; GantryIntensity = 0.0f; Windows = 0.02f;
 		break;
 	case EVDSTimeOfDay::GoldenHour:
-		Pitch = -17.0f; Yaw = -38.0f; SunIntensity = 3.45f; SunCol = FLinearColor(1.0f, 0.84f, 0.66f); SkyIntensity = 0.88f; FogDensity = 0.0040f; GantryIntensity = 0.0f; Glow = 0.08f;
+		Pitch = -17.0f; Yaw = -38.0f; SunIntensity = 3.45f; SunCol = FLinearColor(1.0f, 0.84f, 0.66f); SkyIntensity = 0.88f; FogDensity = 0.0040f; GantryIntensity = 0.0f; Windows = 0.06f;
 		break;
 	case EVDSTimeOfDay::Dusk:
-		Pitch = -4.5f; Yaw = -45.0f; SunIntensity = 1.5f; SunCol = FLinearColor(0.98f, 0.48f, 0.30f); SkyIntensity = 0.48f; FogDensity = 0.011f; GantryIntensity = 65000.0f; Glow = 0.7f;
+		Pitch = -4.5f; Yaw = -45.0f; SunIntensity = 1.5f; SunCol = FLinearColor(0.98f, 0.48f, 0.30f); SkyIntensity = 0.48f; FogDensity = 0.011f; GantryIntensity = 65000.0f; Windows = 0.35f;
 		break;
 	case EVDSTimeOfDay::Midnight:
-		Pitch = 35.0f; Yaw = -45.0f; SunIntensity = 0.28f; SunCol = FLinearColor(0.45f, 0.58f, 0.92f); SkyIntensity = 0.22f; FogDensity = 0.012f; GantryIntensity = 115000.0f; Glow = 1.2f;
+		Pitch = 35.0f; Yaw = -45.0f; SunIntensity = 0.28f; SunCol = FLinearColor(0.45f, 0.58f, 0.92f); SkyIntensity = 0.22f; FogDensity = 0.012f; GantryIntensity = 115000.0f; Windows = 0.7f;
 		break;
 	}
 
@@ -2969,11 +3098,8 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 		AsphaltMID->SetScalarParameterValue(TEXT("Wetness"), AsphaltWetness);
 	}
 
-	FacadeGlow = Glow;
-	for (UMaterialInstanceDynamic* Material : FacadeMaterials)
-	{
-		if (Material) Material->SetScalarParameterValue(TEXT("Glow"), FacadeGlow);
-	}
+	WindowFactor = Windows;
+	ApplyWindowGlow();
 
 	if (SunLight.IsValid())
 	{

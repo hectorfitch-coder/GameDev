@@ -5,6 +5,7 @@
 #include "VDSTypes.h"
 #include "Core/TrafficLayout.h"
 #include "Core/ScenarioModel.h"
+#include "MaterialTypes.h"
 #include "VDSHighwayArena.generated.h"
 
 class ADirectionalLight;
@@ -20,6 +21,7 @@ class AVDSUrbanPedestrian;
 class UBoxComponent;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
+class UMaterialInterface;
 class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class USpotLightComponent;
@@ -288,6 +290,23 @@ private:
 	void WrapTrafficAtRoadEnds();
 	/** Moves the spotlights to the lamp columns nearest the camera, with shadows from the two closest. */
 	void UpdateRoadLights();
+	/** A glow parameter of a window material, with the value it came with. */
+	struct FWindowGlowValue
+	{
+		TWeakObjectPtr<UMaterialInstanceDynamic> Material;
+		FMaterialParameterInfo Info;
+		bool bVector = false;
+		float Scalar = 0.0f;
+		FLinearColor Vector = FLinearColor::Black;
+	};
+
+	/** Swaps the window materials on a tower's part for shared ones that can be dimmed. */
+	void DimWindows(UStaticMeshComponent& Mesh);
+	/** The shared instance for a window material, or none if it has no glow parameter. Logs what it has. */
+	UMaterialInstanceDynamic* MakeWindowMaterial(UMaterialInterface& Source);
+	/** Sets the windows' and boxes' glow for the time of day and vds.WindowGlow. */
+	void ApplyWindowGlow();
+
 	/** A part of a city tower, and how far off it and its component are drawn. */
 	struct FTowerPart
 	{
@@ -415,6 +434,13 @@ private:
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> FacadeMaterials;
 	/** How brightly the boxes' windows are lit at the present time of day. */
 	float FacadeGlow = 0.0f;
+	/** The dimmable instance of each window material; none where there is nothing to dim. */
+	UPROPERTY()
+	TMap<TObjectPtr<UMaterialInterface>, TObjectPtr<UMaterialInstanceDynamic>> WindowMaterials;
+	TArray<FWindowGlowValue> WindowGlowValues;
+	/** What is left of the windows' glow at this time of day, and the vds.WindowGlow last used with it. */
+	float WindowFactor = 0.06f;
+	float WindowGlowApplied = 1.0f;
 	TArray<FTowerPart> SkylineParts;
 	/** The r.ViewDistanceScale that the parts' draw distances were last divided by. */
 	float SkylineViewScale = 1.0f;

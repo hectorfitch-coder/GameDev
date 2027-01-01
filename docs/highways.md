@@ -24,6 +24,8 @@ and layouts that make sense (no ramp facing the wrong way, ramps on the ground).
   at a distance (under about 5 pixels, and the walls at 500 m, whatever the view distance setting), puts a box for each tower beyond that (with
   the wall from `tools/unreal/import_scenery.py`, its windows lit from dusk, or plain without it), turns off most of their shadows and builds three towers a side in each further group;
   0 builds none.
+  The towers' own lit windows are dimmed by the time of day (noon 0.02, golden hour 0.06, dusk 0.35, midnight 0.7, times `vds.WindowGlow`),
+  and the boxes' windows with them.
 - **Signs:** the gantry boards name invented places, with distances in km to match the gantry's place on the road. The exit is on the board at the
   driver's left.
 - **Roadside:** the breakable lamp posts and barrels stand next to the barriers, clear of the edge lines and the hard shoulder's traffic.
