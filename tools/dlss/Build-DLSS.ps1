@@ -28,11 +28,6 @@ if (-not (Test-Path -LiteralPath $Nvidia)) { throw 'NVIDIA plugins not installed
 $Logo = Join-Path $Root 'ue5\VehicleDestructionSandbox\Content\NVIDIA\nvidia_logo.png'
 if (-not (Test-Path -LiteralPath $Logo)) { throw "NVIDIA logo missing: $Logo (the credits page needs it)." }
 
-# The exe in the package's top folder will not start the game without this Visual C++ version or later (14.50.35719 in UE 5.9).
-# It offers to install the copy that -prereqs adds to the package. Without that copy it only shows a message and closes.
-$Redist = 'Engine\Extras\Redist\en-us\vc_redist.x64.exe'
-if (-not (Test-Path -LiteralPath (Join-Path $EngineDir $Redist))) { throw "Microsoft's Visual C++ installer is missing from the engine: $(Join-Path $EngineDir $Redist)." }
-
 $Plugins = 'DLSS', 'StreamlineCore', 'StreamlineDLSSG', 'StreamlineReflex', 'StreamlineNGXCommon', 'VDSNeuralRendering'
 $Final = Join-Path $Root "dist\$OutputName"
 $Archive = "$Final.partial" # gets its real name as the last step, so a failed build never looks finished
@@ -73,7 +68,7 @@ if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)." }
 Assert-SuvCompiled $EditorLines 'editor'
 
 & $DotNet $Uat BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development `
-    -cook -build -nocompileeditor -stage -prereqs -pak -archive -map=/Engine/Maps/Templates/Template_Default -unattended -utf8output `
+    -cook -build -nocompileeditor -stage -pak -archive -map=/Engine/Maps/Templates/Template_Default -unattended -utf8output `
     "-stagingdirectory=$(Join-Path $Root 'dist\Staged-DLSS')" "-archivedirectory=$Archive" `
     "-ubtargs=-NoUBA -MaxParallelActions=$Jobs -EnablePlugin=$($Plugins -join '+')" `
     "-AdditionalCookerOptions=-EnablePlugins=$($Plugins -join ',')" | Tee-Object -Variable GameLines
@@ -100,11 +95,6 @@ $LogoDir = Join-Path $Paks.Parent.FullName 'NVIDIA'
 New-Item -ItemType Directory -Force $LogoDir | Out-Null
 Copy-Item -LiteralPath $Logo $LogoDir -Force
 if (-not (Test-Path -LiteralPath (Join-Path $LogoDir 'nvidia_logo.png'))) { throw "NVIDIA logo was not staged into $LogoDir." }
-
-# Microsoft's installer must be there, unchanged, where the start-up exe looks for it.
-$PackedRedist = Join-Path $Exe.DirectoryName $Redist
-if (-not (Test-Path -LiteralPath $PackedRedist)) { throw "Microsoft's Visual C++ installer is not in the package: $PackedRedist. The game would not start on a PC without it." }
-if ((Get-FileHash -LiteralPath $PackedRedist).Hash -ne (Get-FileHash -LiteralPath (Join-Path $EngineDir $Redist)).Hash) { throw "The Visual C++ installer in the package differs from the engine's: $PackedRedist." }
 
 # The launchers and the speed test go next to the exe, so a copy of that folder starts on another PC.
 Copy-Item (Join-Path $Root 'Play-Pileup-Lab-DLSS.bat'), (Join-Path $Root 'Play-Pileup-Lab-DLSS-Safe.bat'), (Join-Path $Root 'Speed-Test.bat') $Exe.DirectoryName -Force

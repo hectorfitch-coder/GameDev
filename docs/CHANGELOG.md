@@ -437,7 +437,9 @@
 - All 21 layouts, the four modes, saving and loading, effects with sound, a crash recording, parked traffic (3 of 3) and both play launchers passed on the published package. Not tried on an RTX card.
 - New tests: `-VDSReleaseAfterHit` lets go of the throttle 0.3 s after the first damage (`Test-Build.ps1 -ReleaseAfterHit`), and each lost part's log line names the vehicles touching it.
 
-## 2027-01-01 (Visual C++ installer in the DLSS package; not packaged yet)
+## 2027-01-01 (Launchers check the Visual C++ version; not packaged yet)
 
-- `dlss-suv-test-5` did not start on a fresh Windows PC with an RTX card: it needs the Microsoft Visual C++ Redistributable 14.50.35719 or later, and the download did not include it. Version 14.44 was too old and 14.52 worked.
-- `Build-DLSS.ps1` now passes `-prereqs`, which adds Microsoft's installer, and stops if it is missing from the package or changed. The game's start-up exe then offers to install it. Nothing installs without a yes.
+- `dlss-suv-test-5` did not start on a fresh Windows PC with an RTX card: it needs the Microsoft Visual C++ Redistributable 14.50.35719 or later. Version 14.44 was too old and 14.52 worked.
+- `Play-Pileup-Lab-DLSS.bat` now checks the version first. If it is missing or older, it says what is needed, what it found and where to get it, then waits for a key. The Safe launcher and `Speed-Test.bat` use the same check. If the version can't be read, it warns and starts the game.
+- `Test-VcCheck.ps1` tries the check on made-up versions. Microsoft's installer is not in the package, because its licence isn't settled.
+- `tools/dlss/RELEASE-NOTES-TEMPLATE.md` holds the lasting parts of the release notes.

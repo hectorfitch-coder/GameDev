@@ -15,15 +15,17 @@ before giving the build to anyone.
 - `VehicleDestructionSandbox/Content/NVIDIA/nvidia_logo.png` (added by `Build-DLSS.ps1`, DLSS build only).
 - `Licences/` (added by `Build-DLSS.ps1`): NVIDIA's licence text, `THIRD-PARTY-NOTICES.txt`,
   the DLSS5ForUE5 MIT licence and notice.
-- `Engine/Extras/Redist/en-us/`: Microsoft's Visual C++ installers, `vc_redist.x64.exe` and `vc_redist.arm64.exe`, unchanged
-  (added by `-prereqs`). Microsoft limits sharing them to licensed Visual Studio users, under its licence terms:
-  https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files. Check that before the next release. If they cannot
-  be shipped, link to https://aka.ms/vc14/vc_redist.x64.exe in the release notes instead.
 
 ## Do not ship or commit
 
 Plugin source, `.lib` files, development (watermarked) DLLs, `.pdb` files, NVIDIA documents, and any
 `nvngx_dlssnr.dll`. NVIDIA plugin files never go into Git: the repository is public.
+
+Microsoft's Visual C++ installer (`vc_redist.x64.exe`) is left out too, because its licence isn't settled: Microsoft limits sharing it
+to licensed Visual Studio users, under its terms (https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files).
+The launchers and release notes link to Microsoft's download instead. Once the licence is settled, add `-prereqs` after `-stage` in
+`Build-DLSS.ps1`. The package then holds the installer, and the game's start-up exe offers to run it. `2d3a220` has that version, with
+checks that the installer is in the package. Then also let the launcher go on to the exe when the version is too old.
 
 ## Credit and conditions
 
