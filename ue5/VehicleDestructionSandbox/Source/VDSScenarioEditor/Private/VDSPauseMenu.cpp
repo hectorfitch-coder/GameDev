@@ -654,7 +654,7 @@ void SVDSPauseMenu::BuildGraphicsRows()
 	};
 	AddStrength(TEXT("Motion blur"), TEXT("Changes at once; needs Post-processing at Medium or higher"), TEXT("vds.MotionBlur"), 0.2f, 0.35f, 0.6f);
 	AddStrength(TEXT("Colour grade"), TEXT("Changes at once; a tint for each time of day and weather"), TEXT("vds.ColourGrade"), 0.35f, 0.7f, 1.0f);
-	AddSelector(TEXT("Sky"), TEXT("Changes at once; a computed sky has moving clouds from Effects at High"),
+	AddSelector(TEXT("Sky"), TEXT("Changes at once; a computed sky has clouds from Effects at Medium"),
 		[]() { return FString(CVarInt(TEXT("vds.HDRISky"), 1) != 0 ? TEXT("Photographed") : TEXT("Computed")); },
 		[SaveLook](int32)
 		{
