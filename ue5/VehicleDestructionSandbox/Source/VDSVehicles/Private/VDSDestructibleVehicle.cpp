@@ -3376,13 +3376,6 @@ namespace
 	}
 }
 
-void AVDSDestructibleVehicle::ReleaseLooseParts()
-{
-	if (LooseParts.Num() == 0)
-	{
-		return;
-	}}
-
 void AVDSDestructibleVehicle::HangLoosenedParts()
 {
 	if (!DeformationComponent || DeformationComponent->LoosenedParts.Num() == 0)
@@ -3581,6 +3574,14 @@ namespace
 		}
 	}
 
+}
+
+void AVDSDestructibleVehicle::ReleaseLooseParts()
+{
+	if (LooseParts.Num() == 0)
+	{
+		return;
+	}
 	// Each turn sends one body mesh to the GPU again and spawns a few actors, so other cars take turns, one a frame.
 	static uint64 LastTurnFrame = 0;
 	if (bAIControlled)
