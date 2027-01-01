@@ -1497,6 +1497,7 @@ void AVDSDestructibleVehicle::PrepareForCrash()
 		else
 		{
 			UVDSSettledMeshComponent::PrepareToChange(BodyMesh);
+			BodyUnsettledSeconds = FPlatformTime::Seconds();
 		}
 	}
 }
@@ -1529,7 +1530,8 @@ void AVDSDestructibleVehicle::SettleBody()
 	UVDSSettledMeshComponent* Body = CastChecked<UVDSSettledMeshComponent>(BodyMesh);
 	const double Now = FPlatformTime::Seconds();
 	if (bIntactBodyShown || Body->IsSettled() || FMath::Abs(Now - LastSettledSeconds) < SecondsBetweenCars
-		|| DeformationComponent->GetSecondsSinceMeshChange() < UnchangedSeconds || IsPlayerAboutToReach())
+		|| DeformationComponent->GetSecondsSinceMeshChange() < UnchangedSeconds || Now - BodyUnsettledSeconds < UnchangedSeconds
+		|| IsPlayerAboutToReach())
 	{
 		return;
 	}

@@ -165,6 +165,25 @@ void UVDSSpeedTestSubsystem::SetCVars(const TCHAR* Commands)
 	}
 }
 
+void UVDSSpeedTestSubsystem::KeepLaunchedValues()
+{
+	// A setting that a row names no longer follows its quality level, and RestoreCVars gives it the value of Maximum.
+	TArray<FString> Parts;
+	FString(Maximum).ParseIntoArray(Parts, TEXT(";"));
+	for (const FSpeedTestRow& TestRow : TestRows)
+	{
+		TArray<FString> RowParts;
+		FString(TestRow.Commands).ParseIntoArray(RowParts, TEXT(";"));
+		Parts.Append(RowParts);
+	}
+	for (const FString& Part : Parts)
+	{
+		FString Name, Unused;
+		if (!Part.TrimStartAndEnd().Split(TEXT(" "), &Name, &Unused) || Name.StartsWith(TEXT("sg."))) continue;
+		if (const IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(*Name)) LaunchedValues.Add(Name, CVar->GetString());
+	}
+}
+
 void UVDSSpeedTestSubsystem::RestoreCVars()
 {
 	// Backwards, so that a group level goes back before nothing else overrides it.
@@ -196,6 +215,7 @@ void UVDSSpeedTestSubsystem::BuildScene(AVDSSandboxPlayerController& Player)
 
 void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 {
+	if (Row < 0) KeepLaunchedValues();
 	do { ++Row; } while (Row < UE_ARRAY_COUNT(TestRows) && !IsRowWanted(Row));
 
 	Samples.Reset();
@@ -224,6 +244,12 @@ void UVDSSpeedTestSubsystem::BeginCrash(AVDSSandboxPlayerController& Player)
 	HitSample = INDEX_NONE;
 	StepStarted = FPlatformTime::Seconds();
 	StepFrames = 0;
+	StreamingSeen.Reset();
+	for (const TPair<FString, FString>& Launched : LaunchedValues)
+	{
+		IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(*Launched.Key);
+		if (CVar && CVar->GetString() != Launched.Value) CVar->Set(*Launched.Value, ECVF_SetByConsole);
+	}
 	const int32 Skip = CrashSkips.IsValidIndex(CrashIndex) ? CrashSkips[CrashIndex] : 0;
 	Announce(Skip ? *FString::Printf(TEXT("Crash without parts %d"), Skip) : TEXT("Crash into the 30 cars"));
 	SetCVars(NoFrameGeneration);
@@ -336,6 +362,7 @@ void UVDSSpeedTestSubsystem::LogStreaming(double Elapsed, float FrameMs)
 void UVDSSpeedTestSubsystem::EndRow()
 {
 	AddResult(TestRows[Row].Name);
+	if (FCString::Strstr(TestRows[Row].Commands, TEXT("vds.IntactMeshes"))) bSceneIsCurrent = false; // its cars stay its own
 	RestoreCVars(); // the report lists the settings, so they go back before the next one is written
 }
 

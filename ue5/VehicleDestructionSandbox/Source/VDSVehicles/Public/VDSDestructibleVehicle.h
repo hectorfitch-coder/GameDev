@@ -378,6 +378,7 @@ private:
 	TArray<TObjectPtr<UStaticMeshComponent>> IntactWheels;
 
 	bool bIntactBodyShown = false;
+	double BodyUnsettledSeconds = -10.0; // when it was last made ready for the player to hit
 	bool bIntactWheelShown[4] = { false, false, false, false };
 	bool bDeformableBodyBuilt = false;
 

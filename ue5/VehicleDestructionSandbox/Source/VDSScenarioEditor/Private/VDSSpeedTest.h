@@ -63,6 +63,8 @@ private:
 	void BuildScene(AVDSSandboxPlayerController& Player);
 	void SetCVars(const TCHAR* Commands);
 	void RestoreCVars();
+	/** For the crash, which runs with the launcher's settings whatever the rows did. */
+	void KeepLaunchedValues();
 	void LogStreaming(double Elapsed, float FrameMs);
 	bool IsRowWanted(int32 Row) const;
 	void AddResult(const TCHAR* Name);
@@ -91,5 +93,6 @@ private:
 	TArray<FString> Lines;
 	TMap<TWeakObjectPtr<UStreamableRenderAsset>, FIntPoint> StreamingSeen; // levels of detail in memory, and asked for
 	FString CurrentStep;
+	TMap<FString, FString> LaunchedValues;
 	TArray<TPair<FString, FString>> Changed; // cvar and the value to put back
 };

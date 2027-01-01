@@ -498,7 +498,7 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 		{
 			UVDSSettledMeshComponent::PrepareToChange(MeshComp);
 			bMeshDeformed = true;
-			VDSCrashSkip::VerticesSent += BoundSections[SecIdx].DeformedVerticesCm.Num();
+			if (!MeshComp->IsRenderStateDirty()) VDSCrashSkip::VerticesSent += BoundSections[SecIdx].DeformedVerticesCm.Num();
 			MeshComp->UpdateMeshSection_LinearColor(
 				BoundSections[SecIdx].SectionIndex,
 				BoundSections[SecIdx].DeformedVerticesCm,

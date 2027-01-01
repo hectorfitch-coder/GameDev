@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
 #include "VDSSettledMeshComponent.h"
+#include "VDSCrashSkip.h"
 #include "DynamicMeshBuilder.h"
 #include "HAL/IConsoleManager.h"
 #include "LocalVertexFactory.h"
@@ -53,6 +54,8 @@ namespace
 		{
 			bVerifyUsedMaterials = false;
 			bCastsShadow = Component.CastShadow;
+			// Or the scene would take the batches out and gather them again at every move of a wheel or a loose part.
+			bStaticElementsAlwaysUseProxyPrimitiveUniformBuffer = true;
 
 			int32 NumVertices = 0;
 			int32 NumIndices = 0;
@@ -288,6 +291,7 @@ void UVDSSettledMeshComponent::SetSettled(bool bInSettled)
 	if (AreSettledMeshesOn())
 	{
 		MarkRenderStateDirty();
+		for (int32 i = 0; i < GetNumSections(); ++i) VDSCrashSkip::VerticesMade += GetProcMeshSection(i)->ProcVertexBuffer.Num();
 	}
 }
 
