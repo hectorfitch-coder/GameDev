@@ -75,9 +75,11 @@ namespace
 		{ TEXT("No DLSS (TSR instead)"),              TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 4") },
 		{ TEXT("No DLSS, and TAA instead of TSR"),    TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 2") },
 		// Not settings for players: each hides one kind of object, to show what it costs. 2 is "not forced".
-		{ TEXT("Without repeated scenery"),           TEXT("ShowFlag.InstancedStaticMeshes 0") },
-		{ TEXT("Without people"),                     TEXT("ShowFlag.SkeletalMeshes 0") },
-		{ TEXT("Without other solid objects"),        TEXT("ShowFlag.StaticMeshes 0") },
+		// The kinds overlap, so the savings don't add up. Nanite objects ignore the other flags, and DX11 has none.
+		{ TEXT("Hidden: Nanite meshes"),              TEXT("ShowFlag.NaniteMeshes 0") },
+		{ TEXT("Hidden: other instanced meshes"),     TEXT("ShowFlag.InstancedStaticMeshes 0") },
+		{ TEXT("Hidden: other static and instanced"), TEXT("ShowFlag.StaticMeshes 0") },
+		{ TEXT("Hidden: people's bodies and clothes"), TEXT("ShowFlag.SkeletalMeshes 0") },
 	};
 
 	constexpr double SettleSeconds = 2.5;
@@ -370,7 +372,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			bFirstRow = false;
 			StepStarted = Now;
 			StepFrames = 0;
-			const FString ShotName = FString::Printf(TEXT("Row%02d-%s%s"), Row, *FString(TestRows[Row].Name).Replace(TEXT(" "), TEXT("-")),
+			const FString ShotName = FString::Printf(TEXT("Row%02d-%s%s"), Row, *FPaths::MakeValidFileName(FString(TestRows[Row].Name).Replace(TEXT(" "), TEXT("-"))),
 				ShotsTaken > 0 ? TEXT("-close") : TEXT(""));
 			if (ShotsTaken < WantedShots && TakeShot(ShotName))
 			{
