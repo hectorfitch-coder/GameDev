@@ -77,34 +77,6 @@ AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 	RightDoorMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	RightDoorMesh->bUseAsyncCooking = false;
 
-	EngineAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineAudioComp"));
-	EngineAudioComp->SetupAttachment(ChassisBox);
-	EngineAudioComp->bAutoActivate = false;
-
-	ScreechAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("ScreechAudioComp"));
-	ScreechAudioComp->SetupAttachment(ChassisBox);
-	ScreechAudioComp->bAutoActivate = false;
-
-	ScrapeAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("ScrapeAudioComp"));
-	ScrapeAudioComp->SetupAttachment(ChassisBox);
-	ScrapeAudioComp->bAutoActivate = false;
-
-	FireAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("FireAudioComp"));
-	FireAudioComp->SetupAttachment(ChassisBox);
-	FireAudioComp->bAutoActivate = false;
-
-	EngineIdleAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineIdleAudioComp"));
-	EngineIdleAudioComp->SetupAttachment(ChassisBox);
-	EngineIdleAudioComp->bAutoActivate = false;
-
-	EngineHighAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineHighAudioComp"));
-	EngineHighAudioComp->SetupAttachment(ChassisBox);
-	EngineHighAudioComp->bAutoActivate = false;
-
-	RoadAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("RoadAudioComp"));
-	RoadAudioComp->SetupAttachment(ChassisBox);
-	RoadAudioComp->bAutoActivate = false;
-
 	WheelMeshes.SetNum(4);
 	for (int32 i = 0; i < 4; ++i)
 	{
@@ -542,6 +514,7 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	CameraFovKick = 0.0f;
 	CurrentMaxSlip = 0.0f;
 	bCurrentlyScraping = false;
+	ScrapeHold = 0.0f;
 
 	if (BonnetMesh) BonnetMesh->SetVisibility(true);
 	if (FrontBumperMesh) { FrontBumperMesh->SetVisibility(true); FrontBumperMesh->SetRelativeRotation(FRotator::ZeroRotator); }
@@ -555,8 +528,6 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	ChaseSpringArm->SocketOffset = BaseChaseOffset;
 	FirstPersonCamera->SetRelativeLocation(FVector(ChassisDimensionsCm.X * 0.12f, -ChassisDimensionsCm.Y * 0.22f, BoxHalf.Z * 0.92f));
 	ExteriorSpringArm->TargetArmLength = FMath::Max(440.0f, ChassisDimensionsCm.X * 1.15f);
-
-	InitPlayerAudioComponents();
 
 	DesiredHeadingYawDeg = static_cast<float>(GetActorRotation().Yaw);
 	LaneOriginWorld = GetActorLocation();
@@ -1795,6 +1766,22 @@ void AVDSDestructibleVehicle::InitPlayerAudioComponents()
 	bAudioInitialised = true;
 	FX->PreloadAssets();
 
+	// Made here and not in the constructor, so that only the player's car carries them. Once made, they are kept.
+	for (TObjectPtr<UAudioComponent>* Slot : { &EngineAudioComp, &ScreechAudioComp, &ScrapeAudioComp, &FireAudioComp,
+		&EngineIdleAudioComp, &EngineHighAudioComp, &RoadAudioComp, &WindAudioComp })
+	{
+		if (!*Slot)
+		{
+			UAudioComponent* Comp = NewObject<UAudioComponent>(this);
+			Comp->bAutoActivate = false;
+			Comp->bAutoDestroy = false;
+			Comp->SetupAttachment(ChassisBox);
+			Comp->RegisterComponent();
+			*Slot = Comp;
+		}
+	}
+	WindAudioComp->bAllowSpatialization = false;
+
 	const bool bHeavy = VehicleCategory == EVDSVehicleCategory::Bus || VehicleCategory == EVDSVehicleCategory::Lorry;
 	const bool bTruck = bHeavy && FX->GetSound(EVDSSound::TruckIdle) && FX->GetSound(EVDSSound::TruckHigh);
 	// Without the whole set of engine loops, the one old loop is pitched by road speed as before.
@@ -1831,6 +1818,12 @@ void AVDSDestructibleVehicle::InitPlayerAudioComponents()
 	BindLoop(ScrapeAudioComp,     FX->GetMetalScrapeSound());
 	BindLoop(FireAudioComp,       FX->GetFireLoopSound());
 	BindLoop(RoadAudioComp,       FX->GetSound(EVDSSound::RoadNoise));
+	// The wind is all round the listener, so it has no attenuation and no direction.
+	if (WindAudioComp)
+	{
+		WindAudioComp->Stop();
+		WindAudioComp->SetSound(FX->GetSound(EVDSSound::WindLoop));
+	}
 }
 
 void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKmh, float MaxSlipRatio, bool bScraping)
@@ -1844,7 +1837,9 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	const bool bScreeching = bLive && MaxSlipRatio > 0.35f && SpeedKmh > 14.0f;
 	const float ScreechVolume = FMath::Clamp((MaxSlipRatio - 0.35f) * 0.9f, 0.0f, 0.65f);
 	const float ScreechPitch = FMath::Lerp(0.92f, 1.15f, FMath::Clamp(SpeedKmh / 140.0f, 0.0f, 1.0f));
-	const bool bGrinding = bLive && bScraping && SpeedKmh > 10.0f;
+	// A bouncing rim touches off and on: hold the loop through the gaps, or it keeps starting again.
+	ScrapeHold = !bLive ? 0.0f : bScraping ? 0.2f : FMath::Max(ScrapeHold - DeltaSeconds, 0.0f);
+	const bool bGrinding = ScrapeHold > 0.0f && SpeedKmh > 10.0f;
 	const float ScrapeVolume = FMath::Clamp(SpeedKmh / 90.0f, 0.2f, 0.72f);
 	const float ScrapePitch = FMath::Lerp(0.88f, 1.18f, FMath::Clamp(SpeedKmh / 120.0f, 0.0f, 1.0f));
 	const bool bBurning = bLive && bEngineOnFire;
@@ -1852,7 +1847,7 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	if (bAIControlled)
 	{
 		for (UAudioComponent* Comp : { EngineIdleAudioComp.Get(), EngineAudioComp.Get(), EngineHighAudioComp.Get(), RoadAudioComp.Get(),
-			ScreechAudioComp.Get(), ScrapeAudioComp.Get(), FireAudioComp.Get() })
+			WindAudioComp.Get(), ScreechAudioComp.Get(), ScrapeAudioComp.Get(), FireAudioComp.Get() })
 		{
 			if (Comp && Comp->IsPlaying()) Comp->Stop();
 		}
@@ -1889,6 +1884,12 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	LoopDipAge = FMath::Min(LoopDipAge + DeltaSeconds / FMath::Max(Dilation, 0.01f), 100.0f);
 	const float Dip = VDS::CrashDipGain(LoopDipAge);
 	DriveVDSLoop(RoadAudioComp, bLive && SpeedKmh > 8.0f, 0.5f * SpeedNorm * Dip, FMath::Lerp(0.85f, 1.2f, SpeedNorm));
+
+	// 0.5 is the engine loops' peak volume, below.
+	// Not from the free camera, which leaves the car, nor from any other view of it.
+	const AController* Driver = GetController();
+	const bool bRiding = Driver && Driver->IsPlayerController() && Driver->GetViewTarget() == this;
+	DriveVDSLoop(WindAudioComp, bLive && bRiding && SpeedKmh > 60.0f, VDS::WindVolume(SpeedKmh, 0.5f) * Dip, VDS::WindPitch(SpeedKmh));
 
 	const bool bEngineRunning = bLive && EngineHealth > 0.12f;
 	const float Throttle = FMath::Min(FMath::Abs(ThrottleInput), 1.0f);
@@ -2889,7 +2890,7 @@ void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector L
 	// Most of a broken pane is small fragments, which cost next to nothing.
 	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
 	{
-		FX->SpawnBits(BaseLoc, BaseVel, FVector::UpVector, 45, FLinearColor(0.62f, 0.74f, 0.78f), 1.0f, 3.0f, 260.0f);
+		FX->SpawnBits(BaseLoc, BaseVel, FVector::UpVector, 45, UVDSCrashFXSubsystem::GlassColour, 1.0f, 3.0f, 260.0f);
 	}
 
 	// Each shard is a physics actor, so limit how many a multi-car hit can spawn in one frame.

@@ -243,7 +243,8 @@
         "rows": 5,
         "frames": 25
       },
-      "trimming": "none"
+      "trimming": "none",
+      "note": "used: explosions"
     },
     {
       "file": "flipbooks/Explosion01-light-nofire_5x5.png",
@@ -319,7 +320,8 @@
         "rows": 8,
         "frames": 64
       },
-      "trimming": "none"
+      "trimming": "none",
+      "note": "kept, no longer used"
     },
     {
       "file": "flipbooks/Flame02_16x4.png",
@@ -338,7 +340,8 @@
         "rows": 4,
         "frames": 64
       },
-      "trimming": "none"
+      "trimming": "none",
+      "note": "used: fire"
     },
     {
       "file": "flipbooks/Flame03_16x4.png",
@@ -395,7 +398,8 @@
         "rows": 8,
         "frames": 64
       },
-      "trimming": "none"
+      "trimming": "none",
+      "note": "used: smoke"
     },
     {
       "file": "flipbooks/WispySmoke03_8x8.png",

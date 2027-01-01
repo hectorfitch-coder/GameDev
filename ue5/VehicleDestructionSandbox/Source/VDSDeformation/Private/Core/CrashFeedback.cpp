@@ -56,7 +56,9 @@ namespace VDS
 		};
 
 		// Continuous across the tiers, so a harder hit is never quieter.
-		float Body = 0.25f + 0.07f * V;
+		// The Light recording is 1 dB louder than the Medium one, so its volume stops short of Medium's 0.60
+		// by that much.
+		float Body = FeedbackClamp(0.25f + 0.07f * V, 0.0f, 0.534f);
 		if (V >= 12.0f)
 		{
 			Body = 0.84f + 0.02f * (V - 12.0f);
@@ -177,6 +179,140 @@ namespace VDS
 		// Evenly in decibels on the way back.
 		const float Left = FeedbackClamp((HoldSeconds + ReturnSeconds - SecondsSinceBlow) / ReturnSeconds, 0.0f, 1.0f);
 		return std::pow(10.0f, -5.0f * Left / 20.0f);
+	}
+
+	bool IsFarCrash(float DistanceCm)
+	{
+		return DistanceCm > 8000.0f;
+	}
+
+	CrashMix PlanHeardCrash(float DeltaVMps, float DistanceCm, bool bHasRumble)
+	{
+		const CrashMix Near = PlanCrash(DeltaVMps);
+		if (!bHasRumble || Near.Tier == CrashTier::Light || !IsFarCrash(DistanceCm))
+		{
+			return Near;
+		}
+		CrashMix Far;
+		Far.Tier = Near.Tier;
+		for (int i = 0; i < Near.Count; ++i)
+		{
+			if (Near.Layers[i].Kind == CrashLayerKind::Body || Near.Layers[i].Kind == CrashLayerKind::LowBoom)
+			{
+				Far.Layers[Far.Count++] = Near.Layers[i];
+			}
+		}
+		CrashLayer& Rumble = Far.Layers[Far.Count++];
+		Rumble.Kind = CrashLayerKind::Rumble;
+		Rumble.Volume = Near.Layers[0].Volume;
+		Rumble.DelaySeconds = FeedbackClamp(DistanceCm / 34300.0f, 0.0f, 0.6f);
+		return Far;
+	}
+
+	float EffectShare(float DistanceCm, float AheadCm)
+	{
+		if (DistanceCm > 35000.0f)
+		{
+			return 0.0f;
+		}
+		float Share = 1.0f - 0.75f * FeedbackClamp((DistanceCm - 6000.0f) / 14000.0f, 0.0f, 1.0f);
+		// Wholly behind: 3 m allows for the spread of a burst.
+		if (AheadCm < -300.0f && DistanceCm > 2500.0f)
+		{
+			Share *= 0.5f;
+		}
+		return Share;
+	}
+
+	bool TracesLanding(float DistanceCm)
+	{
+		return DistanceCm <= 8000.0f;
+	}
+
+	int ThinnedCount(int Count, float Factor)
+	{
+		if (Count <= 0 || !(Factor > 0.0f))
+		{
+			return 0;
+		}
+		const int Scaled = static_cast<int>(static_cast<float>(Count) * Factor + 0.5f);
+		return Scaled > 1 ? Scaled : 1;
+	}
+
+	float FxGovernor::Update(float FrameSeconds, float MaxFps)
+	{
+		// A very long frame is something loading, not the effects.
+		if (!(FrameSeconds > 0.0f) || FrameSeconds > 0.25f)
+		{
+			return Factor();
+		}
+		// A frame limit moves both thresholds up, clear of the frames it makes.
+		const float Limit = MaxFps > 0.0f ? 1.0f / MaxFps : 0.0f;
+		const float SlowAbove = Limit * 1.3f > 0.022f ? Limit * 1.3f : 0.022f;
+		const float QuickBelow = Limit * 1.1f > 0.018f ? Limit * 1.1f : 0.018f;
+		// One hitch must not read as a slow spell.
+		const float Fed = FrameSeconds < 0.05f ? FrameSeconds : 0.05f;
+		Smoothed = Smoothed > 0.0f ? Smoothed + (Fed - Smoothed) * (1.0f - std::exp(-Fed / 0.25f)) : Fed;
+		if (Smoothed > SlowAbove)
+		{
+			QuickFor = 0.0f;
+			SteadyFor = 0.0f;
+			// Only frames that are slow themselves count, not the quick ones while a hitch wears off.
+			if (FrameSeconds > SlowAbove)
+			{
+				SlowFor += FrameSeconds;
+			}
+			if (SlowFor >= 0.5f)
+			{
+				SlowFor -= 0.5f;
+				Tenths = Tenths > 5 ? Tenths - 1 : 5;
+			}
+		}
+		else if (Smoothed < QuickBelow)
+		{
+			SlowFor = 0.0f;
+			SteadyFor = 0.0f;
+			QuickFor += Fed;
+			// The first step after two seconds, then one a second.
+			if (QuickFor >= 2.0f)
+			{
+				QuickFor -= 1.0f;
+				Tenths = Tenths < 10 ? Tenths + 1 : 10;
+			}
+		}
+		else
+		{
+			SlowFor = 0.0f;
+			QuickFor = 0.0f;
+			// Neither slow nor quick: try a little more, slowly.
+			SteadyFor += Fed;
+			if (SteadyFor >= 5.0f)
+			{
+				SteadyFor -= 5.0f;
+				Tenths = Tenths < 10 ? Tenths + 1 : 10;
+			}
+		}
+		return Factor();
+	}
+
+	void FxGovernor::Reset()
+	{
+		Smoothed = 0.0f;
+		SlowFor = 0.0f;
+		QuickFor = 0.0f;
+		SteadyFor = 0.0f;
+		Tenths = 10;
+	}
+
+	float WindVolume(float SpeedKmh, float EnginePeak)
+	{
+		const float Rise = FeedbackClamp((FeedbackPositive(SpeedKmh) - 60.0f) / 120.0f, 0.0f, 1.0f);
+		return Rise * EnginePeak * std::pow(10.0f, -14.0f / 20.0f);
+	}
+
+	float WindPitch(float SpeedKmh)
+	{
+		return 0.9f + 0.35f * FeedbackClamp((FeedbackPositive(SpeedKmh) - 60.0f) / 120.0f, 0.0f, 1.0f);
 	}
 
 	bool ImpactGate::Accept(double Now, float DeltaVMps)

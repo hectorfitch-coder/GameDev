@@ -541,6 +541,28 @@ def synth_grit(rng, variant):
                   lambda: normalise(noise(rng, n_of(0.014), 500.0, 3000.0)) * decay(n_of(0.014), 0.003))
 
 
+def synth_wind(rng, _variant):
+    """Air rushing past: soft broad noise with slow gusts and no tones."""
+    period = n_of(3.5)
+    n = period + n_of(LOOP_CROSS)  # so the finished loop is exactly one period
+    rush = normalise(noise(rng, n, 90.0, 1500.0, 2))
+    buffet = normalise(noise(rng, n, 30.0, 220.0, 2))
+    # Gusts that repeat with the loop, level across the join.
+    turn = 2.0 * np.pi * times(n) * SR / period
+    gust = 1.0 + 0.2 * np.cos(turn) + 0.1 * np.cos(2.0 * turn)
+    return (rush + buffet * 0.5) * gust
+
+
+def synth_rumble(rng, variant):
+    """A crash heard from far off: a low thud and the echoes that trail after it."""
+    n = n_of(1.9 + 0.4 * variant)
+    thud = sweep(n, 75.0 - 10 * variant, 36.0, 9.0) * decay(n, 0.16, 0.01)
+    tail = normalise(noise(rng, n, 30.0, 260.0, 2)) * decay(n, 0.5, 0.12)
+    echoes = grains(rng, n, 14, 0.1, 1.2,
+                    lambda: normalise(noise(rng, n_of(0.16), 50.0, 350.0, 2)) * decay(n_of(0.16), 0.05, 0.02))
+    return thud + tail * 0.6 + echoes * 0.25
+
+
 # Interface cues are all in D major. Partial ratios are those of a small struck bar, not a sine beep.
 NOTES = {"D3": 146.83, "D4": 293.66, "A4": 440.0, "D5": 587.33, "F#5": 739.99, "A5": 880.0,
          "D6": 1174.66, "F#6": 1479.98, "A6": 1760.0}
@@ -599,6 +621,7 @@ SYNTHS = {
     "explosion": synth_explosion, "blowout": synth_blowout, "lowboom": synth_lowboom,
     "fire": synth_fire, "road": synth_road, "panel": synth_panel, "wheel": synth_wheel,
     "debris": synth_debris, "thud": synth_thud, "grit": synth_grit,
+    "wind": synth_wind, "rumble": synth_rumble,
     "truck_idle": lambda rng, _v: synth_truck(rng, 600.0, 4.0),
     "truck_high": lambda rng, _v: synth_truck(rng, 1900.0, 4.0),
 }
@@ -617,7 +640,7 @@ def jobs_from(recipes):
     for bank, info in recipes["banks"].items():
         for i, layers in enumerate(info["variants"]):
             jobs.append(dict(name=f"SFX_{bank}_{i + 1:02d}", bank=bank, variant=i, layers=layers,
-                             loudness=info["loudness"], loop=info.get("loop", False),
+                             loudness=info["loudness"], loop=info.get("loop", False), level=info.get("level", True),
                              engine=info.get("engine")))
     for cue, info in recipes["ui"]["cues"].items():
         jobs.append(dict(name=UI_PREFIX + cue, bank=cue, variant=0, layers=info["layers"],
@@ -742,7 +765,9 @@ def build(job, sources, out_dir):
             x = render_layers(job, sources)
             if job["loop"]:
                 cross = min(n_of(LOOP_CROSS), len(x) // 4)
-                x = level_loop(make_loop(x, len(x) - cross, cross))
+                x = make_loop(x, len(x) - cross, cross)
+                if job.get("level", True):  # off where the swells are meant, as in gusts of wind
+                    x = level_loop(x)
         y = finish(x, job)
         write_wav(os.path.join(out_dir, job["name"] + ".wav"), y, zlib.crc32(job["name"].encode()))
         return job["name"], len(y) / SR, None

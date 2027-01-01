@@ -143,7 +143,7 @@ def script_names():
 def main():
     s = script_names()
     loops, shots, cues = s["LOOP_BANKS"], s["ONE_SHOT_BANKS"], s["UI_CUES"]
-    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FireFlip", "CrashBits", "SkidMark")]
+    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip")]
 
     with tempfile.TemporaryDirectory() as root:
         wavs, tex = os.path.join(root, "wavs"), os.path.join(root, "tex")
@@ -156,8 +156,10 @@ def main():
         for cue in cues:
             touch(wavs, f"UI_{cue}.wav")
         touch(tex, "WispySmoke01_8x8.tga")
-        touch(os.path.join(tex, "sub"), "FireBall01_8x8.tga")
-        touch(tex, "FireBall01-light_8x8.tga")
+        touch(os.path.join(tex, "sub"), "Flame02_16x4.tga")
+        touch(tex, "Flame02-light_16x4.tga")
+        touch(tex, "Explosion00_5x5.tga")
+        touch(tex, "Explosion01-nofire_5x5.tga")
         os.environ["VDS_FX_WAVS"], os.environ["VDS_FX_TEXTURES"] = wavs, tex
 
         # A clean run, over materials that already exist.
@@ -169,19 +171,31 @@ def main():
         assert "/Game/Audio/stray" not in good.assets
         for bank in loops + shots:
             assert good.assets[f"/Game/Audio/SFX_{bank}_01"].props["looping"] == (bank in loops), bank
-        for name in ("T_VDS_SmokeFlip", "T_VDS_FireFlip"):
-            props = good.assets[f"/Game/Textures/{name}"].props
+        textures = [f"/Game/Textures/T_VDS_{n}Flip" for n in ("Smoke", "Flame", "Explosion")]
+        for path in textures:
+            props = good.assets[path].props
+            assert props["never_stream"] is True
             assert props["srgb"] and props["max_texture_size"] == 2048
             assert props["address_x"] == props["address_y"] == "TextureAddress.TA_CLAMP"
         smoke = good.assets[materials[0]].props
         assert smoke["translucency_lighting_mode"].endswith("PER_VERTEX_NON_DIRECTIONAL")
-        assert good.assets[materials[1]].props["blend_mode"] == "BlendMode.BLEND_ADDITIVE"
+        for path in (materials[1], materials[4]):
+            assert good.assets[path].props["blend_mode"] == "BlendMode.BLEND_TRANSLUCENT"
+            assert good.assets[path].props["shading_model"] == "MaterialShadingModel.MSM_UNLIT"
         assert good.assets[materials[2]].props["blend_mode"] == "BlendMode.BLEND_OPAQUE"
         coords = {t.path: set() for _, _, t, _ in good.links if t}
         for source, _, target, _ in good.links:
             if source.kind == "TextureCoordinate":
                 coords[target.path].add(source.props["coordinate_index"])
-        assert coords[materials[0]] == coords[materials[1]] == {0, 1, 2}
+        assert coords[materials[0]] == coords[materials[1]] == coords[materials[4]] == {0, 1, 2}
+        emissive = {t for t in materials for source, _, target, pin in good.links
+                    if target is None and source.path == t and pin.endswith("MP_EMISSIVE_COLOR")}
+        assert emissive == {materials[1], materials[4]}
+        # A glint is a smoother, shinier fragment, not a light of its own.
+        bits = {pin.split(".")[-1]: source for source, _, target, pin in good.links
+                if target is None and source.path == materials[2]}
+        assert set(bits) == {"MP_BASE_COLOR", "MP_ROUGHNESS", "MP_SPECULAR"}, set(bits)
+        assert bits["MP_ROUGHNESS"].kind == bits["MP_SPECULAR"].kind == "LinearInterpolate"
 
         # Every single connection is checked: refuse each in turn, under all its spellings.
         def key(source, target, pin):
@@ -200,7 +214,7 @@ def main():
         assert alt.run() is None
 
         # A failed import is not hidden by the asset from an earlier run.
-        for path in ("/Game/Audio/SFX_Crunch_01", "/Game/Textures/T_VDS_FireFlip"):
+        for path in ("/Game/Audio/SFX_Crunch_01", "/Game/Textures/T_VDS_FlameFlip"):
             bad = Fake(no_import=[path], existing=[path])
             assert bad.run() is not None and path not in bad.saved
         assert materials[1] not in bad.saved and materials[0] in bad.saved
@@ -208,11 +222,32 @@ def main():
         for path in ("/Game/Audio/UI_TargetHit", "/Game/Textures/T_VDS_SmokeFlip", materials[3]):
             assert Fake(no_save=[path]).run() is not None, path
 
+        # Named banks alone, leaving the rest as it was.
+        os.environ["VDS_FX_ONLY"] = "Crunch, WindLoop"
+        few = Fake(existing=materials)
+        assert few.run() is None and not few.reset
+        assert set(few.saved) == {f"/Game/Audio/SFX_{n}" for n in ("Crunch_01", "Crunch_02", "WindLoop_01")}, few.saved
+        # The textures and their materials alone, which need no sounds.
+        os.environ["VDS_FX_ONLY"] = "Flipbooks"
+        os.environ["VDS_FX_WAVS"] = os.path.join(root, "nowhere")
+        books = Fake(existing=materials)
+        assert books.run() is None
+        flip_materials = [materials[0], materials[1], materials[2], materials[4]]
+        assert sorted(books.saved) == sorted(textures + flip_materials), books.saved
+        assert sorted(books.reset) == sorted(flip_materials)
+        os.environ["VDS_FX_WAVS"] = wavs
+        os.environ["VDS_FX_ONLY"] = "Flipbooks,WindLoop"
+        both = Fake()
+        assert both.run() is None and set(both.saved) == set(textures + flip_materials) | {"/Game/Audio/SFX_WindLoop_01"}
+        os.environ["VDS_FX_ONLY"] = "Wind"
+        assert Fake(existing=materials).run() is not None
+        del os.environ["VDS_FX_ONLY"]
+
         # A flipbook whose grid the C++ cannot read.
-        os.rename(os.path.join(tex, "sub", "FireBall01_8x8.tga"), os.path.join(tex, "sub", "FireBall01_16x4.tga"))
+        os.rename(os.path.join(tex, "sub", "Flame02_16x4.tga"), os.path.join(tex, "sub", "Flame02_8x8.tga"))
         bad = Fake()
-        assert "16x4" in str(bad.run()) and materials[1] not in bad.saved
-        os.rename(os.path.join(tex, "sub", "FireBall01_16x4.tga"), os.path.join(tex, "sub", "FireBall01_8x8.tga"))
+        assert "8x8" in str(bad.run()) and materials[1] not in bad.saved
+        os.rename(os.path.join(tex, "sub", "Flame02_8x8.tga"), os.path.join(tex, "sub", "Flame02_16x4.tga"))
 
         # A missing bank, a missing cue and a missing folder.
         for name in ("SFX_RoadNoise_01.wav", "UI_BlastReady.wav", "SFX_Crunch_01.wav"):

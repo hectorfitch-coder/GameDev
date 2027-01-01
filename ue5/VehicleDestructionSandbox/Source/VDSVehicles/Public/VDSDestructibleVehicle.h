@@ -109,6 +109,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
 	TObjectPtr<UAudioComponent> RoadAudioComp;
 
+	/** Wind past the player's car at speed, not placed in the world. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> WindAudioComp;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Deformation")
 	TObjectPtr<UVDSDeformationComponent> DeformationComponent;
 
@@ -381,6 +385,8 @@ private:
 	float SmokeAccum = 0.0f;
 	float TyreSmokeAccum = 0.0f;
 	float ScrapeSparkAccum = 0.0f;
+	/** Seconds the scrape loop is still held after the last contact. */
+	float ScrapeHold = 0.0f;
 	float LastColliderShrinkRatio = 0.0f;
 	VDS::ImpactGate ImpactFXGate;
 	/** Since the last heavy blow to the player's car, which dips the engine and road loops. */
