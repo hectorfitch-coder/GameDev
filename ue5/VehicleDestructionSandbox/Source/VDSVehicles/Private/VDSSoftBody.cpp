@@ -12,6 +12,7 @@
 #include "SUVDamageComponent.h"
 #include "SUVDebris.h"
 #include "SUVDestructibleCar.h"
+#include "SUVCurtain.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/PoseableMeshComponent.h"
@@ -251,6 +252,7 @@ void UVDSSoftBodyComponent::TakeOver()
 		Mesh->SetupAttachment(Parent);
 		Mesh->SetRelativeLocation(Offset);
 		Mesh->RegisterComponent();
+		Mesh->ComponentTags.Add(Entry.Key);	// so the driver-view switch can find a part
 		BuiltComponents.Add(Mesh);
 		Meshes.Emplace(Entry.Key, Mesh);
 	}
@@ -607,12 +609,32 @@ void UVDSSoftBodyComponent::PostDrive()
 		}
 	}
 	UpdateAirbags();
+
+	// -SUVSeeOverBonnet=1: a game choice, off by default. A folded bonnet stands above the driver's eye and hides the road
+	// (real ones do fold up too); with the switch on it is not drawn while the camera is in the driver's seat.
+	static const bool bSeeOver = []() { int32 On = 0; FParse::Value(FCommandLine::Get(), TEXT("SUVSeeOverBonnet="), On); return On != 0; }();
+	if (bSeeOver)
+	{
+		const USUVDamageComponent* Damage = VDSSoftBody::Get(DamageComponent);
+		const FSUVCage& Cage = Damage->GetCage();
+		const int32 Part = Cage.FindPart(TEXT("SM_Bonnet"));
+		bool bHide = false;
+		if (Part != INDEX_NONE && Vehicle->FirstPersonCamera->IsActive() && Damage->GetPartState(TEXT("SM_Bonnet")) != ESUVPartState::Detached)
+		{
+			// at rest the bonnet's highest point is 1.12 m
+			for (int32 N : Cage.Parts[Part].Nodes) bHide |= Cage.Active[N] && Cage.X[N].Z > 1.25;
+		}
+		for (const TObjectPtr<USceneComponent>& Built : BuiltComponents)
+		{
+			if (Built && Built->ComponentHasTag(TEXT("SM_Bonnet"))) Built->SetHiddenInGame(bHide);
+		}
+	}
 }
 
 void UVDSSoftBodyComponent::UpdateAirbags()
 {
 	const USUVDamageComponent* Damage = VDSSoftBody::Get(DamageComponent);
-	if (!Damage->bAirbagsDeployed)
+	if (!Damage->bAirbagsDeployed && Damage->CurtainTime[0] < 0 && Damage->CurtainTime[1] < 0)
 	{
 		return;
 	}
@@ -645,14 +667,14 @@ void UVDSSoftBodyComponent::UpdateAirbags()
 	const float T = Damage->AirbagTime;
 	const float Fill = FMath::Clamp(T / SUVAirbag::Get().FillTime, 0.02f, 1.0f);
 	const float FrontSoft = FMath::Clamp((T - SUVAirbag::Get().FrontVentStart) / SUVAirbag::Get().FrontVentTime, 0.0f, 1.0f);
-	const float CurtainSoft = FMath::Clamp((T - SUVAirbag::Get().CurtainVentStart) / SUVAirbag::Get().CurtainVentTime, 0.0f, 1.0f);
 	const FSUVCage& Cage = Damage->GetCage();
 	for (int32 Bag = 0; Bag < Airbags.Num(); ++Bag)
 	{
 		const bool bFront = Bag < 2;
-		const double Soft = bFront ? FrontSoft : CurtainSoft;
-		const FVector Size = FMath::Lerp(bFront ? SUVAirbag::Get().FrontFull : SUVAirbag::Get().CurtainFull, bFront ? SUVAirbag::Get().FrontLimp : SUVAirbag::Get().CurtainLimp, Soft) * Fill;
-		Airbags[Bag]->SetVisibility(!bFront || T < SUVAirbag::Get().FrontHideAfter);
+		const float Since = bFront ? T : Damage->CurtainTime[(Bag - 2) / 5];
+		const double Soft = bFront ? FrontSoft : Damage->bOldCurtain ? FMath::Clamp((Since - 0.12f) / 1.5f, 0.0f, 1.0f) : FMath::Clamp((Since - SUVCurtain::HoldTime) / SUVCurtain::SagTime, 0.0f, 1.0f);
+		const FVector Size = FMath::Lerp(bFront ? SUVAirbag::Get().FrontFull : SUVAirbag::Get().CurtainFull, bFront ? SUVAirbag::Get().FrontLimp : Damage->bOldCurtain ? FVector(0.42, 0.03, 0.32) : SUVAirbag::Get().CurtainLimp, Soft) * (bFront ? Fill : FMath::Clamp(Since / SUVAirbag::Get().FillTime, 0.02f, 1.0f));
+		Airbags[Bag]->SetVisibility(bFront ? Damage->bAirbagsDeployed && T < SUVAirbag::Get().FrontHideAfter : Since >= 0);
 		Airbags[Bag]->SetRelativeScale3D(Size);
 
 		// Bags give way when the door beside them is pushed in.
@@ -672,6 +694,7 @@ void UVDSSoftBodyComponent::UpdateAirbags()
 		const double Inner = FMath::Max(bFront ? 5.0 : 20.0, Room - 50.0 * Size.Y - 2.0);
 		Place.Y = Side * (bFront ? FMath::Min(FMath::Abs(Place.Y), Inner) : Inner);
 		if (bFront) Place.Z -= SUVAirbag::Get().FrontDrop * FrontSoft;
+		else if (!Damage->bOldCurtain) Place.Z += 16.0 * Soft;
 		Airbags[Bag]->SetRelativeLocation(Place - FVector(0.0, 0.0, VDSSoftBody::CoreHeightCm));
 	}
 }
@@ -697,6 +720,16 @@ void UVDSSoftBodyComponent::HandlePartDetached(FName PartName, AActor* DetachedA
 		UE_LOG(LogTemp, Log, TEXT("[SUVCrash] t=%.3f part off: %s from %s at %.0f km/h, touching %s"),
 			GetWorld()->GetTimeSeconds(), *PartName.ToString(), *GetNameSafe(Vehicle.Get()), Vehicle->GetSpeedKmh(),
 			Touching.Num() ? *FString::Join(Touching, TEXT("+")) : TEXT("nothing"));
+		// mass, speed and push of what is touching
+		for (const FPendingContact& C : PendingContacts)
+		{
+			const UPrimitiveComponent* Other = C.Component.Get();
+			if (!Other) continue;
+			const AVDSDestructibleVehicle* OV = Cast<AVDSDestructibleVehicle>(Other->GetOwner());
+			UE_LOG(LogTemp, Log, TEXT("[SUVDetach]   %s touching %s: mass %.0f kg, speed %.0f km/h, push so far %.0f N s"), *PartName.ToString(),
+				*GetNameSafe(Other->GetOwner()), Other->IsSimulatingPhysics() ? Other->GetMass() : 0.0f,
+				(OV ? OV->LastTickVelocity : Other->GetComponentVelocity()).Size() * 0.036, C.Impulse.Size() * 0.01);
+		}
 	}
 	const ASUVDebris* Part = Cast<ASUVDebris>(DetachedActor);
 	// Wheels are cylinders, which the injury system cannot follow.
