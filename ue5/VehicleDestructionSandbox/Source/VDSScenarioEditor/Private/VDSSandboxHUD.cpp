@@ -13,6 +13,7 @@
 #include "Engine/Font.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "ShaderPipelineCache.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/App.h"
 
@@ -309,6 +310,11 @@ void AVDSSandboxHUD::DrawHUD()
 			const FString BrushName = StaticEnum<EVDSStagingBrush>()->GetDisplayNameTextByValue(static_cast<int64>(PC->SelectedBrush)).ToString();
 			BannerBack = FLinearColor(0.08f, 0.14f, 0.06f, 0.88f);
 			AddBanner(TEXT("STAGING TIME -- ENTER to START DRIVING"), FLinearColor(0.48f, 1.0f, 0.58f));
+			// DirectX 12 compiles most shaders on the first start after an install or a new driver. DirectX 11 reports none.
+			if (const uint32 ShadersLeft = FShaderPipelineCache::NumPrecompilesRemaining())
+			{
+				AddBanner(FString::Printf(TEXT("Preparing graphics: %u left. Driving is smoother once this is done."), ShadersLeft), TitleColor);
+			}
 			AddBanner(FString::Printf(TEXT("Brush: [%s] | Turn: %.0f deg | Hero: %s"), *BrushName, PC->PlacementYawDeg, *HeroStr), FLinearColor(0.92f, 0.96f, 0.92f));
 			if (Arena)
 			{
