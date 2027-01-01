@@ -2,6 +2,7 @@
 
 #include "VDSSpeedTest.h"
 #include "VDSDestructibleVehicle.h"
+#include "VDSDriverHelper.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxGameMode.h"
 #include "VDSSandboxPlayerController.h"
@@ -214,6 +215,21 @@ void UVDSSpeedTestSubsystem::SetCloseView(AVDSSandboxPlayerController& Player, b
 	if (bClose == CloseCamera.IsValid()) return;
 	if (!bClose)
 	{
+		// For a picture that shows an empty seat: what the nearest car's driver is made of, and whether it was drawn.
+		for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
+		{
+			if (FVector::Dist(It->GetActorLocation(), CloseCamera->GetActorLocation()) > 600.0) continue;
+			const UVDSDriverMeshComponent* Driver = It->FindComponentByClass<UVDSDriverMeshComponent>();
+			TArray<USceneComponent*> Parts;
+			if (Driver) Driver->GetChildrenComponents(true, Parts);
+			UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] %s, model %d: %s, %d parts"), *It->GetName(), It->MeshVariant, Driver ? TEXT("has a driver") : TEXT("no driver"), Parts.Num());
+			for (const USceneComponent* Part : Parts)
+			{
+				const UPrimitiveComponent* Drawn = Cast<UPrimitiveComponent>(Part);
+				UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest]   %s: in scene %d, visible %d, drawn lately %d, centre in car %s"), *Part->GetName(), Part->IsRegistered(), Part->IsVisible(),
+					Drawn && Drawn->WasRecentlyRendered(0.5f), *It->GetActorTransform().InverseTransformPosition(Part->Bounds.Origin).ToCompactString());
+			}
+		}
 		Player.SetViewTarget(Player.GetPawn());
 		CloseCamera->Destroy();
 		CloseCamera.Reset();
