@@ -1985,9 +1985,9 @@ namespace
 	};
 
 	// Traffic drives into whatever stands in its lane. A player who stands still has the road blocked beside them.
-	FeedResult RunFeed(int Layout, float PlayerX, float PlayerSpeed, bool bFeed)
+	FeedResult RunFeed(int Layout, float PlayerX, float PlayerSpeed, bool bFeed, float SpeedKmh = 70.0f)
 	{
-		const float Cruise = VDS::GetStandardSettings(Layout).SpeedKmh / 3.6f;
+		const float Cruise = SpeedKmh / 3.6f;
 		const int Count = VDS::GetStandardSettings(Layout).Vehicles;
 		std::vector<VDS::FeedVehicle> Cars;
 		for (const VDS::LayoutVehicle& V : VDS::DesignLayout(Layout, Count, Cruise * 3.6f, VDS::VehicleCategory::SUV).Vehicles)
@@ -2020,7 +2020,7 @@ namespace
 				V.X = std::max(Before, V.X - 480.0f);
 				V.bCruising = false;
 				V.SpeedMps = 0.0f;
-				bNews = true;
+				bNews |= V.X > PlayerX - 10000.0f; // the pile round the player grows
 				++Out.Wrecks;
 			}
 			Wait = bNews ? 0.0f : Wait + Dt;
@@ -2030,7 +2030,13 @@ namespace
 			{
 				for (VDS::FeedVehicle& V : Cars) V.bInView = V.X > PlayerX; // looking the way traffic drives
 				const VDS::FeedStep Step = VDS::PlanTrafficFeed(Cars, PlayerX, PlayerSpeed, Cruise, Max, Turn);
-				if (Step.What != VDS::FeedStep::Kind::None)
+				if (Step.What == VDS::FeedStep::Kind::Pace)
+				{
+					Since = 0.0f;
+					++Turn;
+					Cars[Step.Index].SpeedMps = Step.SpeedMps;
+				}
+				else if (Step.What != VDS::FeedStep::Kind::None)
 				{
 					Since = 0.0f;
 					++Turn;
@@ -2061,10 +2067,57 @@ namespace
 				std::cout << "  " << Names[Layout] << ", player at " << Speed << " m/s: longest wait " << Without.LongestWait << " s without the feed, "
 					<< With.LongestWait << " s with it; " << With.Wrecks << " run into something, at most " << With.Most << " vehicles\n";
 				// Standing still, or meeting traffic, is never quiet for long. One sent takes up to half a minute to reach a player near its own speed.
-				Check(With.LongestWait <= (Speed <= 0.0f ? 10.0f : 30.0f) && With.bClear && With.Most <= Count + VDS::FeedExtraVehicles,
+				Check(With.LongestWait <= (Speed <= 0.0f ? 10.0f : 30.0f) && With.bClear && With.Most <= Count + VDS::FeedExtraVehicles + VDS::FeedLastVehicles,
 					(std::string(Names[Layout]) + ": Rush Hour traffic keeps coming, clear of other vehicles and the player").c_str());
 			}
 		}
+		// Other traffic speeds, with the player slower than, near and faster than each.
+		bool bAllSpeeds = true;
+		for (const float SpeedKmh : { 20.0f, 25.0f, 30.0f, 40.0f, 55.0f, 100.0f, 160.0f })
+		{
+			for (float Speed = -20.0f; Speed <= 50.0f; Speed += 1.0f)
+			{
+				const FeedResult Out = RunFeed(0, 8000.0f, Speed, true, SpeedKmh);
+				const bool bGood = Out.bClear && Out.LongestWait <= 31.0f;
+				if (!bGood) std::cout << "  traffic at " << SpeedKmh << " km/h, player at " << Speed << " m/s: longest wait " << Out.LongestWait << " s\n";
+				bAllSpeeds &= bGood;
+			}
+		}
+		Check(bAllSpeeds, "Rush Hour traffic keeps coming whatever its speed");
+
+		// Every vehicle wrecked in view round a player who stands still: still more come, up to the last few.
+		std::vector<VDS::FeedVehicle> Pile(36);
+		for (size_t i = 0; i < Pile.size(); ++i)
+		{
+			Pile[i].X = 8000.0f + 100.0f * static_cast<float>(i % 9);
+			Pile[i].Y = VDS::Road::LaneY[i % 4];
+			Pile[i].bInView = true;
+		}
+		const bool bMore = VDS::PlanTrafficFeed(Pile, 8000.0f, 0.0f, 19.4f, 36, 0).What == VDS::FeedStep::Kind::Add;
+		Pile[8].bInView = false; // 8 m off, too near to go; the next is not
+		Pile[17].X = 9300.0f;
+		Pile[17].bInView = false;
+		const VDS::FeedStep Gone = VDS::PlanTrafficFeed(Pile, 8000.0f, 0.0f, 19.4f, 36, 0);
+		Check(bMore && Gone.What == VDS::FeedStep::Kind::Replace && Gone.Index == 17, "Traffic still comes when everything is wrecked round the player");
+
+		// Old wrecks block three lanes between the traffic and the player.
+		std::vector<VDS::FeedVehicle> Old(3);
+		for (int i = 0; i < 3; ++i)
+		{
+			Old[i].X = 8000.0f - 10000.0f;
+			Old[i].Y = VDS::Road::LaneY[i];
+			Old[i].bInView = true;
+		}
+		VDS::FeedVehicle Last = Old[0];
+		Last.X = 8000.0f - VDS::FeedDistanceCm + 4000.0f;
+		Last.Y = VDS::Road::LaneY[3];
+		Last.SpeedMps = 19.4f;
+		Last.bCruising = true;
+		Old.push_back(Last);
+		bool bOpenLane = true;
+		for (int Turn = 0; Turn < 4; ++Turn) bOpenLane &= VDS::PlanTrafficFeed(Old, 8000.0f, 0.0f, 19.4f, 30, Turn).LaneY == VDS::Road::LaneY[3];
+		Check(bOpenLane, "Fed traffic takes the lane with no old wreck in it");
+
 		// At an end of the road there may be nothing that fits, but nothing is put off the road either.
 		for (const float X : { VDS::Road::MinX + 600.0f, VDS::Road::MaxX - 600.0f })
 		{

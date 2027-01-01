@@ -12,7 +12,8 @@ namespace VDS
 		// Which side of the player traffic comes from. Near an end of the road there may be room on one side only.
 		const float FirstX = std::max(PlayerX - FeedDistanceCm, Road::MinX + 2000.0f);
 		const float LastX = std::min(PlayerX + FeedDistanceCm, Road::MaxX - EndZoneCm - 2000.0f);
-		const bool bBehind = PlayerSpeedXMps <= TrafficSpeedMps - 2.0f;
+		// From ahead only if one at half the usual speed or more still nears the player fast enough.
+		const bool bBehind = PlayerSpeedXMps < 0.5f * TrafficSpeedMps + FeedClosingMps;
 		const bool bFits = bBehind ? PlayerX - FirstX >= FeedMinDistanceCm : LastX - PlayerX >= FeedMinDistanceCm;
 		if (!bFits) return Step;
 		const float Side = bBehind ? -1.0f : 1.0f;
@@ -32,19 +33,43 @@ namespace VDS
 		}
 		if (OnTheWay >= FeedOnTheWay) return Step;
 
-		// The emptiest lane there, starting from a different one each time.
+		// One in the right place that only keeps its distance: the nearest, so that it does not run into the next.
+		float Nearest = FeedDistanceCm + FeedClearCm;
+		for (size_t i = 0; i < Vehicles.size(); ++i)
+		{
+			const FeedVehicle& V = Vehicles[i];
+			const float Away = (V.X - PlayerX) * Side;
+			if (V.bCruising && !V.bFixed && !IsArriving(V) && Away >= FeedMinDistanceCm && Away < Nearest)
+			{
+				Nearest = Away;
+				Step.What = FeedStep::Kind::Pace;
+				Step.Index = static_cast<int>(i);
+				Step.X = V.X;
+				Step.LaneY = V.Y;
+			}
+		}
+		if (Step.What != FeedStep::Kind::None) return Step;
+
+		// The emptiest lane there, starting from a different one each time. Lanes with nothing standing between there and the
+		// player come first.
 		float BestRoom = FeedClearCm;
 		bool bLane = false;
+		bool bBestOpen = false;
 		for (int i = 0; i < 4; ++i)
 		{
 			const float LaneY = Road::LaneY[(static_cast<unsigned>(Turn) * 3u + static_cast<unsigned>(i)) % 4u];
 			float Room = 2.0f * FeedDistanceCm;
+			bool bOpen = true;
 			for (const FeedVehicle& V : Vehicles)
 			{
-				if (std::fabs(V.Y - LaneY) < V.HalfAcrossCm + FeedHalfWidthCm) Room = std::min(Room, std::fabs(V.X - Step.X));
+				if (std::fabs(V.Y - LaneY) >= V.HalfAcrossCm + FeedHalfWidthCm) continue;
+				Room = std::min(Room, std::fabs(V.X - Step.X));
+				const float Away = (V.X - PlayerX) * Side;
+				if (!V.bCruising && Away > FeedPileCm && Away < FeedDistanceCm) bOpen = false;
 			}
-			if (Room > BestRoom)
+			if (Room > FeedClearCm && (bOpen != bBestOpen ? bOpen : Room > BestRoom))
 			{
+				bBestOpen = bOpen;
 				BestRoom = Room;
 				Step.LaneY = LaneY;
 				bLane = true;
@@ -69,7 +94,8 @@ namespace VDS
 		}
 		if (Step.What != FeedStep::Kind::None) return Step;
 		const auto Fixed = std::count_if(Vehicles.begin(), Vehicles.end(), [](const FeedVehicle& V) { return V.bFixed; });
-		if (static_cast<int>(Vehicles.size() - static_cast<size_t>(Fixed)) < MaxVehicles)
+		const int Count = static_cast<int>(Vehicles.size()) - static_cast<int>(Fixed);
+		if (Count < MaxVehicles)
 		{
 			Step.What = FeedStep::Kind::Add;
 			return Step;
@@ -85,6 +111,7 @@ namespace VDS
 				Step.Index = static_cast<int>(i);
 			}
 		}
+		if (Step.What == FeedStep::Kind::None && Count < MaxVehicles + FeedLastVehicles) Step.What = FeedStep::Kind::Add;
 		return Step;
 	}
 }

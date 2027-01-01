@@ -1036,8 +1036,10 @@ void AVDSHighwayArena::FeedTraffic()
 		Entry.Y = static_cast<float>(Location.Y);
 		Entry.SpeedMps = static_cast<float>(V->ChassisBox->GetPhysicsLinearVelocity().Size()) * 0.01f;
 		// One that is held up counts as standing in the way, not as on its way.
-		Entry.bCruising = V->bAIControlled && !V->bYieldedToPhysics && V->TargetCruiseSpeedMps > 0.1f && Entry.SpeedMps > 3.0f
+		Entry.bCruising = V->bAIControlled && !V->bYieldedToPhysics && V->TargetCruiseSpeedMps > 0.1f
+			&& Entry.SpeedMps > FMath::Min(3.0f, 0.5f * V->TargetCruiseSpeedMps)
 			&& V->GetDamagePercent() <= 0.0f && FMath::Abs(V->GetActorRotation().Yaw) <= 20.0f;
+		if (Entry.bCruising) Entry.SpeedMps = V->TargetCruiseSpeedMps;
 		Entry.bFixed = StagedVehicles.ContainsByPredicate([V](const FVDSStagedVehicleDef& Def) { return Def.bPlaced && Def.Actor.Get() == V; });
 		// Within 60 degrees of where the camera looks.
 		Entry.bInView = FVector::DotProduct((Location - ViewLocation).GetSafeNormal(), ViewDirection) > 0.5;
@@ -1073,7 +1075,11 @@ void AVDSHighwayArena::FeedTraffic()
 		Kinds.Num() + VDS::FeedExtraVehicles, FedCount);
 	if (Step.What == VDS::FeedStep::Kind::None) return;
 
-	if (Step.What == VDS::FeedStep::Kind::Move)
+	if (Step.What == VDS::FeedStep::Kind::Pace)
+	{
+		Traffic[Step.Index]->TargetCruiseSpeedMps = Step.SpeedMps;
+	}
+	else if (Step.What == VDS::FeedStep::Kind::Move)
 	{
 		AVDSDestructibleVehicle* V = Traffic[Step.Index];
 		const FVector Location(Step.X, Step.LaneY, V->GetActorLocation().Z);
