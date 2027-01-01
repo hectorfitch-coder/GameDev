@@ -160,7 +160,7 @@ namespace VDS
 		return Out;
 	}
 
-	/** Boxes to cast a tower's shadow: one for each of a few layers of its height, as wide and deep as the tower is there. */
+	/** Boxes to cast a tower's shadow: one for each of a few layers of its height, as wide and deep as the tower is there at its narrowest. */
 	inline std::vector<CityPiece> MakeCityShadowBoxes(const std::vector<CityPiece>& Pieces)
 	{
 		static constexpr int Layers = 6;
@@ -181,19 +181,30 @@ namespace VDS
 			CityPiece Box;
 			Box.MinZ = Bottom + Step * Layer;
 			Box.MaxZ = Box.MinZ + Step;
-			// The middle of the layer, so that a ledge reaching a little way into it does not widen it all.
-			const float Middle = Box.MinZ + Step * 0.5f;
+			// The narrowest of several heights, so that no box stands out round walls that step in, or for a cornice.
 			bool bFound = false;
-			for (const CityPiece& P : Pieces)
+			for (const float At : { 0.1f, 0.3f, 0.5f, 0.7f, 0.9f })
 			{
-				if (P.MaxZ <= P.MinZ || P.MinZ > Middle || P.MaxZ < Middle) continue;
-				Box.MinX = bFound ? std::min(Box.MinX, P.MinX) : P.MinX;
-				Box.MaxX = bFound ? std::max(Box.MaxX, P.MaxX) : P.MaxX;
-				Box.MinY = bFound ? std::min(Box.MinY, P.MinY) : P.MinY;
-				Box.MaxY = bFound ? std::max(Box.MaxY, P.MaxY) : P.MaxY;
+				const float Height = Box.MinZ + Step * At;
+				CityPiece Slice;
+				bool bHit = false;
+				for (const CityPiece& P : Pieces)
+				{
+					if (P.MaxZ <= P.MinZ || P.MinZ > Height || P.MaxZ < Height) continue;
+					Slice.MinX = bHit ? std::min(Slice.MinX, P.MinX) : P.MinX;
+					Slice.MaxX = bHit ? std::max(Slice.MaxX, P.MaxX) : P.MaxX;
+					Slice.MinY = bHit ? std::min(Slice.MinY, P.MinY) : P.MinY;
+					Slice.MaxY = bHit ? std::max(Slice.MaxY, P.MaxY) : P.MaxY;
+					bHit = true;
+				}
+				if (!bHit) continue;
+				Box.MinX = bFound ? std::max(Box.MinX, Slice.MinX) : Slice.MinX;
+				Box.MaxX = bFound ? std::min(Box.MaxX, Slice.MaxX) : Slice.MaxX;
+				Box.MinY = bFound ? std::max(Box.MinY, Slice.MinY) : Slice.MinY;
+				Box.MaxY = bFound ? std::min(Box.MaxY, Slice.MaxY) : Slice.MaxY;
 				bFound = true;
 			}
-			if (bFound) Out.push_back(Box);
+			if (bFound && Box.MaxX > Box.MinX && Box.MaxY > Box.MinY) Out.push_back(Box);
 		}
 		return Out;
 	}
