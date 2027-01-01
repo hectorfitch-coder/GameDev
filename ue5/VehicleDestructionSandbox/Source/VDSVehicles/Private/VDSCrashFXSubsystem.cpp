@@ -130,7 +130,6 @@ namespace
 	constexpr int32 VDSBloodColumns = 4;
 	constexpr int32 VDSBloodRows = 4;
 
-	constexpr float VDSBloodDrawCm = 15000.0f;
 	/** A drop that never lands. */
 	constexpr float VDSBloodDropSeconds = 6.0f;
 	const FLinearColor VDSBloodDropColour(0.06f, 0.002f, 0.002f, 1.0f);
@@ -1946,7 +1945,7 @@ void AVDSCrashFXActor::AddBloodMark(EVDSBloodMark Kind, const FVector& Start, co
 {
 	ApplyMaterials();
 	const FVector Delta = End - Start;
-	const bool bSmear = Kind == EVDSBloodMark::Smear;
+	const bool bSmear = Kind == EVDSBloodMark::Smear || Kind == EVDSBloodMark::TyrePrint;
 	FBloodMark Mark;
 	Mark.Kind = Kind;
 	Mark.Center = bSmear ? (Start + End) * 0.5 : Start;
@@ -1985,20 +1984,31 @@ void AVDSCrashFXActor::AddBloodMark(EVDSBloodMark Kind, const FVector& Start, co
 	case EVDSBloodMark::Pool:   Mark.Cell = 12 + FMath::RandRange(0, 1); break;
 	case EVDSBloodMark::Splat:  Mark.Cell = FMath::RandRange(0, 3); break;
 	case EVDSBloodMark::Thrown: Mark.Cell = 4 + FMath::RandRange(0, 7); break;
-	case EVDSBloodMark::Smear:  Mark.Cell = 14 + FMath::RandRange(0, 1); break;
+	case EVDSBloodMark::Smear:
+	case EVDSBloodMark::TyrePrint: Mark.Cell = 14 + FMath::RandRange(0, 1); break;
 	}
 	if (Cell >= 0) Mark.Cell = Cell;
 	Mark.bMirror = FMath::RandBool();
 
-	if (BloodMarks.Num() < MaxBloodMarks)
+	auto AddToRing = [&Mark](TArray<FBloodMark>& Ring, int32& WriteIndex, int32 Limit)
 	{
-		BloodMarks.Reserve(MaxBloodMarks);
-		BloodMarks.Add(Mark);
+		if (Ring.Num() < Limit)
+		{
+			Ring.Reserve(Limit);
+			Ring.Add(Mark);
+			return;
+		}
+		Ring[WriteIndex] = Mark;
+		WriteIndex = (WriteIndex + 1) % Limit;
+	};
+	// Apart, so that a line of cars through a pool can't push out the pool.
+	if (Kind == EVDSBloodMark::TyrePrint)
+	{
+		AddToRing(TyrePrints, TyrePrintWriteIndex, MaxTyrePrints);
 	}
 	else
 	{
-		BloodMarks[BloodWriteIndex] = Mark;
-		BloodWriteIndex = (BloodWriteIndex + 1) % MaxBloodMarks;
+		AddToRing(BloodMarks, BloodWriteIndex, MaxBloodMarks);
 	}
 	bBloodDirty = true;
 }
@@ -2076,6 +2086,8 @@ void AVDSCrashFXActor::ClearBlood()
 {
 	BloodMarks.Reset();
 	BloodWriteIndex = 0;
+	TyrePrints.Reset();
+	TyrePrintWriteIndex = 0;
 	bBloodDirty = false;
 	BloodQuads = 0;
 	if (BloodMesh) BloodMesh->ClearAllMeshSections();
@@ -2985,6 +2997,16 @@ void AVDSCrashFXActor::UpdateWarmup()
 	WarmupMesh->SetWorldLocation(CamLoc + CamRot.Vector() * 300.0);
 }
 
+void AVDSCrashFXActor::RestartWarmup()
+{
+	if (WarmupMesh)
+	{
+		WarmupMesh->DestroyComponent();
+		WarmupMesh = nullptr;
+	}
+	bWarmedUp = false;
+}
+
 void AVDSCrashFXActor::UpdateSoundSpeed()
 {
 	UWorld* World = GetWorld();
@@ -3061,8 +3083,10 @@ void AVDSCrashFXActor::RebuildBloodMesh()
 	const UVDSCrashFXSubsystem* FX = GetWorld() ? GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
 	UMaterialInterface* SheetMat = FX ? FX->GetBloodMarkMaterial() : nullptr;
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
-	for (const FBloodMark& Mark : BloodMarks)
+	const int32 Marks = BloodMarks.Num();
+	for (int32 Index = 0; Index < Marks + TyrePrints.Num(); ++Index)
 	{
+		const FBloodMark& Mark = Index < Marks ? BloodMarks[Index] : TyrePrints[Index - Marks];
 		const float R = Mark.CurrentRadiusCm;
 		const float Length = Mark.Kind == EVDSBloodMark::Thrown ? R * 1.8f : R + Mark.HalfLengthExtraCm;
 		const FVector X = Mark.Along * Length;
@@ -3088,7 +3112,6 @@ void AVDSCrashFXActor::RebuildBloodMesh()
 	}
 
 	SubmitVDSQuads(BloodMesh, Batch, BloodQuads, SheetMat ? SheetMat : PuddleMat.Get());
-	BloodMesh->SetCullDistance(VDSBloodDrawCm);
 }
 
 void AVDSCrashFXActor::RebuildFireMesh()
@@ -3360,7 +3383,6 @@ void UVDSCrashFXSubsystem::PreloadAssets()
 	AlloyMat          = LoadFXMat(TEXT("/Game/Materials/M_VDS_Alloy.M_VDS_Alloy"), Fallback);
 	RubberMat         = LoadFXMat(TEXT("/Game/Materials/M_VDS_Rubber.M_VDS_Rubber"), Fallback);
 	VertexColorPBRMat = LoadFXMat(TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"), Fallback);
-	EnsureBloodLoaded();
 }
 
 void UVDSCrashFXSubsystem::EnsureBloodLoaded()
@@ -3379,6 +3401,10 @@ void UVDSCrashFXSubsystem::EnsureBloodLoaded()
 	if (!BloodStainMat)
 	{
 		BloodStainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_BloodDecal.M_VDS_BloodDecal"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
+	if (FXActor.IsValid())
+	{
+		FXActor->RestartWarmup();
 	}
 }
 

@@ -81,7 +81,7 @@ public:
 	static int32 GoreLevel();
 	static bool IsGoreEnabled() { return GoreLevel() > 0; }
 	static bool CanSever() { return GoreLevel() >= 2; }
-	static void DescribeInjuries(const VDS::InjuryModel& Model, int32 MaxLines, TArray<FString>& OutLines);
+	static void DescribeInjuries(const VDS::InjuryModel& Model, int32 MaxLines, TArray<FString>& OutLines, const UVDSRagdollComponent* Person = nullptr);
 	static const TCHAR* StatusWord(VDS::Consciousness Status);
 
 	virtual void Tick(float DeltaTime) override;
@@ -102,7 +102,7 @@ private:
 	void UpdatePersonHulls();
 	void AddDriverBlood(AVDSDestructibleVehicle* Vehicle, UVDSDriverMeshComponent* Driver);
 	/** Wheels that roll through a pool leave a fading print. */
-	void UpdateTyrePrints(UVDSCrashFXSubsystem& FX);
+	void UpdateTyrePrints(UVDSCrashFXSubsystem& FX, float Seconds);
 	void RemoveLimbs();
 	void ClearGore();
 	void RebuildSummary();

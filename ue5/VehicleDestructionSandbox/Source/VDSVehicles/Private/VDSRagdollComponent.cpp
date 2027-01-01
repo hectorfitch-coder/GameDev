@@ -890,6 +890,25 @@ void UVDSRagdollComponent::SeverLimb(VDS::LimbCut Cut)
 	}
 }
 
+bool UVDSRagdollComponent::HasLostLimb(VDS::BodyRegion Region) const
+{
+	using VDS::BodyRegion;
+	using VDS::LimbCut;
+	auto Off = [this](LimbCut Cut) { return (SeveredMask & (1u << static_cast<uint32>(Cut))) != 0; };
+	switch (Region)
+	{
+	case BodyRegion::UpperArmL: return Off(LimbCut::ShoulderL);
+	case BodyRegion::UpperArmR: return Off(LimbCut::ShoulderR);
+	case BodyRegion::ForearmL:  return Off(LimbCut::ElbowL) || Off(LimbCut::ShoulderL);
+	case BodyRegion::ForearmR:  return Off(LimbCut::ElbowR) || Off(LimbCut::ShoulderR);
+	case BodyRegion::ThighL:    return Off(LimbCut::HipL);
+	case BodyRegion::ThighR:    return Off(LimbCut::HipR);
+	case BodyRegion::ShinL:     return Off(LimbCut::KneeL) || Off(LimbCut::HipL);
+	case BodyRegion::ShinR:     return Off(LimbCut::KneeR) || Off(LimbCut::HipR);
+	default:                    return false;
+	}
+}
+
 void UVDSRagdollComponent::HideWoundCaps()
 {
 	StumpCount = 0;
@@ -904,7 +923,7 @@ void UVDSRagdollComponent::HideWoundCaps()
 
 void UVDSRagdollComponent::Update(float DeltaTime)
 {
-	// Only which limbs come off depends on this, never how badly anyone is hurt.
+	// The same blow hurts as much at every level. A body that has lost a limb may still fall another way.
 	Injuries.SetSeverEase(UVDSInjurySubsystem::CanSever() ? 0.65f : 1.0f);
 	if (StumpCount > 0)
 	{
@@ -942,7 +961,12 @@ void UVDSRagdollComponent::Update(float DeltaTime)
 	const bool bStill = !Root || Root->GetUnrealWorldVelocity().SizeSquared() < 64.0;
 	StillSeconds = bStill ? StillSeconds + DeltaTime : 0.0f;
 	// Rest is measured the same at every gore level, and any moving about comes after it.
-	bAtRest |= StillSeconds >= 1.0f;
+	if (!bAtRest && StillSeconds >= 1.0f)
+	{
+		bAtRest = true;
+		// Others pass through, as through a frozen body, so that moving about hurts nobody else.
+		Body->SetCollisionResponseToChannel(ECC_VDSPerson, ECR_Ignore);
+	}
 	if (bAtRest)
 	{
 		UpdateTwitch(DeltaTime);

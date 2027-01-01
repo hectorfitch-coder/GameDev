@@ -316,7 +316,7 @@ UVDSRagdollComponent* UVDSInjurySubsystem::FindStandingPerson(const FVector& Nea
 	return Best;
 }
 
-void UVDSInjurySubsystem::UpdateTyrePrints(UVDSCrashFXSubsystem& FX)
+void UVDSInjurySubsystem::UpdateTyrePrints(UVDSCrashFXSubsystem& FX, float Seconds)
 {
 	FX.GetBloodPools(Pools);
 
@@ -339,7 +339,7 @@ void UVDSInjurySubsystem::UpdateTyrePrints(UVDSCrashFXSubsystem& FX)
 				continue;
 			}
 			float& Left = Trail.LeftCm[Wheel];
-			if (RollsThroughPool(Pools, Ground, Velocity * TyreCheckSeconds))
+			if (RollsThroughPool(Pools, Ground, Velocity * Seconds))
 			{
 				Left = TyrePrintCm;
 				Trail.Last[Wheel] = Ground;
@@ -354,7 +354,7 @@ void UVDSInjurySubsystem::UpdateTyrePrints(UVDSCrashFXSubsystem& FX)
 				while (Left > 0.0f && Dist >= TyrePrintStepCm)
 				{
 					const FVector End = Trail.Last[Wheel] + (Ground - Trail.Last[Wheel]) * (TyrePrintStepCm / Dist);
-					FX.AddBloodMark(EVDSBloodMark::Smear, Trail.Last[Wheel], End, HalfWidth, 0.8f * Left / TyrePrintCm);
+					FX.AddBloodMark(EVDSBloodMark::TyrePrint, Trail.Last[Wheel], End, HalfWidth, 0.8f * Left / TyrePrintCm);
 					Trail.Last[Wheel] = End;
 					Left -= TyrePrintStepCm;
 					Dist -= TyrePrintStepCm;
@@ -406,7 +406,7 @@ void UVDSInjurySubsystem::UpdateTyrePrints(UVDSCrashFXSubsystem& FX)
 			FVector Ground;
 			float HalfWidth = 0.0f, Radius = 0.0f, Load = 0.0f;
 			const bool bOnPool = Vehicle->GetWheelPatch(Wheel, Ground, HalfWidth, Radius, Load)
-				&& RollsThroughPool(Pools, Ground, Vehicle->GetVelocity() * TyreCheckSeconds);
+				&& RollsThroughPool(Pools, Ground, Vehicle->GetVelocity() * Seconds);
 			if (bOnPool && !Free->Vehicle.IsValid())
 			{
 				*Free = FTyreTrail();
@@ -581,6 +581,8 @@ void UVDSInjurySubsystem::Tick(float DeltaTime)
 
 	if (UVDSCrashFXSubsystem* FX = Level > 0 ? GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr)
 	{
+		// Here and not when the level starts, as the player's own setting is applied after that.
+		FX->EnsureBloodLoaded();
 		if (Level >= 2)
 		{
 			for (AVDSSeveredLimb* Limb : Limbs)
@@ -594,8 +596,8 @@ void UVDSInjurySubsystem::Tick(float DeltaTime)
 		TyreSeconds += DeltaTime;
 		if (TyreSeconds >= TyreCheckSeconds)
 		{
+			UpdateTyrePrints(*FX, FMath::Min(TyreSeconds, 0.25f));
 			TyreSeconds = 0.0f;
-			UpdateTyrePrints(*FX);
 		}
 	}
 
@@ -787,7 +789,7 @@ const TCHAR* UVDSInjurySubsystem::StatusWord(VDS::Consciousness Status)
 	}
 }
 
-void UVDSInjurySubsystem::DescribeInjuries(const VDS::InjuryModel& Model, int32 MaxLines, TArray<FString>& OutLines)
+void UVDSInjurySubsystem::DescribeInjuries(const VDS::InjuryModel& Model, int32 MaxLines, TArray<FString>& OutLines, const UVDSRagdollComponent* Person)
 {
 	static const TCHAR* Names[VDS::RegionCount] = {
 		TEXT("Head"), TEXT("Neck"), TEXT("Chest"), TEXT("Abdomen"), TEXT("Pelvis"),
@@ -809,7 +811,7 @@ void UVDSInjurySubsystem::DescribeInjuries(const VDS::InjuryModel& Model, int32 
 			const TCHAR* Kind = TEXT("bruising");
 			if (Injury.bSevered)
 			{
-				Kind = CanSever() ? TEXT("traumatic amputation") : TEXT("open fracture");
+				Kind = CanSever() && Person && Person->HasLostLimb(Region) ? TEXT("traumatic amputation") : TEXT("open fracture");
 			}
 			else if (Injury.bFractured)
 			{
@@ -857,7 +859,7 @@ void UVDSInjurySubsystem::RebuildSummary()
 		if (Model.MaxAis() > 0)
 		{
 			Summary.LastPersonLine = FString::Printf(TEXT("Latest: %s"), StatusWord(Model.Status()));
-			DescribeInjuries(Model, 4, Summary.LastInjuries);
+			DescribeInjuries(Model, 4, Summary.LastInjuries, Last);
 		}
 	}
 	if (const UVDSDriverMeshComponent* Driver = PlayerDriver.Get())

@@ -65,6 +65,8 @@ enum class EVDSBloodMark : uint8
 	Thrown,
 	/** From Start to End. */
 	Smear,
+	/** A smear left by a wheel. */
+	TyrePrint,
 };
 
 /** Interface sounds, /Game/Audio/UI_<Name>. */
@@ -157,7 +159,9 @@ public:
 	/** The middles of the pools that a tyre picks blood up from, each with its radius in W. */
 	void GetBloodPools(TArray<FVector4>& Out) const;
 	int32 GetBloodDropCount() const { return BloodDrops.Num(); }
-	int32 GetBloodMarkCount() const { return BloodMarks.Num(); }
+	int32 GetBloodMarkCount() const { return BloodMarks.Num() + TyrePrints.Num(); }
+	/** Draws the materials unseen again, as one has been loaded since. */
+	void RestartWarmup();
 
 	void AddSpark(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float Lifetime, float GroundZ = 0.0f);
 	void AddBit(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float SizeCm, float GroundZ);
@@ -407,6 +411,7 @@ private:
 	void UpdateWarmup();
 
 	static constexpr int32 MaxBloodMarks = 256;
+	static constexpr int32 MaxTyrePrints = 96;
 	static constexpr int32 MaxBloodDrops = 220;
 	/** Traces a frame for the ground under new marks. */
 	static constexpr int32 MaxBloodTraces = 8;
@@ -444,6 +449,8 @@ private:
 	TArray<FFluidPuddle> Puddles;
 	TArray<FFireParticle> Fire;
 	TArray<FBloodMark> BloodMarks;
+	TArray<FBloodMark> TyrePrints;
+	int32 TyrePrintWriteIndex = 0;
 	/** Apart from Bits, so that blood is never in the litter and never takes a fragment's place. */
 	TArray<FBitParticle> BloodDrops;
 	uint64 BloodTraceFrame = 0;

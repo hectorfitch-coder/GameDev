@@ -56,6 +56,8 @@ public:
 	FVector GetCentre() const;
 	float GetMassKg() const { return Profile.MassKg; }
 	int32 GetLimbsLost() const { return LimbsLost; }
+	/** Whether this part has come off, at its own cut or one above it. */
+	bool HasLostLimb(VDS::BodyRegion Region) const;
 	const VDS::InjuryModel& GetInjuries() const { return Injuries; }
 
 protected:
