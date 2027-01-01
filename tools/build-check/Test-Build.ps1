@@ -30,7 +30,7 @@ $Inv = [Globalization.CultureInfo]::InvariantCulture
 # Fixed settings: changing any of these makes older results useless for comparison.
 $Settings = '-dx11 -windowed -ResX=1280 -ResY=720 -VDSAutoShowcase -unattended -nosplash'
 $Commands = 'sg.ViewDistanceQuality 1,sg.AntiAliasingQuality 0,sg.ShadowQuality 0,sg.PostProcessQuality 0,sg.TextureQuality 1,' +
-    'sg.EffectsQuality 0,sg.GlobalIlluminationQuality 1,sg.ReflectionQuality 1,r.ScreenPercentage 75,r.VolumetricCloud 0,' +
+    'sg.EffectsQuality 0,sg.GlobalIlluminationQuality 1,sg.ReflectionQuality 1,r.ScreenPercentage 75,r.AntiAliasingMethod 2,r.VolumetricCloud 0,' +
     'r.VolumetricFog 0,r.Streaming.PoolSize 512,csv.CompressionMode 0,csv.ContinuousWrites 1,' +
     'csv.FramesToBuffer 2,csv.WriteBufferSize 0,csvprofile start' # small buffers: the game closes without finishing the file
 $Tests = [ordered]@{

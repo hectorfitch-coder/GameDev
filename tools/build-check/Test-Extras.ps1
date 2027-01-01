@@ -15,7 +15,7 @@ $Out = Join-Path $PSScriptRoot "..\..\dist\checks\$(Get-Date -Format 'yyyyMMdd-H
 $Out = (New-Item -ItemType Directory -Path $Out).FullName
 $Settings = '-dx11 -windowed -ResX=1280 -ResY=720 -unattended -nosplash'
 $Low = 'sg.ViewDistanceQuality 1,sg.AntiAliasingQuality 0,sg.ShadowQuality 0,sg.PostProcessQuality 0,sg.TextureQuality 1,sg.EffectsQuality 0,' +
-    'sg.GlobalIlluminationQuality 1,sg.ReflectionQuality 1,r.ScreenPercentage 75,r.VolumetricCloud 0,r.VolumetricFog 0,r.Streaming.PoolSize 512'
+    'sg.GlobalIlluminationQuality 1,sg.ReflectionQuality 1,r.ScreenPercentage 75,r.AntiAliasingMethod 2,r.VolumetricCloud 0,r.VolumetricFog 0,r.Streaming.PoolSize 512'
 $Heard = '-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0' # the test window is often in the background
 $Checks = @(
     @{ Id = 'layouts'; Args = '-VDSLayoutCheck'; Pass = '\[VDSLayoutCheck\] Done: 0 of [1-9]\d* builds failed'; Show = '\[VDSLayoutCheck\] (FAIL|Done)' }
