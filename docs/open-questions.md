@@ -3,6 +3,7 @@
 ## Active Decisions & Cloud Operations (31 Dec 2026)
 
 - **`dlss-suv-test-5` on an RTX card:** are all cars drawn and painted, what is the frame rate driving and in a crash, and what does the speed test report?
+- **Visual C++ installer:** may it be shipped under Microsoft's licence? See `tools/dlss/LICENSING.md`. Then package once and try it on a PC without it.
 - **Pause at impact:** single frames of 129 to 393 ms on the laptop in build 4. The cause is not known yet.
 - **Graphics driver hang:** in DX11 with high graphics settings, or none saved, the laptop's driver can hang as the game starts. Build 2 does it too. Is it only this laptop?
 - **Far carriageway traffic:** can it be made cheap enough to switch on again? At least five `HeroSUV` materials are not marked for instanced meshes.

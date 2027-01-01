@@ -233,3 +233,7 @@ The owner approved publishing tested combined builds as pre-releases overnight, 
 
 - **SUV plugin 31i is in.** The condition was that it is no worse: over ten crashes each, parts lost and frame times were level, and its front airbags no longer fill the view.
 - **The second row of towers is drawn as boxes in DX11** (`vds.CityTrim 3`), because it is faster and they still read as office blocks from the road by day, at dusk and at midnight.
+
+## 2027-01-01 — The launchers do not check for Visual C++ themselves
+
+They start the exe in the package's top folder, which already checks the version and offers the included installer. A second check in the `.bat` files could disagree with it.

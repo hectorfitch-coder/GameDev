@@ -436,3 +436,8 @@
 - **31i against the plugin in build 3,** ten crashes each: 33 parts lost against 32, and frame times level. Ten are too few to rule out a small difference.
 - All 21 layouts, the four modes, saving and loading, effects with sound, a crash recording, parked traffic (3 of 3) and both play launchers passed on the published package. Not tried on an RTX card.
 - New tests: `-VDSReleaseAfterHit` lets go of the throttle 0.3 s after the first damage (`Test-Build.ps1 -ReleaseAfterHit`), and each lost part's log line names the vehicles touching it.
+
+## 2027-01-01 (Visual C++ installer in the DLSS package; not packaged yet)
+
+- `dlss-suv-test-5` did not start on a fresh Windows PC with an RTX card: it needs the Microsoft Visual C++ Redistributable 14.50.35719 or later, and the download did not include it. Version 14.44 was too old and 14.52 worked.
+- `Build-DLSS.ps1` now passes `-prereqs`, which adds Microsoft's installer, and stops if it is missing from the package or changed. The game's start-up exe then offers to install it. Nothing installs without a yes.

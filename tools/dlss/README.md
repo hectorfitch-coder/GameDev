@@ -18,6 +18,9 @@ If cars are missing or look wrong, start `Play-Pileup-Lab-DLSS-Safe.bat` instead
 In game: **F8** switches DLSS, frame generation and Reflex together; **F10** asks for Neural Rendering.
 The top-left card says what is really on, or why not. `-slno` on the command line turns Streamline off.
 
+The first start may say that the Microsoft Visual C++ Redistributable is needed and offer to install it. Choose Yes, then allow
+it in the Windows prompt. The game needs version 14.50.35719 or later. It is also at https://aka.ms/vc14/vc_redist.x64.exe.
+
 Needs Windows 10 20H1 or later, NVIDIA driver 536.99 or later, and hardware GPU scheduling on for frame
 generation (which also needs the window to have focus).
 
