@@ -212,7 +212,7 @@ namespace VDS
 
 	float SteamHissVolume(float Seconds)
 	{
-		return 0.3f * FeedbackClamp((20.0f - FeedbackPositive(Seconds)) / 5.0f, 0.0f, 1.0f);
+		return 0.45f * FeedbackClamp((20.0f - FeedbackPositive(Seconds)) / 5.0f, 0.0f, 1.0f);
 	}
 
 	float HornPitch(float Age, float Seconds, float SagSemitones)

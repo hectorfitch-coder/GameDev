@@ -679,8 +679,8 @@ namespace
 
 	void TestAftermath()
 	{
-		Check(VDS::SteamHissVolume(0.0f) == 0.3f && VDS::SteamHissVolume(15.0f) == 0.3f, "Steam hisses at 0.3 for 15 s");
-		Check(std::fabs(VDS::SteamHissVolume(17.5f) - 0.15f) < 1e-6f && VDS::SteamHissVolume(20.0f) == 0.0f, "Steam fades over 5 s");
+		Check(VDS::SteamHissVolume(0.0f) == 0.45f && VDS::SteamHissVolume(15.0f) == 0.45f, "Steam hisses at 0.45 for 15 s");
+		Check(std::fabs(VDS::SteamHissVolume(17.5f) - 0.225f) < 1e-6f && VDS::SteamHissVolume(20.0f) == 0.0f, "Steam fades over 5 s");
 		Check(VDS::HornPitch(3.0f, 6.0f, 2.0f) == 1.0f && std::fabs(VDS::HornPitch(6.0f, 6.0f, 2.0f) - std::pow(2.0f, -2.0f / 12.0f)) < 1e-5f,
 			"The horn sags in its last second");
 

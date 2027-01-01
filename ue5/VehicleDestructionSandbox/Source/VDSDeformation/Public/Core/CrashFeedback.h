@@ -154,7 +154,7 @@ namespace VDS
 		bool bMeasured = false;
 	};
 
-	/** Steam from a holed radiator: 0.3 for 15 s after it starts, then fading out over 5 s. */
+	/** Steam from a holed radiator: 0.45 for 15 s after it starts, then fading out over 5 s. */
 	VDS_CORE_API float SteamHissVolume(float Seconds);
 
 	/** The pitch of a stuck horn: it sags by SagSemitones over its last second. */

@@ -290,7 +290,7 @@ def main():
 
         assert 2.5 <= seconds["SFX_SteamHiss_01"] <= 3.0  # from the 3 s cuts of the made-up recordings
         power, hz = spectrum("SFX_SteamHiss_01")
-        assert power[(hz >= 2000) & (hz <= 9000)].sum() > 0.85 * power.sum(), "the steam is not mostly 2 to 9 kHz"
+        assert power[(hz >= 2000) & (hz <= 9000)].sum() > 0.85 * power.sum(), "the steam lost its hiss on the way through"
         assert all(0.04 <= seconds[f"SFX_HotMetal_{i:02d}"] <= 0.25 for i in (1, 2, 3))
         assert 1.9 <= seconds["SFX_HornStuck_01"] <= 2.1
         power, hz = spectrum("SFX_HornStuck_01")
