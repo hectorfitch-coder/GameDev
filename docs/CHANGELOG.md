@@ -448,5 +448,6 @@
 
 - `vds.Gore`: 0 no blood, 1 blood (still the default), 2 more of it, and limbs come off, more easily than before. The same blow does the same injury at every level, though at 2 a body that has lost a limb can fall differently. The pause menu still offers only 0 and 1, so 2 is set in the console.
 - Bursts of drops that land and leave marks, ground marks from a sheet of 16 shapes, stains on cars, walls, clothing and drivers, tyre prints through pools, spurting stumps, bleeding limbs, some movement after landing, and a body-hit sound.
-- `VDS.GoreTest [quit]` shows the shapes, both levels, two people struck and two stains on the car, with pictures and frame times.
+- `VDS.GoreTest [quit]` shows the shapes, both levels, two people struck and two stains on the car, with pictures and frame times. It then times the same hit with gore off and full, for the game thread, render thread and card.
+- Blood stains are a fixed set made before play and used again, and the cut ends of limbs are loaded beforehand, so a hit makes no material and loads nothing.
 - Native core tests, the importer test and the sound test pass. The C++ has not been compiled or run in Unreal. Run `import_crash_fx.py` in the editor to make the new sound, texture and materials.

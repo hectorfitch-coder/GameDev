@@ -455,6 +455,13 @@ def main():
         few = Fake(existing=materials)
         assert few.run() is None and not few.reset
         assert set(few.saved) == {f"/Game/Audio/SFX_{n}" for n in ("Crunch_01", "Crunch_02", "WindLoop_01")}, few.saved
+        # Interface sounds go by their whole name.
+        os.environ["VDS_FX_ONLY"] = "UI_MenuMove,UI_TargetHit,WindLoop"
+        few = Fake(existing=materials)
+        assert few.run() is None and not few.reset
+        assert set(few.saved) == {f"/Game/Audio/{n}" for n in ("UI_MenuMove", "UI_TargetHit", "SFX_WindLoop_01")}, few.saved
+        os.environ["VDS_FX_ONLY"] = "MenuMove"
+        assert "MenuMove" in str(Fake(existing=materials).run())
         # The textures and their materials alone, which need no sounds.
         os.environ["VDS_FX_ONLY"] = "Flipbooks"
         os.environ["VDS_FX_WAVS"] = os.path.join(root, "nowhere")

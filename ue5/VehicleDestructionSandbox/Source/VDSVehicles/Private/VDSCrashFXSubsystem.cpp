@@ -14,6 +14,7 @@
 #include "Components/PostProcessComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Containers/Ticker.h"
+#include "DynamicRHI.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -29,6 +30,7 @@
 #include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
 #include "ProceduralMeshComponent.h"
+#include "RenderTimer.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "Sound/SoundConcurrency.h"
@@ -782,7 +784,8 @@ namespace
 	/**
 	 * VDS.GoreTest [quit]: (1) the sixteen shapes of the blood sheet on the road, (2) a burst at each gore level,
 	 * (3) and (4) the player's car into a standing person at 14 and then 27 m/s, (5) two stains thrown forwards on the
-	 * car's right side. Pictures and frame times of each.
+	 * car's right side. Pictures and frame times of each. Then (6) to (9), without pictures, step 4 with gore off, full,
+	 * full and off, for what it costs.
 	 */
 	struct FVDSGoreTest
 	{
@@ -810,6 +813,13 @@ namespace
 		/** Where the player's car was before the test drove it. */
 		FTransform CarStart = FTransform::Identity;
 		bool bHaveStart = false;
+
+		static constexpr int32 LastStep = 9;
+		/** From the frame of the hit on, in milliseconds. */
+		double HitSum = 0.0, HitWorst = 0.0, HitGame = 0.0, HitGameWorst = 0.0, HitRender = 0.0, HitRenderWorst = 0.0, HitGpu = 0.0;
+		int32 HitFrames = 0;
+
+		static int32 CompareLevel(int32 InStep) { return InStep == 7 || InStep == 8 ? 2 : 0; }
 
 		FVDSGoreTest() { ++GVDSAutoHeld; }
 		~FVDSGoreTest() { --GVDSAutoHeld; }
@@ -923,6 +933,8 @@ namespace
 			HitAt = 0.0;
 			bFullBurst = false;
 			bStained = false;
+			HitSum = HitWorst = HitGame = HitGameWorst = HitRender = HitRenderWorst = HitGpu = 0.0;
+			HitFrames = 0;
 			if (Step == 1)
 			{
 				SetGore(2);
@@ -943,6 +955,13 @@ namespace
 			{
 				SetGore(2);
 				Drive(Current, Step == 3 ? 14.0f : 27.0f);
+			}
+			else if (Step >= 6)
+			{
+				// Each from a clean start.
+				if (UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>()) Injury->ResetAll();
+				SetGore(CompareLevel(Step));
+				Drive(Current, 27.0f);
 			}
 			else
 			{
@@ -1050,8 +1069,27 @@ namespace
 					HitAt = Now;
 				}
 				static constexpr double Times[] = { 0.1, 0.5, 4.0 };
-				if (HitAt > 0.0 && Pictures < 3 && Now - HitAt >= Times[Pictures]) Picture();
+				if (HitAt > 0.0 && Step < 6 && Pictures < 3 && Now - HitAt >= Times[Pictures]) Picture();
+				if (HitAt > 0.0)
+				{
+					// The engine's own times are of the frame before, so a few frames are counted in full either way.
+					const double Game = FPlatformTime::ToMilliseconds(GGameThreadTime);
+					const double Render = FPlatformTime::ToMilliseconds(GRenderThreadTime);
+					++HitFrames;
+					HitSum += Delta * 1000.0;
+					HitWorst = FMath::Max(HitWorst, Delta * 1000.0);
+					HitGame += Game;
+					HitGameWorst = FMath::Max(HitGameWorst, Game);
+					HitRender += Render;
+					HitRenderWorst = FMath::Max(HitRenderWorst, Render);
+					HitGpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0));
+				}
 				bDone = HitAt > 0.0 ? Now - HitAt >= 4.5 : Elapsed >= 6.0;
+				if (bDone && HitFrames > 0 && Step >= 6)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step %d, gore %d, from the hit on: frame %.2f ms (worst %.2f), game thread %.2f (worst %.2f), render thread %.2f (worst %.2f), card %.2f, %d frames"),
+						Step, CompareLevel(Step), HitSum / HitFrames, HitWorst, HitGame / HitFrames, HitGameWorst, HitRender / HitFrames, HitRenderWorst, HitGpu / HitFrames, HitFrames);
+				}
 				if (bDone && HitAt <= 0.0)
 				{
 					UE_LOG(LogTemp, Warning, TEXT("[VDSGoreTest] Step %d: the car struck nobody."), Step);
@@ -1062,7 +1100,7 @@ namespace
 				return true;
 			}
 			LogStep(Current, FX, Now - CountFrom);
-			if (Step < 5)
+			if (Step < LastStep)
 			{
 				++Step;
 				StepStart = Now;
@@ -1113,7 +1151,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSGoreTestCommand(
 		TEXT("VDS.GoreTest"),
-		TEXT("VDS.GoreTest [quit] shows the blood shapes, bursts and two people struck, with pictures and frame times."),
+		TEXT("VDS.GoreTest [quit] shows the blood shapes, bursts and two people struck, with pictures and frame times, then times a hit with gore off and full."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunVDSGoreTest));
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSRecordAudioCommand(
