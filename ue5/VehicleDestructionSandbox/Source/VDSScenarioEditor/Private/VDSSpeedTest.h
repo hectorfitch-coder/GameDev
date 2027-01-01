@@ -75,6 +75,7 @@ private:
 
 	EStep Step = EStep::Load;
 	int32 Row = -1;
+	int32 LastRow = -1; // the one that ran before
 	double TestStarted = 0.0;
 	double StepStarted = 0.0;
 	int32 StepFrames = 0;

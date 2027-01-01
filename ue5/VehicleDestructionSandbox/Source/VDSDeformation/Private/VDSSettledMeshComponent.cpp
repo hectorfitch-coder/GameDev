@@ -271,6 +271,8 @@ namespace
 			Element.NumPrimitives = Part.NumTriangles;
 			Element.MinVertexIndex = Part.FirstVertex;
 			Element.MaxVertexIndex = Part.LastVertex;
+			Element.MinScreenSize = 0.0f;
+			Element.MaxScreenSize = FLT_MAX; // the only level, at any size
 		}
 
 		TArray<FPart> Parts;

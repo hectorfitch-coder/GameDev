@@ -237,6 +237,7 @@ void UVDSSpeedTestSubsystem::BuildScene(AVDSSandboxPlayerController& Player)
 void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 {
 	if (Row < 0) KeepLaunchedValues();
+	LastRow = Row;
 	do { ++Row; } while (Row < UE_ARRAY_COUNT(TestRows) && !IsRowWanted(Row));
 
 	Samples.Reset();
@@ -298,7 +299,7 @@ void UVDSSpeedTestSubsystem::AddLongestFrames()
 		Made += Samples[i].VerticesMade;
 		Sent += Samples[i].VerticesSent;
 	}
-	Lines.Add(FString::Printf(TEXT("  vertices in 3 s: %d in new buffers, %d over old ones"), Made, Sent));
+	Lines.Add(FString::Printf(TEXT("  vertices in 3 s: at most %d in new buffers, %d over old ones"), Made, Sent));
 	Near.Sort([this](const FNear& A, const FNear& B) { return Samples[A.Index].FrameMs > Samples[B.Index].FrameMs; });
 	for (int32 n = 0; n < FMath::Min(4, Near.Num()); ++n)
 	{
@@ -503,7 +504,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		}
 		const bool bOwnMeshes = ShotsTaken == 0 && FCString::Strstr(TestRows[Row].Commands, TEXT("vds.IntactMeshes 0")) != nullptr;
 		const auto ForcesLight = [](int32 Index) { return Index >= 0 && FCString::Strstr(TestRows[Index].Commands, TEXT("vds.Force")) != nullptr; };
-		const bool bNewLight = ShotsTaken == 0 && (ForcesLight(Row) || ForcesLight(Row - 1)); // also when it goes back
+		const bool bNewLight = ShotsTaken == 0 && (ForcesLight(Row) || ForcesLight(LastRow)); // also when it goes back
 		if (Elapsed > (bFirstRow || bNewLight ? FirstSettleSeconds : SettleSeconds) && (!bOwnMeshes || Elapsed > OwnMeshSettleSeconds) && StepFrames >= MinSettleFrames)
 		{
 			bFirstRow = false;
