@@ -219,3 +219,7 @@ kept out of the public repository unless the owner decides otherwise. Work is on
 ## 2026-12-31 — Publish the combined DLSS and destructible SUV build
 
 The owner chose to publish it on GitHub as `dlss-suv-test-1`, including three damage-plugin data files but not the plugin's source.
+
+## 2026-12-31 — Publish tested combined builds overnight
+
+The owner approved publishing tested combined builds as pre-releases overnight, and pushing combined branches that hold the new sound and effect files. Existing releases are never changed.

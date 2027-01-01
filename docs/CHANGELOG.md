@@ -324,3 +324,12 @@
 - The ornate city lamps stand only along the original stretch. Elsewhere plain columns, instanced, with no shadows or collision, drawn to 500 m.
 - `vds.SkyFill` (default 1) multiplies the sky light at noon and golden hour, applied as soon as it is changed.
 - Up to 1,200 trees in clumps on the bank tops and lower hill slopes, once `tools/unreal/import_scenery.py` has made their meshes from pictures with alpha. Without them there are none.
+
+## 2027-01-01 (Combined build 1, published as `dlss-suv-test-2`)
+
+- Merged the crash sounds and effects (`ee6426c`) and the game modes, longer road and cheaper city (`fc812d8`), packaged them and published [`dlss-suv-test-2`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-2), tagged at `000d89d`.
+- Laptop crash tests (DX11, low settings, TAA, DLSS off, middle of 3 runs), SUV test 1 then this build: SUV from outside 58.1 and 54.7 ms, SUV from the seat 48.6 and 44.7 ms, ordinary car 53.5 and 56.2 ms. Mostly within the variation between runs, and the scenery changed.
+- All 21 layouts, one run of each game mode, and the effects and sound tests passed. Not tried on an RTX card.
+- The DLSS launcher starts at view distance 1. Looking at the city took 429, 258 and 185 ms at 3, 2 and 1 (with TSR).
+- `Test-Extras.ps1` runs the layout, game mode, far road, city view, effects and sound checks. Both check scripts now use TAA, as the laptop launcher does: TSR alone took 148 of 153 ms a frame on the laptop.
+- `Build-DLSS.ps1` retries its last rename, which Windows refused once.

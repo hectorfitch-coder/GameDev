@@ -1,13 +1,14 @@
 # Handover Note — Pileup Lab
 
-**Last updated:** 31 December 2026, evening (test build 3)  
+**Last updated:** 1 January 2027 (`dlss-suv-test-2`)  
 **Local repo:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)  
 **GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (public)  
 **Engine:** Unreal Engine `5.9.0` (`++UE5+Release-5.9`, CL `61469031`)
 
 ## Where Things Stand
 
-- **Combining the improvement branches:** package with `Build-DLSS.ps1`, then run `tools/build-check/Test-Build.ps1` on `dlss-suv-test-1` and on the new build. The check needs the PC to itself.
+- **Latest build:** [`dlss-suv-test-2`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-2), from branch `combo/build1-modes-fc812d8`, packaged in `dist\Win64-DLSS-build1-20261231`. Not tried on an RTX card. It was packaged with the re-imported `Content/HeroSUV` files, which are still uncommitted in `vds-dlss`.
+- **Adding the next improvement:** merge one branch, package with `Build-DLSS.ps1`, then run `tools/build-check/Test-Build.ps1` with `-Baseline dist\checks\20270101-000841-build1-taa\results.json`, and `Test-Extras.ps1`. Both need the PC to themselves. Next: the optimisation branch, then the SUV fixes. Keep the DLSS launcher at view distance 1.
 
 - **Combined DLSS and destructible SUV build (31 December 2026):** built from `bbfab7d`, crash-tested and split into release parts in `dist\release-dlss-suv`. Published as [`dlss-suv-test-1`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-1). DLSS and frame generation have been seen working on an RTX 5070 Ti in the previous DLSS build. This combined build has not been tried on an RTX card yet. The local `dlss-test-1` package is now `dist\Win64-DLSS-test-1-20261231`.
 
