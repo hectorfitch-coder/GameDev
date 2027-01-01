@@ -10,6 +10,23 @@ namespace VDS
 		return Layout == Layouts::Pileup || Layout == Layouts::Gridlock;
 	}
 
+	void OpenLanesForFlow(TrafficPlan& Plan)
+	{
+		if (!IsOpenHighway(Plan.Layout)) return;
+		int Blockades = 0;
+		for (LayoutProp& Prop : Plan.Props)
+		{
+			if (Prop.Type == LayoutPropType::Ramp) continue;
+			if (Plan.Layout == Layouts::Pileup)
+			{
+				Prop.Y = -Road::ShoulderDrumY;
+				continue;
+			}
+			Prop.Y = Road::LaneY[0];
+			if (Prop.Type == LayoutPropType::Blockade) Prop.X += 500.0f * static_cast<float>(Blockades++);
+		}
+	}
+
 	float SafeSpeedMps(float RoomCm, float AheadMps, float BrakeMps2)
 	{
 		// From Gipps' car-following model: both brake equally hard, this one a reaction time later.
@@ -67,7 +84,7 @@ namespace VDS
 				const bool bStanding = Other.SpeedMps < FlowStandingMps;
 				float Stop = Other.bObstacle || (Other.bPlayer && bStanding) ? FlowObstacleGapCm : FlowQueueGapCm;
 				if (bLeaving) Stop = Me.SinceChangeSec > FlowStuckSec ? 0.5f * FlowPassingGapCm : FlowPassingGapCm;
-				if (Me.bLate && !Other.bPlayer && (Other.bObstacle || bStanding)
+				if (Me.bLate && !Other.bPlayer && !Other.bProp && (Other.bObstacle || bStanding)
 					&& Gap > FlowLateShare * 100.0f * Me.SpeedMps * Me.SpeedMps / (2.0f * Brake)) continue;
 				const float Safe = SafeSpeedMps(Gap - Stop - LeadCm, Other.SpeedMps, Brake);
 				if (Safe >= Speed) continue;
@@ -90,6 +107,7 @@ namespace VDS
 				const FlowVehicle& Other = Vehicles[i];
 				if (i == Index || !IsInWay(InLane, LaneY, Other)) continue;
 				const float Apart = std::fabs(Other.X - Me.X) - Other.HalfAlongCm - Me.HalfAlongCm;
+				if (Other.bObstacle && Other.X < Me.X && Apart > 50.0f) continue; // it won't come any nearer
 				if (Apart < 300.0f) return false;
 				if (Other.X < Me.X && Other.SpeedMps > 0.5f
 					&& Apart < RoomNeededCm(Other.SpeedMps, Me.SpeedMps) - FlowObstacleGapCm + FlowQueueGapCm) return false;

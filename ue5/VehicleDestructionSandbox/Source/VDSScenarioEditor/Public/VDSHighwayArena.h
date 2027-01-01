@@ -300,6 +300,8 @@ private:
 	bool IsFeedingTraffic();
 	void FeedTraffic();
 	/** True in free play on a one-way road: traffic keeps coming past the player, and drives with an eye on what is ahead. */
+	/** Whether this layout is one where traffic keeps coming, in the mode and with the settings as they are. */
+	bool WantsFlowingTraffic(EVDSCrashPreset Preset) const;
 	bool IsTrafficFlowing();
 	/** Tells each vehicle how fast to go and where across the road. */
 	void FlowTraffic();

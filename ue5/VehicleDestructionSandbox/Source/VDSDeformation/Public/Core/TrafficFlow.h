@@ -40,6 +40,7 @@ namespace VDS
 		float SinceChangeSec = 1000.0f;
 		bool bDrives = false;        // traffic to plan for; anything else is only in the way
 		bool bObstacle = false;      // a wreck or an object, which is not going to move on
+		bool bProp = false;          // a barrier, ramp or drums, there from the start: late drivers see it too
 		bool bPlayer = false;
 		bool bLate = false;          // brakes too late for a wreck or the queue behind it
 	};
@@ -54,6 +55,9 @@ namespace VDS
 
 	/** True when traffic on this layout can keep coming: a one-way road without a junction. */
 	VDS_CORE_API bool IsOpenHighway(int Layout);
+
+	/** Moves a layout's barriers and drums out of the way of traffic that keeps coming: into one closed lane, or to the roadside. Before SpaceLayout. */
+	VDS_CORE_API void OpenLanesForFlow(TrafficPlan& Plan);
 
 	/** The fastest it can go with this much road in front of where it has to stop, behind something at AheadMps. */
 	VDS_CORE_API float SafeSpeedMps(float RoomCm, float AheadMps, float BrakeMps2);

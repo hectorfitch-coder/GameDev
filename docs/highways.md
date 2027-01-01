@@ -104,7 +104,8 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
   - **Distance:** each keeps a speed from which it can still stop behind what is ahead of it: 4 m short of a vehicle, 14 m short of a wreck or object. In the wet it allows for less grip.
   - **Lanes:** one held up changes to a lane that lets it go faster, if nobody there has to brake hard for it. If every lane is blocked they queue, and go on when there is room.
     Buses and lorries turn slowly, so they look for another lane 45 m sooner, and change only at 8 m/s or more with 45 m in hand. One that has had to stop behind a wreck stays there.
-  - **Late drivers:** one in four (`vds.LateDrivers`) sees a wreck or the queue behind it only at a third of its braking distance, and joins the crash. None does that to a player whose car is undamaged.
+  - **Late drivers:** 15% of them (`vds.LateDrivers`) see a wreck or the queue behind it only at a third of their braking distance, and join the crash. They see ramps, barriers and drums in time.
+  - **Open lanes:** the layouts' own barriers and drums are moved into one closed lane on Gridlock and to the roadside on Pile-up, because they shut three lanes out of four. None does that to a player whose car is undamaged.
   - **Runaway lorries**, and vehicles the player placed facing the traffic or on the far side, stop for nothing, as before. At the end of the road the rest queue instead of going round.
   - `vds.HighwayTraffic 0` switches it off. Test runs leave it off unless it is 2. Modes with a goal don't use it. The contraflow layouts don't have it yet.
   - The rules are in `Core/TrafficFlow` and `GetHighwayFeedRules`.

@@ -423,7 +423,7 @@ static TAutoConsoleVariable<int32> CVarVDSHighwayTraffic(
 	TEXT("vds.HighwayTraffic"), 1,
 	TEXT("Traffic that keeps coming, brakes and queues, in free play on the one-way motorway layouts. 0: off. 1: on, except in test runs. 2: always."));
 static TAutoConsoleVariable<float> CVarVDSLateDrivers(
-	TEXT("vds.LateDrivers"), 0.25f,
+	TEXT("vds.LateDrivers"), 0.15f,
 	TEXT("The share of that traffic that brakes too late for a crash, 0 to 1. Applies to vehicles sent from then on."));
 
 static TAutoConsoleVariable<int32> CVarVDSRoadPeople(
@@ -1228,7 +1228,7 @@ void AVDSHighwayArena::FeedTraffic()
 	// After the vehicles, so that the step's index fits Traffic.
 	for (const AVDSCrashProp* Prop : SpawnedProps)
 	{
-		if (!Prop) continue;
+		if (!IsValid(Prop)) continue; // drums that have gone off
 		VDS::FeedVehicle Entry;
 		Entry.X = static_cast<float>(Prop->GetActorLocation().X);
 		Entry.Y = static_cast<float>(Prop->GetActorLocation().Y);
@@ -1305,12 +1305,16 @@ void AVDSHighwayArena::FeedTraffic()
 	}
 }
 
-bool AVDSHighwayArena::IsTrafficFlowing()
+bool AVDSHighwayArena::WantsFlowingTraffic(EVDSCrashPreset Preset) const
 {
 	const UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>();
-	const int32 Wanted = CVarVDSHighwayTraffic.GetValueOnGameThread();
-	const bool bFlow = Wanted > (IsTestRun() ? 1 : 0) && !bTrafficHeld && PlayerVehicle.IsValid()
-		&& Challenge && Challenge->GetMode() == VDS::ChallengeMode::FreePlay && VDS::IsOpenHighway(LayoutOf(ActivePreset));
+	return CVarVDSHighwayTraffic.GetValueOnGameThread() > (IsTestRun() ? 1 : 0)
+		&& Challenge && Challenge->GetMode() == VDS::ChallengeMode::FreePlay && VDS::IsOpenHighway(LayoutOf(Preset));
+}
+
+bool AVDSHighwayArena::IsTrafficFlowing()
+{
+	const bool bFlow = !bTrafficHeld && PlayerVehicle.IsValid() && WantsFlowingTraffic(ActivePreset);
 	if (bFlow == bFlowing) return bFlow;
 	bFlowing = bFlow;
 	if (bFlow)
@@ -1416,7 +1420,7 @@ void AVDSHighwayArena::FlowTraffic()
 	}
 	for (const AVDSCrashProp* Prop : SpawnedProps)
 	{
-		if (!Prop || Prop->bIsBreakablePole) continue; // the poles stand beside the road
+		if (!IsValid(Prop) || (Prop->bIsBreakablePole && !Prop->bPoleSnapped)) continue; // a standing pole is beside the road
 		const VDS::Size2 Half = VDS::GetPropHalfSize(static_cast<VDS::LayoutPropType>(Prop->PropType));
 		const double Yaw = FMath::DegreesToRadians(Prop->GetActorRotation().Yaw);
 		const double Sin = FMath::Abs(FMath::Sin(Yaw));
@@ -1427,6 +1431,7 @@ void AVDSHighwayArena::FlowTraffic()
 		Entry.HalfAlongCm = static_cast<float>(Cos * Half.X + Sin * Half.Y);
 		Entry.HalfAcrossCm = static_cast<float>(Sin * Half.X + Cos * Half.Y);
 		Entry.bObstacle = true;
+		Entry.bProp = !Prop->bIsBreakablePole;
 		Vehicles.push_back(Entry);
 	}
 
@@ -2863,6 +2868,7 @@ void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset, bool bKeepPl
 	BuiltSettings = GetLayoutSettings(Preset);
 	VDS::TrafficPlan Plan = VDS::DesignLayout(LayoutOf(Preset), BuiltSettings.Vehicles, BuiltSettings.SpeedKmh,
 		static_cast<VDS::VehicleCategory>(HeroCategory));
+	if (WantsFlowingTraffic(Preset)) VDS::OpenLanesForFlow(Plan);
 	LoopMinX = Plan.LoopMinX;
 	LoopLength = Plan.LoopLength;
 
