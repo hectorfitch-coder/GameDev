@@ -106,44 +106,47 @@ def ensure_dir(content_path: str):
         EDITOR_LIB.make_directory(content_path)
 
 
-def create_or_reset_material(mat_name: str):
-    dest_path = f"{MAT_DEST}/{mat_name}"
+def create_or_reset_material(mat_name: str, folder: str = MAT_DEST):
+    dest_path = f"{folder}/{mat_name}"
     if EDITOR_LIB.does_asset_exist(dest_path):
         mat = unreal.load_asset(dest_path)
         if mat:
             MAT_LIB.delete_all_material_expressions(mat)
             return mat
     factory = unreal.MaterialFactoryNew()
-    return ASSET_TOOLS.create_asset(mat_name, MAT_DEST, unreal.Material, factory)
+    return ASSET_TOOLS.create_asset(mat_name, folder, unreal.Material, factory)
 
 
 def make_expr(mat, expr_class, x=0, y=0):
     return MAT_LIB.create_material_expression(mat, expr_class, x, y)
 
 
-def finalize_material(mat, mat_name: str):
+def finalize_material(mat, mat_name: str, folder: str = MAT_DEST):
     MAT_LIB.layout_material_expressions(mat)
     compile_material(mat)
-    dest_path = f"{MAT_DEST}/{mat_name}"
+    dest_path = f"{folder}/{mat_name}"
     ok = EDITOR_LIB.save_asset(dest_path, only_if_is_dirty=False)
     unreal.log(f"[VDSWorld] Saved material {dest_path}: {ok}")
     return ok
 
 
-def build_asphalt_with_wetness():
+def build_asphalt_with_wetness(name="M_VDS_Asphalt", folder=MAT_DEST, maps=f"{TEX_DEST}/T_Asphalt",
+                               dry=(0.28, 0.29, 0.32), wetted=(0.13, 0.14, 0.16), wear=None):
     """The road: worn and patchy when dry, with puddles that mirror what stands over them when wet.
 
     Wetness runs from 0 to 1. MirrorTexture and MirrorStrength are set by UVDSWorldLook, which draws the scene
     upside down from under the road; at strength 0 puddles are left to the engine's own reflections.
     At Low effects the road has no noise, and so no puddles: it is evenly wet.
+    maps is where the four textures' names start, dry and wetted colour them, and wear makes a node that gives how
+    much darker (x) and smoother (y) traffic has made each place.
     """
     names = ("BaseColor", "Normal", "Roughness", "AO")
-    diff_tex, norm_tex, rough_tex, ao_tex = (unreal.load_asset(f"{TEX_DEST}/T_Asphalt_{name}") for name in names)
+    diff_tex, norm_tex, rough_tex, ao_tex = (unreal.load_asset(f"{maps}_{kind}") for kind in names)
     if not (diff_tex and norm_tex and rough_tex and ao_tex):
-        raise RuntimeError("[VDSWorld] Missing T_Asphalt_* textures: run tools/assets/look/build_look_assets.py.")
+        raise RuntimeError(f"[VDSWorld] Missing {maps}_* textures: import them first (tools/assets/look or tools/assets/uk_motorway).")
 
     P = unreal.MaterialProperty
-    mat = create_or_reset_material("M_VDS_Asphalt")
+    mat = create_or_reset_material(name, folder)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
     # One-sided: the mirror looks up at the road from below and has to see past it.
     mat.set_editor_property("two_sided", False)
@@ -169,10 +172,11 @@ float Water = saturate((Wet - 0.3) / 0.5);
 float Height = Patches * 0.5 + 0.5 + Grit * 0.06;
 return Water * smoothstep(0.84 - 0.26 * Water, 0.90 - 0.26 * Water, Height);""",
                     {"Wet": wet, "Patches": patches, "Grit": grit}, -600, 900)
-    base = custom(mat, "Colour", OUTPUT.CMOT_FLOAT3, """
-float3 Tint = lerp(float3(0.28, 0.29, 0.32), float3(0.13, 0.14, 0.16), Wet);
-return Map * Tint * (1.0 + 0.16 * Patches + 0.07 * Grit) * (1.0 - 0.35 * Puddle);""",
-                  {"Map": (diff, "RGB"), "Wet": wet, "Patches": patches, "Grit": grit, "Puddle": puddle}, -300, -300)
+    worn = {"Worn": wear(mat, patches)} if wear else {}
+    base = custom(mat, "Colour", OUTPUT.CMOT_FLOAT3, f"""
+float3 Tint = lerp(float3{dry}, float3{wetted}, Wet);
+return Map * Tint * (1.0 + 0.16 * Patches + 0.07 * Grit) * (1.0 - 0.35 * Puddle){" * (1.0 - Worn.x)" if wear else ""};""",
+                  {"Map": (diff, "RGB"), "Wet": wet, "Patches": patches, "Grit": grit, "Puddle": puddle, **worn}, -300, -300)
     output(base, P.MP_BASE_COLOR)
     surface = custom(mat, "Normal", OUTPUT.CMOT_FLOAT3, """
 float Close = saturate(1.0 - Depth / 1500.0);
@@ -180,10 +184,10 @@ float3 N = normalize(float3(Map.xy + Near.xy * 0.6 * Close, Map.z));
 return normalize(lerp(N, float3(0.0, 0.0, 1.0), Puddle * 0.97));""",
                      {"Map": (norm, "RGB"), "Near": near_norm, "Depth": depth, "Puddle": puddle}, -300, 0)
     output(surface, P.MP_NORMAL)
-    roughness = custom(mat, "Roughness", OUTPUT.CMOT_FLOAT1, """
-float Dry = Map * (1.0 - 0.12 * Patches + 0.05 * Grit);
+    roughness = custom(mat, "Roughness", OUTPUT.CMOT_FLOAT1, f"""
+float Dry = Map * (1.0 - 0.12 * Patches + 0.05 * Grit){" * (1.0 - Worn.y)" if wear else ""};
 return clamp(lerp(lerp(Dry, 0.16, Wet), 0.03, Puddle), 0.03, 1.0);""",
-                       {"Map": (rough, "R"), "Wet": wet, "Patches": patches, "Grit": grit, "Puddle": puddle}, -300, 300)
+                       {"Map": (rough, "R"), "Wet": wet, "Patches": patches, "Grit": grit, "Puddle": puddle, **worn}, -300, 300)
     output(roughness, P.MP_ROUGHNESS)
     output(custom(mat, "Occlusion", OUTPUT.CMOT_FLOAT1, "return lerp(Map, 1.0, Puddle);",
                   {"Map": occlusion, "Puddle": puddle}, -300, 600), P.MP_AMBIENT_OCCLUSION)
@@ -205,7 +209,7 @@ return min(Map, 1000.0) * Share * Puddle * Mirror;""",
                   {"Map": (mirror, "RGB"), "Eye": expr(mat, "CameraVectorWS", -700, 1600), "Puddle": puddle,
                    "Mirror": mirror_strength}, -150, 1400), P.MP_EMISSIVE_COLOR)
 
-    return finalize_material(mat, "M_VDS_Asphalt")
+    return finalize_material(mat, name, folder)
 
 
 def build_sidewalk_material():

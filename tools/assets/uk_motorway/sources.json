@@ -1,0 +1,16 @@
+{
+  "about": "Poly Haven files (CC0) for the M1 road. Each plant is one model from a file that holds several, made 'scale' times larger.",
+  "textures": [
+    {"name": "T_UK_Asphalt", "id": "asphalt_04", "size": "2k", "maps": {"BaseColor": "Diffuse", "Normal": "nor_dx", "Roughness": "Rough", "AO": "AO"}}
+  ],
+  "plants": [
+    {"name": "Grass", "id": "grass_medium_02", "scale": 1.7, "dry": true,
+     "models": ["grass_medium_02_c", "grass_medium_02_d", "grass_medium_02_e"]},
+    {"name": "Weed", "id": "weed_plant_02", "scale": 1.8,
+     "models": ["weed_plant_02_a_LOD0", "weed_plant_02_b_LOD0", "weed_plant_02_c_LOD0"]},
+    {"name": "Nettle", "id": "nettle_plant", "scale": 3.5,
+     "models": ["nettle_plant_tall_a_LOD0", "nettle_plant_tall_b_LOD0", "nettle_plant_medium_a_LOD0"]},
+    {"name": "Shrub", "id": "shrub_02", "scale": 1.3,
+     "models": ["shrub_02_a", "shrub_02_b", "shrub_02_d"]}
+  ]
+}
