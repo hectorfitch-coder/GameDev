@@ -1,7 +1,7 @@
 """Imports the skies and occlusion maps and builds every material the look of the world needs (UE 5.9 editor Python).
 
   1. Get-LookSources.ps1 -OutDir <folder outside the repository>
-  2. UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_look_assets.py <that folder>" -unattended -nosplash -NullRHI
+  2. UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_look_assets.py <that folder>" -unattended -nosplash -dx11 -AllowCommandletRendering
 
 Add --materials after the folder to rebuild the materials only. Surfaces and rain are saved under /Game/Textures
 and /Game/Materials. The skies go in /Game/Skies, which Git ignores because their sources are about 300 MB: run this
@@ -15,7 +15,7 @@ import unreal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
-from surface_nodes import MAT_LIB, OUTPUT, SAMPLER, custom, expr, link, output  # noqa: E402
+from surface_nodes import MAT_LIB, OUTPUT, SAMPLER, compile_material, custom, expr, link, output  # noqa: E402
 
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 EDITOR_LIB = unreal.EditorAssetLibrary
@@ -64,7 +64,7 @@ def new_material(name, blend=unreal.BlendMode.BLEND_OPAQUE, folder=MATERIALS):
 
 
 def finish(mat):
-    MAT_LIB.recompile_material(mat)
+    compile_material(mat)
     return save(mat, mat.get_path_name().split(".")[0])
 
 

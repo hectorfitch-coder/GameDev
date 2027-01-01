@@ -6,7 +6,7 @@ from Content/RawTextures/ into /Game/Textures/ and builds + compiles + saves 10 
 PBR materials under /Game/Materials/.
 
 Run headless via:
-  UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_pbr_materials.py" -unattended -nop4 -nosplash -NullRHI
+  UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_pbr_materials.py" -unattended -nop4 -nosplash -dx11 -AllowCommandletRendering
 
 Add "car-paint" after the script's path, inside the quotes, to rebuild only the car paint. That needs no raw textures.
 """
@@ -16,7 +16,7 @@ import sys
 import unreal
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "look"))
-from surface_nodes import OUTPUT, SAMPLER, custom, expr, link, output, texture, world_noise
+from surface_nodes import OUTPUT, SAMPLER, compile_material, custom, expr, link, output, texture, world_noise
 
 PROJECT_DIR = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
 RAW_TEX_ROOT = os.path.join(PROJECT_DIR, "Content", "RawTextures")
@@ -104,7 +104,7 @@ def make_expr(mat, expr_class, x=0, y=0):
 
 def finalize_material(mat, mat_name: str):
     MAT_LIB.layout_material_expressions(mat)
-    MAT_LIB.recompile_material(mat)
+    compile_material(mat)
     dest_path = f"{MAT_DEST}/{mat_name}"
     ok = EDITOR_LIB.save_asset(dest_path, only_if_is_dirty=False)
     unreal.log(f"[VDS] Saved material {dest_path}: {ok}")

@@ -7,6 +7,13 @@ SAMPLER = unreal.MaterialSamplerType
 OUTPUT = unreal.CustomMaterialOutputType
 
 
+def compile_material(mat):
+    """Stops on a shader error, so a broken material is never saved. Checks only the graphics mode the editor runs in."""
+    errors = MAT_LIB.recompile_material(mat)
+    if errors:
+        raise RuntimeError(f"[VDS] {mat.get_name()} did not compile: " + "; ".join(str(e) for e in errors))
+
+
 def expr(mat, name, x=0, y=0, **props):
     node = MAT_LIB.create_material_expression(mat, getattr(unreal, "MaterialExpression" + name), x, y)
     for key, value in props.items():

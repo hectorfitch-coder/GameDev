@@ -27,7 +27,7 @@ import sys
 import unreal
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "look"))
-from surface_nodes import OUTPUT, SAMPLER, custom, expr, link, output, texture, world_noise
+from surface_nodes import OUTPUT, SAMPLER, compile_material, custom, expr, link, output, texture, world_noise
 
 PROJECT_DIR = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
 MAT_DEST = "/Game/Materials"
@@ -123,7 +123,7 @@ def make_expr(mat, expr_class, x=0, y=0):
 
 def finalize_material(mat, mat_name: str):
     MAT_LIB.layout_material_expressions(mat)
-    MAT_LIB.recompile_material(mat)
+    compile_material(mat)
     dest_path = f"{MAT_DEST}/{mat_name}"
     ok = EDITOR_LIB.save_asset(dest_path, only_if_is_dirty=False)
     unreal.log(f"[VDSWorld] Saved material {dest_path}: {ok}")
