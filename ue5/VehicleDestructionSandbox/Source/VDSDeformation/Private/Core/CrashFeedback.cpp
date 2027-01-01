@@ -85,36 +85,267 @@ namespace VDS
 		return Mix;
 	}
 
+	namespace
+	{
+		/** Chooses up to Voices more of those not yet chosen that May lets through. */
+		template <typename FMay>
+		void FeedbackChooseVoices(const float* Loudness, const bool* bHasVoice, int Count, int Voices, bool* bOutChosen, FMay May)
+		{
+			for (int Voice = 0; Voice < Voices; ++Voice)
+			{
+				int Best = -1;
+				float BestScore = 0.0f;
+				for (int i = 0; i < Count; ++i)
+				{
+					if (bOutChosen[i] || !May(i))
+					{
+						continue;
+					}
+					const float Score = bHasVoice[i] ? 1.4f * Loudness[i] : Loudness[i];
+					// At exactly 1.4 times as loud, the newcomer wins.
+					if (Best < 0 || Score > BestScore || (Score == BestScore && bHasVoice[Best] && !bHasVoice[i]))
+					{
+						Best = i;
+						BestScore = Score;
+					}
+				}
+				if (Best < 0)
+				{
+					return;
+				}
+				bOutChosen[Best] = true;
+			}
+		}
+	}
+
 	void SelectLoopVoices(const float* Loudness, const bool* bHasVoice, int Count, int Voices, bool* bOutChosen)
 	{
 		for (int i = 0; i < Count; ++i)
 		{
 			bOutChosen[i] = false;
 		}
-		for (int Voice = 0; Voice < Voices; ++Voice)
+		FeedbackChooseVoices(Loudness, bHasVoice, Count, Voices, bOutChosen, [](int) { return true; });
+	}
+
+	void SelectLoopVoicesByClass(const float* Loudness, const bool* bHasVoice, const LoopClass* Classes,
+		int Count, int Voices, bool* bOutChosen)
+	{
+		for (int i = 0; i < Count; ++i)
 		{
-			int Best = -1;
-			float BestScore = 0.0f;
-			for (int i = 0; i < Count; ++i)
-			{
-				if (bOutChosen[i])
-				{
-					continue;
-				}
-				const float Score = bHasVoice[i] ? 1.4f * Loudness[i] : Loudness[i];
-				// At exactly 1.4 times as loud, the newcomer wins.
-				if (Best < 0 || Score > BestScore || (Score == BestScore && bHasVoice[Best] && !bHasVoice[i]))
-				{
-					Best = i;
-					BestScore = Score;
-				}
-			}
-			if (Best < 0)
-			{
-				return;
-			}
-			bOutChosen[Best] = true;
+			bOutChosen[i] = false;
 		}
+		FeedbackChooseVoices(Loudness, bHasVoice, Count, Voices, bOutChosen, [Classes](int i) { return Classes[i] != LoopClass::Road; });
+		int Left = Voices;
+		for (int i = 0; i < Count; ++i)
+		{
+			if (bOutChosen[i] && Classes[i] == LoopClass::Crash)
+			{
+				--Left;
+			}
+			else
+			{
+				bOutChosen[i] = false;
+			}
+		}
+		FeedbackChooseVoices(Loudness, bHasVoice, Count, Left, bOutChosen, [Classes](int i) { return Classes[i] != LoopClass::Crash; });
+	}
+
+	float TrafficRoadVolume(float SpeedKmh)
+	{
+		if (!(SpeedKmh > 50.0f))
+		{
+			return 0.0f;
+		}
+		return 0.25f * FeedbackClamp((SpeedKmh - 50.0f) / 60.0f, 0.0f, 1.0f);
+	}
+
+	float DopplerPitch(float ClosingMps)
+	{
+		constexpr float SpeedOfSound = 343.0f;
+		const float Closing = FeedbackClamp(ClosingMps, -300.0f, 300.0f);
+		return FeedbackClamp(SpeedOfSound / (SpeedOfSound - Closing), 0.8f, 1.25f);
+	}
+
+	float DopplerTrack::Update(float Dt, const ListenPoint& Source, const ListenPoint& Listener)
+	{
+		if (!(Dt > 0.0f))
+		{
+			return Smoothed;
+		}
+		if (bPlaced)
+		{
+			// A camera cut or a reset is not movement.
+			const double Furthest = 120.0 * Dt;
+			auto Moved = [Furthest](const ListenPoint& From, const ListenPoint& To)
+			{
+				ListenPoint Step{ To.X - From.X, To.Y - From.Y, To.Z - From.Z };
+				if (Step.X * Step.X + Step.Y * Step.Y + Step.Z * Step.Z > Furthest * Furthest)
+				{
+					Step = ListenPoint{};
+				}
+				return Step;
+			};
+			const ListenPoint SourceStep = Moved(LastSource, Source);
+			const ListenPoint ListenerStep = Moved(LastListener, Listener);
+			const double X = Source.X - Listener.X;
+			const double Y = Source.Y - Listener.Y;
+			const double Z = Source.Z - Listener.Z;
+			const double WasX = X - SourceStep.X + ListenerStep.X;
+			const double WasY = Y - SourceStep.Y + ListenerStep.Y;
+			const double WasZ = Z - SourceStep.Z + ListenerStep.Z;
+			const double Closing = (std::sqrt(WasX * WasX + WasY * WasY + WasZ * WasZ) - std::sqrt(X * X + Y * Y + Z * Z)) / Dt;
+			const float Target = DopplerPitch(static_cast<float>(Closing));
+			// The first reading is taken as it is, so that a car already passing does not slide up to its pitch.
+			Smoothed = bMeasured ? Smoothed + (Target - Smoothed) * FeedbackClamp(Dt / 0.1f, 0.0f, 1.0f) : Target;
+			bMeasured = true;
+		}
+		LastSource = Source;
+		LastListener = Listener;
+		bPlaced = true;
+		return Smoothed;
+	}
+
+	void DopplerTrack::Reset()
+	{
+		*this = DopplerTrack();
+	}
+
+	float SteamHissVolume(float Seconds)
+	{
+		return 0.45f * FeedbackClamp((20.0f - FeedbackPositive(Seconds)) / 5.0f, 0.0f, 1.0f);
+	}
+
+	float HornPitch(float Age, float Seconds, float SagSemitones)
+	{
+		const float Sag = FeedbackClamp(Age - (Seconds - 1.0f), 0.0f, 1.0f);
+		return std::pow(2.0f, -SagSemitones * Sag / 12.0f);
+	}
+
+	bool HornRule::Accept(double Now, float DeltaVMps, bool bFront, float ChanceRoll, float LengthRoll, float SagRoll, HornBlast& Out)
+	{
+		// A time before the last horn means the world's clock started again.
+		const bool bTooSoon = bHasSounded && Now >= LastStart && Now - LastStart < 40.0;
+		if (!bFront || !(DeltaVMps >= 12.0f) || ChanceRoll >= 0.2f || bTooSoon)
+		{
+			return false;
+		}
+		LastStart = Now;
+		bHasSounded = true;
+		Out.Seconds = 4.0f + 5.0f * FeedbackClamp(LengthRoll, 0.0f, 1.0f);
+		Out.SagSemitones = 2.0f + FeedbackClamp(SagRoll, 0.0f, 1.0f);
+		return true;
+	}
+
+	void HornRule::Reset()
+	{
+		*this = HornRule();
+	}
+
+	void MetalTicks::Arm()
+	{
+		bArmed = true;
+		bResting = false;
+	}
+
+	void MetalTicks::Reset()
+	{
+		*this = MetalTicks();
+	}
+
+	bool MetalTicks::Update(double Now, float SpeedKmh, float Random01, float& OutVolume)
+	{
+		if (!bArmed)
+		{
+			return false;
+		}
+		const double Gap = 0.8 + 3.2 * FeedbackClamp(Random01, 0.0f, 1.0f);
+		const bool bSlow = SpeedKmh < 5.0f;
+		if (!bResting)
+		{
+			if (bSlow)
+			{
+				bResting = true;
+				Started = Now;
+				Next = Now + Gap;
+			}
+			return false;
+		}
+		const float Age = static_cast<float>(Now - Started);
+		if (Age > 25.0f)
+		{
+			bArmed = false;
+			return false;
+		}
+		if (!bSlow || Now < Next)
+		{
+			return false;
+		}
+		Next = Now + Gap;
+		OutVolume = 0.3f * (1.0f - 0.75f * Age / 25.0f);
+		return true;
+	}
+
+	bool NearestPair::Claim(double Now, uint32_t Id, float Distance)
+	{
+		Place* Free = nullptr;
+		Place* Farthest = nullptr;
+		for (Place& P : Places)
+		{
+			if (P.bUsed && (Now - P.Seen > 0.5 || Now < P.Seen))
+			{
+				P.bUsed = false;
+			}
+			if (P.bUsed && P.Id == Id)
+			{
+				P.Seen = Now;
+				P.Distance = Distance;
+				return true;
+			}
+			if (!P.bUsed)
+			{
+				Free = &P;
+			}
+			else if (!Farthest || P.Distance > Farthest->Distance)
+			{
+				Farthest = &P;
+			}
+		}
+		Place* Taken = Free ? Free : (Farthest && Distance < Farthest->Distance ? Farthest : nullptr);
+		if (!Taken)
+		{
+			return false;
+		}
+		Taken->Seen = Now;
+		Taken->Id = Id;
+		Taken->Distance = Distance;
+		Taken->bUsed = true;
+		return true;
+	}
+
+	void NearestPair::Reset()
+	{
+		*this = NearestPair();
+	}
+
+	int ScrapeSparkCount(float SpeedKmh)
+	{
+		const float Share = FeedbackClamp((FeedbackPositive(SpeedKmh) - 15.0f) / 85.0f, 0.0f, 1.0f);
+		return 3 + static_cast<int>(7.0f * Share + 0.5f);
+	}
+
+	WreckSmoke WreckSmokeAt(float Seconds)
+	{
+		const float Calm = FeedbackClamp((FeedbackPositive(Seconds) - 20.0f) / 40.0f, 0.0f, 1.0f);
+		WreckSmoke Smoke;
+		Smoke.Rate = 1.0f - 0.5f * Calm;
+		Smoke.Size = 1.0f - 0.4f * Calm;
+		Smoke.Opacity = 1.0f - 0.4f * Calm;
+		return Smoke;
+	}
+
+	float SpeedFovDegrees(float SpeedKmh)
+	{
+		return 6.0f * FeedbackClamp((FeedbackPositive(SpeedKmh) - 60.0f) / 120.0f, 0.0f, 1.0f);
 	}
 
 	int ChooseDebrisToStop(const DebrisCandidate* Pieces, int Count, int Limit, int* OutIndices)

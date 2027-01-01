@@ -266,6 +266,28 @@
         {"synth": "rumble", "lowpass": 900, "fade_out": 0.5},
         {"source": 592388, "start": 0, "length": 2.0, "pitch": 0.8, "gain": 0.8, "lowpass": 700, "fade_in": 0.01, "fade_out": 0.4}
       ]
+    ]},
+    "SteamHiss": {"loudness": -22, "loop": true, "level": false, "variants": [
+      [
+        {"source": 462922, "start": 9.1, "length": 8.0, "highpass": 400, "lowpass": 12000},
+        {"source": 413475, "start": 1.3, "length": 8.0, "gain": 0.6, "highpass": 400, "lowpass": 12000}
+      ]
+    ]},
+    "HotMetal": {"loudness": -22, "variants": [
+      [
+        {"synth": "hotmetal"}
+      ],
+      [
+        {"synth": "hotmetal"}
+      ],
+      [
+        {"synth": "hotmetal"}
+      ]
+    ]},
+    "HornStuck": {"loudness": -16, "loop": true, "level": false, "variants": [
+      [
+        {"synth": "horn"}
+      ]
     ]}
   },
   "ui": {"loudness": -18, "cues": {

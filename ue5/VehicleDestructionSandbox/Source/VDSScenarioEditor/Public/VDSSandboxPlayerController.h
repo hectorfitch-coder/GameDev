@@ -98,6 +98,8 @@ private:
 	void ApplyMode(VDS::ChallengeMode Mode, EVDSCrashPreset Preset);
 	void CycleMode();
 	void Blast();
+	/** In Rush Hour, once the crash has stopped scoring: a new car at the start. */
+	bool TakeFreshCar();
 	void InitModeBot();
 	void StartModeBotRun();
 	void TickModeBot(float DeltaTime);
@@ -194,4 +196,10 @@ private:
 	int32 AutoShowcaseStage = 0;
 	bool bShowcaseImpactSeen = false;
 	bool bShowcaseFirstPerson = false;
+
+	/** Test switch -VDSReleaseAfterHit: lets go of the throttle and nitro 0.3 s after the car's first damage. */
+	void ReleaseShowcaseThrottleAfterHit();
+	bool bShowcaseReleaseAfterHit = false;
+	bool bShowcaseReleased = false;
+	double ShowcaseFirstHitSec = -1.0;
 };

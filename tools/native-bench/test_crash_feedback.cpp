@@ -587,6 +587,191 @@ namespace
 	}
 }
 
+namespace
+{
+	/** Runs a track for Seconds at 60 frames, source and listener each moving at a steady speed along X. */
+	float RunDoppler(VDS::DopplerTrack& Track, VDS::ListenPoint& Source, VDS::ListenPoint& Listener, double SourceMps,
+		double ListenerMps, float Seconds, float Slow = 1.0f)
+	{
+		const float Dt = Slow / 60.0f;
+		float Pitch = 1.0f;
+		for (int i = 0; i < static_cast<int>(Seconds * 60.0f); ++i)
+		{
+			Source.X += SourceMps * Dt;
+			Listener.X += ListenerMps * Dt;
+			Pitch = Track.Update(Dt, Source, Listener);
+		}
+		return Pitch;
+	}
+
+	void TestDoppler()
+	{
+		Check(std::fabs(VDS::DopplerPitch(34.3f) - 1.0f / 0.9f) < 1e-4f, "Doppler is c / (c - closing speed)");
+		Check(VDS::DopplerPitch(200.0f) == 1.25f && VDS::DopplerPitch(-200.0f) == 0.8f, "Doppler stays within 0.8 to 1.25");
+
+		VDS::DopplerTrack Coming;
+		VDS::ListenPoint Car{ -100.0, 0.0, 0.0 };
+		VDS::ListenPoint Ear;
+		Check(std::fabs(RunDoppler(Coming, Car, Ear, 30.0, 0.0, 1.0f) - VDS::DopplerPitch(30.0f)) < 1e-3f, "An approaching car is higher");
+		Car.X = 50.0;
+		Coming.Reset();
+		Check(std::fabs(RunDoppler(Coming, Car, Ear, 30.0, 0.0, 1.0f) - VDS::DopplerPitch(-30.0f)) < 1e-3f, "A receding car is lower");
+
+		VDS::DopplerTrack Across;
+		VDS::ListenPoint Passing{ 0.0, 20.0, 0.0 };
+		VDS::ListenPoint Still;
+		Check(std::fabs(RunDoppler(Across, Passing, Still, 30.0, 0.0, 1.0f / 60.0f * 2.0f) - 1.0f) < 0.005f, "A car passing at right angles is unchanged");
+
+		VDS::DopplerTrack Together;
+		VDS::ListenPoint Ahead{ 10.0, 0.0, 0.0 };
+		VDS::ListenPoint Chasing;
+		Check(std::fabs(RunDoppler(Together, Ahead, Chasing, 30.0, 30.0, 1.0f) - 1.0f) < 1e-3f, "Camera and car at one speed give no shift");
+
+		VDS::DopplerTrack Cut;
+		VDS::ListenPoint Far{ -100.0, 0.0, 0.0 };
+		VDS::ListenPoint Camera;
+		RunDoppler(Cut, Far, Camera, 0.0, 0.0, 0.5f);
+		Camera.X = -90.0;
+		Check(Cut.Update(1.0f / 60.0f, Far, Camera) == 1.0f, "A camera cut is not movement");
+		Far.X = -20.0;
+		Check(Cut.Update(1.0f / 60.0f, Far, Camera) == 1.0f, "A reset source is not movement");
+
+		VDS::DopplerTrack Slowed;
+		VDS::ListenPoint Car2{ -100.0, 0.0, 0.0 };
+		VDS::ListenPoint Ear2;
+		Check(std::fabs(RunDoppler(Slowed, Car2, Ear2, 30.0, 0.0, 1.0f, 0.2f) - VDS::DopplerPitch(30.0f)) < 1e-3f,
+			"Slow motion does not change the shift");
+
+		VDS::DopplerTrack Turned;
+		VDS::ListenPoint Car3{ -100.0, 0.0, 0.0 };
+		VDS::ListenPoint Ear3;
+		RunDoppler(Turned, Car3, Ear3, 30.0, 0.0, 0.5f);
+		const float Next = RunDoppler(Turned, Car3, Ear3, -30.0, 0.0, 1.0f / 60.0f);
+		Check(Next < VDS::DopplerPitch(30.0f) && Next > 1.0f, "A change of pitch is smoothed");
+		Check(Turned.Update(0.0f, Car3, Ear3) == Next, "No time, no change");
+	}
+
+	void TestVoiceClasses()
+	{
+		using VDS::LoopClass;
+		const float Loud[4] = { 0.05f, 0.10f, 0.20f, 0.30f };
+		const bool Held[4] = { false, false, false, false };
+		const LoopClass Kinds[4] = { LoopClass::Crash, LoopClass::Engine, LoopClass::Engine, LoopClass::Road };
+		bool Chosen[4];
+		VDS::SelectLoopVoicesByClass(Loud, Held, Kinds, 4, 2, Chosen);
+		Check(!Chosen[0] && !Chosen[1] && Chosen[2] && Chosen[3], "Road noise beats only quieter engines");
+
+		const float Quiet[3] = { 0.01f, 0.10f, 0.30f };
+		const LoopClass Mixed[3] = { LoopClass::Crash, LoopClass::Crash, LoopClass::Road };
+		VDS::SelectLoopVoicesByClass(Quiet, Held, Mixed, 3, 2, Chosen);
+		Check(Chosen[0] && Chosen[1] && !Chosen[2], "Road noise takes no voice from a crash noise");
+
+		const float Same[2] = { 0.20f, 0.25f };
+		const bool Has[2] = { true, false };
+		const LoopClass Two[2] = { LoopClass::Engine, LoopClass::Road };
+		VDS::SelectLoopVoicesByClass(Same, Has, Two, 2, 1, Chosen);
+		Check(Chosen[0] && !Chosen[1], "An engine with a voice keeps it from road noise a little louder");
+
+		Check(VDS::TrafficRoadVolume(50.0f) == 0.0f && VDS::TrafficRoadVolume(80.0f) > 0.1f, "Road noise starts above 50 km/h");
+		Check(std::fabs(VDS::TrafficRoadVolume(110.0f) - 0.25f) < 1e-6f && VDS::TrafficRoadVolume(200.0f) == VDS::TrafficRoadVolume(110.0f),
+			"Road noise reaches 0.25 at 110 km/h");
+	}
+
+	void TestAftermath()
+	{
+		Check(VDS::SteamHissVolume(0.0f) == 0.45f && VDS::SteamHissVolume(15.0f) == 0.45f, "Steam hisses at 0.45 for 15 s");
+		Check(std::fabs(VDS::SteamHissVolume(17.5f) - 0.225f) < 1e-6f && VDS::SteamHissVolume(20.0f) == 0.0f, "Steam fades over 5 s");
+		Check(VDS::HornPitch(3.0f, 6.0f, 2.0f) == 1.0f && std::fabs(VDS::HornPitch(6.0f, 6.0f, 2.0f) - std::pow(2.0f, -2.0f / 12.0f)) < 1e-5f,
+			"The horn sags in its last second");
+
+		VDS::HornRule Horns;
+		VDS::HornBlast Blast;
+		Check(!Horns.Accept(1.0, 11.9f, true, 0.0f, 0.5f, 0.5f, Blast), "A soft hit sticks no horn");
+		Check(!Horns.Accept(1.0, 20.0f, false, 0.0f, 0.5f, 0.5f, Blast), "A hit from behind sticks no horn");
+		Check(!Horns.Accept(1.0, 20.0f, true, 0.2f, 0.5f, 0.5f, Blast), "Four hits in five stick no horn");
+		Check(Horns.Accept(1.0, 12.0f, true, 0.19f, 0.0f, 0.0f, Blast) && Blast.Seconds == 4.0f && Blast.SagSemitones == 2.0f,
+			"A hard front hit can stick the horn");
+		Check(!Horns.Accept(1.5, 30.0f, true, 0.0f, 0.5f, 0.5f, Blast), "Only one horn at a time");
+		Check(!Horns.Accept(40.9, 30.0f, true, 0.0f, 0.5f, 0.5f, Blast), "Horns start at least 40 s apart");
+		Check(Horns.Accept(41.0, 30.0f, true, 0.0f, 1.0f, 1.0f, Blast) && Blast.Seconds == 9.0f && Blast.SagSemitones == 3.0f,
+			"After 40 s the next may stick");
+		Horns.Reset();
+		Check(Horns.Accept(42.0, 30.0f, true, 0.0f, 0.5f, 0.5f, Blast), "A reset forgets the last horn");
+
+		VDS::MetalTicks Ticks;
+		float Volume = 0.0f;
+		Check(!Ticks.Update(1.0, 0.0f, 0.5f, Volume), "No hit, no ticks");
+		Ticks.Arm();
+		int Count = 0;
+		double Last = -1.0;
+		double Shortest = 100.0;
+		double Longest = 0.0;
+		double First = -1.0;
+		double Final = 0.0;
+		float FirstVolume = 0.0f;
+		float LastVolume = 1.0f;
+		bool bFalling = true;
+		for (int i = 0; i < 60 * 40; ++i)
+		{
+			const double Now = i / 60.0;
+			// Rolling for the first 3 s.
+			if (Ticks.Update(Now, Now < 3.0 ? 30.0f : 1.0f, static_cast<float>((i % 7) / 6.0), Volume))
+			{
+				if (Last >= 0.0)
+				{
+					Shortest = Now - Last < Shortest ? Now - Last : Shortest;
+					Longest = Now - Last > Longest ? Now - Last : Longest;
+					bFalling = bFalling && Volume < LastVolume;
+				}
+				else
+				{
+					First = Now;
+					FirstVolume = Volume;
+				}
+				Last = Now;
+				Final = Now;
+				LastVolume = Volume;
+				++Count;
+			}
+		}
+		Check(First >= 3.8 && Count >= 6, "Ticks begin once the car is at rest");
+		Check(Shortest >= 0.79 && Longest <= 4.05, "Ticks are 0.8 to 4 s apart");
+		Check(Final <= 28.05 && !Ticks.IsArmed(), "Ticks stop after 25 s");
+		Check(bFalling && FirstVolume <= 0.3f && LastVolume > 0.0f, "Each tick is quieter than the one before");
+
+		VDS::NearestPair Near;
+		Check(Near.Claim(1.0, 10, 500.0f) && Near.Claim(1.0, 11, 900.0f), "Two cars may tick");
+		Check(!Near.Claim(1.0, 12, 1000.0f), "A farther third may not");
+		Check(Near.Claim(1.1, 12, 100.0f) && !Near.Claim(1.1, 11, 900.0f) && Near.Claim(1.1, 10, 500.0f), "A nearer one takes the farthest place");
+		Check(Near.Claim(2.0, 11, 900.0f), "A place no longer claimed is free");
+	}
+}
+
+namespace
+{
+	void TestWreckCurves()
+	{
+		Check(VDS::ScrapeSparkCount(0.0f) == 3 && VDS::ScrapeSparkCount(15.0f) == 3, "A slow scrape throws 3 sparks");
+		Check(VDS::ScrapeSparkCount(100.0f) == 10 && VDS::ScrapeSparkCount(300.0f) == 10, "A fast scrape throws 10 sparks");
+		Check(VDS::ScrapeSparkCount(57.5f) > 5 && VDS::ScrapeSparkCount(57.5f) < 8, "Sparks rise with speed");
+
+		const VDS::WreckSmoke Fresh = VDS::WreckSmokeAt(20.0f);
+		Check(Fresh.Rate == 1.0f && Fresh.Size == 1.0f && Fresh.Opacity == 1.0f, "A wreck smokes in full for 20 s");
+		const VDS::WreckSmoke Half = VDS::WreckSmokeAt(40.0f);
+		Check(std::fabs(Half.Rate - 0.75f) < 1e-6f && std::fabs(Half.Size - 0.8f) < 1e-6f && std::fabs(Half.Opacity - 0.8f) < 1e-6f,
+			"It eases between 20 and 60 s");
+		const VDS::WreckSmoke Old = VDS::WreckSmokeAt(60.0f);
+		const VDS::WreckSmoke Older = VDS::WreckSmokeAt(1000.0f);
+		Check(std::fabs(Old.Rate - 0.5f) < 1e-6f && std::fabs(Old.Size - 0.6f) < 1e-6f && std::fabs(Old.Opacity - 0.6f) < 1e-6f,
+			"At 60 s it is half as often, smaller and thinner");
+		Check(Older.Rate == Old.Rate && Older.Size == Old.Size && Older.Opacity == Old.Opacity, "And then stays so");
+
+		Check(VDS::SpeedFovDegrees(0.0f) == 0.0f && VDS::SpeedFovDegrees(60.0f) == 0.0f, "The view is unchanged up to 60 km/h");
+		Check(std::fabs(VDS::SpeedFovDegrees(120.0f) - 3.0f) < 1e-6f, "It widens with speed");
+		Check(VDS::SpeedFovDegrees(180.0f) == 6.0f && VDS::SpeedFovDegrees(250.0f) == 6.0f, "By 6 degrees from 180 km/h");
+	}
+}
+
 int main()
 {
 	std::cout << "=== Crash feedback core tests ===\n";
@@ -605,6 +790,10 @@ int main()
 	TestVoiceBudget();
 	TestEngine();
 	TestShake();
+	TestDoppler();
+	TestVoiceClasses();
+	TestAftermath();
+	TestWreckCurves();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

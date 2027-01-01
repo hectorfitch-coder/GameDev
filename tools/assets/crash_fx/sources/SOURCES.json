@@ -71,6 +71,20 @@
       "trimming": "none"
     },
     {
+      "file": "audio/fs_413475.flac",
+      "title": "Radiator - Steam",
+      "author": "flood-mix",
+      "page": "https://freesound.org/s/413475/",
+      "licence": "Creative Commons 0",
+      "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/",
+      "fetched": "2027-01-01",
+      "original_format": "Wave (.wav)",
+      "fetched_format": "Freesound HQ preview, Ogg Vorbis, 48000 Hz, 2 ch (lossy)",
+      "converted_to": "FLAC, 48000 Hz, 16-bit",
+      "seconds": 37.247,
+      "trimming": "none"
+    },
+    {
       "file": "audio/fs_422431.flac",
       "title": "Metal scrape 1.wav",
       "author": "BehanSean",
@@ -111,6 +125,20 @@
       "converted_to": "FLAC, 48000 Hz, 16-bit",
       "seconds": 3.499,
       "trimming": "none"
+    },
+    {
+      "file": "audio/fs_462922.flac",
+      "title": "PRESSURE COOKER",
+      "author": "SamuelGremaud",
+      "page": "https://freesound.org/s/462922/",
+      "licence": "Creative Commons 0",
+      "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/",
+      "fetched": "2027-01-01",
+      "original_format": "Wave (.wav)",
+      "fetched_format": "Freesound HQ preview, Ogg Vorbis, 48000 Hz, 2 ch (lossy)",
+      "converted_to": "FLAC, 48000 Hz, 16-bit",
+      "seconds": 40.0,
+      "trimming": "first 40 s of 46.295 s"
     },
     {
       "file": "audio/fs_505321.flac",

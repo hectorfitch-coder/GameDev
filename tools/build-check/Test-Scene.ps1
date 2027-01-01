@@ -24,7 +24,9 @@ try {
     $Window = (& $Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle
     if (-not $Window) { throw 'The game window did not open.' }
     $Shot = { param($Name) if (-not (Save-Window $Window "$Out\$Name.png")) { throw "No picture: $Name." } }
-    & $Shot '1-start'
+    # The first start of a new package prepares its shaders for up to a minute and shows nothing until then.
+    while (-not (Save-Window $Window "$Out\1-start.png") -and ((Get-Date) - $Began).TotalSeconds -lt 120) { Start-Sleep 3 }
+    Start-Sleep 10; & $Shot '1-start'
     Send-Key $Window 0x47; Start-Sleep 4; Send-Key $Window 0x47; Start-Sleep 8 # G twice: T-bone, slip road, Highway Pile-up
     & $Shot '2-highway-pileup'
     Send-Key $Window 0x74; Start-Sleep 3; & $Shot '3-after-saving'

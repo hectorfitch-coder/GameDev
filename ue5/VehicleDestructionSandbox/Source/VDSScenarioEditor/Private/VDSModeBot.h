@@ -3,12 +3,13 @@
 #include "CoreMinimal.h"
 #include "Math/RandomStream.h"
 #include "VDSTypes.h"
+#include "Core/BotAim.h"
 #include "Core/ChallengeRules.h"
 
 /** One <mode>,<layout>,<driver>,<runs>,<seed> of -VDSModeBot. */
 struct FVDSModeBotGroup
 {
-	enum class EDriver : uint8 { Idle, Flat, Human, NoBlast };
+	enum class EDriver : uint8 { Idle, Flat, Human, NoBlast, Aim, Stop };
 
 	VDS::ChallengeMode Mode = VDS::ChallengeMode::PileUp;
 	EVDSCrashPreset Preset = EVDSCrashPreset::JunctionTBone;
@@ -37,11 +38,20 @@ struct FVDSModeBot : FVDSModeBotGroup
 	double RestartStarted = 0.0;
 	double RestartSeconds = 0.0;
 
-	// The current run's driver. Blasts have their own stream, so human and noblast drive alike.
+	// The current run's driver. Blasts have their own stream, so human, noblast and aim drive alike.
 	FRandomStream Driving;
 	FRandomStream Blasting;
 	float StartDelay = 0.0f;
+	float FreshAt = -1.0f; // when to take a fresh car; below zero: not settled
+	float FreshSince = -1000.0f;
+	bool bScoring = false; // Rush Hour: whether crashes scored last time
+	// The aim driver: when it leaves the start (below zero: still to be settled), and the drive it is on.
+	float SetOffAt = -1.0f;
+	float PlanWait = 0.0f;
+	VDS::BotAimCommand Plan;
 	float StartYaw = 0.0f;
+	float StartX = 0.0f;
+	float StartY = 0.0f;
 	float SteerError = 0.0f;
 	float SteerTarget = 0.0f;
 	float SteerWait = 0.0f;

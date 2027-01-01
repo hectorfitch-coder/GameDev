@@ -37,6 +37,7 @@ void AVDSSandboxPlayerController::BeginPlay()
 	VDSGraphics::BeforeFirstFrame();
 	bAutoShowcaseMode = FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase"));
 	bShowcaseFirstPerson = FParse::Param(FCommandLine::Get(), TEXT("VDSFirstPersonTest"));
+	bShowcaseReleaseAfterHit = FParse::Param(FCommandLine::Get(), TEXT("VDSReleaseAfterHit"));
 	if (bAutoShowcaseMode)
 	{
 		AutoShowcaseElapsedRealSec = 0.0f;
@@ -484,6 +485,8 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 	{
 		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Launching Driving Time (full throttle + Nitro Ram)"));
 		bShowcaseImpactSeen = false;
+		ShowcaseFirstHitSec = -1.0;
+		bShowcaseReleased = false;
 		LaunchDrivingMode();
 		if (AVDSDestructibleVehicle* Veh = bShowcaseFirstPerson ? Cast<AVDSDestructibleVehicle>(GetPawn()) : nullptr)
 		{
@@ -500,8 +503,12 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 			Veh->ThrottleInput = 1.0f;
 			Veh->SteerInput = 0.0f;
 			Veh->bHandbrake = false;
-			Veh->bBoost = true;
+			Veh->bBoost = !FParse::Param(FCommandLine::Get(), TEXT("VDSNoNitro")); // test switch: the same drive without nitro
 		}
+	}
+	if (bShowcaseReleaseAfterHit && AutoShowcaseStage >= 2)
+	{
+		ReleaseShowcaseThrottleAfterHit();
 	}
 
 	// Stage 2 -> 3: High-speed Nitro approach shot (once moving >= 75 km/h or after 2.2s, min 6 frames)
@@ -585,8 +592,12 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 			if (UVDSScoringSubsystem* Scoring = World->GetSubsystem<UVDSScoringSubsystem>())
 			{
 				const FVDSDamageTelemetry T = Scoring->GetDamageTelemetry();
-				UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Final Damage Summary: Value=£%.0f Bonus=£%.0f VehiclesHit=%d Parts=%d Glass=%d PeakCombo=x%d"),
-					T.TotalPropertyDamage, T.ChainBonusScore, T.VehiclesDamaged, T.DetachedParts, T.ShatteredGlassPanes, T.PeakCombo);
+				AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode());
+				const AVDSHighwayArena* Arena = GM ? GM->GetArena() : nullptr;
+				const AVDSDestructibleVehicle* ShownCar = Arena ? Arena->GetPlayerVehicle() : nullptr;
+				UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Final Damage Summary: Value=£%.0f Bonus=£%.0f VehiclesHit=%d Parts=%d Glass=%d PeakCombo=x%d PlayerDamage=%.1f"),
+					T.TotalPropertyDamage, T.ChainBonusScore, T.VehiclesDamaged, T.DetachedParts, T.ShatteredGlassPanes, T.PeakCombo,
+					ShownCar ? ShownCar->GetDamagePercent() : -1.0f);
 			}
 		}
 		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Shot 4/4: VDS_QA_04_Wreckage.png (t=%.2fs)"), AutoShowcaseElapsedRealSec);
@@ -599,6 +610,34 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] All 4 shots captured. Requesting clean exit."));
 		AdvanceStage(7);
 		FPlatformMisc::RequestExit(false);
+	}
+}
+
+void AVDSSandboxPlayerController::ReleaseShowcaseThrottleAfterHit()
+{
+	// From the arena, because the spectator camera takes over from the car part-way through.
+	const AVDSHighwayArena* Arena = GetArena();
+	AVDSDestructibleVehicle* Car = Arena ? Arena->GetPlayerVehicle() : nullptr;
+	if (!Car)
+	{
+		return;
+	}
+	const double Now = GetWorld()->GetTimeSeconds(); // game time, so that slow motion and frame rate make no difference
+	if (ShowcaseFirstHitSec < 0.0 && Car->GetDamagePercent() > 0.0f)
+	{
+		ShowcaseFirstHitSec = Now;
+		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] First hit at t=%.3f, %.0f km/h"), Now, Car->GetSpeedKmh());
+	}
+	if (ShowcaseFirstHitSec < 0.0 || Now - ShowcaseFirstHitSec < 0.3)
+	{
+		return;
+	}
+	Car->ThrottleInput = 0.0f;
+	Car->bBoost = false;
+	if (!bShowcaseReleased)
+	{
+		bShowcaseReleased = true;
+		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Throttle and nitro released at t=%.3f, %.0f km/h"), Now, Car->GetSpeedKmh());
 	}
 }
 
@@ -1236,10 +1275,32 @@ void AVDSSandboxPlayerController::Blast()
 	UVDSChallengeSubsystem* Challenge = GetChallenge();
 	if (bInStagingMode || !Challenge || !Challenge->IsModeActive()) return;
 	const VDS::ChallengeRun& Run = Challenge->GetRun();
+	if (Run.GetBlastsHeld() == 0 && Run.CanTakeFreshCar())
+	{
+		if (bInSpectatorMode) SetToast(TEXT("V: back to the car first"));
+		else if (!TakeFreshCar()) SetToast(TEXT("The start is blocked: try again"));
+		return;
+	}
 	if (!Challenge->TryBlast() && Run.IsRunning() && Run.GetSpec().MaxBlastsPerRun != 0 && !Run.IsFinalSettle())
 	{
 		SetToast(TEXT("No blast ready: wreck more vehicles"));
 	}
+}
+
+bool AVDSSandboxPlayerController::TakeFreshCar()
+{
+	AVDSHighwayArena* Arena = GetArena();
+	FVector Location;
+	// Not while looking on as a spectator, whose place would be lost.
+	if (!Arena || bInSpectatorMode || !Arena->FindFreshCarPlace(Location)) return false;
+	UnPossess();
+	AVDSDestructibleVehicle* Car = Arena->ReplacePlayerVehicle(Location);
+	if (!Car) return false;
+	BindPlayerImpactDelegate(Car);
+	Car->SetCameraMode(PreferredCamera);
+	Possess(Car);
+	SetToast(TEXT("FRESH CAR"));
+	return true;
 }
 
 void AVDSSandboxPlayerController::SetPreferredCamera(EVDSCameraMode Mode)

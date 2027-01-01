@@ -2,11 +2,13 @@
 #include "VDSChallengeSubsystem.h"
 #include "Core/CityDetail.h"
 #include "Core/Scenery.h"
+#include "Core/TrafficFeed.h"
 #include "VDSCrashFXSubsystem.h"
 #include "VDSCrashProp.h"
 #include "VDSDebrisPiece.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSDriverHelper.h"
+#include "VDSFarTraffic.h"
 #include "VDSInjurySubsystem.h"
 #include "VDSPlayerSettings.h"
 #include "VDSRagdollComponent.h"
@@ -113,6 +115,40 @@ namespace
 	constexpr int32 TreeCullEndCm = 90000;
 	constexpr float WaveSpeedMps = 36.0f; // ~130 km/h runaway convoy
 	constexpr int32 WaveFrameGap = 3;
+
+	/** The space each piece of a tower takes up: every instance, mesh by mesh. */
+	std::vector<VDS::CityPiece> MeasureTower(const AActor& Tower, int32 SideSign)
+	{
+		std::vector<VDS::CityPiece> Pieces;
+		const auto Add = [&Pieces, SideSign](const FBox& Box, bool bSquare)
+		{
+			VDS::CityPiece Piece; // without a size if there is no box
+			if (Box.IsValid)
+			{
+				const double Near = SideSign > 0 ? Box.Min.Y : -Box.Max.Y;
+				const double Far = SideSign > 0 ? Box.Max.Y : -Box.Min.Y;
+				Piece = { static_cast<float>(Box.Min.X), static_cast<float>(Box.Max.X), static_cast<float>(Near), static_cast<float>(Far),
+					static_cast<float>(Box.Min.Z), static_cast<float>(Box.Max.Z), bSquare };
+			}
+			Pieces.push_back(Piece);
+		};
+		TArray<UInstancedStaticMeshComponent*> Instanced;
+		Tower.GetComponents<UInstancedStaticMeshComponent>(Instanced);
+		for (const UInstancedStaticMeshComponent* Mesh : Instanced)
+		{
+			const FBox Shape = Mesh->GetStaticMesh() ? Mesh->GetStaticMesh()->GetBoundingBox() : FBox(ForceInit);
+			for (int32 i = 0; i < Mesh->GetInstanceCount(); ++i)
+			{
+				FTransform Instance;
+				const bool bPlaced = Shape.IsValid && Mesh->GetInstanceTransform(i, Instance, true);
+				// How far its own X axis is from lying along or across the road.
+				const FVector Along = Instance.GetUnitAxis(EAxis::X);
+				const double Turn = FMath::Min(FMath::Abs(Along.X), FMath::Abs(Along.Y));
+				Add(bPlaced ? Shape.TransformBy(Instance) : FBox(ForceInit), Turn < 0.05);
+			}
+		}
+		return Pieces;
+	}
 
 	/** For meshes too small or flat to be missed from shadows, ray tracing and indirect light. */
 	void MakeCheapToDraw(UPrimitiveComponent& Mesh)
@@ -283,7 +319,7 @@ namespace
 				TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
 				TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel"),
 				TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
-				TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
+				TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
 				TEXT("/Game/Materials/M_VDS_LampGlow.M_VDS_LampGlow")
 			};
 			for (int32 i = 0; i < 8; ++i)
@@ -292,7 +328,6 @@ namespace
 				if (S.Verts.Num() == 0) continue;
 				Mesh->CreateMeshSection_LinearColor(i, S.Verts, S.Tris, S.Normals, S.UVs, S.Colors, S.Tangents, false);
 				UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, MatPaths[i]);
-				if (!Mat && i == 6) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"));
 				if (!Mat && i == 7) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Emissive.M_VDS_Emissive"));
 				if (!Mat) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 
@@ -403,10 +438,40 @@ static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 	TEXT("vds.CityDetail"), 1,
 	TEXT("City towers. 2: in full. 1: small parts stop drawing at a distance, plain boxes stand in beyond, and the further groups are boxes only. ")
 	TEXT("0: none. Applies on the next layout build or restart."));
+static TAutoConsoleVariable<int32> CVarVDSCityTrim(
+	TEXT("vds.CityTrim"), 3,
+	TEXT("Savings in the cheap city, added together. 1: leave out the towers' back walls, which the road never sees. 2: the second row is boxes only. ")
+	TEXT("Only on DirectX 11. Applies on the next layout build or restart."));
+namespace
+{
+	/**
+	 * Shader model 6 (DirectX 12) can have Nanite, which draws the towers' pieces cheaply, and Lumen, whose rays would
+	 * find a missing back wall. So the towers stay whole there.
+	 */
+	int32 WantedCityTrim(const UWorld& World)
+	{
+		return World.GetFeatureLevel() < ERHIFeatureLevel::SM6 ? CVarVDSCityTrim.GetValueOnGameThread() : 0;
+	}
+
+	bool HasShadows()
+	{
+		const IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ShadowQuality"));
+		return !Variable || Variable->GetInt() > 0;
+	}
+}
+#if !UE_BUILD_SHIPPING
+static TAutoConsoleVariable<int32> CVarVDSSceneryReport(
+	TEXT("vds.SceneryReport"), 0,
+	TEXT("1: list the instanced meshes and their triangles in the log at each layout build or restart."));
+static TAutoConsoleVariable<FString> CVarVDSHideScenery(
+	TEXT("vds.HideScenery"), TEXT(""),
+	TEXT("Hides instanced meshes with any of these in their name, separated by commas, from the next layout build. For finding what costs most."));
+#endif
 
 AVDSHighwayArena::AVDSHighwayArena()
 {
 	PrimaryActorTick.bCanEverTick = false;
+	FarTraffic = CreateDefaultSubobject<UVDSFarTraffic>(TEXT("FarTraffic"));
 
 	RoadCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("RoadCollision"));
 	RoadCollision->InitBoxExtent(FVector(VDS::Road::StretchLength * 0.5f, 6000.0f, 50.0f));
@@ -631,7 +696,11 @@ void AVDSHighwayArena::UpdateRoad()
 	}
 	if (bIsStagingFrozen) return;
 
-	if (HasSideRoad(ActivePreset))
+	if (IsFeedingTraffic())
+	{
+		FeedTraffic();
+	}
+	else if (HasSideRoad(ActivePreset))
 	{
 		RecycleTraffic();
 	}
@@ -690,6 +759,94 @@ void AVDSHighwayArena::ApplyTowerDrawDistance(const FTowerPart& Part) const
 	}
 	Mesh->SetCullDistance(VDS::CityUnscaledCm(Part.ComponentCm, SkylineViewScale));
 }
+
+void AVDSHighwayArena::RemoveBackWall(AActor& Tower, const std::vector<VDS::CityPiece>& Pieces)
+{
+	TArray<UInstancedStaticMeshComponent*> Meshes;
+	Tower.GetComponents<UInstancedStaticMeshComponent>(Meshes);
+	const std::vector<bool> Back = VDS::FindCityBackWall(Pieces);
+	size_t Next = 0;
+	int32 Removed = 0;
+	for (UInstancedStaticMeshComponent* Mesh : Meshes)
+	{
+		TArray<int32> Gone;
+		const int32 Count = Mesh->GetInstanceCount();
+		for (int32 i = 0; i < Count; ++i)
+		{
+			if (Back[Next++]) Gone.Add(i);
+		}
+		if (Gone.Num() > 0)
+		{
+			Mesh->RemoveInstances(Gone);
+			Mesh->UpdateBounds();
+		}
+		Removed += Gone.Num();
+	}
+	TrimmedPieces += Removed;
+}
+
+#if !UE_BUILD_SHIPPING
+void AVDSHighwayArena::ReportScenery() const
+{
+	TArray<FString> Hide;
+	CVarVDSHideScenery.GetValueOnGameThread().ParseIntoArray(Hide, TEXT(","));
+	const bool bReport = CVarVDSSceneryReport.GetValueOnGameThread() != 0;
+	// Once something has been hidden it may have to be shown again.
+	static bool bHidBefore = false;
+	if (!bReport && !bHidBefore && Hide.Num() == 0) return;
+	bHidBefore = Hide.Num() > 0;
+
+	struct FTotal
+	{
+		int64 Instances = 0;
+		int64 Triangles = 0;
+		int64 ShadowTriangles = 0;
+		int32 Components = 0;
+	};
+	TMap<FString, FTotal> Totals;
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		TArray<UInstancedStaticMeshComponent*> Meshes;
+		It->GetComponents<UInstancedStaticMeshComponent>(Meshes);
+		for (UInstancedStaticMeshComponent* Mesh : Meshes)
+		{
+			const UStaticMesh* Shape = Mesh->GetStaticMesh();
+			if (!Shape) continue;
+			const FString Name = Shape->GetName();
+			static const FName HiddenTag(TEXT("VDSHideScenery")); // so that only what this hid is shown again
+			const bool bHide = Hide.ContainsByPredicate([&Name](const FString& Part) { return Name.Contains(Part); });
+			if (bHide && Mesh->IsVisible())
+			{
+				Mesh->SetVisibility(false);
+				Mesh->ComponentTags.Add(HiddenTag);
+			}
+			else if (!bHide && Mesh->ComponentTags.Remove(HiddenTag) > 0) Mesh->SetVisibility(true);
+			FTotal& Total = Totals.FindOrAdd(Name);
+			const int64 Triangles = static_cast<int64>(Shape->GetNumTriangles(0)) * Mesh->GetInstanceCount();
+			Total.Instances += Mesh->GetInstanceCount();
+			Total.Triangles += Triangles;
+			Total.ShadowTriangles += Mesh->CastShadow ? Triangles : 0;
+			++Total.Components;
+		}
+	}
+	if (!bReport) return;
+	Totals.ValueSort([](const FTotal& A, const FTotal& B) { return A.Triangles > B.Triangles; });
+	FTotal Sum;
+	int32 Line = 0;
+	for (const TPair<FString, FTotal>& Entry : Totals)
+	{
+		Sum.Instances += Entry.Value.Instances;
+		Sum.Triangles += Entry.Value.Triangles;
+		Sum.ShadowTriangles += Entry.Value.ShadowTriangles;
+		Sum.Components += Entry.Value.Components;
+		if (Line++ >= 30) continue;
+		UE_LOG(LogTemp, Display, TEXT("[VDSScenery] %s: %lld triangles in %lld instances, %d components; %lld cast shadows"),
+			*Entry.Key, Entry.Value.Triangles, Entry.Value.Instances, Entry.Value.Components, Entry.Value.ShadowTriangles);
+	}
+	UE_LOG(LogTemp, Display, TEXT("[VDSScenery] All %d meshes: %lld triangles in %lld instances, %d components; %lld cast shadows"),
+		Totals.Num(), Sum.Triangles, Sum.Instances, Sum.Components, Sum.ShadowTriangles);
+}
+#endif
 
 void AVDSHighwayArena::DimWindows(UStaticMeshComponent& Mesh)
 {
@@ -956,7 +1113,6 @@ void AVDSHighwayArena::WrapTrafficAtRoadEnds()
 
 void AVDSHighwayArena::RecycleTraffic()
 {
-
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
 		if (!V || !V->bAIControlled || V->bYieldedToPhysics || V->TargetCruiseSpeedMps <= 0.1f) continue;
@@ -983,6 +1139,145 @@ void AVDSHighwayArena::RecycleTraffic()
 
 		V->SetActorLocationAndRotation(NewLoc, FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
 		V->SetDesiredHeading(0.0f, NewLoc);
+	}
+}
+
+bool AVDSHighwayArena::IsFeedingTraffic()
+{
+	const UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>();
+	if (!Challenge || Challenge->GetMode() != VDS::ChallengeMode::RushHour || !PlayerVehicle.IsValid())
+	{
+		bFeeding = false;
+		return false;
+	}
+	// Once begun it holds until the vehicles are set out again: the loop would put traffic down beside a player far from the junction.
+	if (!bFeeding && Challenge->GetRun().IsRunning() && (Challenge->GetRun().IsInvolved() || FMath::Abs(PlayerVehicle->GetActorLocation().Y) < HighwayHalfW))
+	{
+		bFeeding = true;
+		FedAt = GetWorld()->GetTimeSeconds();
+		FedCount = 0;
+	}
+	return bFeeding;
+}
+
+void AVDSHighwayArena::FeedTraffic()
+{
+	// None after time is up.
+	UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>();
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (!Challenge || !Challenge->GetRun().IsRunning() || Challenge->GetRun().IsFinalSettle()) return;
+
+	FVector ViewLocation = PlayerVehicle->GetActorLocation();
+	FRotator ViewRotation = PlayerVehicle->GetActorRotation();
+	if (const APlayerController* PC = GetWorld()->GetFirstPlayerController())
+	{
+		PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	}
+	const FVector ViewDirection = ViewRotation.Vector();
+
+	TArray<AVDSDestructibleVehicle*> Traffic;
+	std::vector<VDS::FeedVehicle> Vehicles;
+	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
+	{
+		if (!V || V == PlayerVehicle.Get()) continue;
+		const FVector Location = V->GetActorLocation();
+		VDS::FeedVehicle Entry;
+		Entry.X = static_cast<float>(Location.X);
+		Entry.Y = static_cast<float>(Location.Y);
+		Entry.SpeedMps = static_cast<float>(V->ChassisBox->GetPhysicsLinearVelocity().Size()) * 0.01f;
+		// One that is held up counts as standing in the way, not as on its way.
+		Entry.bCruising = V->bAIControlled && !V->bYieldedToPhysics && V->TargetCruiseSpeedMps > 0.1f
+			&& Entry.SpeedMps > FMath::Min(3.0f, 0.5f * V->TargetCruiseSpeedMps)
+			&& V->GetDamagePercent() <= 0.0f && FMath::Abs(V->GetActorRotation().Yaw) <= 20.0f;
+		if (Entry.bCruising) Entry.SpeedMps = V->TargetCruiseSpeedMps;
+		Entry.bFixed = StagedVehicles.ContainsByPredicate([V](const FVDSStagedVehicleDef& Def) { return Def.bPlaced && Def.Actor.Get() == V; });
+		FTransform Body;
+		FVector Half;
+		V->GetStrikeBox(Body, Half);
+		// Near the camera, or with its middle or a corner within 60 degrees of where that looks.
+		Entry.bInView = FVector::DistSquared(Location, ViewLocation) < FMath::Square(1200.0)
+			|| FVector::DotProduct((Location - ViewLocation).GetSafeNormal(), ViewDirection) > 0.5;
+		for (int32 Corner = 0; Corner < 8 && !Entry.bInView; ++Corner)
+		{
+			const FVector Point = Body.TransformPositionNoScale(FVector((Corner & 1) ? Half.X : -Half.X, (Corner & 2) ? Half.Y : -Half.Y, (Corner & 4) ? Half.Z : -Half.Z));
+			Entry.bInView = FVector::DotProduct((Point - ViewLocation).GetSafeNormal(), ViewDirection) > 0.5;
+		}
+		const double Yaw = FMath::DegreesToRadians(Body.Rotator().Yaw);
+		Entry.HalfAcrossCm = static_cast<float>(FMath::Abs(FMath::Sin(Yaw)) * Half.X + FMath::Abs(FMath::Cos(Yaw)) * Half.Y);
+		Traffic.Add(V);
+		Vehicles.push_back(Entry);
+	}
+	// After the vehicles, so that the step's index fits Traffic.
+	for (const AVDSCrashProp* Prop : SpawnedProps)
+	{
+		if (!Prop) continue;
+		VDS::FeedVehicle Entry;
+		Entry.X = static_cast<float>(Prop->GetActorLocation().X);
+		Entry.Y = static_cast<float>(Prop->GetActorLocation().Y);
+		Entry.HalfAcrossCm = 250.0f;
+		Entry.bFixed = true;
+		Vehicles.push_back(Entry);
+	}
+
+	TArray<const FVDSStagedVehicleDef*> Kinds;
+	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
+	{
+		if (!Def.bIsPlayer && !Def.bPlaced && Def.SpeedFactor > 0.0f) Kinds.Add(&Def);
+	}
+	if (Kinds.Num() == 0) return;
+
+	const VDS::FeedStep Step = VDS::PlanTrafficFeed(Vehicles, static_cast<float>(PlayerVehicle->GetActorLocation().X),
+		static_cast<float>(PlayerVehicle->ChassisBox->GetPhysicsLinearVelocity().X) * 0.01f, StagedTrafficSpeedMps,
+		Kinds.Num() + VDS::FeedExtraVehicles, FedCount, static_cast<float>(ViewLocation.X), Now - FedAt >= VDS::FeedIntervalSec);
+	if (Step.What == VDS::FeedStep::Kind::None) return;
+
+	if (Step.What == VDS::FeedStep::Kind::Clear || Step.What == VDS::FeedStep::Kind::Replace)
+	{
+		AVDSDestructibleVehicle* Old = Traffic[Step.Index];
+		SpawnedVehicles.Remove(Old);
+		StoppedAtEnd.Remove(Old);
+		Old->Destroy();
+		++DestroyedSinceCollect; // the next rebuild collects, not the run
+		ActiveVehicleCount = SpawnedVehicles.Num();
+		if (Step.What == VDS::FeedStep::Kind::Clear) return;
+	}
+
+	if (Step.What == VDS::FeedStep::Kind::Pace)
+	{
+		Traffic[Step.Index]->TargetCruiseSpeedMps = Step.SpeedMps;
+	}
+	else if (Step.What == VDS::FeedStep::Kind::Move)
+	{
+		AVDSDestructibleVehicle* V = Traffic[Step.Index];
+		const FVector Location(Step.X, Step.LaneY, V->GetActorLocation().Z);
+		V->LaneCenterYCm = Step.LaneY;
+		V->TargetCruiseSpeedMps = Step.SpeedMps;
+		V->SetActorLocationAndRotation(Location, FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+		V->SetDesiredHeading(0.0f, Location);
+		V->ChassisBox->SetPhysicsLinearVelocity(FVector(V->TargetCruiseSpeedMps * 100.0f, 0.0f, 0.0f));
+		StoppedAtEnd.Remove(V);
+		Challenge->ForgetVehicle(V->GetUniqueID()); // as new to the player as one just made
+	}
+	else
+	{
+		FVDSStagedVehicleDef Def = *Kinds[FedCount % Kinds.Num()];
+		Def.YawDeg = 0.0f;
+		AVDSDestructibleVehicle* V = SpawnStagedVehicle(Def, FVector(Step.X, Step.LaneY, 0.0), false, SpawnedVehicles.Num() + FedCount);
+		if (!V) return;
+		// The engine uses ids again, so this may have a wreck's.
+		Challenge->ForgetVehicle(V->GetUniqueID());
+		if (UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>()) Scoring->ForgetVehicle(V->GetUniqueID());
+		V->TargetCruiseSpeedMps = Step.SpeedMps;
+		V->ChassisBox->SetPhysicsLinearVelocity(FVector(Step.SpeedMps * 100.0f, 0.0f, 0.0f));
+		ActiveVehicleCount = SpawnedVehicles.Num();
+	}
+	UpdateVehicleHeadlights();
+	FedAt = Now;
+	++FedCount;
+	if (IsTestRun())
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Rush Hour traffic %d at %.1f s: kind %d, %.0f m from the player, %.1f m/s, %d vehicles"), FedCount,
+			Challenge->GetRun().GetElapsed(), static_cast<int32>(Step.What), (Step.X - PlayerVehicle->GetActorLocation().X) / 100.0, Step.SpeedMps, SpawnedVehicles.Num());
 	}
 }
 
@@ -1260,7 +1555,7 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 	Paint.Apply(RoadPaint[Stretch], this, AsphaltMID);
 
 	// Small parts: footway seams, railing posts and marker posts.
-	const FLinearColor KerbStripCol(0.20f, 0.22f, 0.25f);
+	const FLinearColor KerbStripCol(0.05f, 0.05f, 0.05f);
 	auto InNearGap = [&](float X, float InnerY, float OuterY)
 	{
 		float GapMin = 0.0f, GapMax = 0.0f;
@@ -1278,9 +1573,9 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 		{
 			if (!InNearGap(X, HalfW + 90.0f, HalfW + 420.0f))
 			{
-				Small.AddBox(6, FVector(X, -HalfW - 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
+				Small.AddBox(2, FVector(X, -HalfW - 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
 			}
-			Small.AddBox(6, FVector(X, FarHalfW + 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
+			Small.AddBox(2, FVector(X, FarHalfW + 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
 		}
 		for (const float X : RoadPositions(VDS::Road::CentreMinX + 400.0f, 600.0f, ChunkX0, ChunkX1 - 1.0f))
 		{
@@ -1440,6 +1735,8 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 	SkylineViewScale = ViewDistanceScale();
 
 	CityDetailBuilt = CVarVDSCityDetail.GetValueOnGameThread();
+	CityTrimBuilt = WantedCityTrim(*World);
+	TrimmedPieces = 0;
 	const bool bCheap = CityDetailBuilt == 1;
 	if (CityDetailBuilt <= 0) return;
 
@@ -1574,7 +1871,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			// Each tower has its own shade of the wall and starts it at its own window.
 			UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Facade, this);
 			Material->SetVectorParameterValue(TEXT("Tint"), FacadeTints[Index % static_cast<int32>(UE_ARRAY_COUNT(FacadeTints))]);
-			Material->SetVectorParameterValue(TEXT("Offset"), FLinearColor((Index * 3 % 8) / 8.0f, ((Index * 5 + Index / 8) % 8) / 8.0f, 0.0f));
+			Material->SetVectorParameterValue(TEXT("Offset"), FLinearColor((Index * 11 % 32) / 32.0f, ((Index * 13 + Index / 32) % 32) / 32.0f, 0.0f));
 			Material->SetScalarParameterValue(TEXT("Glow"), FacadeGlow);
 			Box->SetMaterial(0, Material);
 			FacadeMaterials.Add(Material);
@@ -1587,12 +1884,14 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 	};
 
 	// Counts a tower's parts, and in the cheap city sets how far off each is drawn and stands a box in for it beyond that.
-	auto FinishTower = [&](AActor& Bldg, UClass* BldgClass, bool bKeepShadow)
+	auto FinishTower = [&](AActor& Bldg, UClass* BldgClass, int32 SideSign, bool bKeepShadow)
 	{
 		TArray<UStaticMeshComponent*> Meshes;
 		Bldg.GetComponents<UStaticMeshComponent>(Meshes);
 		int32 Instances = 0;
 		const FBox Bounds = TowerBounds(Bldg);
+		// A tower that casts a shadow needs its back wall for that.
+		if (bCheap && (CityTrimBuilt & 1) != 0 && (!bKeepShadow || !HasShadows())) RemoveBackWall(Bldg, MeasureTower(Bldg, SideSign));
 		// Each part's surface, to tell the walls from the rest.
 		const int32 FirstPart = SkylineParts.Num();
 		TArray<float> Surfaces;
@@ -1725,7 +2024,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			}
 		}
 		SkylineBuildings.Add(Bldg);
-		FinishTower(*Bldg, BldgClass, bKeepShadow);
+		FinishTower(*Bldg, BldgClass, SideSign, bKeepShadow);
 	};
 
 	// Front row of the distant skyline on both sides (-8500cm to +25500cm).
@@ -1742,19 +2041,6 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			SpawnAlignedBuilding(Cls, CurX, NearEdgeY, Side, Yaw, false, Side > 0);
 			CurX += 3450.0f;
 			++PickIdx;
-		}
-	}
-
-	// Second-row tall skyscraper backdrop (gives authentic dense metropolitan skyline depth).
-	for (int32 Side = -1; Side <= 1; Side += 2)
-	{
-		for (int32 k = 0; k < 6; ++k)
-		{
-			UClass* TallClass = TallClasses[(k + (Side > 0 ? 2 : 0)) % TallClasses.Num()];
-			const float X = -5500.0f + k * 5400.0f + ((Side > 0) ? 1800.0f : 0.0f);
-			const float NearEdgeY = Side * (SidewalkOuterY + 4600.0f + (k % 2) * 1200.0f);
-			const float Yaw = ((k & 1) ? 90.0f : 0.0f) + ((Side > 0) ? 180.0f : 0.0f);
-			SpawnAlignedBuilding(TallClass, X, NearEdgeY, Side, Yaw, false, Side > 0);
 		}
 	}
 
@@ -1777,6 +2063,21 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		const double Y = bCenterOnY ? TargetNearY : TargetNearY + SideSign * Size.Y * 0.5;
 		AddBox(FVector(X, Y, Size.Z * 0.5), Size, 0.0f);
 	};
+
+	// Second-row tall skyscraper backdrop (gives authentic dense metropolitan skyline depth).
+	for (int32 Side = -1; Side <= 1; Side += 2)
+	{
+		for (int32 k = 0; k < 6; ++k)
+		{
+			UClass* TallClass = TallClasses[(k + (Side > 0 ? 2 : 0)) % TallClasses.Num()];
+			const float X = -5500.0f + k * 5400.0f + ((Side > 0) ? 1800.0f : 0.0f);
+			const float NearEdgeY = Side * (SidewalkOuterY + 4600.0f + (k % 2) * 1200.0f);
+			const float Yaw = ((k & 1) ? 90.0f : 0.0f) + ((Side > 0) ? 180.0f : 0.0f);
+			// Mostly behind the front row, so a box will do where triangles cost most.
+			if (bCheap && (CityTrimBuilt & 2) != 0) AddDistantTower(TallClass, X, NearEdgeY, Side, Yaw);
+			else SpawnAlignedBuilding(TallClass, X, NearEdgeY, Side, Yaw, false, Side > 0);
+		}
+	}
 
 	// Two smaller groups further along the road.
 	for (const float GroupX : { 140000.0f, 280000.0f })
@@ -1807,8 +2108,8 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 
 	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Spawned %d CitySampleBuildings BPP_* skyline actors (%d unique lightweight classes)."),
 		SkylineBuildings.Num(), LoadedClasses.Num());
-	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] City detail %d: %d mesh components, %d instances, %d boxes."),
-		CityDetailBuilt, TotalComponents, TotalInstances, SkylineBoxes.Num());
+	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] City detail %d, trim %d: %d mesh components, %d instances after %d back wall pieces were left out, %d boxes."),
+		CityDetailBuilt, CityTrimBuilt, TotalComponents, TotalInstances, TrimmedPieces, SkylineBoxes.Num());
 	ApplyWindowGlow();
 }
 
@@ -2179,10 +2480,11 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 			if (Side < 0 && GetNearSideGap(ActivePreset, HighwayHalfW, HighwayHalfW + 90.0f, GapMin, GapMax)
 				&& X > GapMin - 300.0f && X < GapMax + TaperCm + 300.0f) continue;
 			if (IsUsed(X, Side * VDS::Road::RoadsideBarrelY, 34.0f)) continue;
-			const FVector Loc(X, Side * VDS::Road::RoadsideBarrelY, 58.0f);
+			// The drum's axis is its own Y, so it is turned to stand on its end, just clear of the road.
+			const FVector Loc(X, Side * VDS::Road::RoadsideBarrelY, 45.0f);
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-			if (AVDSDebrisPiece* Barrel = World->SpawnActor<AVDSDebrisPiece>(Loc, FRotator::ZeroRotator, Params))
+			if (AVDSDebrisPiece* Barrel = World->SpawnActor<AVDSDebrisPiece>(Loc, FRotator(0.0f, 0.0f, 90.0f), Params))
 			{
 				Barrel->InitialiseCylinderDebris(34.0f, 88.0f, FLinearColor(0.95f, 0.42f, 0.06f), 42.0f, FVector::ZeroVector, FVector::ZeroVector);
 				HandleDebrisSpawned(Barrel);
@@ -2298,6 +2600,15 @@ void AVDSHighwayArena::SetLayoutSettings(EVDSCrashPreset Preset, const VDS::Layo
 		{
 			V->TargetCruiseSpeedMps = CruiseMps;
 		}
+	}
+	// Vehicles sent in Rush Hour are not in the staged list.
+	if (!bFeeding) return;
+	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
+	{
+		if (!V || !V->bAIControlled
+			|| StagedVehicles.ContainsByPredicate([V](const FVDSStagedVehicleDef& Def) { return Def.Actor.Get() == V; })) continue;
+		if (float* Stopped = StoppedAtEnd.Find(V)) *Stopped = StagedTrafficSpeedMps;
+		else V->TargetCruiseSpeedMps = StagedTrafficSpeedMps;
 	}
 }
 
@@ -2496,7 +2807,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::BuildScenario(int32 VehicleCount)
 AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeForStaging)
 {
 	bIsStagingFrozen = bFreezeForStaging;
-	if (CityDetailBuilt >= 0 && CityDetailBuilt != CVarVDSCityDetail.GetValueOnGameThread())
+	if (CityDetailBuilt >= 0 && (CityDetailBuilt != CVarVDSCityDetail.GetValueOnGameThread() || CityTrimBuilt != WantedCityTrim(*GetWorld())))
 	{
 		BuildUrbanSkyline();
 	}
@@ -2535,51 +2846,18 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 	int32 DriverSeed = 1;
 	for (FVDSStagedVehicleDef& Def : StagedVehicles)
 	{
-		const EVDSVehicleCategory EffectiveCat = Def.bIsPlayer ? HeroCategory : Def.Category;
-		const float CruiseMps = Def.bIsPlayer ? 0.0f : (StagedTrafficSpeedMps * Def.SpeedFactor);
-		// Start at rest height: anything lower puts tall vehicles inside the road, and physics then throws them out.
 		FVector SpawnLoc = Def.Location;
-		SpawnLoc.Z = AVDSDestructibleVehicle::GetRideHeightCm(EffectiveCat);
 		if (Def.bIsPlayer)
 		{
 			const VDS::LayoutBox Start = ClearPlayerBox(Def);
 			SpawnLoc.X = Start.X;
 			SpawnLoc.Y = Start.Y;
 		}
-		const FTransform SpawnXform(FRotator(0.0f, Def.YawDeg, 0.0f), SpawnLoc);
-		if (AVDSDestructibleVehicle* Veh = World->SpawnActorDeferred<AVDSDestructibleVehicle>(
-			AVDSDestructibleVehicle::StaticClass(),
-			SpawnXform,
-			this,
-			nullptr,
-			ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn))
+		if (AVDSDestructibleVehicle* Veh = SpawnStagedVehicle(Def, SpawnLoc, bFreezeForStaging, DriverSeed))
 		{
-			// Pre-populate vehicle config before BeginPlay so it builds its exact category once (no redundant Car build).
-			Veh->VehicleCategory = EffectiveCat;
-			Veh->MeshVariant = Def.bIsPlayer ? AVDSDestructibleVehicle::GetPlayerMeshVariant(EffectiveCat) : Def.MeshVariant;
-			Veh->bDestructibleSUV = Def.bIsPlayer && bHeroDestructible;
-			Veh->BodyPaintColour = Def.PaintColour;
-			Veh->bAIControlled = !Def.bIsPlayer;
-			Veh->TargetCruiseSpeedMps = CruiseMps;
-			Veh->LaneCenterYCm = static_cast<float>(Def.Location.Y);
-			Veh->RoadFrictionMultiplier = ActiveRoadFriction;
-			UGameplayStatics::FinishSpawningActor(Veh, SpawnXform);
-			Veh->PlaceOnRoad();
-
-			Veh->SetDesiredHeading(Def.YawDeg, Def.Location);
-			Veh->SetStagingFrozen(bFreezeForStaging);
-			UVDSDriverMeshComponent::AttachDriverToVehicle(Veh, Veh->ChassisBox, EffectiveCat, DriverSeed++);
-			if (!bFreezeForStaging && CruiseMps > 0.1f)
-			{
-				Veh->ChassisBox->SetPhysicsLinearVelocity(Veh->GetActorForwardVector() * (CruiseMps * 100.0f));
-			}
-			Veh->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
+			++DriverSeed;
 			Def.Actor = Veh;
-			SpawnedVehicles.Add(Veh);
-			if (Def.bIsPlayer)
-			{
-				PlayerVehicle = Veh;
-			}
+			if (Def.bIsPlayer) PlayerVehicle = Veh;
 		}
 	}
 
@@ -2600,6 +2878,10 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 	ActiveVehicleCount = SpawnedVehicles.Num();
 	ActivePropCount = SpawnedProps.Num();
 	BuildRoadsideBarrels();
+	FarTraffic->RebuildForLayout();
+#if !UE_BUILD_SHIPPING
+	ReportScenery();
+#endif
 	UpdateVehicleHeadlights();
 	if (UVDSChallengeSubsystem* Challenge = World->GetSubsystem<UVDSChallengeSubsystem>())
 	{
@@ -2607,6 +2889,46 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 		else Challenge->BeginRun(this);
 	}
 	return PlayerVehicle.Get();
+}
+
+AVDSDestructibleVehicle* AVDSHighwayArena::SpawnStagedVehicle(const FVDSStagedVehicleDef& Def, const FVector& Location, bool bFrozen, int32 DriverSeed)
+{
+	const EVDSVehicleCategory EffectiveCat = Def.bIsPlayer ? HeroCategory : Def.Category;
+	const float CruiseMps = Def.bIsPlayer ? 0.0f : (StagedTrafficSpeedMps * Def.SpeedFactor);
+	// Start at rest height: anything lower puts tall vehicles inside the road, and physics then throws them out.
+	FVector SpawnLoc = Location;
+	SpawnLoc.Z = AVDSDestructibleVehicle::GetRideHeightCm(EffectiveCat);
+	const FTransform SpawnXform(FRotator(0.0f, Def.YawDeg, 0.0f), SpawnLoc);
+	AVDSDestructibleVehicle* Veh = GetWorld()->SpawnActorDeferred<AVDSDestructibleVehicle>(
+		AVDSDestructibleVehicle::StaticClass(),
+		SpawnXform,
+		this,
+		nullptr,
+		ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+	if (!Veh) return nullptr;
+
+	// Pre-populate vehicle config before BeginPlay so it builds its exact category once (no redundant Car build).
+	Veh->VehicleCategory = EffectiveCat;
+	Veh->MeshVariant = Def.bIsPlayer ? AVDSDestructibleVehicle::GetPlayerMeshVariant(EffectiveCat) : Def.MeshVariant;
+	Veh->bDestructibleSUV = Def.bIsPlayer && bHeroDestructible;
+	Veh->BodyPaintColour = Def.PaintColour;
+	Veh->bAIControlled = !Def.bIsPlayer;
+	Veh->TargetCruiseSpeedMps = CruiseMps;
+	Veh->LaneCenterYCm = static_cast<float>(Def.bIsPlayer ? Def.Location.Y : Location.Y);
+	Veh->RoadFrictionMultiplier = ActiveRoadFriction;
+	UGameplayStatics::FinishSpawningActor(Veh, SpawnXform);
+	Veh->PlaceOnRoad();
+
+	Veh->SetDesiredHeading(Def.YawDeg, Def.bIsPlayer ? Def.Location : Location);
+	Veh->SetStagingFrozen(bFrozen);
+	UVDSDriverMeshComponent::AttachDriverToVehicle(Veh, Veh->ChassisBox, EffectiveCat, DriverSeed);
+	if (!bFrozen && CruiseMps > 0.1f)
+	{
+		Veh->ChassisBox->SetPhysicsLinearVelocity(Veh->GetActorForwardVector() * (CruiseMps * 100.0f));
+	}
+	Veh->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
+	SpawnedVehicles.Add(Veh);
+	return Veh;
 }
 
 VDS::LayoutBox AVDSHighwayArena::ClearPlayerBox(const FVDSStagedVehicleDef& Player) const
@@ -2620,6 +2942,70 @@ VDS::LayoutBox AVDSHighwayArena::ClearPlayerBox(const FVDSStagedVehicleDef& Play
 	VDS::LayoutBox Box = StagedBox(Player, HeroCategory);
 	VDS::MoveClear(LayoutOf(ActivePreset), Box, Others);
 	return Box;
+}
+
+bool AVDSHighwayArena::FindFreshCarPlace(FVector& OutLocation) const
+{
+	const FVDSStagedVehicleDef* Def = StagedVehicles.FindByPredicate([](const FVDSStagedVehicleDef& Each) { return Each.bIsPlayer; });
+	if (!Def) return false;
+	// The start, or a little further back if a wreck has come to rest there.
+	const VDS::LayoutBox Start = ClearPlayerBox(*Def);
+	const FVector Back = -FRotator(0.0f, Def->YawDeg, 0.0f).Vector();
+	for (int32 Try = 0; Try < 4; ++Try)
+	{
+		VDS::LayoutBox Box = Start;
+		Box.X += static_cast<float>(Back.X) * 300.0f * Try; // T-Bone's side road ends 12 m behind the start
+		Box.Y += static_cast<float>(Back.Y) * 300.0f * Try;
+		if (Try > 0 && ActivePreset == EVDSCrashPreset::JunctionTBone && Box.Y - Box.Half.X < VDS::Road::SideRoadEndY) break;
+		const bool bTaken = SpawnedVehicles.ContainsByPredicate([&](const AVDSDestructibleVehicle* V)
+		{
+			if (!IsValid(V) || V == PlayerVehicle.Get()) return false;
+			FTransform Body;
+			FVector Half;
+			V->GetStrikeBox(Body, Half);
+			const VDS::LayoutBox Other{ static_cast<float>(Body.GetLocation().X), static_cast<float>(Body.GetLocation().Y),
+				static_cast<float>(Body.Rotator().Yaw), { static_cast<float>(Half.X), static_cast<float>(Half.Y) } };
+			return VDS::BoxesTouch(Box, Other, 50.0f);
+		}) || SpawnedProps.ContainsByPredicate([&Box](const AVDSCrashProp* Prop)
+		{
+			return IsValid(Prop) && FVector::Dist2D(Prop->GetActorLocation(), FVector(Box.X, Box.Y, 0.0)) < 450.0;
+		});
+		if (bTaken) continue;
+		OutLocation = FVector(Box.X, Box.Y, 0.0);
+		return true;
+	}
+	return false;
+}
+
+AVDSDestructibleVehicle* AVDSHighwayArena::ReplacePlayerVehicle(const FVector& Location)
+{
+	FVDSStagedVehicleDef* Def = StagedVehicles.FindByPredicate([](const FVDSStagedVehicleDef& Each) { return Each.bIsPlayer; });
+	if (!Def) return nullptr;
+	// The old one first: the destructible SUV changes how physics runs when it is made and when it goes.
+	if (AVDSDestructibleVehicle* Old = PlayerVehicle.Get())
+	{
+		if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+		{
+			TInlineComponentArray<UVDSDriverMeshComponent*> Drivers(Old);
+			for (UVDSDriverMeshComponent* Driver : Drivers) Injury->ForgetDriver(Driver);
+		}
+		SpawnedVehicles.Remove(Old);
+		StoppedAtEnd.Remove(Old);
+		Old->Destroy();
+		++DestroyedSinceCollect;
+	}
+	PlayerVehicle = SpawnStagedVehicle(*Def, Location, false, SpawnedVehicles.Num() + 1);
+	Def->Actor = PlayerVehicle.Get();
+	ActiveVehicleCount = SpawnedVehicles.Num();
+	if (!PlayerVehicle.IsValid()) return nullptr;
+	if (UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>())
+	{
+		Challenge->ForgetVehicle(PlayerVehicle->GetUniqueID());
+		Challenge->NoteFreshCar();
+	}
+	if (UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>()) Scoring->ForgetVehicle(PlayerVehicle->GetUniqueID());
+	UpdateVehicleHeadlights();
+	return PlayerVehicle.Get();
 }
 
 void AVDSHighwayArena::StartDrivingPhase()
@@ -3177,18 +3563,23 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 	}
 	// More sky light by day, so that shaded cars and barriers keep their colour. Dusk and night stay as dark as they are.
 	SkyFillApplied = CVarVDSSkyFill.GetValueOnGameThread();
+	// The extra light comes from a blue sky, so it is warmed, or what is in shade turns blue.
+	FLinearColor SkyColour = FLinearColor::White;
 	if (ActiveTimeOfDay == EVDSTimeOfDay::Noon)
 	{
+		SkyColour = FLinearColor(1.0f, 0.88f, 0.74f);
 		SkyIntensity *= 2.0f * FMath::Max(0.0f, SkyFillApplied);
 	}
 	else if (ActiveTimeOfDay == EVDSTimeOfDay::GoldenHour)
 	{
+		SkyColour = FLinearColor(1.0f, 0.94f, 0.86f);
 		SkyIntensity *= 3.0f * FMath::Max(0.0f, SkyFillApplied);
 	}
 	if (SkyLight.IsValid())
 	{
 		SkyLight->GetLightComponent()->SetRealTimeCapture(CVarVDSRealTimeSky.GetValueOnGameThread() != 0);
 		SkyLight->GetLightComponent()->SetIntensity(SkyIntensity);
+		SkyLight->GetLightComponent()->SetLightColor(SkyColour);
 		SkyLight->GetLightComponent()->RecaptureSky();
 	}
 	if (HeightFog.IsValid() && HeightFog->GetComponent())
@@ -3211,6 +3602,7 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 		if (V) V->RoadFrictionMultiplier = ActiveRoadFriction;
 	}
 	UpdateVehicleHeadlights();
+	FarTraffic->UpdateLamps();
 
 	if (UWorld* World = GetWorld())
 	{
@@ -3232,10 +3624,24 @@ void AVDSHighwayArena::UpdateVehicleHeadlights()
 	const float Intensity = (ActiveTimeOfDay == EVDSTimeOfDay::Midnight) ? 58000.0f
 		: (ActiveTimeOfDay == EVDSTimeOfDay::Dusk ? 40000.0f : 22000.0f);
 
-	int32 EnabledCount = 0;
+	TArray<AVDSDestructibleVehicle*> Vehicles;
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
-		if (!V) continue;
+		if (V) Vehicles.Add(V);
+	}
+	// Vehicles sent in Rush Hour come last in the list, so there the lights go to the nearest that still drive.
+	if (bFeeding && PlayerVehicle.IsValid())
+	{
+		const FVector Player = PlayerVehicle->GetActorLocation();
+		Vehicles.StableSort([&Player](const AVDSDestructibleVehicle& A, const AVDSDestructibleVehicle& B)
+		{
+			if (A.bYieldedToPhysics != B.bYieldedToPhysics) return !A.bYieldedToPhysics;
+			return FVector::DistSquared(A.GetActorLocation(), Player) < FVector::DistSquared(B.GetActorLocation(), Player);
+		});
+	}
+	int32 EnabledCount = 0;
+	for (AVDSDestructibleVehicle* V : Vehicles)
+	{
 		const bool bEnable = bNeedLights && (!V->bAIControlled || EnabledCount < 12);
 		V->SetHeadlightsEnabled(bEnable, Intensity);
 		if (bEnable && V->bAIControlled) ++EnabledCount;
@@ -3329,6 +3735,7 @@ void AVDSHighwayArena::HandleDebrisSpawned(AVDSDebrisPiece* Piece)
 void AVDSHighwayArena::ClearVehicles()
 {
 	CancelRunawayWave();
+	FarTraffic->ClearCars();
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
 		if (V) V->Destroy();
@@ -3338,6 +3745,7 @@ void AVDSHighwayArena::ClearVehicles()
 	PlayerVehicle.Reset();
 	StoppedAtEnd.Reset();
 	bTrafficHeld = false;
+	bFeeding = false;
 }
 
 void AVDSHighwayArena::CountDestroyedVehicles(int32 Number)

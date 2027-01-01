@@ -1,8 +1,11 @@
 // Automated unit tests for VDS pure C++17 core (zero Unreal Engine dependencies).
+#include "Core/BotAim.h"
 #include "Core/ChainReactionScorer.h"
 #include "Core/ChallengeRules.h"
 #include "Core/CityDetail.h"
 #include "Core/DeformationLattice.h"
+#include "Core/FarTraffic.h"
+#include "Core/TrafficFeed.h"
 #include "Core/InjuryModel.h"
 #include "Core/ScenarioModel.h"
 #include "Core/TrafficLODSimulator.h"
@@ -11,11 +14,13 @@
 #include "Core/VehicleParts.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1124,6 +1129,177 @@ namespace
 			Check(bOpen && Run.GetEndReason() == End::NoCrash && !Run.ConsumeFinalBlast(), "Rush Hour with no wreck ends only when time is up");
 		}
 		{
+			// Parked after the first crash: what runs into the wreck by itself scores for a while, then not at all.
+			VDS::ChallengeRun Run = StartRun(Mode::RushHour, 0);
+			const float Chain = Run.GetSpec().ChainSeconds;
+			const VDS::Vec3 Ahead(1.0f, 0.0f, 0.0f);
+			const VDS::Vec3 Still, Driving(800.0f, 0.0f, 0.0f);
+			Damage(Run, 1);
+			Advance(Run, Chain - 0.5f);
+			Damage(Run, 2);
+			const bool bCounts = Run.GetWrecks() == 2 && Run.IsChainLive();
+			Advance(Run, 1.0f);
+			const double Before = Run.GetScore();
+			for (uint32_t Id = 3; Id <= 12; ++Id)
+			{
+				Damage(Run, Id, 0.4f);
+				Run.NoteContact(Id, {}, { -1900.0f, 0.0f, 0.0f }, Ahead);
+			}
+			Check(bCounts && !Run.IsChainLive() && Run.GetScore() == Before && Run.GetWrecks() == 2 && Run.GetBlastsHeld() == 0,
+				"In Rush Hour crashes stop scoring, and earning blasts, soon after the player's last hit");
+
+			// Creeping with the throttle held: run into from behind and the side, and shoved into the next one.
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(20, { 310.0f, 0.0f, 0.0f }, { 1900.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f });
+			Run.NoteContact(21, { 310.0f, 0.0f, 0.0f }, { 0.0f, 1900.0f, 0.0f }, { 0.0f, -1.0f, 0.0f });
+			Run.NoteContact(22, { 1100.0f, 0.0f, 0.0f }, Still, Ahead);
+			const bool bShoved = !Run.IsChainLive();
+			Advance(Run, 2.0f);
+			Run.NoteContact(23, { 200.0f, 0.0f, 0.0f }, Still, Ahead);
+			Run.NoteContact(24, { 0.0f, 1500.0f, 0.0f }, Still, Ahead);
+			const bool bPassing = !Run.IsChainLive();
+			// Crossing in front of traffic is their doing, though it is the traffic that hits; the next one within moments is not.
+			VDS::ChallengeRun Cross = Run;
+			Cross.NoteContact(41, { 900.0f, 0.0f, 0.0f }, { 0.0f, 1900.0f, 0.0f }, { 0.0f, -1.0f, 0.0f });
+			const bool bCross = Cross.IsChainLive();
+			Advance(Cross, 1.0f);
+			const float Left = Cross.GetChainLeft();
+			Cross.NoteContact(42, { 900.0f, 900.0f, 0.0f }, { 0.0f, 1900.0f, 0.0f }, { 0.0f, -1.0f, 0.0f });
+			Check(bCross && Cross.GetChainLeft() == Left, "Driving across the path of traffic is the player's hit, being pushed along by it is not");
+			// At a stand, hit by a lorry that pushes them along for two seconds and into the path of another.
+			VDS::ChallengeRun Pushed = Run;
+			for (int i = 0; i < 20; ++i)
+			{
+				Pushed.NoteInput(1.0f, false);
+				Pushed.NoteContact(43, i == 0 ? Still : VDS::Vec3(0.0f, 900.0f, 0.0f), { 0.0f, i == 0 ? 1900.0f : 900.0f, 0.0f }, { 0.0f, -1.0f, 0.0f });
+				Advance(Pushed, 0.1f);
+			}
+			Pushed.NoteContact(44, { 0.0f, 900.0f, 0.0f }, { -1900.0f, 0.0f, 0.0f }, Ahead);
+			const bool bPushed = !Pushed.IsChainLive();
+			Advance(Pushed, 5.0f); // dragging the lorry does not count as a push for ever
+			Pushed.NoteInput(1.0f, false);
+			Pushed.NoteContact(45, Driving, Still, Ahead);
+			Check(bPushed && Pushed.IsChainLive(), "What a car that is being pushed meets is not its driver's hit");
+			// Number 3 once ran into the player; driving into it later is a hit, once.
+			Run.NoteContact(3, Driving, Still, Ahead);
+			const bool bHit = Run.IsChainLive();
+			for (uint32_t Id = 3; Id <= 12; ++Id) Run.RecordDamage({ Id, false, false, 10000.0, 0.1f, 3, 0, 0.0f });
+			const bool bNoCashIn = Run.GetWrecks() == 2 && Run.GetBlastsHeld() == 0 && Run.GetScore() > Before;
+			Advance(Run, Chain + 0.5f);
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(3, Driving, Still, Ahead);
+			const bool bOnce = !Run.IsChainLive();
+			Run.NoteContact(22, Driving, { -700.0f, 0.0f, 0.0f }, Ahead);
+			Damage(Run, 22);
+			const bool bHeadOn = Run.IsChainLive();
+			Advance(Run, Chain + 0.5f);
+			// At rest against a wreck that is rammed, and so jolted into the next; then nudging traffic at its own speed.
+			Run.NoteInput(1.0f, false);
+			Run.NoteVelocity(Still, 0.033f);
+			Run.NoteVelocity({ 30.0f, 0.0f, 0.0f }, 0.033f);
+			Run.NoteVelocity(Driving, 0.033f);
+			Run.NoteContact(25, Driving, Still, Ahead);
+			const bool bJolted = !Run.IsChainLive();
+			Advance(Run, 2.0f);
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(26, { 1950.0f, 0.0f, 0.0f }, { 1900.0f, 0.0f, 0.0f }, Ahead);
+			const bool bNudge = !Run.IsChainLive();
+			// Pulling away hard is no shove, and nor is the kick of a blast.
+			for (float Speed = 800.0f; Speed < 1500.0f; Speed += 40.0f) Run.NoteVelocity({ Speed, 0.0f, 0.0f }, 0.033f);
+			for (const float Frame : { 0.016f, 0.045f, 0.1f }) // with nitro, at any frame rate
+			{
+				for (float Speed = 0.0f; Speed < 3000.0f; Speed += 3600.0f * Frame) Run.NoteVelocity({ Speed, 0.0f, 0.0f }, Frame);
+			}
+			Run.NoteContact(27, Driving, Still, Ahead);
+			Check(bHeadOn && bJolted && bNudge && Run.IsChainLive(), "A jolt into another vehicle is not the player's hit, nor is a nudge at its own speed");
+			Check(bShoved && bPassing && bHit && bOnce && Run.IsChainLive() && Run.GetWrecks() == 3,
+				"Only driving into another vehicle starts them scoring again, not being run into, shoved or passing by");
+			Check(bNoCashIn, "What was wrecked while nothing scored earns no wreck bonus or blast later");
+			Run.ForgetVehicle(22);
+			Advance(Run, Chain + 0.5f);
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(22, Driving, Still, Ahead);
+			Check(Run.IsChainLive(), "A vehicle with the id of one taken away can be hit afresh");
+			for (uint32_t Id = 30; Id <= 34; ++Id) Damage(Run, Id);
+			Advance(Run, Chain + 0.5f);
+			const bool bDead = !Run.IsChainLive() && Run.GetBlastsHeld() == 1;
+			const bool bBlast = Run.TryBlast();
+			Check(bDead && bBlast && Run.IsChainLive() && std::fabs(Run.GetChainLeft() - Chain) < 0.01f, "So does a blast");
+			Advance(Run, 90.0f - Run.GetElapsed() + 0.2f);
+			const int Wrecks = Run.GetWrecks();
+			Damage(Run, 40);
+			Check(Run.IsFinalSettle() && !Run.IsChainLive() && Run.GetWrecks() == Wrecks, "With nothing scoring when time runs out, the last blast scores nothing");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::RushHour, 0);
+			const float Chain = Run.GetSpec().ChainSeconds;
+			const VDS::Vec3 Ahead(1.0f, 0.0f, 0.0f), Driving(800.0f, 0.0f, 0.0f);
+			Run.NoteContact(1, Driving, {}, Ahead);
+			for (uint32_t Id = 1; Id <= 4; ++Id) Damage(Run, Id);
+			const bool bLive = !Run.CanTakeFreshCar();
+			Advance(Run, Chain + 0.5f);
+			Run.TryBlast();
+			Advance(Run, Chain + 0.5f);
+			const bool bCan = Run.CanTakeFreshCar();
+			Run.NoteFreshCar();
+			const bool bOnce = !Run.CanTakeFreshCar();
+			Advance(Run, 10.5f);
+			const bool bMissed = Run.CanTakeFreshCar();
+			Run.NoteFreshCar();
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(1, Driving, {}, Ahead);
+			Check(bLive && bCan && bOnce && bMissed && Run.IsChainLive() && Run.GetFreshCars() == 2,
+				"A fresh car can be had once nothing scores, and any vehicle it hits counts afresh");
+			VDS::ChallengeRun Wall = DrivenRun(Mode::RushHour, 0);
+			Advance(Wall, 9.0f);
+			const bool bEarly = Wall.CanTakeFreshCar();
+			Advance(Wall, 2.0f);
+			Check(!bEarly && Wall.CanTakeFreshCar() && !StartRun(Mode::PileUp, 0).CanTakeFreshCar(), "So can one in place of a car stuck before it met any traffic");
+			Advance(Run, 90.0f - Run.GetElapsed() - 1.0f);
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(2, Driving, {}, Ahead);
+			Advance(Run, 3.0f);
+			const int Wrecks = Run.GetWrecks();
+			Damage(Run, 40);
+			Check(Run.IsFinalSettle() && Run.GetWrecks() == Wrecks + 1 && !Run.CanTakeFreshCar(), "Crashes that score when time runs out go on scoring to the end");
+		}
+		{
+			// A touch too light to wreck anything, and only later a crash.
+			VDS::ChallengeRun Run = StartRun(Mode::RushHour, 0);
+			Advance(Run, 10.0f);
+			Damage(Run, 1);
+			const bool bLive = Run.GetState() == State::Live && Run.GetWrecks() == 0;
+			Advance(Run, 90.0f);
+			Check(bLive && Run.GetEndReason() == End::TimeUp, "A crash that does not score still makes it a run");
+		}
+		{
+			const auto BoxAt = [](float X, float Y, float HalfLength, bool bAcross)
+			{
+				VDS::OrientedBox Box{ { X, Y, 0.0f }, { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } }, { HalfLength, 100.0f, 80.0f } };
+				if (bAcross)
+				{
+					Box.Axis[0] = { 0.0f, 1.0f, 0.0f };
+					Box.Axis[1] = { -1.0f, 0.0f, 0.0f };
+				}
+				return Box;
+			};
+			// Into the side of a lorry near its nose, then the nose of a car straight ahead and behind.
+			const VDS::Vec3 Side = VDS::ContactDirection(BoxAt(700.0f, -320.0f, 225.0f, true), BoxAt(0.0f, 0.0f, 825.0f, false));
+			const VDS::Vec3 Front = VDS::ContactDirection(BoxAt(0.0f, 0.0f, 225.0f, false), BoxAt(455.0f, 60.0f, 225.0f, false));
+			const VDS::Vec3 Back = VDS::ContactDirection(BoxAt(0.0f, 0.0f, 225.0f, false), BoxAt(-455.0f, 60.0f, 225.0f, false));
+			Check(Side.y > 0.99f && Front.x > 0.99f && Back.x < -0.99f, "The direction of a contact is across the faces that meet");
+		}
+		for (const Mode Each : { Mode::PileUp, Mode::Roadblock })
+		{
+			VDS::ChallengeRun Run = StartRun(Each, 0);
+			Damage(Run, 1);
+			VDS::ChallengeFacts Busy;
+			Busy.bDamagedMoving = Busy.bTrafficInbound = true;
+			Advance(Run, 30.0f, Busy);
+			Damage(Run, 2);
+			Check(Run.GetWrecks() == 2, "Crashes go on scoring in the other modes");
+		}
+		{
 			VDS::ChallengeRun Run = StartRun(Mode::PileUp, 0);
 			const VDS::ChallengeSpec& S = Run.GetSpec();
 			Run.RecordDamage({ 1, false, false, S.Medals[0], 1.0f, 0, 0, 0.0f });
@@ -1131,6 +1307,8 @@ namespace
 				"Medal and the amount to the next one");
 			Run.RecordDamage({ 2, false, false, S.Medals[3], 1.0f, 0, 0, 0.0f });
 			Check(Run.GetMedal() == VDS::ChallengeMedal::Platinum && Run.GetToNextMedal() == 0.0, "Platinum is the last medal");
+			Check(VDS::MedalForScore(S, 0.0) == 0 && VDS::MedalForScore(S, S.Medals[0]) == 1 && VDS::MedalForScore(S, S.Medals[2] - 1.0) == 2
+				&& VDS::MedalForScore(S, S.Medals[3] * 2.0) == 4, "A saved score gives the same medal as a run");
 		}
 		{
 			VDS::OrientedBox A{ { 0.0f, 0.0f, 0.0f }, { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } }, { 200.0f, 90.0f, 70.0f } };
@@ -1399,6 +1577,75 @@ namespace
 		Check(Holes == 0, "From every distance a tower of 50 to 400 m has its walls or its box", std::to_string(Holes).c_str());
 	}
 
+	void TestCityBackWall()
+	{
+		using namespace VDS;
+		std::vector<CityPiece> Pieces;
+		std::vector<bool> Expected;
+		// Walls of pieces 3 m square and 30 cm thick, up to Height, from Base.
+		const auto FlatWall = [&](float X0, float X1, float Y, float Base, float Height, bool bHidden)
+		{
+			for (float X = X0; X < X1 - 1.0f; X += 300.0f)
+				for (float Z = Base; Z < Height; Z += 300.0f)
+				{
+					Pieces.push_back({ X, X + 300.0f, Y - 15.0f, Y + 15.0f, Z, Z + 300.0f });
+					Expected.push_back(bHidden);
+				}
+		};
+		const auto SideWall = [&](float X, float Y0, float Y1, float Base, float Height)
+		{
+			for (float Y = Y0; Y < Y1 - 1.0f; Y += 300.0f)
+				for (float Z = Base; Z < Height; Z += 300.0f)
+				{
+					Pieces.push_back({ X - 15.0f, X + 15.0f, Y, Y + 300.0f, Z, Z + 300.0f });
+					Expected.push_back(false);
+				}
+		};
+		// A plain tower, with its roof.
+		FlatWall(0.0f, 3000.0f, 0.0f, 0.0f, 6000.0f, false);
+		FlatWall(0.0f, 3000.0f, 3000.0f, 0.0f, 6000.0f, true);
+		SideWall(0.0f, 0.0f, 3000.0f, 0.0f, 6000.0f);
+		SideWall(3000.0f, 0.0f, 3000.0f, 0.0f, 6000.0f);
+		Pieces.push_back({ 0.0f, 3000.0f, 0.0f, 1500.0f, 6000.0f, 6030.0f });
+		Expected.push_back(false);
+		Check(FindCityBackWall(Pieces) == Expected, "A plain tower loses its back wall and nothing else");
+
+		// An L: the wing at the right starts half way back, so its front shows, and so does a tower set back on a podium.
+		Pieces.clear();
+		Expected.clear();
+		FlatWall(0.0f, 1500.0f, 0.0f, 0.0f, 3000.0f, false);
+		FlatWall(1500.0f, 3000.0f, 1500.0f, 0.0f, 3000.0f, false);
+		FlatWall(0.0f, 3000.0f, 3000.0f, 0.0f, 3000.0f, true);
+		FlatWall(0.0f, 3000.0f, 2100.0f, 3000.0f, 6000.0f, false);
+		FlatWall(0.0f, 3000.0f, 3000.0f, 3000.0f, 6000.0f, true);
+		Check(FindCityBackWall(Pieces) == Expected, "Fronts that stand back from the road are kept");
+
+		// Two slabs, one behind the other: between them the far one's front shows from the side.
+		Pieces.clear();
+		Expected.clear();
+		FlatWall(0.0f, 3000.0f, 0.0f, 0.0f, 3000.0f, false);
+		FlatWall(0.0f, 3000.0f, 900.0f, 0.0f, 3000.0f, false);
+		FlatWall(0.0f, 3000.0f, 2100.0f, 0.0f, 3000.0f, false);
+		FlatWall(0.0f, 3000.0f, 3000.0f, 0.0f, 3000.0f, true);
+		// A thin free-standing screen has no back to lose.
+		FlatWall(6000.0f, 9000.0f, 0.0f, 0.0f, 3000.0f, false);
+		FlatWall(6000.0f, 9000.0f, 200.0f, 0.0f, 3000.0f, false);
+		Check(FindCityBackWall(Pieces) == Expected, "Of two slabs only the last wall goes, and a thin screen stays whole");
+		Check(FindCityBackWall({}).empty(), "A tower of no pieces is no trouble");
+
+		// At the back a slanting panel, one turned a little, and a corner block take part of a side with them.
+		Pieces.clear();
+		Expected.clear();
+		FlatWall(0.0f, 3000.0f, 0.0f, 0.0f, 3000.0f, false);
+		Pieces.push_back({ 0.0f, 290.0f, 2900.0f, 3050.0f, 0.0f, 300.0f });
+		Pieces.back().bSquare = false;
+		Pieces.push_back({ 300.0f, 580.0f, 2850.0f, 2980.0f, 300.0f, 600.0f });
+		Pieces.push_back({ 2600.0f, 3000.0f, 2800.0f, 3000.0f, 600.0f, 900.0f });
+		const std::vector<bool> Cut = FindCityBackWall(Pieces);
+		const std::size_t First = Expected.size();
+		Check(!Cut[First] && !Cut[First + 2], "Turned panels and corner blocks at the back are kept");
+	}
+
 	void TestCityDetail()
 	{
 		using namespace VDS;
@@ -1437,6 +1684,7 @@ namespace
 		Check(CityUsesTower(5342) && CityUsesTower(CityMaxTowerInstances) && !CityUsesTower(23669),
 			"The cheap city leaves out towers of very many pieces");
 		TestCityWallsMeetBoxes();
+		TestCityBackWall();
 	}
 
 	void TestHills()
@@ -1644,37 +1892,937 @@ namespace
 		Check(Overlaps == 0, "Rebuilt layouts never overlap what the player placed", std::to_string(Overlaps).c_str());
 		Check(HeroBlocked == 0, "The player's start moves clear of what is around it", std::to_string(HeroBlocked).c_str());
 	}
+
+	/** True when no two shown cars in a lane overlap. */
+	bool FarCarsApart(const VDS::FarTraffic& Traffic)
+	{
+		const std::vector<VDS::FarCar>& Cars = Traffic.GetCars();
+		for (size_t i = 0; i < Cars.size(); ++i)
+		{
+			for (size_t j = i + 1; j < Cars.size(); ++j)
+			{
+				if (!Cars[i].bShown || !Cars[j].bShown || Cars[i].Lane != Cars[j].Lane) continue;
+				if (std::abs(Cars[i].X - Cars[j].X) < (Cars[i].LengthCm + Cars[j].LengthCm) * 0.5 - 0.01) return false;
+			}
+		}
+		return true;
+	}
+
+	bool FarCarsInWindow(const VDS::FarTraffic& Traffic, float CameraX)
+	{
+		const double Camera = std::min(std::max(CameraX, VDS::Road::MinX), VDS::Road::MaxX);
+		for (const VDS::FarCar& Car : Traffic.GetCars())
+		{
+			if (!Car.bShown) continue;
+			if (std::abs(Car.X - Camera) > VDS::FarWindowCm + 0.01) return false;
+			if (Car.X < VDS::Road::MinX - 0.01 || Car.X > VDS::Road::MaxX + 0.01) return false;
+		}
+		return true;
+	}
+
+	int FarShown(const VDS::FarTraffic& Traffic)
+	{
+		int Shown = 0;
+		for (const VDS::FarCar& Car : Traffic.GetCars()) Shown += Car.bShown ? 1 : 0;
+		return Shown;
+	}
+
+	void TestMarkedVehicle()
+	{
+		using namespace VDS;
+		const double Expected[Layouts::Count] = { 180000.0, 180000.0, 80000.0, 120000.0, 30000.0, 80000.0, 120000.0 };
+		const char* Names[Layouts::Count] = { "T-Bone", "Slip-Road", "Pile-up", "Gridlock", "Head-On", "Convoy", "Stress" };
+		for (int Layout = 0; Layout < Layouts::Count; ++Layout)
+		{
+			const std::string Name = Names[Layout];
+			Check(GetChallengeSpec(ChallengeMode::PileUp, Layout).TargetBonus == Expected[Layout], (Name + ": the bonus is 40% of bronze").c_str());
+
+			const LayoutSettings Standard = GetStandardSettings(Layout);
+			std::vector<Size2> Sizes;
+			const TrafficPlan Plan = BuildLayout(Layout, Standard.Vehicles, Standard.SpeedKmh, Sizes);
+			const LayoutVehicle& Player = Plan.Vehicles[0];
+			std::vector<TargetCandidate> All;
+			for (size_t i = 1; i < Plan.Vehicles.size(); ++i)
+			{
+				const LayoutVehicle& V = Plan.Vehicles[i];
+				All.push_back({ static_cast<uint32_t>(i), V.X, V.Y, V.YawDeg, V.SpeedShare * Standard.SpeedKmh / 3.6f,
+					false, V.SpeedShare <= 0.0f, Sizes[i].X, Sizes[i].Y });
+			}
+			auto Pick = [&](int Attempt)
+			{
+				return PickTarget(All.data(), All.size(), Player.X, Player.Y, Player.YawDeg, Layout, Attempt);
+			};
+
+			// Every mark over a full cycle of attempts: nothing parked in the way, and at a junction due at the right time.
+			const bool bJunction = Layout == Layouts::TBone || Layout == Layouts::SlipRoad;
+			bool bOpen = true, bTimed = true, bLasting = true, bAgain = true;
+			for (int Attempt = 0; Attempt <= static_cast<int>(All.size()); ++Attempt)
+			{
+				const uint32_t Id = Pick(Attempt);
+				if (Id == 0) { bOpen = false; continue; }
+				const TargetCandidate& V = All[Id - 1];
+				for (const TargetCandidate& Wall : All)
+				{
+					if (!Wall.bParked || Wall.X >= V.X || Wall.X <= Player.X) continue;
+					const LayoutBox Box{ Wall.X, Wall.Y, Wall.HeadingDeg, { Wall.HalfLengthCm, Wall.HalfWidthCm } };
+					// A car's width of the lane, all the way from the player to the marked vehicle.
+					const LayoutBox Lane{ (Player.X + V.X) * 0.5f, V.Y, 0.0f, { (V.X - Player.X) * 0.5f, 90.0f } };
+					bOpen &= !BoxesTouch(Box, Lane, 0.0f);
+				}
+				if (!bJunction)
+				{
+					// None of the standard layouts has to fall back on one that is soon gone.
+					if (std::cos(V.HeadingDeg * 3.14159265f / 180.0f) < 0.0f) bLasting &= V.X - Player.X >= V.SpeedMps * 500.0f - 0.01f;
+					// Driven past before anything is touched: the next mark is ahead of the player again.
+					const float Past = V.X + 1100.0f;
+					bAgain &= IsMarkLeftBehind(Past, Player.Y, Player.YawDeg, V.X, V.Y, Layout)
+						&& !IsMarkLeftBehind(V.X + 900.0f, Player.Y, Player.YawDeg, V.X, V.Y, Layout);
+					const uint32_t Next = PickTarget(All.data(), All.size(), Past, Player.Y, Player.YawDeg, Layout, Attempt);
+					bAgain &= Next != Id && (Next == 0 || All[Next - 1].X > Past);
+					continue;
+				}
+				const float Heading = Player.YawDeg * 3.14159265f / 180.0f;
+				const float PlayerCm = (V.Y - Player.Y) / std::sin(Heading);
+				const float Theirs = (Player.X + PlayerCm * std::cos(Heading) - V.X) / (V.SpeedMps * 100.0f);
+				const float Mine = 1.5f + PlayerCm / (60.0f / 3.6f * 100.0f);
+				bTimed &= Theirs >= 0.6f * Mine - 0.01f && Theirs <= 1.6f * Mine + 0.01f;
+			}
+			Check(bOpen, (Name + ": nothing parked stands before a marked vehicle").c_str());
+			if (!bJunction)
+			{
+				Check(bLasting, (Name + ": no oncoming mark is gone within 5 s").c_str());
+				Check(bAgain, (Name + ": a mark left behind gives way to one ahead").c_str());
+			}
+			if (bJunction) Check(bTimed, (Name + ": every mark crosses when the player can be there").c_str());
+
+			std::set<uint32_t> Marked;
+			bool bFine = true, bDiffers = true, bSame = true;
+			for (int Attempt = 0; Attempt < 40; ++Attempt)
+			{
+				const uint32_t Id = Pick(Attempt);
+				Marked.insert(Id);
+				bSame &= Pick(Attempt) == Id;
+				bDiffers &= Pick(Attempt + 1) != Id;
+				if (Id == 0) { bFine = false; continue; }
+				const TargetCandidate& V = All[Id - 1];
+				bFine &= !V.bParked;
+				if (std::fabs(Player.Y) <= Road::HalfW) bFine &= NearLaneIndex(V.Y) != NearLaneIndex(Player.Y) && V.X > Player.X;
+			}
+			std::cout << "  " << Name << ": " << Marked.size() << " vehicles take turns\n";
+			Check(bFine, (Name + ": the marked vehicle is moving traffic, ahead and out of the player's lane").c_str());
+			Check(bSame && (Marked.size() < 2 || bDiffers), (Name + ": the same attempt gives the same mark, the next another").c_str());
+
+			// The order the vehicles are listed in makes no difference.
+			std::vector<TargetCandidate> Turned(All.rbegin(), All.rend());
+			Check(PickTarget(Turned.data(), Turned.size(), Player.X, Player.Y, Player.YawDeg, Layout, 3) == Pick(3),
+				(Name + ": picking does not depend on the order").c_str());
+		}
+
+		// A player in lane 1 at the start of the road.
+		auto At = [](uint32_t Id, float X, int Lane, bool bDamaged = false, bool bParked = false)
+		{
+			return TargetCandidate{ Id, X, Road::LaneY[Lane], 0.0f, bParked ? 0.0f : 20.0f, bDamaged, bParked };
+		};
+		auto Pick = [](const std::vector<TargetCandidate>& Vehicles, int Attempt)
+		{
+			return PickTarget(Vehicles.data(), Vehicles.size(), 0.0f, Road::LaneY[1], 0.0f, Layouts::Pileup, Attempt);
+		};
+		Check(Pick({ At(1, 1000.0f, 1), At(2, 5000.0f, 2) }, 0) == 2, "The player's own lane is passed over");
+		Check(Pick({ At(1, 1000.0f, 1), At(2, -5000.0f, 2) }, 0) == 1, "The player's own lane only when nothing else is ahead");
+		Check(Pick({ At(1, -1000.0f, 0) }, 0) == 0 && Pick({}, 0) == 0, "Nothing ahead, nothing marked");
+		Check(Pick({ At(1, 900.0f, 0, true), At(2, 950.0f, 2, false, true), At(3, 5000.0f, 3) }, 0) == 3,
+			"Damaged and parked vehicles are passed over");
+		Check(Pick({ At(1, 900.0f, 0, false, true) }, 0) == 1, "Parked traffic can be marked when all of it is parked");
+
+		TargetCandidate Wall = At(1, 2000.0f, 2, false, true);
+		Wall.HeadingDeg = 90.0f;
+		Wall.HalfLengthCm = 300.0f;
+		Wall.HalfWidthCm = 120.0f;
+		Check(Pick({ Wall, At(2, 5000.0f, 2), At(3, 9000.0f, 0) }, 0) == 3, "One behind a parked vehicle across its lane is not marked");
+		Check(Pick({ Wall, At(2, 1000.0f, 2), At(3, 9000.0f, 0) }, 0) == 2, "One short of the parked vehicle can be");
+
+		auto Coming = [&At](uint32_t Id, float X)
+		{
+			TargetCandidate V = At(Id, X, 2);
+			V.HeadingDeg = 180.0f;
+			return V;
+		};
+		Check(Pick({ Coming(1, 6000.0f), At(2, 5000.0f, 3) }, 0) == 2 && Pick({ Coming(1, 6000.0f), At(2, 5000.0f, 3) }, 1) == 2,
+			"An oncoming vehicle soon past is passed over");
+		Check(Pick({ Coming(1, 12000.0f) , Coming(2, 6000.0f) }, 0) == 1, "One with 5 s still to come is marked first");
+		Check(Pick({ Coming(1, 6000.0f) }, 0) == 1, "One soon past is marked when none other fits");
+		Check(!IsMarkLeftBehind(0.0f, -3200.0f, 90.0f, -5000.0f, -5000.0f, Layouts::TBone), "Junction marks come round again");
+
+		// At the T-Bone junction nothing due at the right time: the nearest still coming.
+		const LayoutVehicle Hero = GetHeroStart(Layouts::TBone);
+		const std::vector<TargetCandidate> Far = { At(1, -60000.0f, 0), At(2, -30000.0f, 1), At(3, 9000.0f, 2) };
+		Check(PickTarget(Far.data(), Far.size(), Hero.X, Hero.Y, Hero.YawDeg, Layouts::TBone, 0) == 2,
+			"With none due in time, the nearest one still coming is marked");
+
+		auto Wreck = [](ChallengeRun& Run, uint32_t Id)
+		{
+			ChallengeDamage Damage;
+			Damage.VehicleId = Id;
+			Damage.BaseValue = 10000.0;
+			Damage.AddedRatio = 0.5f;
+			Run.RecordDamage(Damage);
+		};
+		ChallengeRun Run = DrivenRun(ChallengeMode::PileUp, 0);
+		Run.SetTarget(2);
+		Wreck(Run, 2);
+		Check(!Run.IsTargetWrecked() && Run.GetScore() == 0.0, "No bonus before the player is involved");
+		Run.SetInvolved();
+		Wreck(Run, 1);
+		const double Before = Run.GetScore();
+		Check(!Run.IsTargetWrecked() && Run.GetTargetBonus() == 0.0, "Another wreck earns no bonus");
+		Wreck(Run, 2);
+		const double Earned = Run.GetScore() - Before;
+		// Half of 10,000 in damage, 5,000 for the wreck and the bonus.
+		Check(Run.IsTargetWrecked() && Run.GetTargetBonus() == 180000.0 && std::fabs(Earned - 190000.0) < 0.01,
+			"Wrecking the marked vehicle adds the bonus");
+		Wreck(Run, 2);
+		Run.SetTarget(3);
+		Wreck(Run, 3);
+		Check(Run.GetTarget() == 2 && Run.GetTargetBonus() == 180000.0, "The bonus is given once");
+
+		ChallengeRun Other = DrivenRun(ChallengeMode::RushHour, 0);
+		Other.SetTarget(2);
+		Other.SetInvolved();
+		Wreck(Other, 2);
+		Check(Other.GetSpec().TargetBonus == 0.0 && !Other.IsTargetWrecked(), "Only Pile-Up marks a vehicle");
+	}
+
+	// A drive at a layout's traffic until the first thing touched: a plain car, everything else carrying on as it started.
+	// `aim` steers with the same random errors as the test bot; `flat` is full throttle and straight. True for the mark.
+	// Off the junctions a mark left behind is replaced, as in the game.
+	bool TouchesMarkFirst(int Layout, int Seed, bool bAim)
+	{
+		using namespace VDS;
+		constexpr float Tick = 1.0f / 30.0f;
+		const LayoutSettings Standard = GetStandardSettings(Layout);
+		std::vector<Size2> Sizes;
+		const TrafficPlan Plan = BuildLayout(Layout, Standard.Vehicles, Standard.SpeedKmh, Sizes);
+		const LayoutVehicle& Player = Plan.Vehicles[0];
+		std::vector<TargetCandidate> Candidates;
+		std::vector<BotObject> Objects;
+		for (size_t i = 1; i < Plan.Vehicles.size(); ++i)
+		{
+			const LayoutVehicle& V = Plan.Vehicles[i];
+			const float Speed = V.SpeedShare * Standard.SpeedKmh / 3.6f;
+			Candidates.push_back({ static_cast<uint32_t>(i), V.X, V.Y, V.YawDeg, Speed, false, V.SpeedShare <= 0.0f, Sizes[i].X, Sizes[i].Y });
+			const float Angle = V.YawDeg * 3.14159265f / 180.0f;
+			const float Along = Speed * 100.0f;
+			Objects.push_back({ { V.X, V.Y, V.YawDeg, Sizes[i] }, std::cos(Angle) * Along, std::sin(Angle) * Along, false });
+		}
+		for (const LayoutProp& P : Plan.Props) Objects.push_back({ { P.X, P.Y, P.YawDeg, GetPropHalfSize(P.Type) }, 0.0f, 0.0f, false });
+		uint32_t Mark = PickTarget(Candidates.data(), Candidates.size(), Player.X, Player.Y, Player.YawDeg, Layout, Seed);
+		if (Mark == 0) return false;
+		Objects[Mark - 1].bMark = true;
+
+		const bool bJunction = Layout == Layouts::TBone || Layout == Layouts::SlipRoad;
+		std::mt19937 Random(static_cast<unsigned>(Seed) * 77u + 5u);
+		auto Between = [&Random](float A, float B) { return A + (B - A) * static_cast<float>(Random() % 10000) / 10000.0f; };
+		BotAimInput In;
+		In.Car = { Player.X, Player.Y, Player.YawDeg, 0.0f, 0.0f };
+		In.Half = Sizes[0];
+		In.StartX = Player.X;
+		In.StartY = Player.Y;
+		In.StartYawDeg = Player.YawDeg;
+		In.Layout = Layout;
+		// On the Head-On layout, as slow to set off as a person may be.
+		const bool bSlow = Layout == Layouts::HeadOn;
+		In.DelaySeconds = bAim ? Between(bSlow ? 0.3f : 0.0f, bSlow ? 3.0f : 0.6f) : 0.0f;
+
+		BotAimCommand Command;
+		float SetOffAt = bJunction && bAim ? -1.0f : In.DelaySeconds;
+		float Error = 0.0f, Wanted = 0.0f, ErrorWait = 0.0f, PlanWait = 0.0f;
+		for (int Frame = 0; Frame < 900; ++Frame)
+		{
+			const float Time = static_cast<float>(Frame) * Tick;
+			In.bWaiting = SetOffAt < 0.0f;
+			const bool bGo = SetOffAt >= 0.0f && Time >= SetOffAt;
+			PlanWait -= Tick;
+			if (bAim && PlanWait <= 0.0f && (bGo || In.bWaiting))
+			{
+				PlanWait = In.bWaiting ? 0.0f : 0.09f;
+				Command = PlanAim(In, Objects, Command);
+				if (In.bWaiting && (Command.bSetOff || Time >= 20.0f))
+				{
+					SetOffAt = Time + In.DelaySeconds;
+					PlanWait = 0.0f;
+				}
+			}
+			if (bGo)
+			{
+				float Steer = 0.0f;
+				if (bAim)
+				{
+					ErrorWait -= Tick;
+					if (ErrorWait <= 0.0f)
+					{
+						Wanted = Between(-0.2f, 0.2f);
+						ErrorWait = Between(0.5f, 1.5f);
+					}
+					Error += (Wanted - Error) * std::min(1.0f, Tick * 2.0f);
+					Steer = AimSteer(In, Command.Offset) + Error;
+				}
+				StepBotCar(In.Car, Steer, bAim ? Command.Throttle : 1.0f, In.Friction, Tick);
+			}
+
+			const LayoutBox Own{ In.Car.X, In.Car.Y, In.Car.YawDeg, In.Half };
+			for (BotObject& Object : Objects)
+			{
+				Object.Box.X += Object.VelX * Tick;
+				Object.Box.Y += Object.VelY * Tick;
+				// Junction traffic comes round again.
+				if (bJunction && Object.VelX > 0.0f && Object.Box.X > Plan.LoopMinX + Plan.LoopLength
+					&& std::fabs(Object.Box.X - In.Car.X) >= 10000.0f)
+				{
+					Object.Box.X -= Plan.LoopLength;
+				}
+			}
+			for (const BotObject& Object : Objects)
+			{
+				if (BoxesTouch(Own, Object.Box, 0.0f)) return Object.bMark;
+			}
+			if (Mark != 0 && IsMarkLeftBehind(In.Car.X, In.Car.Y, Player.YawDeg, Objects[Mark - 1].Box.X, Objects[Mark - 1].Box.Y, Layout))
+			{
+				for (size_t i = 0; i < Candidates.size(); ++i)
+				{
+					Candidates[i].X = Objects[i].Box.X;
+					Candidates[i].Y = Objects[i].Box.Y;
+				}
+				Objects[Mark - 1].bMark = false;
+				Mark = PickTarget(Candidates.data(), Candidates.size(), In.Car.X, In.Car.Y, Player.YawDeg, Layout, Seed);
+				if (Mark != 0) Objects[Mark - 1].bMark = true;
+			}
+			if (!bJunction && std::fabs(In.Car.Y) + In.Half.Y > Road::HalfW) return false;
+		}
+		return false;
+	}
+
+	void TestBotAim()
+	{
+		const char* Names[VDS::Layouts::Count] = { "T-Bone", "Slip-Road", "Pile-up", "Gridlock", "Head-On", "Convoy", "Stress" };
+		constexpr int Seeds = 50;
+		for (int Layout = 0; Layout < VDS::Layouts::Count; ++Layout)
+		{
+			int Aimed = 0, Flat = 0;
+			for (int Seed = 0; Seed < Seeds; ++Seed)
+			{
+				Aimed += TouchesMarkFirst(Layout, Seed, true) ? 1 : 0;
+				Flat += TouchesMarkFirst(Layout, Seed, false) ? 1 : 0;
+			}
+			std::cout << "  " << Names[Layout] << ": aim touches the mark first in " << Aimed << " of " << Seeds << ", flat in " << Flat << "\n";
+			Check(Aimed * 10 >= Seeds * 4 && Aimed >= Flat * 3 / 2 + 5,
+				(std::string(Names[Layout]) + ": the aim driver mostly meets the marked vehicle, and flat out seldom does").c_str());
+		}
+	}
+
+	struct FeedResult
+	{
+		float LongestWait = 0.0f; // between two vehicles reaching the player
+		int Most = 0;
+		bool bClear = true;
+		int Wrecks = 0;
+	};
+
+	// Traffic drives into whatever stands in its lane. A player who stands still has the road blocked beside them.
+	FeedResult RunFeed(int Layout, float PlayerX, float PlayerSpeed, bool bFeed, float SpeedKmh = 70.0f,
+		float ViewSide = 1.0f, const std::vector<VDS::FeedVehicle>* OldPile = nullptr)
+	{
+		const float Cruise = SpeedKmh / 3.6f;
+		const int Count = VDS::GetStandardSettings(Layout).Vehicles;
+		std::vector<VDS::FeedVehicle> Cars;
+		for (const VDS::LayoutVehicle& V : VDS::DesignLayout(Layout, Count, Cruise * 3.6f, VDS::VehicleCategory::SUV).Vehicles)
+		{
+			if (!V.bPlayer) Cars.push_back({ V.X, V.Y, Cruise, true, false });
+		}
+		const int Max = static_cast<int>(Cars.size()) + VDS::FeedExtraVehicles;
+		if (OldPile) Cars = *OldPile; // everything wrecked already
+		FeedResult Out;
+		float Wait = 0.0f, Since = 0.0f;
+		int Turn = 0;
+		const float Dt = 0.25f;
+		for (float T = 0.0f; T < 90.0f; T += Dt)
+		{
+			PlayerX += PlayerSpeed * 100.0f * Dt;
+			if (PlayerX < VDS::Road::MinX + 15000.0f || PlayerX > VDS::Road::MaxX - 15000.0f) break; // nothing can come from past the end
+			bool bNews = false;
+			for (VDS::FeedVehicle& V : Cars)
+			{
+				if (!V.bCruising) continue;
+				const float Before = V.X;
+				V.X += V.SpeedMps * 100.0f * Dt;
+				const float PlayerBefore = PlayerX - PlayerSpeed * 100.0f * Dt;
+				if (PlayerSpeed != 0.0f && (Before < PlayerBefore) != (V.X < PlayerX)) bNews = true;
+				bool bHit = PlayerSpeed == 0.0f && Before < PlayerX && V.X >= PlayerX;
+				for (const VDS::FeedVehicle& W : Cars)
+				{
+					if (!W.bCruising && std::abs(W.Y - V.Y) < 200.0f && Before < W.X && V.X > W.X - 480.0f) bHit = true;
+				}
+				if (!bHit) continue;
+				V.X = std::max(Before, V.X - 480.0f);
+				V.bCruising = false;
+				V.SpeedMps = 0.0f;
+				// Into the pile round the player, or anywhere they can see.
+				bNews |= std::abs(V.X - PlayerX) < 4500.0f || ((V.X - PlayerX) * ViewSide > 0.0f && std::abs(V.X - PlayerX) < 30000.0f);
+				++Out.Wrecks;
+			}
+			Wait = bNews ? 0.0f : Wait + Dt;
+			Out.LongestWait = std::max(Out.LongestWait, Wait);
+			Since += Dt;
+			if (bFeed)
+			{
+				for (VDS::FeedVehicle& V : Cars) V.bInView = (V.X - PlayerX) * ViewSide > 0.0f;
+				const VDS::FeedStep Step = VDS::PlanTrafficFeed(Cars, PlayerX, PlayerSpeed, Cruise, Max, Turn, PlayerX - ViewSide * 600.0f, Since >= VDS::FeedIntervalSec);
+				if (Step.What == VDS::FeedStep::Kind::Clear)
+				{
+					Out.bClear &= !Cars[Step.Index].bFixed && !Cars[Step.Index].bCruising
+						&& (!Cars[Step.Index].bInView || std::abs(Cars[Step.Index].X - PlayerX) > VDS::FeedWreckFarCm);
+					Cars.erase(Cars.begin() + Step.Index);
+				}
+				else if (Step.What == VDS::FeedStep::Kind::Pace)
+				{
+					Since = 0.0f;
+					++Turn;
+					Cars[Step.Index].SpeedMps = Step.SpeedMps;
+				}
+				else if (Step.What != VDS::FeedStep::Kind::None)
+				{
+					Since = 0.0f;
+					++Turn;
+					if (Step.What != VDS::FeedStep::Kind::Add) Cars.erase(Cars.begin() + Step.Index);
+					for (const VDS::FeedVehicle& V : Cars)
+					{
+						Out.bClear &= std::abs(V.Y - Step.LaneY) > 200.0f || std::abs(V.X - Step.X) >= VDS::FeedClearCm;
+					}
+					Out.bClear &= std::abs(Step.X - PlayerX) >= VDS::FeedMinDistanceCm - 1.0f && Step.X > VDS::Road::MinX && Step.X < VDS::Road::MaxX - VDS::EndZoneCm;
+					Cars.push_back({ Step.X, Step.LaneY, Step.SpeedMps, true, false });
+				}
+			}
+			Out.Most = std::max(Out.Most, static_cast<int>(Cars.size()));
+		}
+		return Out;
+	}
+
+	void TestTrafficFeed()
+	{
+		const char* Names[2] = { "T-Bone", "Slip road" };
+		for (int Layout = 0; Layout < 2; ++Layout)
+		{
+			const int Count = VDS::GetStandardSettings(Layout).Vehicles;
+			for (const float Speed : { 0.0f, -15.0f, -45.0f, 5.0f, 10.0f, 15.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f, 24.0f, 30.0f, 50.0f })
+			{
+				const FeedResult Without = RunFeed(Layout, 8000.0f, Speed, false);
+				const FeedResult With = RunFeed(Layout, 8000.0f, Speed, true);
+				std::cout << "  " << Names[Layout] << ", player at " << Speed << " m/s: longest wait " << Without.LongestWait << " s without the feed, "
+					<< With.LongestWait << " s with it; " << With.Wrecks << " run into something, at most " << With.Most << " vehicles\n";
+				// Standing still, or meeting traffic, is never quiet for long. One sent takes up to half a minute to reach a player near its own speed.
+				Check(With.LongestWait <= (Speed <= 0.0f ? 10.0f : 30.0f) && With.bClear && With.Most <= Count + VDS::FeedExtraVehicles + VDS::FeedLastVehicles,
+					(std::string(Names[Layout]) + ": Rush Hour traffic keeps coming, clear of other vehicles and the player").c_str());
+			}
+		}
+		// Other traffic speeds, with the player slower than, near and faster than each.
+		bool bAllSpeeds = true;
+		for (const float SpeedKmh : { 20.0f, 25.0f, 30.0f, 40.0f, 55.0f, 100.0f, 160.0f })
+		{
+			for (float Speed = -20.0f; Speed <= 50.0f; Speed += 1.0f)
+			{
+				const FeedResult Out = RunFeed(0, 8000.0f, Speed, true, SpeedKmh);
+				const bool bGood = Out.bClear && Out.LongestWait <= 31.0f;
+				if (!bGood) std::cout << "  traffic at " << SpeedKmh << " km/h, player at " << Speed << " m/s: longest wait " << Out.LongestWait << " s\n";
+				bAllSpeeds &= bGood;
+			}
+		}
+		Check(bAllSpeeds, "Rush Hour traffic keeps coming whatever its speed");
+
+		// Everything wrecked already, in piles of any shape, and the player anywhere near them, standing or driving, looking either way.
+		std::mt19937 Random(20270101);
+		const auto Between = [&Random](float Low, float High) { return std::uniform_real_distribution<float>(Low, High)(Random); };
+		int Quiet = 0;
+		for (int Case = 0; Case < 400; ++Case)
+		{
+			std::vector<VDS::FeedVehicle> Wrecks;
+			const float Player = Between(-20000.0f, 60000.0f);
+			const float Middle = Player + Between(-26000.0f, 10000.0f);
+			const float Length = Between(500.0f, 12000.0f);
+			const int Number = static_cast<int>(Between(10.0f, 47.9f));
+			for (int i = 0; i < Number; ++i)
+			{
+				VDS::FeedVehicle V;
+				V.X = Middle + Between(-0.5f, 0.5f) * Length;
+				V.Y = Between(-800.0f, 800.0f);
+				V.HalfAcrossCm = Between(90.0f, 400.0f);
+				Wrecks.push_back(V);
+			}
+			const float Speed = Case % 3 == 0 ? std::round(Between(-30.0f, 45.0f)) : 0.0f;
+			const float View = Case % 2 == 0 ? 1.0f : -1.0f;
+			const FeedResult Out = RunFeed(0, Player, Speed, true, 70.0f, View, &Wrecks);
+			if (Out.bClear && Out.LongestWait <= 32.0f && Out.Most <= 48) continue;
+			++Quiet;
+			if (Quiet <= 12) std::cout << "  pile of " << Number << " at " << (Middle - Player) / 100.0f << " m, " << Length / 100.0f << " m long, player at " << Speed
+				<< " m/s looking " << View << ": longest wait " << Out.LongestWait << " s, most " << Out.Most << (Out.bClear ? "" : ", placed badly") << "\n";
+		}
+		std::cout << "  " << Quiet << " of 400 runs among old piles went quiet\n";
+		Check(Quiet == 0, "Rush Hour traffic keeps coming past and into old piles of any shape");
+
+		// Every vehicle wrecked in view round a player who stands still: still more come, up to the last few.
+		std::vector<VDS::FeedVehicle> Pile(36);
+		for (size_t i = 0; i < Pile.size(); ++i)
+		{
+			Pile[i].X = 8000.0f + 100.0f * static_cast<float>(i % 9);
+			Pile[i].Y = VDS::Road::LaneY[i % 4];
+			Pile[i].bInView = true;
+		}
+		const bool bMore = VDS::PlanTrafficFeed(Pile, 8000.0f, 0.0f, 19.4f, 36, 0, 8000.0f).What == VDS::FeedStep::Kind::Add;
+		Pile[8].bInView = false; // 8 m off, too near to go; the next is not
+		Pile[17].X = 9300.0f;
+		Pile[17].bInView = false;
+		const VDS::FeedStep Gone = VDS::PlanTrafficFeed(Pile, 8000.0f, 0.0f, 19.4f, 36, 0, 8000.0f);
+		Check(bMore && Gone.What == VDS::FeedStep::Kind::Replace && Gone.Index == 17, "Traffic still comes when everything is wrecked round the player");
+
+		// Old wrecks block three lanes between the traffic and the player.
+		std::vector<VDS::FeedVehicle> Old(3);
+		for (int i = 0; i < 3; ++i)
+		{
+			Old[i].X = 8000.0f - 10000.0f;
+			Old[i].Y = VDS::Road::LaneY[i];
+			Old[i].bInView = true;
+		}
+		VDS::FeedVehicle Last = Old[0];
+		Last.X = 8000.0f - VDS::FeedDistanceCm + 4000.0f;
+		Last.Y = VDS::Road::LaneY[3];
+		Last.SpeedMps = 19.4f;
+		Last.bCruising = true;
+		Old.push_back(Last);
+		bool bOpenLane = true;
+		for (int Turn = 0; Turn < 4; ++Turn) bOpenLane &= VDS::PlanTrafficFeed(Old, 8000.0f, 0.0f, 19.4f, 30, Turn, 8000.0f).LaneY == VDS::Road::LaneY[3];
+		Check(bOpenLane, "Fed traffic takes the lane with no old wreck in it");
+
+		// With a lane open but full, or no place on the road for traffic to come from, no wreck is cleared.
+		bool bLeft = true;
+		std::vector<VDS::FeedVehicle> Some;
+		for (int i = 0; i < 9; ++i)
+		{
+			VDS::FeedVehicle V;
+			V.X = 8000.0f - 5000.0f - 700.0f * static_cast<float>(i / 3);
+			V.Y = VDS::Road::LaneY[i % 3];
+			Some.push_back(V);
+		}
+		std::vector<VDS::FeedVehicle> Full = Some;
+		for (float Off = 10000.0f; Off < 42000.0f; Off += 3000.0f) Full.push_back({ 8000.0f - Off, VDS::Road::LaneY[3], 19.4f, true });
+		for (int Turn = 0; Turn < 4; ++Turn) bLeft &= VDS::PlanTrafficFeed(Full, 8000.0f, 0.0f, 19.4f, 60, Turn, 8000.0f, false).What == VDS::FeedStep::Kind::None;
+		std::vector<VDS::FeedVehicle> Spaced = Some; // no room between them for one more, though fewer than may come at once
+		for (int i = 0; i < 5; ++i) Spaced.push_back({ 8000.0f - 13000.0f - 6500.0f * static_cast<float>(i), VDS::Road::LaneY[3], 19.4f, true });
+		for (int Turn = 0; Turn < 4; ++Turn) bLeft &= VDS::PlanTrafficFeed(Spaced, 8000.0f, 0.0f, 19.4f, 60, Turn, 8000.0f).What == VDS::FeedStep::Kind::None;
+		const float NearEnd = VDS::Road::MinX + 12500.0f;
+		for (VDS::FeedVehicle& V : Some) V.X += NearEnd - 8000.0f;
+		Some.push_back(Some[0]);
+		Some.back().Y = VDS::Road::LaneY[3];
+		bLeft &= VDS::PlanTrafficFeed(Some, NearEnd, 0.0f, 19.4f, 30, 0, NearEnd).What == VDS::FeedStep::Kind::None;
+		for (VDS::FeedVehicle& V : Some) V.X += 8000.0f - NearEnd;
+		bLeft &= VDS::PlanTrafficFeed(Some, 8000.0f, 0.0f, 19.4f, 30, 0, 8000.0f).What == VDS::FeedStep::Kind::Clear;
+		Check(bLeft, "Old wrecks are cleared only when they block every lane that traffic could come along");
+
+		// At an end of the road there may be nothing that fits, but nothing is put off the road either.
+		for (const float X : { VDS::Road::MinX + 600.0f, VDS::Road::MaxX - 600.0f })
+		{
+			const VDS::FeedStep Slow = VDS::PlanTrafficFeed({}, X, 0.0f, 19.4f, 30, 0, X);
+			const VDS::FeedStep Fast = VDS::PlanTrafficFeed({}, X, 60.0f, 19.4f, 30, 0, X);
+			for (const VDS::FeedStep& S : { Slow, Fast })
+			{
+				Check(S.What == VDS::FeedStep::Kind::None || (S.X > VDS::Road::MinX && S.X < VDS::Road::MaxX - VDS::EndZoneCm
+					&& std::abs(S.X - X) >= VDS::FeedMinDistanceCm - 1.0f), "Fed traffic stays on the road at its ends");
+			}
+		}
+
+		// A lorry across the road takes up three lanes, and a prop is in the way but is never moved or counted.
+		VDS::FeedVehicle Lorry;
+		Lorry.X = 8000.0f - VDS::FeedDistanceCm;
+		Lorry.Y = -180.0f;
+		VDS::FeedVehicle Drums;
+		Drums.X = Lorry.X + 500.0f;
+		Drums.Y = 540.0f;
+		Drums.bFixed = true;
+		Lorry.HalfAcrossCm = 500.0f;
+		bool bPastBoth = true;
+		const auto IsClearOf = [](const VDS::FeedStep& S, const VDS::FeedVehicle& V)
+		{
+			return std::abs(S.LaneY - V.Y) >= V.HalfAcrossCm + VDS::FeedHalfWidthCm || std::abs(S.X - V.X) >= VDS::FeedClearCm;
+		};
+		for (int Turn = 0; Turn < 4; ++Turn)
+		{
+			const VDS::FeedStep Both = VDS::PlanTrafficFeed({ Lorry, Drums }, 8000.0f, 0.0f, 19.4f, 30, Turn, 8000.0f);
+			bPastBoth &= Both.What == VDS::FeedStep::Kind::Add && IsClearOf(Both, Lorry) && IsClearOf(Both, Drums);
+			const VDS::FeedStep Free = VDS::PlanTrafficFeed({ Lorry }, 8000.0f, 0.0f, 19.4f, 30, Turn, 8000.0f);
+			bPastBoth &= Free.What == VDS::FeedStep::Kind::Add && Free.LaneY == 540.0f;
+		}
+		VDS::FeedVehicle FarDrums = Drums;
+		FarDrums.X = 90000.0f;
+		bPastBoth &= VDS::PlanTrafficFeed({ FarDrums }, 8000.0f, 0.0f, 19.4f, 1, 0, 8000.0f).What == VDS::FeedStep::Kind::Add;
+		Lorry.X = 90000.0f;
+		bPastBoth &= VDS::PlanTrafficFeed({ FarDrums, Lorry }, 8000.0f, 0.0f, 19.4f, 1, 0, 8000.0f).Index == 1;
+		Check(bPastBoth, "Fed traffic keeps clear of a lorry lying across the road and of props");
+
+		// A new vehicle with a used id scores again, and the old one's score stays.
+		VDS::ChallengeRun Run;
+		Run.Start(VDS::GetChallengeSpec(VDS::ChallengeMode::RushHour, 0));
+		Run.NoteInput(1.0f, false);
+		VDS::ChallengeDamage Hit;
+		Hit.VehicleId = 5;
+		Hit.bTouchedByPlayer = true;
+		Hit.BaseValue = 20000.0;
+		Hit.AddedRatio = 1.0f;
+		Run.RecordDamage(Hit);
+		const double Once = Run.GetScore();
+		Run.ForgetVehicle(5);
+		const bool bKept = Run.GetScore() == Once && Run.GetWrecks() == 1 && !Run.IsWreck(5, true);
+		Run.RecordDamage(Hit);
+		Check(bKept && Run.GetWrecks() == 2 && Run.GetScore() == 2.0 * Once, "A vehicle with the id of one taken away counts afresh");
+	}
+
+	void TestFarTraffic()
+	{
+		const std::vector<VDS::FarLook> Lengths = { { 420.0f, 95.0f }, { 480.0f, 100.0f }, { 1650.0f, 135.0f }, { 450.0f, 90.0f }, { 700.0f, 120.0f } };
+		const std::vector<VDS::FarObstacle> None;
+
+		VDS::FarTraffic A, B;
+		A.Reset(40, Lengths, 7, 0.0f, None);
+		B.Reset(40, Lengths, 7, 0.0f, None);
+		for (int i = 0; i < 600; ++i)
+		{
+			A.Step(0.033f, static_cast<float>(i) * 60.0f, None);
+			B.Step(0.033f, static_cast<float>(i) * 60.0f, None);
+		}
+		bool bSame = A.GetCars().size() == 40 && B.GetCars().size() == 40;
+		int InLane[4] = { 0, 0, 0, 0 };
+		bool bSpeeds = true;
+		for (size_t i = 0; bSame && i < 40; ++i)
+		{
+			const VDS::FarCar& Car = A.GetCars()[i];
+			bSame = Car.X == B.GetCars()[i].X && Car.bShown == B.GetCars()[i].bShown;
+			++InLane[Car.Lane];
+			bSpeeds = bSpeeds && std::abs(Car.CruiseCmS * 0.036f / VDS::FarLaneSpeedKmh(Car.Lane) - 1.0f) <= 0.0401f;
+		}
+		Check(bSame, "Far traffic is the same for the same seed");
+		Check(InLane[0] == 10 && InLane[1] == 10 && InLane[2] == 10 && InLane[3] == 10, "Far traffic is spread over the four lanes");
+		Check(bSpeeds && VDS::FarLaneSpeedKmh(0) == 118.0f && VDS::FarLaneSpeedKmh(3) == 88.0f
+			&& VDS::FarLaneY(0) < VDS::FarLaneY(3), "Far cars are within 4% of their lane's speed, fastest by the central barrier");
+		Check(FarShown(A) >= 36 && FarCarsApart(A) && FarCarsInWindow(A, 599 * 60.0f),
+			"Far cars come back at the other edge and stay round a moving camera");
+
+		VDS::FarTraffic Many;
+		Many.Reset(500, Lengths, 1, 0.0f, None);
+		Check(static_cast<int>(Many.GetCars().size()) == VDS::MaxFarCars, "Far traffic is limited to 60 cars");
+		Many.Reset(0, Lengths, 1, 0.0f, None);
+		const bool bNoneAsked = Many.GetCars().empty();
+		Many.Reset(20, std::vector<VDS::FarLook>(), 1, 0.0f, None);
+		Check(bNoneAsked && Many.GetCars().empty(), "No far traffic when none is asked for or there are no looks");
+
+		// A wreck in the lane by the central barrier, with the camera still.
+		const float Lane0 = VDS::FarLaneY(0);
+		const std::vector<VDS::FarObstacle> Wreck = { { -30200.0f, -29800.0f, Lane0 - 100.0f, Lane0 + 100.0f } };
+		VDS::FarTraffic Queue;
+		Queue.Reset(16, Lengths, 3, 0.0f, None);
+		for (int i = 0; i < 3000; ++i) Queue.Step(0.05f, 0.0f, Wreck);
+		double Closest = 1.0e12;
+		bool bStopped = false;
+		for (const VDS::FarCar& Car : Queue.GetCars())
+		{
+			const double Gap = Car.X - Car.LengthCm * 0.5 - Wreck[0].MaxX; // from nose to the wreck
+			if (!Car.bShown || Car.Lane != 0 || Gap < -1.0 || Gap >= Closest) continue;
+			Closest = Gap;
+			bStopped = Car.SpeedCmS < 1.0f;
+		}
+		Check(bStopped && std::abs(Closest - VDS::FarStopShortCm) < 25.0, "A far car stops 8 m short of a wreck");
+		for (int i = 0; i < 600; ++i) Queue.Step(0.05f, 0.0f, None);
+		bool bMoving = true;
+		for (const VDS::FarCar& Car : Queue.GetCars()) bMoving = bMoving && (!Car.bShown || Car.SpeedCmS > 1500.0f);
+		Check(bMoving && FarCarsApart(Queue), "Far cars drive on when the lane clears");
+
+		// Ordinary following: after a minute each car is at least a headway behind, and braking was never harder than allowed.
+		VDS::FarTraffic Follow;
+		Follow.Reset(60, Lengths, 11, 0.0f, None);
+		std::vector<VDS::FarCar> Before = Follow.GetCars();
+		bool bBrakes = true;
+		for (int i = 0; i < 2400; ++i)
+		{
+			Follow.Step(0.025f, 0.0f, None);
+			for (size_t c = 0; c < Before.size(); ++c)
+			{
+				const VDS::FarCar& Car = Follow.GetCars()[c];
+				if (i > 400 && Car.bShown && Before[c].bShown)
+				{
+					bBrakes = bBrakes && Before[c].SpeedCmS - Car.SpeedCmS <= VDS::FarBrakeCmS2 * 0.025f + 0.5f;
+				}
+			}
+			Before = Follow.GetCars();
+		}
+		bool bHeadway = true;
+		for (const VDS::FarCar& Car : Before)
+		{
+			for (const VDS::FarCar& Lead : Before)
+			{
+				if (!Car.bShown || !Lead.bShown || Car.Lane != Lead.Lane || Lead.X >= Car.X) continue;
+				const double Gap = Car.X - Lead.X - (Car.LengthCm + Lead.LengthCm) * 0.5;
+				bHeadway = bHeadway && Gap >= VDS::FarHeadwaySec * Car.SpeedCmS * 0.95;
+			}
+		}
+		Check(bHeadway, "Far cars keep 1.5 s behind the one in front");
+		Check(bBrakes, "Far cars brake no harder than 7 m/s2 behind each other");
+
+		// Random cases: any time step, camera jumps, obstacles coming and going anywhere, on top of cars too.
+		std::mt19937 Rng(12345);
+		auto Between = [&Rng](float Low, float High) { return Low + (High - Low) * static_cast<float>(Rng() % 100001u) / 100000.0f; };
+		bool bApart = true, bWindow = true, bThrough = true, bBack = true, bFinite = true;
+		for (int Case = 0; Case < 300; ++Case)
+		{
+			float Camera = Between(-250000.0f, 480000.0f);
+			std::vector<VDS::FarObstacle> Obstacles;
+			VDS::FarTraffic Traffic;
+			Traffic.Reset(static_cast<int>(Between(0.0f, 60.0f)), Lengths, static_cast<uint32_t>(Case), Camera, Obstacles);
+			float LastCamera = Camera;
+			for (int i = 0; i < 200; ++i)
+			{
+				if (Rng() % 20 == 0) Camera += Between(-200000.0f, 200000.0f);
+				else if (Rng() % 2 == 0) Camera += Between(-6000.0f, 6000.0f);
+				if (Rng() % 10 == 0)
+				{
+					Obstacles.clear();
+					for (int o = static_cast<int>(Rng() % 5); o > 0; --o)
+					{
+						float X = Camera + Between(-90000.0f, 90000.0f);
+						if (!Traffic.GetCars().empty() && Rng() % 2 == 0)
+						{
+							X = static_cast<float>(Traffic.GetCars()[Rng() % Traffic.GetCars().size()].X) + Between(-400.0f, 400.0f);
+						}
+						const float Y = Between(VDS::Road::FarMinY, VDS::Road::FarMaxY);
+						const float Half = Between(20.0f, 900.0f);
+						Obstacles.push_back({ X - Half, X + Half, Y - 90.0f, Y + 90.0f, Rng() % 4 == 0 ? Between(-5000.0f, 5000.0f) : 0.0f });
+					}
+				}
+				const float Dt = Rng() % 8 == 0 ? Between(0.0f, 5.0f) : Between(0.001f, 0.05f);
+				const bool bJumped = std::abs(std::min(std::max(Camera, VDS::Road::MinX), VDS::Road::MaxX)
+					- std::min(std::max(LastCamera, VDS::Road::MinX), VDS::Road::MaxX)) > VDS::FarWindowCm * 0.5;
+				LastCamera = Camera;
+				if (Rng() % 30 == 0)
+				{
+					Traffic.Settle(Obstacles);
+					bApart = bApart && FarCarsApart(Traffic);
+				}
+				const std::vector<VDS::FarCar> Was = Traffic.GetCars();
+				Traffic.Step(Dt, Camera, Obstacles);
+				bApart = bApart && FarCarsApart(Traffic);
+				if (Dt > 0.0f) bWindow = bWindow && FarCarsInWindow(Traffic, Camera);
+				for (size_t c = 0; c < Was.size(); ++c)
+				{
+					const VDS::FarCar& Car = Traffic.GetCars()[c];
+					bFinite = bFinite && std::isfinite(Car.X) && Car.SpeedCmS >= 0.0f && Car.SpeedCmS <= Car.CruiseCmS + 0.5f;
+					// A car that drove (not one put somewhere new) never backs up, moves far or passes into anything.
+					const double Moved = Was[c].X - Car.X;
+					if (bJumped || !Was[c].bShown || !Car.bShown || std::abs(Moved) > Car.CruiseCmS * VDS::FarMaxStepSec + 1.0) continue;
+					bBack = bBack && Moved >= -0.01;
+					for (const VDS::FarObstacle& O : Obstacles)
+					{
+						const float LaneY = VDS::FarLaneY(Car.Lane);
+						if (O.MaxY <= LaneY - Car.HalfWidthCm || O.MinY >= LaneY + Car.HalfWidthCm) continue;
+						const double Half = Car.LengthCm * 0.5;
+						if (Was[c].X - Half >= O.MaxX) bThrough = bThrough && Car.X - Half >= O.MaxX - 0.01;
+					}
+				}
+			}
+		}
+		Check(bApart, "Far cars never overlap: random steps, camera jumps and obstacles");
+		Check(bWindow, "Shown far cars are always within the window and the road");
+		Check(bThrough, "A far car never drives into something ahead of it");
+		Check(bBack && bFinite, "Far cars never back up or exceed their speed");
+
+		// Something comes into the lane from the side, its near edge already behind a car's nose.
+		VDS::FarTraffic Side;
+		Side.Reset(8, Lengths, 9, 0.0f, None);
+		Side.Step(0.05f, 0.0f, None);
+		size_t Struck = 0;
+		while (Struck < Side.GetCars().size() && (!Side.GetCars()[Struck].bShown || Side.GetCars()[Struck].Lane != 0)) ++Struck;
+		bool bGently = Struck < Side.GetCars().size();
+		if (bGently)
+		{
+			const VDS::FarCar At = Side.GetCars()[Struck];
+			const float Nose = static_cast<float>(At.X) - At.LengthCm * 0.5f;
+			const std::vector<VDS::FarObstacle> Beside = { { Nose - 200.0f, Nose + 100.0f, Lane0 + 90.0f, Lane0 + 300.0f } };
+			Side.Step(0.05f, 0.0f, Beside);
+			const float Lost = At.SpeedCmS - Side.GetCars()[Struck].SpeedCmS;
+			bGently = Lost > 0.0f && Lost <= VDS::FarCrashBrakeCmS2 * 0.05f + 0.5f;
+		}
+		Check(bGently, "A far car brakes, not stops dead, for something already beside its nose");
+
+		// A faster cruising vehicle comes up behind: the cars just ahead of it go, and come back once it has gone.
+		VDS::FarTraffic Chase;
+		Chase.Reset(16, Lengths, 4, 0.0f, None);
+		size_t Ahead = 0;
+		while (Ahead < Chase.GetCars().size() && (!Chase.GetCars()[Ahead].bShown || Chase.GetCars()[Ahead].Lane != 1
+			|| std::abs(Chase.GetCars()[Ahead].X) > 40000.0)) ++Ahead;
+		bool bGone = Ahead < Chase.GetCars().size();
+		if (bGone)
+		{
+			const VDS::FarCar At = Chase.GetCars()[Ahead];
+			const float Nose = static_cast<float>(At.X) + At.LengthCm * 0.5f + 1500.0f; // the vehicle's, 15 m behind
+			const float Lane1 = VDS::FarLaneY(1);
+			std::vector<VDS::FarObstacle> Behind = { { Nose, Nose + 450.0f, Lane1 - 90.0f, Lane1 + 90.0f, At.SpeedCmS - 100.0f } };
+			VDS::FarTraffic Slower = Chase;
+			Slower.Step(0.01f, 0.0f, Behind);
+			bGone = Slower.GetCars()[Ahead].bShown;
+			Behind[0].ChaseCmS = At.SpeedCmS + 1000.0f;
+			Chase.Step(0.01f, 0.0f, Behind);
+			bGone = bGone && !Chase.GetCars()[Ahead].bShown;
+			for (int i = 0; i < 400; ++i) Chase.Step(0.05f, 0.0f, None);
+			bGone = bGone && Chase.GetCars()[Ahead].bShown;
+		}
+		Check(bGone, "Far cars ahead of a faster cruising vehicle are hidden and come back later");
+
+		// Staging: something put on a car hides it, and it returns where it was; nothing else moves.
+		VDS::FarTraffic Still;
+		Still.Reset(16, Lengths, 6, 0.0f, None);
+		const std::vector<VDS::FarCar> Set = Still.GetCars();
+		size_t Under = 0;
+		while (Under < Set.size() && !Set[Under].bShown) ++Under;
+		bool bSettled = Under < Set.size();
+		if (bSettled)
+		{
+			const float X = static_cast<float>(Set[Under].X);
+			const float Y = VDS::FarLaneY(Set[Under].Lane);
+			bSettled = Still.Settle({ { X - 100.0f, X + 100.0f, Y - 100.0f, Y + 100.0f } }) && !Still.GetCars()[Under].bShown;
+			for (size_t i = 0; i < Set.size(); ++i) bSettled = bSettled && Still.GetCars()[i].X == Set[i].X;
+			bSettled = bSettled && Still.Settle(None) && Still.GetCars()[Under].bShown && !Still.Settle(None);
+		}
+		Check(bSettled, "In staging a far car under something is hidden, and shown again when it is clear");
+
+		// Something shoved along beside a car's nose at 120 km/h: a crash stop, then it waits.
+		VDS::FarTraffic Shove;
+		Shove.Reset(4, Lengths, 2, 0.0f, None);
+		size_t Fast = 0;
+		while (Fast < 3 && Shove.GetCars()[Fast].Lane != 0) ++Fast;
+		const double Before120 = Shove.GetCars()[Fast].DrivenCm;
+		auto BesideNose = [&Shove, Fast, Lane0]()
+		{
+			const VDS::FarCar& Car = Shove.GetCars()[Fast];
+			const float Nose = static_cast<float>(Car.X) - Car.LengthCm * 0.5f;
+			return std::vector<VDS::FarObstacle>{ { Nose - 200.0f, Nose + 100.0f, Lane0 + 60.0f, Lane0 + 300.0f } };
+		};
+		bool bCrash = Shove.GetCars()[Fast].bShown && Shove.GetCars()[Fast].CruiseCmS >= 120.0f / 0.036f * 0.94f;
+		for (int i = 0; i < 300; ++i) Shove.Step(0.01f, 0.0f, BesideNose());
+		const double Stopped = Shove.GetCars()[Fast].DrivenCm - Before120;
+		bCrash = bCrash && Shove.GetCars()[Fast].SpeedCmS == 0.0f && Stopped > 0.0 && Stopped <= 2500.0;
+		const double Waiting = Shove.GetCars()[Fast].X;
+		for (int i = 0; i < 300; ++i) Shove.Step(0.01f, 0.0f, BesideNose());
+		bCrash = bCrash && Shove.GetCars()[Fast].X == Waiting;
+		for (int i = 0; i < 100; ++i) Shove.Step(0.01f, 0.0f, None);
+		Check(bCrash && Shove.GetCars()[Fast].SpeedCmS > 0.0f, "A far car struck alongside stops within 25 m and waits until it is clear");
+
+		// At the road's ends cars go before their noses reach the barrier, and come in wholly on the road.
+		bool bEnds = true;
+		for (const float End : { VDS::Road::MinX, VDS::Road::MaxX })
+		{
+			VDS::FarTraffic At;
+			At.Reset(60, Lengths, 8, End, None);
+			for (int i = 0; i < 3000; ++i)
+			{
+				At.Step(0.05f, End, None);
+				for (const VDS::FarCar& Car : At.GetCars())
+				{
+					if (!Car.bShown) continue;
+					bEnds = bEnds && Car.X - Car.LengthCm * 0.5 >= VDS::Road::MinX + VDS::FarEndSpareCm - 0.01
+						&& Car.X + Car.LengthCm * 0.5 <= VDS::Road::MaxX - VDS::FarEndSpareCm + 0.01;
+				}
+			}
+			bEnds = bEnds && FarShown(At) > 20;
+		}
+		Check(bEnds, "Far cars stay clear of the road's end barriers");
+
+		// A wide car meets something that a narrow one in the same lane would pass.
+		bool bWide = true;
+		for (const float HalfWidth : { 90.0f, 140.0f })
+		{
+			VDS::FarTraffic Wide;
+			Wide.Reset(4, { { 500.0f, HalfWidth } }, 2, 0.0f, None);
+			const VDS::FarCar At = Wide.GetCars()[0];
+			const float X = static_cast<float>(At.X);
+			const float Y = VDS::FarLaneY(At.Lane);
+			const bool bHit = Wide.Settle({ { X - 100.0f, X + 100.0f, Y + 120.0f, Y + 200.0f } });
+			bWide = bWide && At.bShown && bHit == (HalfWidth > 120.0f) && Wide.GetCars()[0].bShown == (HalfWidth < 120.0f);
+		}
+		Check(bWide, "Each far car's own width decides what is in its lane");
+
+		// An oncoming cruising vehicle: the cars close in front of it go.
+		VDS::FarTraffic Meet;
+		Meet.Reset(4, Lengths, 2, 0.0f, None);
+		const VDS::FarCar Met = Meet.GetCars()[0];
+		const float MetNose = static_cast<float>(Met.X) - Met.LengthCm * 0.5f;
+		const float MetY = VDS::FarLaneY(Met.Lane);
+		std::vector<VDS::FarObstacle> Oncoming = { { MetNose - 2000.0f, MetNose - 1500.0f, MetY - 90.0f, MetY + 90.0f } };
+		VDS::FarTraffic Parked = Meet;
+		Parked.Step(0.01f, 0.0f, Oncoming);
+		Oncoming[0].ChaseCmS = -2000.0f;
+		Meet.Step(0.01f, 0.0f, Oncoming);
+		Check(Met.bShown && Parked.GetCars()[0].bShown && !Meet.GetCars()[0].bShown,
+			"Far cars close in front of an oncoming cruising vehicle are hidden");
+
+		// After all that, an empty road fills up again.
+		VDS::FarTraffic Refill;
+		Refill.Reset(40, Lengths, 5, 0.0f, None);
+		for (int i = 0; i < 100; ++i) Refill.Step(0.05f, 100000.0f + static_cast<float>(i) * 10.0f, None);
+		for (int i = 0; i < 2000; ++i) Refill.Step(0.05f, 101000.0f, None);
+		Check(FarShown(Refill) >= 36, "Far cars that wait for room come back");
+	}
 }
 
-int main()
+int main(int argc, char** argv)
 {
 	std::cout << "=== Vehicle Destruction Sandbox — Native C++17 Core Tests ===\n";
-	TestCrumpleZoneAndHardening();
-	TestVertexDisplacementAndReset();
-	TestDetachablePartsGlassAndDebris();
-	TestVehicleParts();
-	TestScenarioJsonRoundTrip();
-	TestSavedScene();
-	TestPlacedSceneLoads();
-	TestOpenings();
-	TestChainReactionScoringAndSimulator();
-	TestStrainStressAndDeformedBounds();
-	TestInjuryModel();
-	TestChallengeRules();
-	TestChallengeFacts();
-	TestChallengeInvolvement();
-	TestBlastBonus();
-	TestEndQueue();
-	TestTrafficLayoutRules();
-	TestTrafficSettingsAndHeadings();
-	TestTrafficValidatorAndPlacing();
-	TestShoulderDrums();
-	TestCityDetail();
-	TestSavedLayoutChoice();
-	TestRandomRebuildsAndPlacements();
-	TestHills();
-	TestLampColumns();
-	TestTrees();
+	// With two numbers, only that part of the tests: "0 4" to "3 4" together run them all, side by side.
+	const int Part = argc == 3 ? std::atoi(argv[1]) : 0;
+	const int Parts = argc == 3 ? std::max(1, std::atoi(argv[2])) : 1;
+	void (*const Tests[])() = {
+		TestCrumpleZoneAndHardening,
+		TestVertexDisplacementAndReset,
+		TestDetachablePartsGlassAndDebris,
+		TestVehicleParts,
+		TestScenarioJsonRoundTrip,
+		TestSavedScene,
+		TestPlacedSceneLoads,
+		TestOpenings,
+		TestChainReactionScoringAndSimulator,
+		TestStrainStressAndDeformedBounds,
+		TestInjuryModel,
+		TestChallengeRules,
+		TestChallengeFacts,
+		TestChallengeInvolvement,
+		TestBlastBonus,
+		TestEndQueue,
+		TestTrafficLayoutRules,
+		TestTrafficSettingsAndHeadings,
+		TestTrafficValidatorAndPlacing,
+		TestShoulderDrums,
+		TestCityDetail,
+		TestSavedLayoutChoice,
+		TestRandomRebuildsAndPlacements,
+		TestHills,
+		TestLampColumns,
+		TestTrees,
+		TestFarTraffic,
+		TestTrafficFeed,
+		TestMarkedVehicle,
+		TestBotAim,
+	};
+	int Index = 0;
+	for (const auto Test : Tests)
+	{
+		if (Index++ % Parts != Part) continue;
+		const auto Start = std::chrono::steady_clock::now();
+		Test();
+		const double Seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - Start).count();
+		if (Seconds > 2.0) std::cout << "  (test " << Index << " took " << Seconds << " s)\n";
+	}
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

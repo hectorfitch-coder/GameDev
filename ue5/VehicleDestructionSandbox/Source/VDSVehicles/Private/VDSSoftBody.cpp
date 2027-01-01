@@ -21,6 +21,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "HAL/IConsoleManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/CommandLine.h"
@@ -45,6 +46,8 @@ namespace VDSSoftBody
 	const FVector BodyHalfCm(234.0, 96.0, 70.5);
 
 	/** A cage crash is spread over many frames. Its pushes are added up for this long, because the damage limits are set for whole hits. */
+	static int32 CrashLog = 0;
+	static FAutoConsoleVariableRef CVarCrashLog(TEXT("vds.CrashLog"), CrashLog, TEXT("1 logs SUV contacts and lost parts"));
 	constexpr float ContactWindowSeconds = 0.06f;
 
 	/** A cage crash lasts 0.1 to 0.15 s, longer than one between rigid boxes. */
@@ -415,6 +418,11 @@ void UVDSSoftBodyComponent::PassOnContacts(float DeltaSeconds)
 			{
 				Pending->StruckVelocity = StruckVehicle->LastTickVelocity;
 			}
+			// Crash log (UNTESTED), off unless vds.CrashLog is 1. boost=1 above 65 km/h does not prove a nitro ram: the ram
+			// also needs a human driver and uses the speed when the contact ends.
+			UE_CLOG(VDSSoftBody::CrashLog != 0, LogTemp, Log, TEXT("[SUVCrash] t=%.3f frame=%.3f hit=%s speed=%.0f km/h boost=%d crush=%.3f m"),
+				GetWorld()->GetTimeSeconds(), DeltaSeconds, *GetNameSafe(Report.Component->GetOwner()),
+				Pending->OwnVelocity.Size() * 0.036, Vehicle->bBoost ? 1 : 0, GetCrushNearM(FVector::ZeroVector, 1000.0f));
 		}
 		const double Size = Report.Impulse.Size();
 		Pending->Impulse += Report.Impulse;
@@ -431,6 +439,12 @@ void UVDSSoftBodyComponent::PassOnContacts(float DeltaSeconds)
 		const bool bDone = !Pending.bTouched || Pending.Age >= VDSSoftBody::ContactWindowSeconds;
 		Pending.bTouched = false;
 		const FPendingContact Contact = Pending; // a drum that goes off here destroys actors
+		if (bDone)
+		{
+			UE_CLOG(VDSSoftBody::CrashLog != 0, LogTemp, Log, TEXT("[SUVCrash] t=%.3f contact ended with %s: impulse %.0f N s over %.3f s, speed now %.0f km/h, boost=%d, crush=%.3f m"),
+				GetWorld()->GetTimeSeconds(), *GetNameSafe(Contact.Component.IsValid() ? Contact.Component->GetOwner() : nullptr),
+				Contact.Impulse.Size() * 0.01, Contact.Age, Vehicle->GetSpeedKmh(), Vehicle->bBoost ? 1 : 0, GetCrushNearM(FVector::ZeroVector, 1000.0f));
+		}
 		if (bDone)
 		{
 			PendingContacts.RemoveAtSwap(i, EAllowShrinking::No);
@@ -627,16 +641,18 @@ void UVDSSoftBodyComponent::UpdateAirbags()
 		}
 	}
 
-	// Full in 40 ms, then the vents let it sag.
-	const float Fill = FMath::Clamp(Damage->AirbagTime / 0.04f, 0.02f, 1.0f);
-	const float Soft = FMath::Clamp((Damage->AirbagTime - 0.12f) / 1.5f, 0.0f, 1.0f);
+	// As ASUVDestructibleCar: quick to fill; the front bags vent at once to a limp shape and are then hidden.
+	const float T = Damage->AirbagTime;
+	const float Fill = FMath::Clamp(T / SUVAirbag::Get().FillTime, 0.02f, 1.0f);
+	const float FrontSoft = FMath::Clamp((T - SUVAirbag::Get().FrontVentStart) / SUVAirbag::Get().FrontVentTime, 0.0f, 1.0f);
+	const float CurtainSoft = FMath::Clamp((T - SUVAirbag::Get().CurtainVentStart) / SUVAirbag::Get().CurtainVentTime, 0.0f, 1.0f);
 	const FSUVCage& Cage = Damage->GetCage();
 	for (int32 Bag = 0; Bag < Airbags.Num(); ++Bag)
 	{
 		const bool bFront = Bag < 2;
-		const FVector Full = bFront ? FVector(0.32, 0.62, 0.60) : FVector(0.46, 0.12, 0.42);
-		const FVector Flat = bFront ? FVector(0.10, 0.50, 0.36) : FVector(0.42, 0.03, 0.32);
-		const FVector Size = FMath::Lerp(Full, Flat, static_cast<double>(Soft)) * Fill;
+		const double Soft = bFront ? FrontSoft : CurtainSoft;
+		const FVector Size = FMath::Lerp(bFront ? SUVAirbag::Get().FrontFull : SUVAirbag::Get().CurtainFull, bFront ? SUVAirbag::Get().FrontLimp : SUVAirbag::Get().CurtainLimp, Soft) * Fill;
+		Airbags[Bag]->SetVisibility(!bFront || T < SUVAirbag::Get().FrontHideAfter);
 		Airbags[Bag]->SetRelativeScale3D(Size);
 
 		// Bags give way when the door beside them is pushed in.
@@ -655,13 +671,33 @@ void UVDSSoftBodyComponent::UpdateAirbags()
 		}
 		const double Inner = FMath::Max(bFront ? 5.0 : 20.0, Room - 50.0 * Size.Y - 2.0);
 		Place.Y = Side * (bFront ? FMath::Min(FMath::Abs(Place.Y), Inner) : Inner);
+		if (bFront) Place.Z -= SUVAirbag::Get().FrontDrop * FrontSoft;
 		Airbags[Bag]->SetRelativeLocation(Place - FVector(0.0, 0.0, VDSSoftBody::CoreHeightCm));
 	}
 }
 
-void UVDSSoftBodyComponent::HandlePartDetached(FName /*PartName*/, AActor* DetachedActor)
+void UVDSSoftBodyComponent::HandlePartDetached(FName PartName, AActor* DetachedActor)
 {
 	++NewParts;
+	if (VDSSoftBody::CrashLog != 0)
+	{
+		// What the car touches now: contacts still running, and this frame's, which the plugin has not passed on yet.
+		TArray<FString> Touching;
+		for (const FPendingContact& Contact : PendingContacts)
+		{
+			if (Contact.Component.IsValid()) Touching.AddUnique(GetNameSafe(Contact.Component->GetOwner()));
+		}
+		if (const USUVDamageComponent* Damage = VDSSoftBody::Get(DamageComponent))
+		{
+			for (const FSUVContactReport& Report : Damage->Contacts)
+			{
+				if (Report.Component.IsValid()) Touching.AddUnique(GetNameSafe(Report.Component->GetOwner()));
+			}
+		}
+		UE_LOG(LogTemp, Log, TEXT("[SUVCrash] t=%.3f part off: %s from %s at %.0f km/h, touching %s"),
+			GetWorld()->GetTimeSeconds(), *PartName.ToString(), *GetNameSafe(Vehicle.Get()), Vehicle->GetSpeedKmh(),
+			Touching.Num() ? *FString::Join(Touching, TEXT("+")) : TEXT("nothing"));
+	}
 	const ASUVDebris* Part = Cast<ASUVDebris>(DetachedActor);
 	// Wheels are cylinders, which the injury system cannot follow.
 	if (UBoxComponent* Box = Part ? Cast<UBoxComponent>(Part->GetBody()) : nullptr)

@@ -115,6 +115,124 @@ namespace VDS
 	 */
 	VDS_CORE_API void SelectLoopVoices(const float* Loudness, const bool* bHasVoice, int Count, int Voices, bool* bOutChosen);
 
+	/** What a looping noise is, which decides what may take a voice from what. */
+	enum class LoopClass : uint8_t { Crash, Engine, Road };
+
+	/**
+	 * SelectLoopVoices, except that road noise never takes a voice from a crash noise: those are chosen as if
+	 * there were none, and road noise then competes with the engines for the voices left.
+	 */
+	VDS_CORE_API void SelectLoopVoicesByClass(const float* Loudness, const bool* bHasVoice, const LoopClass* Classes,
+		int Count, int Voices, bool* bOutChosen);
+
+	/** Tyre noise of a passing car: none up to 50 km/h, then rising to 0.25 at 110. */
+	VDS_CORE_API float TrafficRoadVolume(float SpeedKmh);
+
+	/** c / (c - closing speed), 0.8 to 1.25. Positive ClosingMps is coming closer. */
+	VDS_CORE_API float DopplerPitch(float ClosingMps);
+
+	struct ListenPoint
+	{
+		double X = 0.0;
+		double Y = 0.0;
+		double Z = 0.0;
+	};
+
+	/** The Doppler pitch of one source at one listener, worked out from where they are each frame. Metres. */
+	class VDS_CORE_API DopplerTrack
+	{
+	public:
+		/** Takes the game time of one frame, so that slow motion does not exaggerate it. Returns the pitch. */
+		float Update(float Dt, const ListenPoint& Source, const ListenPoint& Listener);
+		void Reset();
+
+	private:
+		ListenPoint LastSource;
+		ListenPoint LastListener;
+		float Smoothed = 1.0f;
+		bool bPlaced = false;
+		bool bMeasured = false;
+	};
+
+	/** Steam from a holed radiator: 0.45 for 15 s after it starts, then fading out over 5 s. */
+	VDS_CORE_API float SteamHissVolume(float Seconds);
+
+	/** The pitch of a stuck horn: it sags by SagSemitones over its last second. */
+	VDS_CORE_API float HornPitch(float Age, float Seconds, float SagSemitones);
+
+	struct HornBlast
+	{
+		float Seconds = 0.0f;
+		float SagSemitones = 0.0f;
+	};
+
+	/** Whether a blow leaves a horn stuck. One for the whole world: 40 s from the start of one horn to the next. */
+	class VDS_CORE_API HornRule
+	{
+	public:
+		/** A front hit of at least 12 m/s, and then 1 chance in 5. The rolls are each 0 to 1. */
+		bool Accept(double Now, float DeltaVMps, bool bFront, float ChanceRoll, float LengthRoll, float SagRoll, HornBlast& Out);
+		void Reset();
+
+	private:
+		double LastStart = 0.0;
+		bool bHasSounded = false;
+	};
+
+	/** The ticks of hot metal cooling: for 25 s from when a hard-hit car first comes to rest. One per car. */
+	class VDS_CORE_API MetalTicks
+	{
+	public:
+		/** A hit of at least 10 m/s. */
+		void Arm();
+		void Reset();
+		bool IsArmed() const { return bArmed; }
+		/** True when a tick is due, with its volume, which falls as time goes on. Random01 sets the next gap. */
+		bool Update(double Now, float SpeedKmh, float Random01, float& OutVolume);
+
+	private:
+		double Started = 0.0;
+		double Next = 0.0;
+		bool bArmed = false;
+		bool bResting = false;
+	};
+
+	/** Holds the two nearest of those that keep claiming. A place not claimed for 0.5 s is free again. */
+	class VDS_CORE_API NearestPair
+	{
+	public:
+		bool Claim(double Now, uint32_t Id, float Distance);
+		void Reset();
+
+	private:
+		struct Place
+		{
+			double Seen = 0.0;
+			uint32_t Id = 0;
+			float Distance = 0.0f;
+			bool bUsed = false;
+		};
+
+		Place Places[2];
+	};
+
+	/** Sparks from bodywork or a rim dragging, each time they are thrown: 3 at 15 km/h to 10 at 100. */
+	VDS_CORE_API int ScrapeSparkCount(float SpeedKmh);
+
+	/** What a damaged car's steam or smoke has come to, as shares of what it was at first. */
+	struct WreckSmoke
+	{
+		float Rate = 1.0f;
+		float Size = 1.0f;
+		float Opacity = 1.0f;
+	};
+
+	/** Full for 20 s, then easing until at 60 s the puffs come half as often, at 0.6 of the size and opacity. */
+	VDS_CORE_API WreckSmoke WreckSmokeAt(float Seconds);
+
+	/** How much wider the view is at speed, in degrees: none up to 60 km/h, 6 from 180. */
+	VDS_CORE_API float SpeedFovDegrees(float SpeedKmh);
+
 	/** A loose piece that is being simulated. Sequence is unique and rises with each piece made. */
 	struct DebrisCandidate
 	{

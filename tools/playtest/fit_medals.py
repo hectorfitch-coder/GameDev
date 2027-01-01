@@ -10,6 +10,8 @@ import sys
 TAG = "[VDSModeBot] "
 FIELDS = ("mode", "layout", "driver", "run", "seed", "score", "medal", "wrecks",
           "escapes", "blasts", "duration", "end_reason", "restart_seconds")
+# "target" is 1 when the marked vehicle was wrecked. Older logs do not have it.
+OPTIONAL = ("target",)
 LAYOUTS = ("tbone", "sliproad", "pileup15", "gridlock30", "headon40", "convoy55", "stress100")
 MODES = {"pileup": "PileUp", "rushhour": "RushHour", "roadblock": "Roadblock", "setpiece": "SetPiece"}
 MIN_RUNS = 20
@@ -20,9 +22,9 @@ def parse(lines):
     for line in lines:
         _, tag, rest = line.partition(TAG)
         parts = rest.strip().split(",")
-        if not tag or len(parts) != len(FIELDS):
+        if not tag or not len(FIELDS) <= len(parts) <= len(FIELDS) + len(OPTIONAL):
             continue
-        row = dict(zip(FIELDS, parts))
+        row = dict(zip(FIELDS + OPTIONAL, parts))
         if row["mode"] not in MODES or row["layout"] not in LAYOUTS:
             continue
         try:
@@ -42,26 +44,32 @@ def percentile(values, p):
     return ordered[low] + (ordered[high] - ordered[low]) * (at - low)
 
 
+def fitted_driver(runs):
+    """The driver the thresholds come from: one steering for the marked vehicle, once it has run enough."""
+    return "aim" if sum(1 for r in runs if r["driver"] == "aim") >= MIN_RUNS else "human"
+
+
 def thresholds(runs):
-    """Bronze, silver, gold, platinum, or None without any human run."""
-    human = [r["score"] for r in runs if r["driver"] == "human"]
-    if not human:
+    """Bronze, silver, gold, platinum from one mode and layout's runs, or None without any to fit."""
+    fitted = [r["score"] for r in runs if r["driver"] == fitted_driver(runs)]
+    if not fitted:
         return None
-    return [round(percentile(human, 50)), round(percentile(human, 80)), round(percentile(human, 95)),
+    return [round(percentile(fitted, 50)), round(percentile(fitted, 80)), round(percentile(fitted, 95)),
             round(max(r["score"] for r in runs) * 1.1)]
 
 
 def checks(mode, runs):
     """(name, True/False, or None for not enough runs, measured) for each check in the spec."""
-    by = {d: [r for r in runs if r["driver"] == d] for d in ("idle", "flat", "human", "noblast")}
+    by = {d: [r for r in runs if r["driver"] == d] for d in ("idle", "flat", "human", "noblast", "aim")}
     medals = thresholds(runs)
     human = by["human"]
+    fitted = fitted_driver(runs)
     out = []
 
     def add(name, needs, measure):
         short = [f"{len(by[d])} {d}" for d in needs if len(by[d]) < MIN_RUNS]
         if short or medals is None:
-            out.append((name, None, "not enough runs (" + ", ".join(short or ["0 human"]) + ")"))
+            out.append((name, None, "not enough runs (" + ", ".join(short or ["0 " + fitted]) + ")"))
         else:
             passed, text = measure()
             out.append((name, passed, text))
@@ -98,11 +106,20 @@ def checks(mode, runs):
         slowest = max(r["restart_seconds"] for r in human)
         return slowest < 2.0, f"slowest restart {slowest:.2f} s"
 
-    add("Doing nothing wins nothing", ("idle", "human"), idle)
-    add("Skill matters", ("human",), skill)
-    add("No single obvious answer", ("flat", "human"), flat)
+    def aiming():
+        aimed = statistics.median(r["score"] for r in by["aim"])
+        straight = statistics.median(r["score"] for r in by["flat"])
+        gain = aimed / straight - 1.0 if straight > 0 else 0.0
+        return aimed > 0 and aimed >= 1.15 * straight, f"aim median {gain:+.0%} on flat"
+
+    add("Doing nothing wins nothing", ("idle", fitted), idle)
+    add("Skill matters", (fitted,), skill)
+    add("No single obvious answer", ("flat", fitted), flat)
     if mode != "setpiece":
         add("The blast matters", ("human", "noblast"), blast)
+    # Only Pile-Up marks a vehicle.
+    if mode == "pileup":
+        add("Aiming pays", ("aim", "flat"), aiming)
     add("Runs are short", ("human",), length)
     add("Runs end properly", ("human",), cap)
     add("Restart is quick", ("human",), restart)
@@ -118,7 +135,11 @@ def report(runs):
         lines.append(f"{mode} / {layout}: {len(group)} runs, {human} human")
         medals = thresholds(group)
         if medals:
-            note = "" if human >= MIN_RUNS else "  (not enough runs)"
+            fitted = fitted_driver(group)
+            count = sum(1 for r in group if r["driver"] == fitted)
+            note = "" if count >= MIN_RUNS else "  (not enough runs)"
+            if fitted == "aim":
+                note = f"  (from {count} aim runs)" + note
             lines.append(f"  bronze {medals[0]}, silver {medals[1]}, gold {medals[2]}, platinum {medals[3]}{note}")
             values = ", ".join(f"{m}.0" for m in medals)
             lines.append(f"  {{ ChallengeMode::{MODES[mode]}, {LAYOUTS.index(layout)}, {{ {values} }} }},")
@@ -150,12 +171,25 @@ def self_test():
     assert len(runs) == 84
     assert thresholds(runs) == [10000, 16000, 19000, 27500]
     result = {name: passed for name, passed, _ in checks("pileup", runs)}
-    assert result == {"Doing nothing wins nothing": True, "Skill matters": True,
+    assert result == {"Aiming pays": None, "Doing nothing wins nothing": True, "Skill matters": True,
                       "No single obvious answer": False, "The blast matters": True,
                       "Runs are short": True, "Runs end properly": True, "Restart is quick": True}
     few = parse([line("human", 1, 5.0)])
     assert all(passed is None for _, passed, _ in checks("pileup", few))
-    assert len(checks("setpiece", few)) == 6
+    assert len(checks("setpiece", few)) == 6 and len(checks("pileup", few)) == 8
+    # Too few aim runs leave the thresholds to human ones.
+    scant = parse(lines + [line("aim", i, 90000) + ",1" for i in range(19)])
+    assert thresholds(scant)[:3] == [10000, 16000, 19000]
+    assert {name: passed for name, passed, _ in checks("pileup", scant)}["Skill matters"] is True
+    # Enough aim runs give the thresholds, without any human ones, and are checked against flat.
+    alone = parse([line("aim", i, 2000 * i) + ",1" for i in range(21)])
+    assert {name: passed for name, passed, _ in checks("pileup", alone)}["Skill matters"] is True
+    aimed = parse(lines + [line("aim", i, 2000 * i) + ",1" for i in range(21)])
+    assert len(aimed) == 105 and aimed[-1]["target"] == "1" and "target" not in aimed[0]
+    assert thresholds(aimed) == [20000, 32000, 38000, 44000]
+    assert {name: passed for name, passed, _ in checks("pileup", aimed)}["Aiming pays"] is True
+    poor = parse(lines + [line("aim", i, 100) + ",0" for i in range(21)])
+    assert {name: passed for name, passed, _ in checks("pileup", poor)}["Aiming pays"] is False
     # One launch with several groups gives one log with them one after another.
     mixed = parse(lines + [line("human", 1, 7.0, mode="roadblock"), line("flat", 1, 3.0, mode="rushhour")] + lines[2:4])
     assert [text.split(":")[0] for text in report(mixed).splitlines() if not text.startswith(" ")] == [

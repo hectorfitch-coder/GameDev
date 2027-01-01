@@ -5,7 +5,7 @@
   Needs exclusive use of the PC. The launchers ask for high settings on DX12, so on a PC without an RTX card this only shows
   that the game starts, takes its settings and writes the speed test's report. Results go in a new folder under dist\checks.
 #>
-param([Parameter(Mandatory)][string]$BuildDir, [int]$StartSeconds = 75, [int]$SpeedTestSeconds = 600)
+param([Parameter(Mandatory)][string]$BuildDir, [int]$StartSeconds = 75, [int]$SpeedTestSeconds = 600, [string[]]$Only)
 $ErrorActionPreference = 'Stop'
 $BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path.TrimEnd('\')
 if (Get-Process | Where-Object ProcessName -match '^(UnrealEditor|UnrealPak|ShaderCompileWorker|VehicleDestructionSandbox|(cl|link)$)') { throw 'Unreal, a compile or the game is already running.' }
@@ -22,7 +22,7 @@ $Runs = @(
     @{ Id = 'speed-test-short'; Bat = 'Play-Pileup-Lab-DLSS.bat'; Args = '-VDSSpeedTest -VDSSpeedTestShot -VDSSpeedTestRows=0'; Seconds = $SpeedTestSeconds; Report = $true; Needs = @('Engine is initialized', 'LogExit: Exiting') }
     # Rows 1 and 16 draw parked cars the new way, row 15 the old way. The rest is the same.
     foreach ($Round in 1..3) { @{ Id = "parked-traffic-$Round"; Args = "-dx11 -windowed -ResX=1280 -ResY=720 -unattended -nosplash -VDSSpeedTest -VDSSpeedTestShot -VDSSpeedTestKeepSettings -VDSSpeedTestRows=1,15,16 -ExecCmds=`"$Low`""; Seconds = 240; Report = $true; Needs = @('Engine is initialized', 'LogExit: Exiting') } }
-)
+) | Where-Object { -not $Only -or $_.Id -in $Only }
 foreach ($Run in $Runs) {
     $Began = Get-Date; $Ready = $null
     if ($Run.Bat) { Start-Process cmd.exe -ArgumentList "/c `"`"$BuildDir\$($Run.Bat)`" $($Run.Args) < nul`"" -WorkingDirectory $BuildDir -WindowStyle Hidden | Out-Null }

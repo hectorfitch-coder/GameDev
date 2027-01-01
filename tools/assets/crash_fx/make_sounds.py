@@ -563,6 +563,31 @@ def synth_rumble(rng, variant):
     return thud + tail * 0.6 + echoes * 0.25
 
 
+def synth_hotmetal(rng, variant):
+    """One tick or ping of metal shrinking as it cools."""
+    seconds, base, tau = ((0.06, 3900.0, 0.006), (0.14, 2600.0, 0.022), (0.23, 1850.0, 0.04))[variant]
+    n = n_of(seconds)
+    body = modal(rng, n, [(base, 1.0, tau), (base * 1.57, 0.55, tau * 0.7), (base * 2.31, 0.3, tau * 0.45)])
+    click = normalise(noise(rng, n, 2500.0, 9000.0)) * decay(n, 0.0012, 0.0001) * 0.5
+    return normalise(body) + click
+
+
+def synth_horn(rng, _variant):
+    """A disc horn stuck on: two notes with the hard edge of the disc striking its stop."""
+    period = n_of(2.0)
+    n = period + n_of(LOOP_CROSS)
+    t = times(n)
+    out = np.zeros(n)
+    for hz, amp in ((400.0, 1.0), (500.0, 0.9)):  # whole cycles in the loop
+        note = np.zeros(n)
+        for k in range(1, int(8000.0 / hz) + 1):
+            # The disc and its trumpet ring near 2.8 kHz.
+            ring = 1.0 + 2.5 * math.exp(-((k * hz - 2800.0) / 900.0) ** 2)
+            note += np.sin(2.0 * np.pi * k * hz * t + rng.uniform(0.0, 2.0 * np.pi)) * ring / k
+        out += normalise(note) * amp
+    return np.tanh(2.2 * normalise(out))
+
+
 # Interface cues are all in D major. Partial ratios are those of a small struck bar, not a sine beep.
 NOTES = {"D3": 146.83, "D4": 293.66, "A4": 440.0, "D5": 587.33, "F#5": 739.99, "A5": 880.0,
          "D6": 1174.66, "F#6": 1479.98, "A6": 1760.0}
@@ -622,6 +647,7 @@ SYNTHS = {
     "fire": synth_fire, "road": synth_road, "panel": synth_panel, "wheel": synth_wheel,
     "debris": synth_debris, "thud": synth_thud, "grit": synth_grit,
     "wind": synth_wind, "rumble": synth_rumble,
+    "hotmetal": synth_hotmetal, "horn": synth_horn,
     "truck_idle": lambda rng, _v: synth_truck(rng, 600.0, 4.0),
     "truck_high": lambda rng, _v: synth_truck(rng, 1900.0, 4.0),
 }

@@ -2,14 +2,16 @@
 import_crash_fx.py
 
 UE 5.9 Editor Python: imports the crash sounds and the smoke and fire flipbooks,
-and builds the five materials that draw them. Touches no other asset and no config.
+and builds the nine materials that draw them. Touches no other asset and no config.
 
     UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=<this file>
 
 VDS_FX_WAVS and VDS_FX_TEXTURES override the input folders (default: wavs and
 sources beside this script). VDS_FX_ONLY takes sound banks, such as WindLoop,Groan,
-and Flipbooks for the three textures, their materials and M_VDS_CrashBits: only what is
-named is imported, because every import saves its assets again. The game's volume for a
+Flipbooks for the three textures, their materials and M_VDS_CrashBits, and the name of a
+single texture or material, such as M_VDS_SmokeFlameFlip: only what is named is imported
+or built, because every import saves its assets again. A material whose texture is not
+imported in the same run uses the one already in the project. The game's volume for a
 light crash is set for the CrashLight recording as it is built now, so import it together
 with the textures (VDS_FX_ONLY=Flipbooks,CrashLight) unless it has been already.
 Any failure is logged and raised at the end.
@@ -38,15 +40,28 @@ MAT_DEST = "/Game/Materials"
 
 # The names that VDSCrashFXSubsystem.cpp loads.
 LOOP_BANKS = ("TyreScreech", "MetalScrape", "FireLoop", "EngineIdle", "EngineLow",
-              "EngineHigh", "TruckIdle", "TruckHigh", "RoadNoise", "WindLoop")
+              "EngineHigh", "TruckIdle", "TruckHigh", "RoadNoise", "WindLoop", "SteamHiss", "HornStuck")
 ONE_SHOT_BANKS = ("CrashLight", "CrashMedium", "CrashHeavy", "Crunch", "DebrisTail", "LowBoom",
                   "GlassBreak", "GlassTinkle", "PanelDrop", "WheelDrop", "TyreBlowout", "Explosion",
-                  "ScenicHit", "Groan", "CrashRumble")
+                  "ScenicHit", "Groan", "CrashRumble", "HotMetal")
 UI_CUES = ("CountdownTick", "BlastReady", "TargetHit", "ResultNone", "ResultBronze",
            "ResultSilver", "ResultGold", "ResultPlatinum")
 
 IMAGE_EXTS = (".tga", ".png", ".tif", ".tiff", ".exr")
-FLAME_GLOW = 3.0  # how much brighter than its own colour the hottest part of a flame is
+# A flame's light is its sheet's brightness at this strength, tinted orange, with the sheet's colour deepened by the
+# power: the hottest parts of the sheets are nearly white, which the low sun's exposure burns out.
+FLAME_BRIGHTNESS = 0.8
+FLAME_SATURATION = 1.5
+FLAME_TINT = (1.0, 0.7, 0.35)
+# A flame's rounded foot: how far up the quad the middle starts, how much higher the sides, and over what height it
+# comes in.
+FOOT_START = 0.02
+FOOT_ROUNDNESS = 0.4
+FOOT_SOFTNESS = 0.28
+# An explosion comes in over this height above its ground.
+EXPLOSION_GROUND_METRES = 1.0
+# How much of its own colour a glinting fragment gives off, while its vertex alpha is under a half.
+GLINT_GLOW = 0.9
 
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 MAT_LIB = unreal.MaterialEditingLibrary
@@ -135,7 +150,7 @@ def import_sounds(folder, only=()):
 
     for bank in only:
         if bank not in LOOP_BANKS + ONE_SHOT_BANKS:
-            fail(f"VDS_FX_ONLY: no sound bank called {bank}")
+            fail(f"VDS_FX_ONLY: no sound bank, texture or material called {bank}")
     ensure_dir(AUDIO_DEST)
     for name, path in found.items():
         if only and name[4:-3] not in only:
@@ -296,10 +311,8 @@ def depth_fade(mat, distance_cm, opacity, x, y):
     return fade
 
 
-def build_smoke_flip(mat, texture):
-    setup(mat, unreal.MaterialShadingModel.MSM_DEFAULT_LIT, unreal.BlendMode.BLEND_TRANSLUCENT)
-    set_prop(mat, ("translucency_lighting_mode",),
-             unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_PER_VERTEX_NON_DIRECTIONAL)
+def smoke_look(mat, texture):
+    """The smoke's base colour, and its opacity before the depth fade."""
     colour, alpha = flipbook(mat, texture)
     vc = node(mat, unreal.MaterialExpressionVertexColor, -600, -350)
     # The sheet is a dark grey (about 0.1 in linear light), which would turn white tyre smoke black.
@@ -309,30 +322,130 @@ def build_smoke_flip(mat, texture):
     shade = node(mat, unreal.MaterialExpressionClamp, -400, -350, min_default=0.0, max_default=1.0)
     link(lifted, OUT, shade, ("", "Input"))
     base = multiply(mat, vc, shade, -350, -250, a_out=RGB)
-    output(base, OUT, unreal.MaterialProperty.MP_BASE_COLOR)
-    output(constant(mat, 0.95, -350, -100), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
     # Cut the faintest haze and firm up the rest, so that a puff has an edge.
     trimmed = binary(mat, unreal.MaterialExpressionSubtract, alpha, constant(mat, 0.1, -500, 200), -450, 150)
     firmed = node(mat, unreal.MaterialExpressionClamp, -300, 150, min_default=0.0, max_default=1.0)
     link(multiply(mat, trimmed, constant(mat, 1.6, -450, 250), -380, 150), OUT, firmed, ("", "Input"))
-    opacity = multiply(mat, firmed, vc, -250, 100, b_out=ALPHA)
-    output(depth_fade(mat, 60.0, opacity, -150, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
+    return base, multiply(mat, firmed, vc, -250, 100, b_out=ALPHA)
 
 
-def build_flame_flip(mat, texture):
-    """Fire and explosions: their own colours, brighter where hotter, covering what is behind them."""
-    setup(mat, unreal.MaterialShadingModel.MSM_UNLIT, unreal.BlendMode.BLEND_TRANSLUCENT)
+def smooth(mat, value, x, y):
+    """Smoothstep from 0 to 1 of a value."""
+    t = node(mat, unreal.MaterialExpressionClamp, x, y, min_default=0.0, max_default=1.0)
+    link(value, OUT, t, ("", "Input"))
+    slope = binary(mat, unreal.MaterialExpressionSubtract, constant(mat, 3.0, x, y + 80),
+                   multiply(mat, t, constant(mat, 2.0, x, y + 140), x + 80, y + 110), x + 160, y + 80)
+    return multiply(mat, multiply(mat, t, t, x + 160, y), slope, x + 240, y)
+
+
+def flame_look(mat, texture, rounded_foot):
+    """A flame's own orange light, and its opacity before the depth fade."""
     colour, alpha = flipbook(mat, texture)
     red, green, blue = (channel(mat, colour, name, -450, -550 + i * 80) for i, name in enumerate("rgb"))
     hottest = binary(mat, unreal.MaterialExpressionMax,
                      binary(mat, unreal.MaterialExpressionMax, red, green, -320, -550), blue, -220, -500)
-    gain = binary(mat, unreal.MaterialExpressionAdd, multiply(mat, hottest, constant(mat, FLAME_GLOW, -220, -380), -120, -450),
-                  constant(mat, 1.0, -120, -340), -40, -400)
-    output(multiply(mat, colour, gain, -50, -150), OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    floored = binary(mat, unreal.MaterialExpressionMax, hottest, constant(mat, 0.0001, -220, -420), -150, -460)
+    # The colour with its strongest channel at 1, deepened, then at the strength of that channel again.
+    hue = binary(mat, unreal.MaterialExpressionDivide, colour, floored, -80, -460)
+    deep = node(mat, unreal.MaterialExpressionPower, 0, -460, const_exponent=FLAME_SATURATION)
+    link(hue, OUT, deep, ("Base",))
+    tint = node(mat, unreal.MaterialExpressionConstant3Vector, -80, -320,
+                constant=unreal.LinearColor(*FLAME_TINT, 1.0))
+    strength = multiply(mat, hottest, constant(mat, FLAME_BRIGHTNESS, -220, -340), -120, -380)
+    emissive = multiply(mat, multiply(mat, deep, tint, 80, -400), strength, 160, -300)
     # The particle comes and goes by vertex alpha. The vertex colour is not used.
     vc = node(mat, unreal.MaterialExpressionVertexColor, -600, -350)
     opacity = multiply(mat, alpha, vc, -350, 100, b_out=ALPHA)
-    output(depth_fade(mat, 60.0, opacity, -150, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
+    if rounded_foot:
+        # The sheet's flames end in a flat foot: fade it in from low in the middle (UV2.y is the height in the
+        # quad) and higher at the sides (UV3.y is across, -1 to 1).
+        height = channel(mat, uv(mat, 2, -900, 600), "g", -750, 600)
+        across = channel(mat, uv(mat, 3, -900, 720), "g", -750, 720)
+        bulge = multiply(mat, multiply(mat, across, across, -600, 720), constant(mat, FOOT_ROUNDNESS, -600, 800),
+                         -480, 720)
+        raised = binary(mat, unreal.MaterialExpressionSubtract, height, constant(mat, FOOT_START, -600, 660),
+                        -480, 600)
+        above = binary(mat, unreal.MaterialExpressionSubtract, raised, bulge, -360, 640)
+        rise = binary(mat, unreal.MaterialExpressionDivide, above, constant(mat, FOOT_SOFTNESS, -360, 740), -260, 640)
+        opacity = multiply(mat, opacity, smooth(mat, rise, -160, 600), 150, 200)
+    return emissive, opacity
+
+
+def lit_translucent(mat):
+    setup(mat, unreal.MaterialShadingModel.MSM_DEFAULT_LIT, unreal.BlendMode.BLEND_TRANSLUCENT)
+    set_prop(mat, ("translucency_lighting_mode",),
+             unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_PER_VERTEX_NON_DIRECTIONAL)
+    output(constant(mat, 0.95, -350, -100), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+
+
+def faded_opacity(mat, opacity, distance_cm=60.0):
+    output(depth_fade(mat, distance_cm, opacity, -150, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
+
+
+def build_smoke_flip(mat, texture):
+    lit_translucent(mat)
+    base, opacity = smoke_look(mat, texture)
+    output(base, OUT, unreal.MaterialProperty.MP_BASE_COLOR)
+    faded_opacity(mat, opacity)
+
+
+def unlit_flames(mat):
+    """Fire and explosions: their own light, covering what is behind them."""
+    setup(mat, unreal.MaterialShadingModel.MSM_UNLIT, unreal.BlendMode.BLEND_TRANSLUCENT)
+
+
+def build_flame_flip(mat, texture):
+    unlit_flames(mat)
+    emissive, opacity = flame_look(mat, texture, True)
+    output(emissive, OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    faded_opacity(mat, opacity)
+
+
+def build_explosion_flip(mat, texture):
+    unlit_flames(mat)
+    emissive, opacity = flame_look(mat, texture, False)  # its sheet has no flat foot
+    output(emissive, OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    # The depth fade runs along the view, so a low camera still sees a line where the ground cuts the billboard.
+    # UV2.y is each corner's height above that ground in metres: fade over the lowest of it as well.
+    metres = channel(mat, uv(mat, 2, -900, 600), "g", -750, 600)
+    share = binary(mat, unreal.MaterialExpressionDivide, metres, constant(mat, EXPLOSION_GROUND_METRES, -750, 680),
+                   -600, 600)
+    # Wide and soft against walls and cars too.
+    faded_opacity(mat, multiply(mat, opacity, smooth(mat, share, -460, 600), -160, 200), 150.0)
+
+
+def build_spark_streak(mat):
+    """Additive streaks, bright down the middle (UV0.x is across), kept sharp by responsive anti-aliasing."""
+    setup(mat, unreal.MaterialShadingModel.MSM_UNLIT, unreal.BlendMode.BLEND_ADDITIVE)
+    set_prop(mat, ("enable_responsive_aa",), True)
+    across = channel(mat, uv(mat, 0, -900, 100), "r", -750, 100)
+    other_side = node(mat, unreal.MaterialExpressionOneMinus, -600, 180)
+    link(across, OUT, other_side, ("", "Input"))
+    nearest = binary(mat, unreal.MaterialExpressionMin, across, other_side, -450, 100)
+    profile = multiply(mat, nearest, constant(mat, 2.0, -450, 200), -350, 100)
+    soft = multiply(mat, profile, profile, -250, 100)
+    vc = node(mat, unreal.MaterialExpressionVertexColor, -600, -200)
+    bright = multiply(mat, vc, constant(mat, 30.0, -450, -120), -300, -200, a_out=RGB)
+    output(multiply(mat, bright, soft, -150, -100), OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    output(vc, ALPHA, unreal.MaterialProperty.MP_OPACITY)
+
+
+def build_smoke_flame_flip(mat, smoke_texture, flame_texture):
+    """Smoke and flames in one material, so that one mesh can sort them together. UV3.x is 0 for smoke
+    and 1 for a flame. Smoke looks as in M_VDS_SmokeFlip; a flame is black to the lights and glows."""
+    lit_translucent(mat)
+    base, smoke_opacity = smoke_look(mat, smoke_texture)
+    emissive, flame_opacity = flame_look(mat, flame_texture, True)
+    kind = channel(mat, uv(mat, 3, -500, 500), "r", -350, 500)
+    smoke = node(mat, unreal.MaterialExpressionOneMinus, -250, 450)
+    link(kind, OUT, smoke, ("", "Input"))
+    output(multiply(mat, base, smoke, -150, -250), OUT, unreal.MaterialProperty.MP_BASE_COLOR)
+    output(multiply(mat, emissive, kind, -20, -150), OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    opacity = node(mat, unreal.MaterialExpressionLinearInterpolate, -220, 100)
+    link(smoke_opacity, OUT, opacity, ("A",))
+    link(flame_opacity, OUT, opacity, ("B",))
+    link(kind, OUT, opacity, ("Alpha",))
+    faded_opacity(mat, opacity)
 
 
 def build_crash_bits(mat):
@@ -340,7 +453,16 @@ def build_crash_bits(mat):
     vc = node(mat, unreal.MaterialExpressionVertexColor, -400, -100)
     output(vc, RGB, unreal.MaterialProperty.MP_BASE_COLOR)
     # Glass that glints: the C++ lowers vertex alpha, which makes a fragment smoother and shinier, so that it
-    # catches whatever light there is. Vertex alpha 1 is the ordinary matt fragment.
+    # catches whatever light there is. Below a half it also gives off a little of its own colour, as it tumbles;
+    # a settled one sits at a half and gives off none, or it would glow on a dark road. Vertex alpha 1 is the
+    # ordinary matt fragment.
+    twice = multiply(mat, vc, constant(mat, 2.0, -420, -220), -340, -260, a_out=ALPHA)
+    under = binary(mat, unreal.MaterialExpressionSubtract, constant(mat, 1.0, -340, -320), twice, -260, -280)
+    lowered = node(mat, unreal.MaterialExpressionClamp, -200, -280, min_default=0.0, max_default=1.0)
+    link(under, OUT, lowered, ("", "Input"))
+    lit = multiply(mat, vc, lowered, -180, -260, a_out=RGB)
+    output(multiply(mat, lit, constant(mat, GLINT_GLOW, -180, -160), -60, -220), OUT,
+           unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     for i, (glinting, matt, prop) in enumerate(((0.08, 0.45, unreal.MaterialProperty.MP_ROUGHNESS),
                                                 (1.0, 0.5, unreal.MaterialProperty.MP_SPECULAR))):
         lerp = node(mat, unreal.MaterialExpressionLinearInterpolate, -200, 60 + i * 200)
@@ -386,6 +508,75 @@ def build_skid_mark(mat):
     output(multiply(mat, shaped, streaks, -100, 80), OUT, unreal.MaterialProperty.MP_OPACITY)
 
 
+def inside_quad(mat):
+    """1 at the middle of the quad (UV0), 0 at the middle of each side: the square of the distance needs no root."""
+    coords = uv(mat, 0, -1400, 100)
+    squares = []
+    for i, name in enumerate("rg"):
+        off = binary(mat, unreal.MaterialExpressionSubtract, channel(mat, coords, name, -1200, 60 + i * 200),
+                     constant(mat, 0.5, -1200, 140 + i * 200), -1050, 60 + i * 200)
+        squares.append(multiply(mat, off, off, -900, 60 + i * 200))
+    distance = binary(mat, unreal.MaterialExpressionAdd, squares[0], squares[1], -780, 160)
+    return binary(mat, unreal.MaterialExpressionSubtract, constant(mat, 1.0, -780, 260),
+                  multiply(mat, distance, constant(mat, 4.0, -780, 320), -660, 160), -540, 160)
+
+
+def sheet_cell(mat, smoke_texture):
+    """One sample of the smoke sheet at UV1."""
+    sample = node(mat, unreal.MaterialExpressionTextureSample, -900, 500,
+                  texture=smoke_texture, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    link(uv(mat, 1, -1150, 500), OUT, sample, ("UVs", "Coordinates"))
+    return sample
+
+
+def build_scorch(mat, smoke_texture):
+    """A scorch mark: as matt as a skid mark and nearer black, round and ragged. Opacity is vertex alpha, a soft
+    circle over the quad (UV0) and the shape of one cell of the smoke sheet (UV1, which the C++ picks)."""
+    setup(mat, unreal.MaterialShadingModel.MSM_DEFAULT_LIT, unreal.BlendMode.BLEND_TRANSLUCENT)
+    colour = node(mat, unreal.MaterialExpressionConstant3Vector, -400, -300,
+                  constant=unreal.LinearColor(0.008, 0.007, 0.006, 1.0))
+    output(colour, OUT, unreal.MaterialProperty.MP_BASE_COLOR)
+    output(constant(mat, 0.95, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+    output(constant(mat, 0.1, -400, -120), OUT, unreal.MaterialProperty.MP_SPECULAR)
+
+    share = binary(mat, unreal.MaterialExpressionDivide, inside_quad(mat), constant(mat, 0.6, -540, 260), -420, 160)
+    rounded = smooth(mat, share, -300, 160)
+    sample = sheet_cell(mat, smoke_texture)
+    firmed = binary(mat, unreal.MaterialExpressionAdd,
+                    multiply(mat, sample, constant(mat, 1.4, -750, 620), -620, 500, a_out=ALPHA),
+                    constant(mat, 0.3, -620, 620), -500, 500)
+    ragged = node(mat, unreal.MaterialExpressionClamp, -380, 500, min_default=0.0, max_default=1.0)
+    link(firmed, OUT, ragged, ("", "Input"))
+
+    vc = node(mat, unreal.MaterialExpressionVertexColor, -300, -20)
+    strength = multiply(mat, vc, rounded, 100, 100, a_out=ALPHA)
+    output(multiply(mat, strength, ragged, 220, 200), OUT, unreal.MaterialProperty.MP_OPACITY)
+
+
+def build_wet_patch(mat, smoke_texture):
+    """Oil or coolant on the road: smooth enough to reflect sky and lamps, its colour and strength from the vertex
+    colour, with a crisp ragged outline. The sheet's thin parts eat into a circle over the quad (UV0); its cell is
+    in UV1, which the C++ picks."""
+    setup(mat, unreal.MaterialShadingModel.MSM_DEFAULT_LIT, unreal.BlendMode.BLEND_TRANSLUCENT)
+    # The one translucent lighting mode with reflections.
+    set_prop(mat, ("translucency_lighting_mode",),
+             unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    vc = node(mat, unreal.MaterialExpressionVertexColor, -400, -300)
+    output(vc, RGB, unreal.MaterialProperty.MP_BASE_COLOR)
+    output(constant(mat, 0.08, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+    output(constant(mat, 0.5, -400, -120), OUT, unreal.MaterialProperty.MP_SPECULAR)
+    output(constant(mat, 0.0, -400, -60), OUT, unreal.MaterialProperty.MP_METALLIC)
+
+    sample = sheet_cell(mat, smoke_texture)
+    thin = node(mat, unreal.MaterialExpressionOneMinus, -750, 500)
+    link(sample, ALPHA, thin, ("", "Input"))
+    eaten = binary(mat, unreal.MaterialExpressionSubtract, inside_quad(mat),
+                   multiply(mat, thin, constant(mat, 0.6, -750, 620), -620, 500), -420, 300)
+    share = binary(mat, unreal.MaterialExpressionDivide, eaten, constant(mat, 0.35, -420, 400), -300, 300)
+    output(multiply(mat, vc, smooth(mat, share, -180, 300), 180, 100, a_out=ALPHA), OUT,
+           unreal.MaterialProperty.MP_OPACITY)
+
+
 def build_material(mat_name, builder, *args):
     """Saves only a complete graph, so a failed run leaves the material on disk as it was."""
     try:
@@ -399,33 +590,64 @@ def build_material(mat_name, builder, *args):
         fail(f"material {mat_name}: {e}")
 
 
+# Each material's builder and the flipbooks it samples.
+MATERIALS = {
+    "M_VDS_SmokeFlip": (build_smoke_flip, ("smoke",)),
+    "M_VDS_FlameFlip": (build_flame_flip, ("fire",)),
+    "M_VDS_ExplosionFlip": (build_explosion_flip, ("explosion",)),
+    "M_VDS_SmokeFlameFlip": (build_smoke_flame_flip, ("smoke", "fire")),
+    "M_VDS_CrashBits": (build_crash_bits, ()),
+    "M_VDS_SkidMark": (build_skid_mark, ()),
+    "M_VDS_Scorch": (build_scorch, ("smoke",)),
+    "M_VDS_WetPatch": (build_wet_patch, ("smoke",)),
+    "M_VDS_SparkStreak": (build_spark_streak, ()),
+}
+
+
+def project_texture(key):
+    """The texture an earlier run imported."""
+    path = f"{TEX_DEST}/{FLIPBOOKS[key][0]}"
+    texture = unreal.load_asset(path) if EDITOR_LIB.does_asset_exist(path) else None
+    if not texture:
+        raise RuntimeError(f"{path} is not in the project: import it in the same run")
+    return texture
+
+
 def main():
     ERRORS.clear()
     wavs = os.environ.get("VDS_FX_WAVS") or os.path.join(SCRIPT_DIR, "wavs")
-    textures = os.environ.get("VDS_FX_TEXTURES") or os.path.join(SCRIPT_DIR, "sources")
+    folder = os.environ.get("VDS_FX_TEXTURES") or os.path.join(SCRIPT_DIR, "sources")
 
     only = tuple(b.strip() for b in os.environ.get("VDS_FX_ONLY", "").split(",") if b.strip())
 
-    banks = tuple(name for name in only if name != "Flipbooks")
+    assets = {"Flipbooks", *MATERIALS, *(flipbook_asset[0] for flipbook_asset in FLIPBOOKS.values())}
+    banks = tuple(name for name in only if name not in assets)
     if banks or not only:
         import_sounds(wavs, banks)
 
-    flipbooks = (("smoke", "M_VDS_SmokeFlip", build_smoke_flip),
-                 ("fire", "M_VDS_FlameFlip", build_flame_flip),
-                 ("explosion", "M_VDS_ExplosionFlip", build_flame_flip))
-    for key, mat_name, builder in flipbooks if not only or "Flipbooks" in only else ():
-        try:
-            texture = import_flipbook(textures, *FLIPBOOKS[key])
-        except Exception as e:
-            # Without its texture the material is left alone: the game then keeps the plain one.
-            fail(f"{key} flipbook: {e}")
-            continue
-        build_material(mat_name, builder, texture)
+    everything, books = not only, "Flipbooks" in only
+    # A texture that fails here is None, and the materials that need it are left alone.
+    imported = {}
+    for key, (asset_name, source, grid) in FLIPBOOKS.items():
+        if everything or books or asset_name in only:
+            try:
+                imported[key] = import_flipbook(folder, asset_name, source, grid)
+            except Exception as e:
+                imported[key] = None
+                fail(f"{key} flipbook: {e}")
 
-    if not only or "Flipbooks" in only:
-        build_material("M_VDS_CrashBits", build_crash_bits)
-    if not only:
-        build_material("M_VDS_SkidMark", build_skid_mark)
+    for mat_name, (builder, keys) in MATERIALS.items():
+        if not (everything or mat_name in only or (books and (keys or mat_name == "M_VDS_CrashBits"))):
+            continue
+        # Without its texture a material is not touched: the game then keeps what it had.
+        if any(key in imported and imported[key] is None for key in keys):
+            continue
+        try:
+            textures = [imported[key] if key in imported else project_texture(key) for key in keys]
+        except Exception as e:
+            fail(f"material {mat_name}: {e}")
+            continue
+        build_material(mat_name, builder, *textures)
 
     if ERRORS:
         raise RuntimeError(f"[VDS] Crash FX import failed with {len(ERRORS)} error(s):\n" + "\n".join(ERRORS))

@@ -140,10 +140,114 @@ def script_names():
         del sys.modules["unreal"]
 
 
+def value(links, node, pin, inputs):
+    """What a node of the made graph gives out, as a tuple of channels. inputs holds the UVs by index, the
+    vertex colour, and the sheet's colour and alpha. Only the kinds of node that these checks meet."""
+    into = {p: (source, out) for source, out, target, p in links if target is node}
+
+    def of(*names):
+        source, out = next(into[n] for n in names if n in into)
+        return value(links, source, out, inputs)
+
+    def each(f, *args):
+        width = max(len(a) for a in args)
+        return tuple(f(*(a[i if len(a) > 1 else 0] for a in args)) for i in range(width))
+
+    kind, props = node.kind, node.props
+    if kind == "Constant":
+        return (props["r"],)
+    if kind == "Constant3Vector":
+        return tuple(props["constant"][:3])
+    if kind == "TextureCoordinate":
+        return inputs["uv"][props["coordinate_index"]]
+    if kind in ("TextureSample", "VertexColor"):
+        colour = inputs["sheet" if kind == "TextureSample" else "vertex"]
+        return colour[3:] if pin == "A" else colour[:3]
+    if kind == "ComponentMask":
+        return tuple(v for v, name in zip(of("", "Input"), "rgb") if props[name])
+    if kind == "LinearInterpolate":
+        return each(lambda a, b, t: a + (b - a) * t, of("A"), of("B"), of("Alpha"))
+    if kind == "OneMinus":
+        return each(lambda a: 1.0 - a, of("", "Input"))
+    if kind == "Clamp":
+        return each(lambda a: min(max(a, props["min_default"]), props["max_default"]), of("", "Input"))
+    if kind == "Power":
+        return each(lambda a: max(a, 0.0) ** props["const_exponent"], of("Base"))
+    if kind == "DepthFade":
+        return of("Opacity", "InOpacity")  # far from scenery
+    operation = {"Add": lambda a, b: a + b, "Subtract": lambda a, b: a - b, "Multiply": lambda a, b: a * b,
+                 "Divide": lambda a, b: a / b, "Max": max, "Min": min}[kind]
+    return each(operation, of("A"), of("B"))
+
+
+def result(links, material, prop, inputs):
+    """What reaches one of the material's own inputs."""
+    (source, out), = [(s, o) for s, o, t, p in links if t is None and s.path == material and p.endswith(prop)]
+    return value(links, source, out, inputs)
+
+
+def smoothstep(t):
+    t = min(max(t, 0.0), 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def close(a, b):
+    return len(a) == len(b) and all(abs(x - y) < 1e-9 for x, y in zip(a, b))
+
+
+def check_looks(links, materials):
+    """The formulas of the flames, the explosion and the glinting fragments, worked through the graphs."""
+    flame, bits, blast, combined = materials[1], materials[2], materials[4], materials[5]
+    for sheet in ((1.0, 1.0, 1.0, 0.9), (0.9, 0.5, 0.1, 0.6), (0.2, 0.05, 0.0, 1.0), (0.0, 0.0, 0.0, 0.0)):
+        hottest = max(sheet[:3])
+        light = tuple(0.8 * tint * hottest * (c / max(hottest, 0.0001)) ** 1.5
+                      for c, tint in zip(sheet[:3], (1.0, 0.7, 0.35)))
+        for height, across in ((0.0, 0.0), (0.16, 0.0), (0.16, 1.0), (0.16, -1.0), (0.3, 0.5), (0.9, 1.0)):
+            inputs = dict(sheet=sheet, vertex=(1.0, 1.0, 1.0, 0.5),
+                          uv={0: (0.0, 0.0), 1: (0.0, 0.0), 2: (0.25, height), 3: (1.0, across)})
+            foot = smoothstep((height - 0.02 - 0.4 * across ** 2) / 0.28)
+            for material in (flame, combined):
+                assert close(result(links, material, "MP_EMISSIVE_COLOR", inputs), light), (material, sheet)
+                found = result(links, material, "MP_OPACITY", inputs)
+                assert close(found, (sheet[3] * 0.5 * foot,)), (material, height, across, found)
+        # Here UV2.y is metres above the ground.
+        for metres in (-0.5, 0.0, 0.4, 1.0, 100.0):
+            inputs = dict(sheet=sheet, vertex=(1.0, 1.0, 1.0, 0.5),
+                          uv={0: (0.0, 0.0), 1: (0.0, 0.0), 2: (0.25, metres)})
+            assert close(result(links, blast, "MP_EMISSIVE_COLOR", inputs), light), sheet
+            found = result(links, blast, "MP_OPACITY", inputs)
+            assert close(found, (sheet[3] * 0.5 * smoothstep(metres),)), (metres, found)
+    for alpha in (1.0, 0.8, 0.5, 0.4, 0.0):
+        found = result(links, bits, "MP_EMISSIVE_COLOR", dict(vertex=(0.85, 0.95, 1.0, alpha)))
+        assert close(found, tuple(c * min(max(1.0 - 2.0 * alpha, 0.0), 1.0) * 0.9 for c in (0.85, 0.95, 1.0))), (alpha, found)
+    scorch = materials[7]
+    assert result(links, scorch, "MP_BASE_COLOR", {}) == (0.008, 0.007, 0.006)
+    assert result(links, scorch, "MP_ROUGHNESS", {}) == (0.95,) and result(links, scorch, "MP_SPECULAR", {}) == (0.1,)
+    for u, v in ((0.5, 0.5), (0.8, 0.5), (0.5, 0.1), (0.9, 0.9), (1.0, 0.5), (0.0, 0.0)):
+        for sheet_alpha in (0.0, 0.25, 0.5, 1.0):
+            inputs = dict(sheet=(0.1, 0.1, 0.1, sheet_alpha), vertex=(0.0, 0.0, 0.0, 0.8),
+                          uv={0: (u, v), 1: (0.0, 0.0)})
+            rounded = smoothstep((1.0 - 4.0 * ((u - 0.5) ** 2 + (v - 0.5) ** 2)) / 0.6)
+            ragged = min(0.3 + 1.4 * sheet_alpha, 1.0)
+            found = result(links, scorch, "MP_OPACITY", inputs)
+            assert close(found, (0.8 * rounded * ragged,)), (u, v, sheet_alpha, found)
+    wet = materials[8]
+    assert result(links, wet, "MP_ROUGHNESS", {}) == (0.08,) and result(links, wet, "MP_SPECULAR", {}) == (0.5,)
+    assert result(links, wet, "MP_METALLIC", {}) == (0.0,)
+    for u, v in ((0.5, 0.5), (0.8, 0.5), (0.5, 0.1), (0.9, 0.9), (1.0, 0.5), (0.0, 0.0)):
+        for sheet_alpha in (0.0, 0.25, 0.5, 1.0):
+            inputs = dict(sheet=(0.1, 0.1, 0.1, sheet_alpha), vertex=(0.014, 0.022, 0.018, 0.7),
+                          uv={0: (u, v), 1: (0.0, 0.0)})
+            assert close(result(links, wet, "MP_BASE_COLOR", inputs), (0.014, 0.022, 0.018))
+            inside = 1.0 - 4.0 * ((u - 0.5) ** 2 + (v - 0.5) ** 2)
+            found = result(links, wet, "MP_OPACITY", inputs)
+            assert close(found, (0.7 * smoothstep((inside - 0.6 * (1.0 - sheet_alpha)) / 0.35),)), (u, v, sheet_alpha, found)
+
+
 def main():
     s = script_names()
     loops, shots, cues = s["LOOP_BANKS"], s["ONE_SHOT_BANKS"], s["UI_CUES"]
-    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip")]
+    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip", "SmokeFlameFlip", "SparkStreak", "Scorch", "WetPatch")]
 
     with tempfile.TemporaryDirectory() as root:
         wavs, tex = os.path.join(root, "wavs"), os.path.join(root, "tex")
@@ -177,24 +281,57 @@ def main():
             assert props["never_stream"] is True
             assert props["srgb"] and props["max_texture_size"] == 2048
             assert props["address_x"] == props["address_y"] == "TextureAddress.TA_CLAMP"
-        smoke = good.assets[materials[0]].props
-        assert smoke["translucency_lighting_mode"].endswith("PER_VERTEX_NON_DIRECTIONAL")
+        for path in (materials[0], materials[5]):
+            props = good.assets[path].props
+            assert props["translucency_lighting_mode"].endswith("PER_VERTEX_NON_DIRECTIONAL")
+            assert props["shading_model"] == "MaterialShadingModel.MSM_DEFAULT_LIT"
+            assert props["blend_mode"] == "BlendMode.BLEND_TRANSLUCENT"
         for path in (materials[1], materials[4]):
             assert good.assets[path].props["blend_mode"] == "BlendMode.BLEND_TRANSLUCENT"
             assert good.assets[path].props["shading_model"] == "MaterialShadingModel.MSM_UNLIT"
         assert good.assets[materials[2]].props["blend_mode"] == "BlendMode.BLEND_OPAQUE"
+        for name in ("shading_model", "blend_mode"):
+            assert good.assets[materials[7]].props[name] == good.assets[materials[3]].props[name], name
         coords = {t.path: set() for _, _, t, _ in good.links if t}
         for source, _, target, _ in good.links:
             if source.kind == "TextureCoordinate":
                 coords[target.path].add(source.props["coordinate_index"])
-        assert coords[materials[0]] == coords[materials[1]] == coords[materials[4]] == {0, 1, 2}
+        assert coords[materials[0]] == coords[materials[4]] == {0, 1, 2}
+        assert coords[materials[1]] == coords[materials[5]] == {0, 1, 2, 3}
+        sheets = {source.props["texture"].path for source, _, target, _ in good.links
+                  if source.kind == "TextureSample" and target.path == materials[5]}
+        assert len({s for s, _, t, _ in good.links if s.kind == "TextureSample" and s.path == materials[7]}) == 1
+        assert len({s for s, _, t, _ in good.links if s.kind == "TextureSample" and s.path == materials[8]}) == 1
+        props = good.assets[materials[8]].props
+        assert props["translucency_lighting_mode"].endswith("TLM_SURFACE_PER_PIXEL_LIGHTING") and props["two_sided"] is True
+        for name in ("shading_model", "blend_mode"):
+            assert props[name] == good.assets[materials[3]].props[name], name
+        assert sheets == {textures[0], textures[1]}, sheets
+        # All the work of the two separate materials is in the combined one, up to the depth fade.
+        def graph(path):
+            return {(a.kind, t.kind, p) for a, _, t, p in good.links
+                    if t and t.path == path and t.kind != "DepthFade"}
+        assert graph(materials[0]) <= graph(materials[5]), graph(materials[0]) - graph(materials[5])
+        assert graph(materials[1]) <= graph(materials[5]), graph(materials[1]) - graph(materials[5])
         emissive = {t for t in materials for source, _, target, pin in good.links
                     if target is None and source.path == t and pin.endswith("MP_EMISSIVE_COLOR")}
-        assert emissive == {materials[1], materials[4]}
-        # A glint is a smoother, shinier fragment, not a light of its own.
+        assert emissive == {materials[1], materials[2], materials[4], materials[5], materials[6]}
+        # Only flames have a rounded foot, which needs UV3.y. The explosion fades by its height above the ground.
+        rounded = {t.path for source, _, t, _ in good.links
+                   if t and t.kind == "ComponentMask" and t.props["g"] and source.kind == "TextureCoordinate"
+                   and source.props["coordinate_index"] == 3}
+        assert rounded == {materials[1], materials[5]}, rounded
+        check_looks(good.links, materials)
+        fades = {source.path: source.props["fade_distance_default"] for source, _, target, _ in good.links
+                 if target is None and source.kind == "DepthFade"}
+        assert fades == {materials[0]: 60.0, materials[1]: 60.0, materials[4]: 150.0, materials[5]: 60.0}, fades
+        spark = good.assets[materials[6]].props
+        assert spark["shading_model"] == "MaterialShadingModel.MSM_UNLIT" and spark["blend_mode"] == "BlendMode.BLEND_ADDITIVE"
+        assert spark["two_sided"] is True and spark["enable_responsive_aa"] is True
+        # A glint is a smoother, shinier fragment that also gives off a little light of its own.
         bits = {pin.split(".")[-1]: source for source, _, target, pin in good.links
                 if target is None and source.path == materials[2]}
-        assert set(bits) == {"MP_BASE_COLOR", "MP_ROUGHNESS", "MP_SPECULAR"}, set(bits)
+        assert set(bits) == {"MP_BASE_COLOR", "MP_ROUGHNESS", "MP_SPECULAR", "MP_EMISSIVE_COLOR"}, set(bits)
         assert bits["MP_ROUGHNESS"].kind == bits["MP_SPECULAR"].kind == "LinearInterpolate"
 
         # Every single connection is checked: refuse each in turn, under all its spellings.
@@ -217,7 +354,7 @@ def main():
         for path in ("/Game/Audio/SFX_Crunch_01", "/Game/Textures/T_VDS_FlameFlip"):
             bad = Fake(no_import=[path], existing=[path])
             assert bad.run() is not None and path not in bad.saved
-        assert materials[1] not in bad.saved and materials[0] in bad.saved
+        assert materials[1] not in bad.saved and materials[5] not in bad.saved and materials[0] in bad.saved
 
         for path in ("/Game/Audio/UI_TargetHit", "/Game/Textures/T_VDS_SmokeFlip", materials[3]):
             assert Fake(no_save=[path]).run() is not None, path
@@ -232,13 +369,30 @@ def main():
         os.environ["VDS_FX_WAVS"] = os.path.join(root, "nowhere")
         books = Fake(existing=materials)
         assert books.run() is None
-        flip_materials = [materials[0], materials[1], materials[2], materials[4]]
+        flip_materials = [materials[0], materials[1], materials[2], materials[4], materials[5], materials[7], materials[8]]
         assert sorted(books.saved) == sorted(textures + flip_materials), books.saved
         assert sorted(books.reset) == sorted(flip_materials)
         os.environ["VDS_FX_WAVS"] = wavs
         os.environ["VDS_FX_ONLY"] = "Flipbooks,WindLoop"
         both = Fake()
         assert both.run() is None and set(both.saved) == set(textures + flip_materials) | {"/Game/Audio/SFX_WindLoop_01"}
+        # One material or texture, named, and nothing else. No sounds are needed.
+        os.environ["VDS_FX_WAVS"] = os.path.join(root, "nowhere")
+        for path in materials + textures:
+            os.environ["VDS_FX_ONLY"] = path.rsplit("/", 1)[1]
+            one = Fake(existing=materials + textures)
+            assert one.run() is None and one.saved == [path], (path, one.saved)
+        os.environ["VDS_FX_ONLY"] = "M_VDS_SmokeFlameFlip"
+        one = Fake(existing=textures)
+        assert one.run() is None
+        assert {s.props["texture"] for s, _, _, _ in one.links if s.kind == "TextureSample"} \
+            == {one.assets[textures[0]], one.assets[textures[1]]}
+        bare = Fake(existing=textures[:1])
+        assert textures[1] in str(bare.run()) and not bare.saved
+        os.environ["VDS_FX_ONLY"] = "M_VDS_SmokeFlameFlip,T_VDS_FlameFlip"
+        pair = Fake(existing=textures[:1])
+        assert pair.run() is None and sorted(pair.saved) == sorted([materials[5], textures[1]]), pair.saved
+        os.environ["VDS_FX_WAVS"] = wavs
         os.environ["VDS_FX_ONLY"] = "Wind"
         assert Fake(existing=materials).run() is not None
         del os.environ["VDS_FX_ONLY"]

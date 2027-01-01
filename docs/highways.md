@@ -24,6 +24,9 @@ and layouts that make sense (no ramp facing the wrong way, ramps on the ground).
   at a distance (under about 5 pixels, and the walls at 500 m, whatever the view distance setting), puts a box for each tower beyond that (with
   the wall from `tools/unreal/import_scenery.py`, its windows lit from dusk, or plain without it), turns off most of their shadows and builds three towers a side in each further group;
   0 builds none.
+  `vds.CityTrim` (default 3) saves more in the cheap city, on DirectX 11 only, as Lumen's rays would find what is missing. 1 leaves out the towers' back walls, except on
+  towers that cast a shadow; they show as holes only to a camera flown behind them. 2 draws the second row of towers as boxes: plainer from 300 m, about 4 ms a frame less on a laptop. Boxes casting the near towers' shadows were tried
+  and dropped: they put the whole junction in shade at golden hour and saved next to nothing. In test builds `vds.SceneryReport 1` lists each instanced mesh's triangles, and `vds.HideScenery` hides them by name.
   By day the towers' own windows have more rooms unlit (at least 0.97 at noon, 0.90 at golden hour, 0.60 at dusk) and are less bright (0.02 by day
   and at dusk, and 0.03 at midnight, of what they came with, times `vds.WindowGlow`, set in stops), and the boxes' windows are dimmed too.
 - **Signs:** the gantry boards name invented places, with distances in km to match the gantry's place on the road. The exit is on the board at the
@@ -87,8 +90,16 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
 - **Range:** 20 to 160 km/h in steps of 5; 5 to 150 vehicles, stepping through multiples of 5 and the standard number.
 - **More vehicles** make longer lines, never tighter ones. **Higher speed** stretches the spacing in proportion above the standard speed; lower speed does not
   shrink it. Junction traffic goes round a loop whose length follows from the vehicles in a lane, their spacing and the present gap.
+- **Rush Hour's traffic** keeps coming. Once the player is on the main road or in the crash, it is sent after them instead of going round the loop:
+  - **Where from:** 220 m behind the player, or ahead when the player is about as fast or faster, in a lane with no wreck in the way. If there is none, nearer (down to 120 m), and past a long pile further (up to 400 m).
+  - **Speed:** it nears the player at 8 m/s or more, from behind at its usual speed or faster, from ahead at half its usual speed or more.
+  - **How often:** every 2 s at most, while fewer than six are on the way.
+  - **Which:** one already on that side that only keeps its distance changes speed. Else one the player has left behind is moved, or a new one is made: up to 12 more than the layout has, then in place of old wrecks out of view or 200 m off.
+    With all wrecks in view, 12 more are made, and after that the furthest wreck goes.
+  - **Blocked lanes:** when old wrecks block all four lanes, those 30 m or more off and out of view, or 200 m or more off, are taken out of one lane. Nothing the player placed is ever taken away.
+  - What a wreck scored stays; its injuries leave the injury panel. Within 120 m of the road's west end none can come from behind. The rule is in `Core/TrafficFeed`.
 - **Kept for each layout** in the player settings, and used whenever that layout is loaded.
-- **Where:** two rows under "Crash layout" in the pause menu's Game setup, showing and changing the values of the layout selected there, and a third that restores its standard settings.
+- **Where:** two rows below "Crash layout" in the pause menu's Game setup, showing and changing the values of the layout selected there, and a third that restores its standard settings.
   In staging, `[` and `]` change speed, and `,` and `.` change vehicles; the HUD shows both. Objects the player placed stay when the number changes.
 - **While driving**, speed changes take effect at once, as now. A new number of vehicles waits for the next rebuild.
 - Labels lose their numbers: "Highway pile-up", not "Highway pileup (15)".
@@ -112,7 +123,28 @@ gap short of where the one in front comes to rest. Junction layouts keep their o
 - A place already taken is refused with a message, and costs nothing in Set Piece.
 - A vehicle placed on a side or slip road stays parked.
 
-## 7. Checks
+## 7. Traffic on the far carriageway
+
+Cars passing the other way, so that the far side is not an empty road. They are scenery: they never count as vehicles, score or start a crash.
+
+- **Where:** the four layouts that are not a contraflow. In a contraflow the far carriageway is closed, so there is none.
+- **Number:** `vds.FarTraffic`, off by default, at most 60. 40 cost about 550 draw calls a frame on a laptop without an RTX card. Applied at the next layout build. Spread over the four lanes.
+- **Speed:** towards -X, 88 km/h in the lane nearest the verge, then 100, 110 and 118 towards the central barrier, each car within 4% of its lane's.
+- **Following:** a car keeps at least 1.5 s behind the one in front and brakes at up to 7 m/s2. It stops 8 m short of a wreck, a vehicle, a prop or a large piece of
+  debris in its lane, and drives on when the lane clears. It halts at once only for something that appears ahead too close to brake for.
+  If something comes in alongside it, it makes a crash stop at 28 m/s2 and waits there until the thing has gone.
+- **Faster and oncoming traffic:** far cars within 25 m ahead of a faster or an oncoming cruising vehicle in their lane are taken off, and come back later at the edge of the window,
+  so that it does not drive through them.
+- **Window:** the cars stay within 900 m of the camera and the road's ends. One that leaves the window comes back at the other edge, if there is a clear 60 m there. At the road's ends they go, and come in, 5 m short of the barrier.
+- **Drawn** as instances of the same static meshes as undamaged traffic, taken from up to 10 different traffic cars of the layout, with their colours.
+  One transform update for each component and frame. The wheels turn with the distance driven. No far traffic if those cars have no shared meshes to take. Glass whose material is not marked for instanced meshes is left out; if the body's or a wheel's is not, so is the whole car.
+- **Solid when it matters:** while the player's vehicle, or a damaged or stopped one, is on the far side, six far cars near it get a solid box each,
+  the player's nearest first. Otherwise they have no collision.
+- **Lights:** front and rear lamps glow at dusk and midnight.
+- **Cost:** `vds.FarTrafficLooks` (default 4) is how many kinds of car there are; `vds.FarTrafficExtras` adds their glass (1) and motion vectors (2), both off by default.
+- **Time** is game time: slow motion and pause apply, and nothing moves in staging. There, a car that something is put on is hidden until it is clear.
+
+## 8. Checks
 
 1. `tools/native-bench`: the rules in section 3, as native tests.
 2. In Unreal, `-VDSLayoutCheck` builds every layout at the lowest, standard and highest number, logs one PASS or FAIL line each, and exits. It checks the spawned

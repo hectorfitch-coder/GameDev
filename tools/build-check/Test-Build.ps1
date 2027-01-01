@@ -3,7 +3,7 @@
   Runs the same three crashes in a packaged build and writes one results file, so that builds can be compared.
 .DESCRIPTION
   Tests: destructible SUV from outside, the same from the driver's seat, and the SUV with the game's ordinary damage.
-  After one start that is not counted, each runs three times (-Repeat) and the medians are compared. Each runs with nitro, and without it if the build understands -VDSNoNitro.
+  After one start that is not counted, each runs three times (-Repeat) and the medians are compared. Each runs with nitro, and the SUV crashes also without it if the build understands -VDSNoNitro.
   The destructible SUV's contacts, crush and lost parts are recorded if the build has the vds.CrashLog setting.
   The car with ordinary damage has no such log.
   To try one setting, give -ExtraCommand and the same build's normal results as -Baseline. -Only picks the tests.
@@ -21,7 +21,10 @@ param(
     [ValidateRange(1, 20)][int]$Repeat = 3,
     [int]$TimeoutSeconds = 240,
     [string]$ExtraCommand,
+    [string]$ExtraSwitch, # for settings read while the level is made, such as '-dpcvars=vds.FarTraffic=0'
     [ValidateSet('suv_outside', 'suv_seat', 'ordinary')][string[]]$Only = @('suv_outside', 'suv_seat', 'ordinary'),
+    [switch]$WithoutNitroOnly, # leaves out the nitro runs, and with them the ordinary car
+    [switch]$ReleaseAfterHit, # lets go of the throttle 0.3 s after the first hit, to compare how many parts one crash costs
     [string]$ReadOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -29,7 +32,7 @@ $Inv = [Globalization.CultureInfo]::InvariantCulture
 
 # Fixed settings: changing any of these makes older results useless for comparison.
 # VDS.FXAuto 0 stops the game easing effects off when slow, so builds draw the same. Use -ExtraCommand 'VDS.FXAuto 1' to test it as players have it.
-$Settings = '-dx11 -windowed -ResX=1280 -ResY=720 -VDSAutoShowcase -unattended -nosplash'
+$Settings = '-dx11 -windowed -ResX=1280 -ResY=720 -VDSAutoShowcase -unattended -nosplash' + $(if ($ReleaseAfterHit) { ' -VDSReleaseAfterHit' }) + $(if ($ExtraSwitch) { " $ExtraSwitch" })
 $Commands = 'sg.ViewDistanceQuality 1,sg.AntiAliasingQuality 0,sg.ShadowQuality 0,sg.PostProcessQuality 0,sg.TextureQuality 1,' +
     'sg.EffectsQuality 0,sg.GlobalIlluminationQuality 1,sg.ReflectionQuality 1,r.ScreenPercentage 75,r.AntiAliasingMethod 2,VDS.FXAuto 0,r.VolumetricCloud 0,' +
     'r.VolumetricFog 0,r.Streaming.PoolSize 512,csv.CompressionMode 0,csv.ContinuousWrites 1,' +
@@ -61,7 +64,7 @@ function Read-FrameTimes([string]$Path) {
 function Read-Run([string]$Dir, [string]$Id) {
     $R = [ordered]@{ id = $Id; status = 'no log'; avgFrameMs = $null; worstFrameMs = $null; p95FrameMs = $null; avgFps = $null
         frameSource = $null; framesMeasured = 0; speedBeforeImpactKmh = $null; impactSpeedKmh = $null; vehiclesHit = $null
-        looseParts = $null; crushM = $null; contacts = $null; partsOff = @(); nitroInCrash = $null; softSuv = $false; glass = $null; damageValue = $null; screenshots = 0; errors = @(); warnings = 0 }
+        looseParts = $null; crushM = $null; contacts = $null; partsOff = @(); nitroInCrash = $null; softSuv = $false; glass = $null; damageValue = $null; playerDamage = $null; throttleReleased = $false; screenshots = 0; errors = @(); warnings = 0 }
     $R.screenshots = @(Get-ChildItem $Dir -Filter "$Id-VDS_QA_*.png" -ErrorAction SilentlyContinue).Count
     $Log = Join-Path $Dir "$Id.log"
     if (-not (Test-Path -LiteralPath $Log)) { return [pscustomobject]$R }
@@ -80,11 +83,13 @@ function Read-Run([string]$Dir, [string]$Id) {
         if ($First -match ' speed=([\d.]+) km/h boost=(\d)') { $R.impactSpeedKmh = [double]::Parse($Matches[1], $Inv); $R.nitroInCrash = $Matches[2] -eq '1' }
         $R.contacts = $Hits.Count
         $R.crushM = ($Crash | ForEach-Object { if ($_ -match 'crush=([\d.]+) m') { [double]::Parse($Matches[1], $Inv) } } | Measure-Object -Maximum).Maximum
-        $R.partsOff = @($Crash | ForEach-Object { if ($_ -match ' t=([\d.]+) part off: (\S+)') { "$($Matches[2]) at $($Matches[1]) s" } })
+        $R.partsOff = @($Crash | ForEach-Object { if ($_ -match ' t=([\d.]+) part off: (\S+)') { "$($Matches[2]) at $($Matches[1]) s" + $(if ($_ -match ' at ([\d.]+) km/h, touching (.+)$') { ", $($Matches[1]) km/h, touching $($Matches[2])" }) } })
     }
     if ((& $Find 'Final Damage Summary') -match 'Value=\D*([\d.]+).*VehiclesHit=(\d+) Parts=(\d+) Glass=(\d+)') {
         $R.damageValue = [double]$Matches[1]; $R.vehiclesHit = [int]$Matches[2]; $R.looseParts = [int]$Matches[3]; $R.glass = [int]$Matches[4]
     }
+    $R.throttleReleased = [bool](& $Find 'Throttle and nitro released')
+    if ((& $Find 'Final Damage Summary') -match 'PlayerDamage=(-?[\d.]+)') { $R.playerDamage = [double]::Parse($Matches[1], $Inv) }
     # Streamline cannot start without an NVIDIA card, so that one error is expected on other PCs.
     $R.errors = @($Lines | Where-Object { $_ -match ': (Error|Fatal|Critical): |Ensure condition failed|=== Critical error' -and $_ -notmatch 'Failed to initialize Streamline' } |
         ForEach-Object { $_ -replace '^\[.*?\]\[.*?\]' } | Select-Object -Unique -First 20)
@@ -157,9 +162,11 @@ function Get-Problems($Run) {
     if ($Run.screenshots -ne 4) { "$($Run.screenshots) of 4 pictures" }
     if ($Run.id -like 'suv_*' -and -not $Run.softSuv) { 'not the destructible SUV' }
     if (-not $Run.vehiclesHit) { 'no vehicle was hit' }
+    if ($null -ne $Run.playerDamage -and $Run.playerDamage -le 0) { "the player's car shows no damage" } # older builds do not log it
     if (-not $Run.avgFrameMs) { 'no frame time' }
     if ($CrashLog -and $Run.id -like 'suv_*' -and -not $Run.contacts) { 'crash log is empty' }
     if ($Run.id -match '-nonitro-' -and $Run.nitroInCrash) { 'nitro was on' }
+    if ($Used -match '-VDSReleaseAfterHit' -and -not $Run.throttleReleased) { 'the throttle was not released' }
     if ($Run.disturbed) { "shared the PC with $($Run.disturbed)" }
 }
 function Get-Median($Values) {
@@ -177,9 +184,10 @@ function Save-Results {
     $Show = { param($V) if ($null -eq $V) { 'not recorded' } else { "$V" } }
     # The crash log setting changes what is written, not how the game runs, so it does not stop a comparison.
     # The extra command is the thing being tried.
-    $Plain = { param($V) $V = "$V".Replace('vds.CrashLog 1,', ''); if ($ExtraCommand) { $V.Replace("$ExtraCommand,", '') } else { $V } }
+    $Plain = { param($V) $V = "$V".Replace('vds.CrashLog 1,', '') -replace ' -dpcvars=\S+'; if ($ExtraCommand) { $V.Replace("$ExtraCommand,", '') } else { $V } }
     $Text = @("# $Name", '')
     if ($ExtraCommand) { $Text += "With the extra command ``$ExtraCommand``.", '' }
+    if ($Used -match ' (-dpcvars=\S+)') { $Text += "With ``$($Matches[1])``.", '' }
     if ($Stopped) { $Text += "**Stopped early:** $Stopped", '' }
     if (-not $NoNitro) { $Text += 'Without nitro: not tested, because this build has no `-VDSNoNitro` switch.', '' }
     $Text += '## Medians', '', '| Test | Runs | Average ms (range) | Worst ms | FPS | Average ms before (range) | Change |', '|---|---|---|---|---|---|---|'
@@ -198,6 +206,9 @@ function Save-Results {
                 elseif ($M.Minimum -le $Was.Maximum -and $Was.Minimum -le $M.Maximum) { 'no clear difference' }
                 else { $Percent = [math]::Round(100 * ($Average / (Get-Median $Old.avgFrameMs) - 1), 1); "$([math]::Abs($Percent))% $(if ($Percent -gt 0) { 'slower' } else { 'faster' })" }
             if ($Change -like 'not comparable*') { $NotCompared++ }
+            # A crash worth far less than before means damage is not being counted, however fast it runs.
+            $Worth = Get-Median $Good.damageValue; $WorthThen = Get-Median $Old.damageValue
+            if ($Worth -and $WorthThen -and $Worth -lt 0.7 * $WorthThen) { $Change += ". DAMAGE TOO LOW: $Worth against $WorthThen"; $NotCompared++ }
         }
         $Text += "| $($Group.Name) | $($Good.Count) of $($Group.Count) good | $Range | $(& $Show (Get-Median $Good.worstFrameMs)) | $(if ($Average) { [math]::Round(1000 / $Average, 1) }) | $Then | $Change |"
     }
@@ -254,6 +265,8 @@ if ($ReadOnly) {
     if (-not $Name) { $Name = Split-Path $BuildDir -Leaf }
     $NoNitro = Test-ExeHasText $Game 'VDSNoNitro'
     $CrashLog = Test-ExeHasText $Game 'vds.CrashLog'
+    if ($ReleaseAfterHit -and -not (Test-ExeHasText $Game 'VDSReleaseAfterHit')) { throw 'This build has no -VDSReleaseAfterHit switch.' }
+    if ($WithoutNitroOnly -and -not $NoNitro) { throw 'This build has no -VDSNoNitro switch.' }
     if ($CrashLog) { $Commands = "vds.CrashLog 1,$Commands" }
     if ($ExtraCommand) { $Commands = $Commands.Replace('csv.CompressionMode 0,', "$ExtraCommand,csv.CompressionMode 0,") }
     $Out = Join-Path $OutRoot "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$Name"
@@ -264,7 +277,7 @@ if ($ReadOnly) {
     try {
         # The first start after a build is slow while Windows and the game fill their caches, so it is not counted.
         Invoke-Game "$Out\warmup" 'warmup' $Tests.suv_outside | Out-Null
-        foreach ($Round in 1..$Repeat) { foreach ($Nitro in @($true) + @(if ($NoNitro) { $false })) { foreach ($Test in $Tests.Keys | Where-Object { $_ -in $Only }) {
+        foreach ($Round in 1..$Repeat) { foreach ($Nitro in @(if (-not $WithoutNitroOnly) { $true }) + @(if ($NoNitro) { $false })) { foreach ($Test in $Tests.Keys | Where-Object { $_ -in $Only -and ($Nitro -or $_ -like 'suv_*') }) {
             if ($Other = Get-OtherWork) { throw "the PC came into use by $($Other -join ', ')" }
             $Id = "$Test-$(if ($Nitro) { 'nitro' } else { 'nonitro' })-$Round"; $Ids += $Id
             $Disturbed[$Id] = Invoke-Game $Out $Id "$($Tests[$Test]) $(if (-not $Nitro) { '-VDSNoNitro' })"

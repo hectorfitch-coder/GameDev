@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "VDSTypes.h"
+#include "Core/CityDetail.h"
 #include "Core/TrafficLayout.h"
 #include "Core/ScenarioModel.h"
 #include "MaterialTypes.h"
@@ -25,6 +26,7 @@ class UMaterialInterface;
 class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class USpotLightComponent;
+class UVDSFarTraffic;
 
 USTRUCT(BlueprintType)
 struct FVDSStagedVehicleDef
@@ -256,9 +258,14 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PileupLab|Scenario")
 	AVDSDestructibleVehicle* GetPlayerVehicle() const { return PlayerVehicle.Get(); }
+	/** Whether there is room at the start of the run for a fresh car, and where. */
+	bool FindFreshCarPlace(FVector& OutLocation) const;
+	/** Takes the player's car away and puts a new one there. Unpossess the old one first. */
+	AVDSDestructibleVehicle* ReplacePlayerVehicle(const FVector& Location);
 
 	const TArray<TObjectPtr<AVDSDestructibleVehicle>>& GetVehicles() const { return SpawnedVehicles; }
 	const TArray<TObjectPtr<AVDSCrashProp>>& GetProps() const { return SpawnedProps; }
+	const TArray<TObjectPtr<AVDSDebrisPiece>>& GetDebris() const { return ActiveDebris; }
 
 	/** Names a tower or stand-in box that reaches over the road or its banks; empty if there is none. */
 	FString FindTowerOnRoad() const;
@@ -289,6 +296,11 @@ private:
 	void UpdateRoad();
 	/** Junction presets only: sends traffic that has driven past back to the start of the stream. */
 	void RecycleTraffic();
+	/** True once Rush Hour's player is on the main road or in the crash: then traffic is sent after them instead. */
+	bool IsFeedingTraffic();
+	void FeedTraffic();
+	/** Spawns a vehicle of the layout, at rest height and at its cruising speed unless frozen. */
+	AVDSDestructibleVehicle* SpawnStagedVehicle(const FVDSStagedVehicleDef& Def, const FVector& Location, bool bFrozen, int32 DriverSeed);
 	/** Undamaged traffic reaching an end of the road goes back to the start of its lane, or stops. */
 	void WrapTrafficAtRoadEnds();
 	/** Moves the spotlights to the lamp columns nearest the camera, with shadows from the two closest. */
@@ -320,6 +332,12 @@ private:
 	/** Sets the towers' draw distances again when the view distance setting changes. */
 	void UpdateSkylineDrawDistances();
 	void ApplyTowerDrawDistance(const FTowerPart& Part) const;
+	/** Takes away the pieces of a tower that only someone behind it could see. Pieces are as MeasureTower gives them. */
+	void RemoveBackWall(AActor& Tower, const std::vector<VDS::CityPiece>& Pieces);
+#if !UE_BUILD_SHIPPING
+	/** What vds.SceneryReport and vds.HideScenery ask for. */
+	void ReportScenery() const;
+#endif
 	void ApplyBoxDrawDistance(int32 Index) const;
 
 	/** The first call builds the whole road; later ones only what a layout changes. */
@@ -368,6 +386,9 @@ private:
 	FTimerHandle RelayoutTimer;
 	int32 DestroyedSinceCollect = 0;
 	bool bTrafficHeld = false;
+	bool bFeeding = false;
+	double FedAt = 0.0;  // world seconds
+	int32 FedCount = 0;  // this run
 	/** Vehicles stopped at an end of the road, with the speed to go on at. */
 	TMap<TWeakObjectPtr<AVDSDestructibleVehicle>, float> StoppedAtEnd;
 	TArray<TWeakObjectPtr<AVDSDebrisPiece>> RoadsideBarrels;
@@ -406,6 +427,10 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UProceduralMeshComponent> ContraflowMesh;
+
+	/** Passing traffic on the far carriageway: scenery, not among the vehicles. */
+	UPROPERTY()
+	TObjectPtr<UVDSFarTraffic> FarTraffic;
 
 	struct FWaveVehicle
 	{
@@ -450,6 +475,8 @@ private:
 	float SkylineViewScale = 1.0f;
 	/** The vds.CityDetail the city was built with. */
 	int32 CityDetailBuilt = -1;
+	int32 CityTrimBuilt = -1;
+	int32 TrimmedPieces = 0;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSUrbanPedestrian>> UrbanPedestrians;
