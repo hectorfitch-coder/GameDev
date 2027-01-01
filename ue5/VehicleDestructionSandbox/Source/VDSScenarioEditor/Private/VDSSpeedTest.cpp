@@ -75,10 +75,10 @@ namespace
 		{ TEXT("No DLSS (TSR instead)"),              TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 4") },
 		{ TEXT("No DLSS, and TAA instead of TSR"),    TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 2") },
 		// Not settings for players: each hides one kind of object, to show what it costs. 2 is "not forced".
-		// The kinds overlap, so the savings don't add up. Nanite objects ignore the other flags, and DX11 has none.
+		// The kinds overlap, so the savings don't add up: the instanced and static rows hide Nanite meshes of their kind too.
 		{ TEXT("Hidden: Nanite meshes"),              TEXT("ShowFlag.NaniteMeshes 0") },
-		{ TEXT("Hidden: other instanced meshes"),     TEXT("ShowFlag.InstancedStaticMeshes 0") },
-		{ TEXT("Hidden: other static and instanced"), TEXT("ShowFlag.StaticMeshes 0") },
+		{ TEXT("Hidden: instanced meshes"),           TEXT("ShowFlag.InstancedStaticMeshes 0") },
+		{ TEXT("Hidden: static and instanced"),       TEXT("ShowFlag.StaticMeshes 0") },
 		{ TEXT("Hidden: people's bodies and clothes"), TEXT("ShowFlag.SkeletalMeshes 0") },
 	};
 
