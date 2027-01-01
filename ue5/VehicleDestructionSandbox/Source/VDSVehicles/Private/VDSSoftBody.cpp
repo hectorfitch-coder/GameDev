@@ -676,8 +676,25 @@ void UVDSSoftBodyComponent::UpdateAirbags()
 void UVDSSoftBodyComponent::HandlePartDetached(FName PartName, AActor* DetachedActor)
 {
 	++NewParts;
-	UE_CLOG(VDSSoftBody::CrashLog != 0, LogTemp, Log, TEXT("[SUVCrash] t=%.3f part off: %s from %s at %.0f km/h"),
-		GetWorld()->GetTimeSeconds(), *PartName.ToString(), *GetNameSafe(Vehicle.Get()), Vehicle->GetSpeedKmh());
+	if (VDSSoftBody::CrashLog != 0)
+	{
+		// What the car touches now: contacts still running, and this frame's, which the plugin has not passed on yet.
+		TArray<FString> Touching;
+		for (const FPendingContact& Contact : PendingContacts)
+		{
+			if (Contact.Component.IsValid()) Touching.AddUnique(GetNameSafe(Contact.Component->GetOwner()));
+		}
+		if (const USUVDamageComponent* Damage = VDSSoftBody::Get(DamageComponent))
+		{
+			for (const FSUVContactReport& Report : Damage->Contacts)
+			{
+				if (Report.Component.IsValid()) Touching.AddUnique(GetNameSafe(Report.Component->GetOwner()));
+			}
+		}
+		UE_LOG(LogTemp, Log, TEXT("[SUVCrash] t=%.3f part off: %s from %s at %.0f km/h, touching %s"),
+			GetWorld()->GetTimeSeconds(), *PartName.ToString(), *GetNameSafe(Vehicle.Get()), Vehicle->GetSpeedKmh(),
+			Touching.Num() ? *FString::Join(Touching, TEXT("+")) : TEXT("nothing"));
+	}
 	const ASUVDebris* Part = Cast<ASUVDebris>(DetachedActor);
 	// Wheels are cylinders, which the injury system cannot follow.
 	if (UBoxComponent* Box = Part ? Cast<UBoxComponent>(Part->GetBody()) : nullptr)
