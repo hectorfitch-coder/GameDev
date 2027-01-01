@@ -48,6 +48,7 @@ namespace VDS
 		static constexpr float LineSeconds = 3.0f;
 		static constexpr float BannerSeconds = 1.5f;
 
+		/** Line serials carry on, as the display remembers which it has shown. */
 		void Reset();
 		/** A sample from earlier in a run than the last one starts afresh. */
 		void Update(const DriveSample& Now, float DeltaSeconds);
@@ -57,7 +58,8 @@ namespace VDS
 		const FeedLine& GetLine(int Index) const { return Lines[Index]; }
 		DriveBanner GetBanner() const { return Banner; }
 		float GetBannerAge() const { return BannerAge; }
-		bool IsBeaten() const { return bBeaten; }
+		/** Whether the score is over the total to beat now. It can fall back below. */
+		bool IsBeaten() const { return Last.ToBeat > 0.0 && Last.Score > Last.ToBeat; }
 		/** Vehicles wrecked since the crash last began to score. */
 		int GetChainWrecks() const { return Last.bChain ? Last.Wrecks - ChainFrom : 0; }
 
@@ -69,12 +71,13 @@ namespace VDS
 		FeedLine Lines[MaxLines];
 		DriveBanner Waiting[MaxWaiting] = {};
 		DriveBanner Banner = DriveBanner::None;
+		double Told = 0.0; // of the score, what the lines have given
 		float BannerAge = 0.0f;
 		int LineCount = 0;
 		int WaitingCount = 0;
 		int ChainFrom = 0;
 		uint32_t Serial = 0;
-		bool bBeaten = false;
+		bool bBeatenShown = false; // its banner comes once a run
 		bool bFirstCrash = false;
 	};
 }

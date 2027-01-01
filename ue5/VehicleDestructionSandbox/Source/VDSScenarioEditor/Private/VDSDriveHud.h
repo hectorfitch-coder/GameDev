@@ -103,6 +103,7 @@ private:
 
 	// What each piece of text was last made from.
 	int64 JobKey = -1;
+	int64 GoalKey = -1;
 	int64 WaitKey = -1;
 	int64 ScoreKey = -1;
 	int64 BeatKey = 0;

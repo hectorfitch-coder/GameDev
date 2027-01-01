@@ -27,7 +27,7 @@ namespace
 	{
 		const FSlateBrush* White = VDSMenuStyle::Plain();
 		const FSlateResourceHandle Handle = FSlateApplication::Get().GetRenderer()->GetResourceHandle(*White);
-		const FSlateRenderTransform& Transform = Geometry.ToPaintGeometry().GetAccumulatedRenderTransform();
+		const FSlateRenderTransform Transform = Geometry.GetAccumulatedRenderTransform();
 		const FVector2f Size = FVector2f(Geometry.GetLocalSize());
 		TArray<FSlateVertex> Vertices;
 		TArray<SlateIndex> Indices;
@@ -167,7 +167,7 @@ namespace VDSMenuStyle
 		return SNew(SBorder)
 			.BorderImage(FCoreStyle::Get().GetBrush("NoBorder"))
 			.Padding(0.0f)
-			.RenderTransform(FSlateRenderTransform(FShear2D(Lean, 0.0f)))
+			.RenderTransform(FSlateRenderTransform(UE::Math::TShear2<float>(Lean, 0.0f)))
 			.RenderTransformPivot(FVector2D(0.5, 0.5))
 			[
 				Content

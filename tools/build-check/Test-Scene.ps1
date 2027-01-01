@@ -17,7 +17,7 @@ $Low = 'sg.ViewDistanceQuality 1,sg.AntiAliasingQuality 0,sg.ShadowQuality 0,sg.
 $Log = "$Out\scene.log"; $Saved = Join-Path $BuildDir 'VehicleDestructionSandbox\Saved\Scenarios\quick.json'; $Problems = @(); $Notes = @()
 $Mine = { @(Get-Process -Name 'VehicleDestructionSandbox*' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$BuildDir\", [StringComparison]::OrdinalIgnoreCase) }) }
 $Began = Get-Date
-Start-Process (Join-Path $BuildDir 'VehicleDestructionSandbox.exe') -ArgumentList "-dx11 -windowed -ResX=1280 -ResY=720 -unattended -nosplash -abslog=`"$Log`" -ExecCmds=`"$Low`"" | Out-Null
+Start-Process (Join-Path $BuildDir 'VehicleDestructionSandbox.exe') -ArgumentList "-dx11 -windowed -ResX=1280 -ResY=720 -unattended -nosplash -VDSNoMenu -abslog=`"$Log`" -ExecCmds=`"$Low`"" | Out-Null
 try {
     do { Start-Sleep 1 } until (((Test-Path -LiteralPath $Log) -and (Select-String -LiteralPath $Log -SimpleMatch 'Engine is initialized' -Quiet)) -or ((Get-Date) - $Began).TotalSeconds -gt 120)
     Start-Sleep 12

@@ -10,6 +10,7 @@
 #include "VDSPlayerSettings.h"
 #include "Core/JobRules.h"
 #include "Core/TrafficLayout.h"
+#include "Components/BoxComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
@@ -17,6 +18,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "UnrealClient.h"
@@ -28,6 +30,17 @@ namespace VDSMenuRun
 	const TCHAR* const ScreenNames[VDS::MenuScreenCount] = { TEXT("firststart"), TEXT("title"), TEXT("jobs"), TEXT("setup"),
 		TEXT("build"), TEXT("drive"), TEXT("results"), TEXT("pause"), TEXT("options"), TEXT("entercode") };
 	constexpr float ResultsDelaySec = 1.5f;
+	constexpr float RollingStartKmh = 60.0f;
+
+	// Bits of PickedSetup.
+	constexpr uint32 PickedRoad = 1;
+	constexpr uint32 PickedHero = 2;
+	constexpr uint32 PickedWeather = 4;
+	constexpr uint32 PickedTime = 8;
+	constexpr uint32 PickedCamera = 16;
+	constexpr uint32 PickedSlow = 32;
+	constexpr uint32 PickedAmount = 64;
+	constexpr uint32 PickedSpeed = 128;
 }
 
 void AVDSSandboxPlayerController::StartMenus()
@@ -64,6 +77,13 @@ void AVDSSandboxPlayerController::StartMenus()
 		}
 		UE_LOG(LogTemp, Warning, TEXT("[VDSMenu] No screen called '%s'"), *Wanted);
 	}
+	if (bNoMenu)
+	{
+		// As driving with nothing on screen, so that Esc can pause.
+		Flow = VDS::MenuFlow(true);
+		Flow.Begin();
+		return;
+	}
 	Flow = VDS::MenuFlow(!UVDSPlayerSettings::Get()->bGoreAsked);
 	ShowMenuScreen();
 }
@@ -78,15 +98,7 @@ void AVDSSandboxPlayerController::ShowMenuScreen()
 
 	if (Screen == VDS::MenuScreen::Drive)
 	{
-		if (GameMenu.IsValid())
-		{
-			RemoveGameMenu();
-			SetInputMode(FInputModeGameOnly().SetConsumeCaptureMouseDown(false));
-			Viewport->SetMouseCaptureMode(MenuSavedCapture);
-			Viewport->SetMouseLockMode(MenuSavedLock);
-			SetShowMouseCursor(bMenuSavedCursor);
-			FlushPressedKeys();
-		}
+		LeaveMenu();
 		SetMenuPaused(false);
 		LastRealWorldTimeSec = World->GetRealTimeSeconds(); // the pause must not eat into slow motion
 		const UVDSChallengeSubsystem* Challenge = GetChallenge();
@@ -109,6 +121,45 @@ void AVDSSandboxPlayerController::ShowMenuScreen()
 	// Building and the results are over a world that goes on. The controller does not tick while paused, so nor can the pictures.
 	SetMenuPaused(!bMenuShots && Screen != VDS::MenuScreen::Build && Screen != VDS::MenuScreen::Results);
 	GameMenu->ShowScreen();
+}
+
+void AVDSSandboxPlayerController::LeaveMenu()
+{
+	if (!GameMenu.IsValid()) return;
+	RemoveGameMenu();
+	SetInputMode(FInputModeGameOnly().SetConsumeCaptureMouseDown(false));
+	UWorld* World = GetWorld();
+	if (UGameViewportClient* Viewport = World ? World->GetGameViewport() : nullptr)
+	{
+		Viewport->SetMouseCaptureMode(MenuSavedCapture);
+		Viewport->SetMouseLockMode(MenuSavedLock);
+	}
+	SetShowMouseCursor(bMenuSavedCursor);
+	FlushPressedKeys();
+}
+
+void AVDSSandboxPlayerController::DriveFromStaging()
+{
+	if (bNoMenu && bInStagingMode && !GameMenu.IsValid() && GetArena()) LaunchDrivingMode();
+}
+
+void AVDSSandboxPlayerController::TestNextRoad()
+{
+	AVDSHighwayArena* Arena = GetArena();
+	if (!Arena || !bInStagingMode) return;
+	const TConstArrayView<EVDSCrashPreset> Presets = PresetOrder();
+	Arena->BuildPreset(Presets[(FMath::Max(0, Presets.Find(Arena->ActivePreset)) + 1) % Presets.Num()], true);
+	EnterStagingMode(false);
+}
+
+void AVDSSandboxPlayerController::TestNextTime()
+{
+	if (AVDSHighwayArena* Arena = GetArena()) Arena->CycleTimeOfDay();
+}
+
+void AVDSSandboxPlayerController::TestLoad()
+{
+	LoadScenario();
 }
 
 void AVDSSandboxPlayerController::RemoveGameMenu()
@@ -155,6 +206,7 @@ void AVDSSandboxPlayerController::CloseSettingsPage()
 	if (!GameMenu.IsValid()) return;
 	GameMenu->SetVisibility(EVisibility::Visible);
 	SetInputMode(FInputModeUIOnly().SetWidgetToFocus(GameMenu).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
+	GameMenu->ShowScreen(); // the pages can change what Options shows
 }
 
 void AVDSSandboxPlayerController::TickMenus(float RealDt)
@@ -189,6 +241,18 @@ void AVDSSandboxPlayerController::TickMenus(float RealDt)
 		bShotTaken = false;
 		OpenMenuAt(static_cast<VDS::MenuScreen>(ShotIndex));
 		return;
+	}
+
+	if (bRollingStart)
+	{
+		// A frame after the launch, as the first crash should be on its way.
+		bRollingStart = false;
+		AVDSHighwayArena* Arena = GetArena();
+		AVDSDestructibleVehicle* Car = Arena ? Arena->GetPlayerVehicle() : nullptr;
+		if (Car && Car->ChassisBox)
+		{
+			Car->ChassisBox->SetPhysicsLinearVelocity(Car->GetActorForwardVector() * (VDSMenuRun::RollingStartKmh / 3.6f * 100.0f));
+		}
 	}
 
 	// The results come up by themselves, and unpaused, so that the wreck goes on behind them.
@@ -258,7 +322,7 @@ void AVDSSandboxPlayerController::MenuBack()
 		Flow.Back();
 	}
 	// Nor is there a drive to pause once the world has been taken back to build in.
-	if (Flow.GetScreen() == VDS::MenuScreen::Pause && bInStagingMode && GetArena())
+	if (Flow.GetScreen() == VDS::MenuScreen::Pause && bInStagingMode && !bPausedInStaging && GetArena())
 	{
 		Flow.QuitToTitle();
 	}
@@ -303,6 +367,9 @@ void AVDSSandboxPlayerController::MenuEnterCode()
 void AVDSSandboxPlayerController::MenuAcceptCode(int32 Job, double Total)
 {
 	SelectJob(Job);
+	// A total is only beaten at the standard traffic. The player's saved choice is left as it was.
+	Setup.Amount = 1;
+	Setup.Speed = 1;
 	if (UVDSChallengeSubsystem* Challenge = GetChallenge()) Challenge->SetTotalToBeat(Job, Total);
 	if (Flow.AcceptCode(Setup.Mode)) ShowMenuScreen();
 }
@@ -381,6 +448,17 @@ void AVDSSandboxPlayerController::MenuResume()
 
 void AVDSSandboxPlayerController::MenuQuitToTitle()
 {
+	UWorld* World = GetWorld();
+	if (World && World->IsPlayingReplay())
+	{
+		// Only a new load of the map leaves a replay.
+		FString Map(TEXT("/Engine/Maps/Templates/Template_Default"));
+		GConfig->GetString(TEXT("/Script/EngineSettings.GameMapsSettings"), TEXT("GameDefaultMap"), Map, GEngineIni);
+		SetMenuPaused(false);
+		LeaveMenu(); // or the next world would take the menu's mouse settings for the game's
+		UGameplayStatics::OpenLevel(this, FName(*Map));
+		return;
+	}
 	if (Flow.QuitToTitle()) ShowMenuScreen();
 }
 
@@ -427,6 +505,7 @@ void AVDSSandboxPlayerController::MenuBegin(int32 Gore)
 	SelectJob(VDS::FindJob(VDS::ChallengeMode::PileUp, 2));
 	Flow.Begin();
 	ApplySetup(false);
+	bRollingStart = true;
 	ShowMenuScreen();
 }
 
@@ -459,6 +538,7 @@ void AVDSSandboxPlayerController::ReadTrafficChoice()
 	const VDS::LayoutSettings Chosen = Arena->GetLayoutSettings(PresetOrder()[Setup.Layout]);
 	Setup.Amount = VDS::NearestAmount(Setup.Layout, Chosen.Vehicles);
 	Setup.Speed = VDS::NearestSpeed(Setup.Layout, Chosen.SpeedKmh);
+	PickedSetup &= ~(VDSMenuRun::PickedAmount | VDSMenuRun::PickedSpeed);
 }
 
 void AVDSSandboxPlayerController::ReadSetupFromWorld()
@@ -473,6 +553,7 @@ void AVDSSandboxPlayerController::ReadSetupFromWorld()
 	Setup.Camera = FMath::Clamp(static_cast<int32>(PreferredCamera), 0, 2);
 	Setup.SlowMo = bSlowAlways ? 2 : bAutoImpactSlowMo ? 1 : 0;
 	ReadTrafficChoice();
+	PickedSetup = 0; // the world's values are not the player's picks
 }
 
 void AVDSSandboxPlayerController::ApplySetup(bool bStaging)
@@ -495,7 +576,8 @@ void AVDSSandboxPlayerController::ApplySetup(bool bStaging)
 	// A test run keeps the traffic its command line gave it.
 	if (!AVDSHighwayArena::IsTestRun())
 	{
-		Arena->SetLayoutSettings(Preset, VDS::GetChosenSettings(Setup.Layout, Setup.Amount, Setup.Speed), !bMenuShots, true);
+		// For this session: SaveSetup keeps what the player picked.
+		Arena->SetLayoutSettings(Preset, VDS::GetChosenSettings(Setup.Layout, Setup.Amount, Setup.Speed), false);
 	}
 	Arena->ApplyWeather(static_cast<EVDSWeatherCondition>(Setup.Weather));
 	Arena->ApplyTimeOfDay(static_cast<EVDSTimeOfDay>(Setup.Time));
@@ -542,22 +624,51 @@ void AVDSSandboxPlayerController::ApplyLiveSetup()
 	SaveSetup();
 }
 
+void AVDSSandboxPlayerController::PickSetup(int32 FVDSRunSetup::*Member, int32 Value)
+{
+	using namespace VDSMenuRun;
+	if (Member == &FVDSRunSetup::Layout)
+	{
+		SelectLayout(Value);
+		PickedSetup |= PickedRoad;
+		return;
+	}
+	Setup.*Member = Value;
+	PickedSetup |= Member == &FVDSRunSetup::Hero ? PickedHero
+		: Member == &FVDSRunSetup::Weather ? PickedWeather
+		: Member == &FVDSRunSetup::Time ? PickedTime
+		: Member == &FVDSRunSetup::Camera ? PickedCamera
+		: Member == &FVDSRunSetup::SlowMo ? PickedSlow
+		: Member == &FVDSRunSetup::Amount ? PickedAmount
+		: Member == &FVDSRunSetup::Speed ? PickedSpeed : 0u;
+}
+
 void AVDSSandboxPlayerController::SaveSetup()
 {
-	if (bMenuShots || AVDSHighwayArena::IsTestRun()) return;
+	using namespace VDSMenuRun;
+	if (bMenuShots || AVDSHighwayArena::IsTestRun() || PickedSetup == 0) return;
 	UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
-	Settings->HeroChoice = Setup.Hero;
-	Settings->Weather = Setup.Weather;
-	Settings->TimeOfDay = Setup.Time;
-	Settings->CameraMode = static_cast<int32>(PreferredCamera);
-	Settings->bAutoSlowMo = bAutoImpactSlowMo;
-	Settings->bSlowAlways = bSlowAlways;
-	if (const IConsoleVariable* People = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.RoadPeople")))
+	if (PickedSetup & PickedHero) Settings->HeroChoice = Setup.Hero;
+	if (PickedSetup & PickedWeather) Settings->Weather = Setup.Weather;
+	if (PickedSetup & PickedTime) Settings->TimeOfDay = Setup.Time;
+	if (PickedSetup & PickedCamera) Settings->CameraMode = Setup.Camera;
+	if (PickedSetup & PickedSlow)
 	{
-		Settings->RoadPeople = People->GetInt();
+		Settings->bAutoSlowMo = Setup.SlowMo == 1;
+		Settings->bSlowAlways = Setup.SlowMo == 2;
 	}
-	if (Setup.Mode == VDS::ChallengeMode::FreePlay) Settings->FreeLayout = Setup.Layout;
+	if ((PickedSetup & PickedRoad) && Setup.Mode == VDS::ChallengeMode::FreePlay) Settings->FreeLayout = Setup.Layout;
+	if (PickedSetup & (PickedAmount | PickedSpeed))
+	{
+		const VDS::LayoutSettings Chosen = VDS::GetChosenSettings(Setup.Layout, Setup.Amount, Setup.Speed);
+		VDS::LayoutSettings Kept = VDS::GetStandardSettings(Setup.Layout);
+		Settings->GetLayoutChoice(Setup.Layout, Kept);
+		if (PickedSetup & PickedAmount) Kept.Vehicles = Chosen.Vehicles;
+		if (PickedSetup & PickedSpeed) Kept.SpeedKmh = Chosen.SpeedKmh;
+		Settings->SetLayoutChoice(Setup.Layout, Kept);
+	}
 	Settings->bGameplayChosen = true;
+	PickedSetup = 0;
 	VDSGraphics::Save();
 }
 

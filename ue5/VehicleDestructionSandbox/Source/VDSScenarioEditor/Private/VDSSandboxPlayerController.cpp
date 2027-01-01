@@ -1,4 +1,5 @@
 #include "VDSSandboxPlayerController.h"
+#include "VDSCrashProp.h"
 #include "VDSChallengeSubsystem.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSDLSSStatus.h"
@@ -69,6 +70,7 @@ void AVDSSandboxPlayerController::BeginPlay()
 		Setup.Weather = FMath::Clamp(Saved->Weather, 0, 3);
 		Setup.Time = FMath::Clamp(Saved->TimeOfDay, 0, 3);
 		Setup.Camera = FMath::Clamp(Saved->CameraMode, 0, 2);
+		Setup.Layout = FMath::Clamp(Saved->FreeLayout, 0, PresetOrder().Num() - 1);
 		Setup.SlowMo = Saved->bSlowAlways ? 2 : Saved->bAutoSlowMo ? 1 : 0;
 	}
 	if (ModeBot || LayoutCheck || TrafficTest)
@@ -82,6 +84,7 @@ void AVDSSandboxPlayerController::BeginPlay()
 		PreferredCamera = static_cast<EVDSCameraMode>(FMath::Clamp(Settings->CameraMode, 0, 2));
 	}
 	bMenus = !ModeBot && !LayoutCheck && !TrafficTest && !UVDSSpeedTestSubsystem::IsRequested();
+	bNoMenu = FParse::Param(FCommandLine::Get(), TEXT("VDSNoMenu")) || FParse::Param(FCommandLine::Get(), TEXT("VDSPersonTest"));
 }
 
 void AVDSSandboxPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -95,6 +98,17 @@ void AVDSSandboxPlayerController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
 	if (!InputComponent) return;
+
+	// Does nothing but with -VDSNoMenu. Input is set up before BeginPlay, so the switch is checked when pressed.
+	InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &AVDSSandboxPlayerController::DriveFromStaging);
+	if (FParse::Param(FCommandLine::Get(), TEXT("VDSNoMenu")))
+	{
+		// For tools/build-check/Test-Scene.ps1.
+		InputComponent->BindKey(EKeys::G, IE_Pressed, this, &AVDSSandboxPlayerController::TestNextRoad);
+		InputComponent->BindKey(EKeys::L, IE_Pressed, this, &AVDSSandboxPlayerController::TestNextTime);
+		InputComponent->BindKey(EKeys::F5, IE_Pressed, this, &AVDSSandboxPlayerController::SaveScenario);
+		InputComponent->BindKey(EKeys::F9, IE_Pressed, this, &AVDSSandboxPlayerController::TestLoad);
+	}
 
 	// Only the keys for driving: everything else is chosen in the menus, which take all input while up.
 	InputComponent->BindKey(EKeys::C, IE_Pressed, this, &AVDSSandboxPlayerController::CycleCamera);
@@ -447,7 +461,7 @@ void AVDSSandboxPlayerController::CycleCamera()
 	{
 		Veh->CycleCameraMode(); // also hides the driver in first person
 		PreferredCamera = Veh->ActiveCameraMode;
-		Setup.Camera = FMath::Clamp(static_cast<int32>(PreferredCamera), 0, 2);
+		PickSetup(&FVDSRunSetup::Camera, FMath::Clamp(static_cast<int32>(PreferredCamera), 0, 2));
 		SaveSetup();
 	}
 }
@@ -883,18 +897,37 @@ void AVDSSandboxPlayerController::RemoveFromView(const FVector& Origin, const FV
 	FHitResult Hit;
 	if (!World->LineTraceSingleByChannel(Hit, Origin, Origin + Direction * 22000.0f, ECC_Visibility)) return;
 
+	// Where everything stands, to tell which one goes.
+	Arena->ApplyWaitingRelayout();
+	TMap<const AActor*, FVector> Stood;
+	for (const auto& Vehicle : Arena->GetVehicles())
+	{
+		if (const AActor* Each = Vehicle.Get()) Stood.Add(Each, Each->GetActorLocation());
+	}
+	for (const auto& Prop : Arena->GetProps())
+	{
+		if (const AActor* Each = Prop.Get()) Stood.Add(Each, Each->GetActorLocation());
+	}
+	const int32 CostBefore = Arena->GetPlacedCost();
+
 	const bool bPlacedOnly = GetChallengeMode() == VDS::ChallengeMode::SetPiece;
 	const bool bRemoved = Arena->RemoveNearestStagedActor(Hit.ImpactPoint, 950.0f, bPlacedOnly);
 	SetToast(bRemoved ? TEXT("Removed staged object")
 		: bPlacedOnly ? TEXT("Only objects you placed can be removed") : TEXT("No AI vehicle or prop nearby"));
-	if (!bRemoved) return;
-	for (int32 i = PlacedAt.Num() - 1; i >= 0; --i)
+	// Everything placed has a price, so the total falls only if it was one of the player's.
+	if (!bRemoved || Arena->GetPlacedCost() >= CostBefore) return;
+
+	for (const auto& Vehicle : Arena->GetVehicles()) Stood.Remove(Vehicle.Get());
+	for (const auto& Prop : Arena->GetProps()) Stood.Remove(Prop.Get());
+	for (const TPair<const AActor*, FVector>& Gone : Stood)
 	{
-		if (FVector::Dist(PlacedAt[i], Hit.ImpactPoint) < 950.0f)
+		int32 Nearest = INDEX_NONE;
+		for (int32 i = 0; i < PlacedAt.Num(); ++i)
 		{
-			PlacedAt.RemoveAt(i);
-			break;
+			if (Nearest == INDEX_NONE || FVector::DistSquared(PlacedAt[i], Gone.Value) < FVector::DistSquared(PlacedAt[Nearest], Gone.Value)) Nearest = i;
 		}
+		if (Nearest != INDEX_NONE) PlacedAt.RemoveAt(Nearest);
+		break;
 	}
 }
 
@@ -923,6 +956,8 @@ void AVDSSandboxPlayerController::OpenPauseMenu()
 	if (Flow.PauseDrive())
 	{
 		StatusToast.Reset(); // it would stand on the pause screen, as the controller does not tick while paused
+		ReadSetupFromWorld();
+		bPausedInStaging = bInStagingMode;
 		MenuFocus[static_cast<int32>(VDS::MenuScreen::Pause)].Reset();
 		ShowMenuScreen();
 	}

@@ -80,6 +80,9 @@ public:
 
 	virtual void PlayerTick(float DeltaTime) override;
 
+	/** True when the player has chosen slow motion all the time. */
+	bool IsSlowMoAlways() const { return bSlowAlways; }
+
 	/** True whenever a menu screen is up, which hides the driving display. */
 	bool IsPauseMenuOpen() const { return GameMenu.IsValid() || PauseMenu.IsValid(); }
 
@@ -166,7 +169,17 @@ private:
 	void ApplySetup(bool bStaging);
 	/** Camera, slow motion, weather and time, which need no rebuild. */
 	void ApplyLiveSetup();
+	/** The player's own choice of a setup value, which SaveSetup then keeps. Layout also reads that road's traffic. */
+	void PickSetup(int32 FVDSRunSetup::*Member, int32 Value);
+	/** Saves what the player has picked, and nothing else. */
 	void SaveSetup();
+	/** Takes the menu off and gives the game the input back. */
+	void LeaveMenu();
+	/** With -VDSNoMenu, where no menu has the Drive button. */
+	void DriveFromStaging();
+	void TestNextRoad();
+	void TestNextTime();
+	void TestLoad();
 	/** Notes where points and bests stand, for the results to compare with. */
 	void NoteStanding();
 
@@ -216,6 +229,14 @@ private:
 	/** False in test runs, which start as they always have. */
 	bool bMenus = false;
 	bool bMenusStarted = false;
+	/** -VDSNoMenu and -VDSPersonTest: no menu opens by itself and the game starts in staging. Esc still pauses. */
+	bool bNoMenu = false;
+	/** The pause was over a staging world, which Back may return to. */
+	bool bPausedInStaging = false;
+	/** FirstStart: give the car its speed on the next tick. */
+	bool bRollingStart = false;
+	/** The setup values the player has picked and that are not yet saved, as VDSSandboxMenus numbers them. */
+	uint32 PickedSetup = 0;
 	/** -VDSMenuShots: every screen in turn, saved as a picture; nothing is paused or written. */
 	bool bMenuShots = false;
 	int32 ShotIndex = -1;

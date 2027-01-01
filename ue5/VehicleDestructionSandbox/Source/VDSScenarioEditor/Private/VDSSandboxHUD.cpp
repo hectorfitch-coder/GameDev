@@ -163,8 +163,10 @@ void AVDSSandboxHUD::DrawHUD()
 
 		const float EdgeX = 40.0f * S;
 		// Clear of the gantry above and the speed and prompts below.
-		const float EdgeTop = 135.0f * S;
-		const float EdgeBottom = Canvas->ClipY - 130.0f * S;
+		// The driving display's page is 16:9 and centred, so on a narrower screen it starts lower and ends higher.
+		const float PageTop = FMath::Max(0.0f, (Canvas->ClipY - 720.0f * S) * 0.5f);
+		const float EdgeTop = PageTop + 135.0f * S;
+		const float EdgeBottom = Canvas->ClipY - PageTop - 130.0f * S;
 		FVector2f Tip(0.0f, 0.0f);
 		bool bOnScreen = false;
 		if (Seen.X > 1.0)
@@ -322,7 +324,8 @@ void AVDSSandboxHUD::DrawStaging(const AVDSSandboxPlayerController& PC, float S)
 		AddStatus(FString::Printf(TEXT("Veh: %d | Props: %d | %s"), VehCount, PropCount, *CamStr), FLinearColor(0.82f, 0.85f, 0.90f));
 		AddStatus(FString::Printf(TEXT("%s / %s (%.2f) | %.2fx"), *ToDStr, *WeatherStr, Friction, UGameplayStatics::GetGlobalTimeDilation(World)), FLinearColor(0.82f, 0.85f, 0.90f));
 		AddStatus(MechStr, MechCol);
-		AddStatus(FString::Printf(TEXT("Auto Slow-Mo [K]: %s"), PC.bAutoImpactSlowMo ? TEXT("ON") : TEXT("OFF")), MechCol);
+		const TCHAR* SlowMo = PC.IsSlowMoAlways() ? TEXT("always") : PC.bAutoImpactSlowMo ? TEXT("on impact") : TEXT("off");
+		AddStatus(FString::Printf(TEXT("Slow motion: %s"), SlowMo), MechCol);
 		// Shown only in the DLSS build: the normal build has no plugin to report on.
 		const VDSDLSS::FStatus& DLSS = VDSDLSS::GetStatus();
 		const FLinearColor ActiveCol(0.46f, 0.73f, 0.0f);

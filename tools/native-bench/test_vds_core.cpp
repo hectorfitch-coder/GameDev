@@ -3787,6 +3787,171 @@ namespace
 		Check(bStay, "With one tile, none enabled or none chosen, the choice stays");
 	}
 
+	// The tiles of every menu screen, as VDSGameMenu.cpp places them. A change there wants the same change here.
+	struct MenuPage
+	{
+		std::vector<VDS::MenuTile> Tiles;
+		std::vector<bool> bStepped; // keeps left and right for its value
+
+		void Add(float X, float Y, float W, float H, bool bEnabled = true, bool bStep = false)
+		{
+			Tiles.push_back({ X, Y, W, H, bEnabled });
+			bStepped.push_back(bStep);
+		}
+		void Row(int Count, float X, float Step, float Y, float W, float H)
+		{
+			for (int i = 0; i < Count; ++i) Add(X + Step * i, Y, W, H);
+		}
+		// From every tile, every other enabled one can be got to with the four directions.
+		bool AllReached() const
+		{
+			const VDS::MenuDirection All[4] = { VDS::MenuDirection::Left, VDS::MenuDirection::Right, VDS::MenuDirection::Up, VDS::MenuDirection::Down };
+			const int Count = static_cast<int>(Tiles.size());
+			for (int From = 0; From < Count; ++From)
+			{
+				if (!Tiles[From].bEnabled) continue;
+				std::vector<bool> Seen(Count, false);
+				std::vector<int> Open = { From };
+				Seen[From] = true;
+				while (!Open.empty())
+				{
+					const int At = Open.back();
+					Open.pop_back();
+					for (int d = bStepped[At] ? 2 : 0; d < 4; ++d)
+					{
+						const int Next = VDS::NextTile(Tiles, At, All[d]);
+						if (!Seen[Next]) { Seen[Next] = true; Open.push_back(Next); }
+					}
+				}
+				for (int i = 0; i < Count; ++i)
+				{
+					if (Tiles[i].bEnabled && !Seen[i])
+					{
+						std::cout << "  tile " << i << " not reached from tile " << From << "\n";
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+	};
+
+	void TestMenuReach()
+	{
+		MenuPage FirstStart;
+		FirstStart.Row(3, 140.0f, 345.0f, 270.0f, 310.0f, 180.0f);
+		Check(FirstStart.AllReached(), "Every tile of the first start can be reached");
+
+		MenuPage Title;
+		for (int i = 0; i < 6; ++i) Title.Add(0.0f, 226.0f + 72.0f * i, 470.0f, 64.0f);
+		Check(Title.AllReached(), "Every tile of the title can be reached");
+
+		bool bJobs = true;
+		for (const int Roads : { 7, 2 })
+		{
+			MenuPage Jobs;
+			Jobs.Row(3, 46.0f, 290.0f, 104.0f, 276.0f, 74.0f);
+			for (int i = 0; i < Roads; ++i) Jobs.Add(48.0f + 216.0f * (i % 4), 212.0f + 178.0f * (i / 4), 196.0f, 156.0f);
+			Jobs.Add(970.0f, 530.0f, 272.0f, 66.0f);
+			Jobs.Add(958.0f, 610.0f, 272.0f, 52.0f);
+			bJobs = bJobs && Jobs.AllReached();
+		}
+		Check(bJobs, "Every tile of the job board can be reached");
+
+		bool bSetup = true;
+		for (const VDS::ChallengeMode Mode : { VDS::ChallengeMode::FreePlay, VDS::ChallengeMode::PileUp, VDS::ChallengeMode::RushHour, VDS::ChallengeMode::SetPiece })
+		{
+			for (const int Cars : { 5, 6 })
+			{
+				MenuPage Setup;
+				for (int i = 0; i < 7; ++i) Setup.Add(150.0f + 109.4f * i, 104.0f, 99.4f, 84.0f, VDS::ModeSupportsLayout(Mode, i));
+				Setup.Row(Cars, 150.0f, 127.6f, 210.0f, 117.6f, 84.0f);
+				Setup.Row(4, 150.0f, 96.0f, 316.0f, 86.0f, 84.0f);
+				Setup.Row(4, 614.0f, 74.5f, 316.0f, 64.5f, 84.0f);
+				Setup.Row(4, 150.0f, 96.0f, 422.0f, 86.0f, 84.0f);
+				Setup.Row(3, 614.0f, 99.0f, 422.0f, 89.0f, 84.0f);
+				Setup.Row(3, 150.0f, 128.0f, 528.0f, 118.0f, 84.0f);
+				Setup.Row(3, 614.0f, 99.0f, 528.0f, 89.0f, 84.0f);
+				if (Mode == VDS::ChallengeMode::FreePlay) Setup.Add(958.0f, 522.0f, 280.0f, 52.0f);
+				Setup.Add(970.0f, 590.0f, 272.0f, 66.0f);
+				bSetup = bSetup && Setup.AllReached();
+			}
+		}
+		Check(bSetup, "Every tile of the setup can be reached");
+
+		bool bBuild = true;
+		for (const int Affordable : { 8, 3, 1 })
+		{
+			for (const bool bUndo : { false, true })
+			{
+				MenuPage Build;
+				for (int i = 0; i < 8; ++i) Build.Add(44.0f + 97.0f * i, 542.0f, 88.0f, 104.0f, i < Affordable);
+				Build.Add(846.0f, 542.0f, 112.0f, 46.0f);
+				Build.Add(834.0f, 602.0f, 112.0f, 46.0f, bUndo);
+				Build.Add(990.0f, 562.0f, 240.0f, 66.0f);
+				bBuild = bBuild && Build.AllReached();
+			}
+		}
+		Check(bBuild, "Every tile of the building tray can be reached");
+
+		MenuPage Results;
+		Results.Add(870.0f, 444.0f, 184.0f, 66.0f);
+		Results.Add(1074.0f, 444.0f, 184.0f, 66.0f);
+		Results.Add(862.0f, 530.0f, 184.0f, 52.0f);
+		Results.Add(1066.0f, 530.0f, 184.0f, 52.0f);
+		Check(Results.AllReached(), "Every tile of the results can be reached");
+
+		bool bPause = true;
+		for (const int Kind : { 0, 1, 2 }) // a job, free drive, a replay
+		{
+			MenuPage Pause;
+			const int Items = Kind == 2 ? 4 : 5;
+			for (int i = 0; i < Items; ++i) Pause.Add(0.0f, 158.0f + 56.0f * i, 470.0f, 50.0f);
+			if (Kind == 1)
+			{
+				for (int i = 0; i < 6; ++i) Pause.Add(44.0f + 220.0f * (i % 2), 462.0f + 60.0f * (i / 2), 200.0f, 46.0f);
+			}
+			if (Kind != 2)
+			{
+				Pause.Row(3, 838.0f, 138.0f, 148.0f, 126.0f, 82.0f);
+				Pause.Row(3, 838.0f, 138.0f, 264.0f, 126.0f, 82.0f);
+				Pause.Row(4, 838.0f, 104.0f, 380.0f, 92.0f, 82.0f);
+				Pause.Row(4, 838.0f, 104.0f, 496.0f, 92.0f, 82.0f);
+			}
+			bPause = bPause && Pause.AllReached();
+		}
+		Check(bPause, "Every tile of the pause screen can be reached");
+
+		bool bOptions = true;
+		for (const int Volumes : { 0, 1, 4 })
+		{
+			MenuPage Options;
+			float Y = 108.0f;
+			for (const int Values : { 3, 2, 3, 2, 2 })
+			{
+				for (int i = 0; i < Values; ++i) Options.Add(810.0f - 150.0f * (Values - i) + 2.0f, Y + 7.0f, 140.0f, 40.0f);
+				Y += 60.0f;
+			}
+			for (int v = 0; v < Volumes; ++v, Y += 60.0f) Options.Add(360.0f, Y + 7.0f, 440.0f, 40.0f, true, true);
+			for (int i = 0; i < 3; ++i) Options.Add(930.0f, 130.0f + 76.0f * i, 290.0f, 56.0f);
+			Options.Add(930.0f, 590.0f, 290.0f, 56.0f);
+			bOptions = bOptions && Options.AllReached();
+		}
+		Check(bOptions, "Every tile of the options can be reached");
+
+		bool bCode = true;
+		for (const int Typed : { 0, 1, 2 }) // none, some, a good one
+		{
+			MenuPage Code;
+			for (int i = 0; i < 32; ++i) Code.Add(326.0f + 80.0f * (i % 8), 272.0f + 70.0f * (i / 8), 68.0f, 58.0f);
+			Code.Add(340.0f, 580.0f, 160.0f, 56.0f, Typed > 0);
+			Code.Add(520.0f, 580.0f, 160.0f, 56.0f, Typed > 0);
+			Code.Add(720.0f, 576.0f, 240.0f, 64.0f, Typed > 1);
+			bCode = bCode && Code.AllReached();
+		}
+		Check(bCode, "Every tile of the code screen can be reached");
+	}
+
 	void TestDriveFeed()
 	{
 		using VDS::DriveBanner;
@@ -3877,6 +4042,58 @@ namespace
 		Now.Wrecks = 3;
 		Feed.Update(Now, 0.1f);
 		Check(During == 2 && Feed.GetChainWrecks() == 1, "The chain counts the wrecks since it last began");
+
+		const uint32_t LastSerial = Feed.GetLine(0).Serial;
+		Now = VDS::DriveSample();
+		Now.Wrecks = 1;
+		Feed.Update(Now, 0.1f);
+		Check(Feed.GetLineCount() == 1 && Feed.GetLine(0).Serial > LastSerial, "A new run's lines have serials of their own");
+
+		// Damage in frames of its own, before and between the wrecks, with both bonuses.
+		VDS::DriveFeed Spread;
+		Now = VDS::DriveSample();
+		double Sum = 0.0;
+		uint32_t Counted = 0;
+		for (int i = 1; i <= 90; ++i)
+		{
+			Now.Elapsed += 0.05f;
+			Now.Score += 700.0;
+			if (i % 30 == 0)
+			{
+				++Now.Wrecks;
+				Now.Score += 5000.0;
+			}
+			if (i == 45)
+			{
+				Now.BlastBonus = 25000.0;
+				Now.Score += 25000.0;
+			}
+			if (i == 60)
+			{
+				Now.TargetBonus = 100000.0;
+				Now.Score += 100000.0;
+			}
+			Spread.Update(Now, 0.05f);
+			for (int Line = Spread.GetLineCount() - 1; Line >= 0; --Line)
+			{
+				if (Spread.GetLine(Line).Serial <= Counted) continue;
+				Counted = Spread.GetLine(Line).Serial;
+				Sum += Spread.GetLine(Line).Money;
+			}
+		}
+		Check(Sum == Now.Score && Counted == 5, "The lines add up to the score up to the last wreck");
+
+		Now.ToBeat = Now.Score - 1.0;
+		Spread.Update(Now, 0.1f);
+		const bool bOver = Spread.IsBeaten();
+		Now.Score -= 1000.0;
+		Spread.Update(Now, 0.1f);
+		const bool bBack = !Spread.IsBeaten();
+		for (int i = 0; i < 100; ++i) Spread.Update(Now, 0.1f);
+		Now.Score += 2000.0;
+		Spread.Update(Now, 0.1f);
+		Check(bOver && bBack && Spread.IsBeaten() && Spread.GetBanner() == DriveBanner::None,
+			"Beaten goes back if the score falls below again, and has its banner once");
 	}
 }
 
@@ -3925,6 +4142,7 @@ int main(int argc, char** argv)
 		TestMenuFlow,
 		TestNextTile,
 		TestMenuChoices,
+		TestMenuReach,
 		TestDriveFeed,
 	};
 	int Index = 0;

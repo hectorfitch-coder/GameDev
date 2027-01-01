@@ -75,7 +75,7 @@ namespace VDSDriveHudParts
 		if (FMath::IsNearlyEqual(Kept, Amount, 0.002f)) return;
 		Kept = Amount;
 		Show(Bar, Amount > 0.0f);
-		Bar->SetRenderTransform(FSlateRenderTransform(FScale2D(Amount, 1.0f)));
+		Bar->SetRenderTransform(FSlateRenderTransform(UE::Math::TScale2<float>(Amount, 1.0f)));
 	}
 
 	TSharedRef<SWidget> MakeBar(TSharedPtr<SWidget>& OutFill, const FLinearColor& Back, const FLinearColor& Front)
@@ -452,7 +452,8 @@ void SVDSDriveHud::UpdateRun(const UVDSChallengeSubsystem* Challenge, const AVDS
 	Sample.Score = Run.GetScore();
 	Sample.BlastBonus = Run.GetBlastBonus();
 	Sample.TargetBonus = Run.GetTargetBonus();
-	Sample.ToBeat = Challenge->GetTotalToBeat(Challenge->GetMode(), Spec.Layout);
+	// Only a run at standard settings can beat a code.
+	Sample.ToBeat = Challenge->IsStandardSettings() ? Challenge->GetTotalToBeat(Challenge->GetMode(), Spec.Layout) : 0.0;
 	Sample.Wrecks = Run.GetWrecks();
 	Sample.BlastsHeld = Run.GetBlastsHeld();
 	Sample.bTimeUp = Run.IsFinalSettle() || (State == VDS::ChallengeState::Finished && Run.GetEndReason() == VDS::ChallengeEnd::TimeUp);
@@ -465,7 +466,14 @@ void SVDSDriveHud::UpdateRun(const UVDSChallengeSubsystem* Challenge, const AVDS
 	{
 		const FString Road = StaticEnum<EVDSCrashPreset>()->GetDisplayNameTextByValue(static_cast<int64>(Preset)).ToString();
 		Say(JobText, (FString(UVDSChallengeSubsystem::GetModeName(Challenge->GetMode())) + TEXT(", ") + Road).ToUpper());
-		Say(GoalText, UVDSChallengeSubsystem::GetModeGoal(Spec));
+	}
+	// The goal, and what the marked vehicle is worth, if there is one.
+	const bool bMarked = Run.GetTarget() != 0 && Spec.TargetBonus > 0.0;
+	if (Changed(GoalKey, JobKey * 2 + (bMarked ? 1 : 0)))
+	{
+		FString Goal = UVDSChallengeSubsystem::GetModeGoal(Spec);
+		if (bMarked) Goal += TEXT("  |  Marked vehicle: +") + UVDSChallengeSubsystem::GetMoneyText(Spec.TargetBonus);
+		Say(GoalText, Goal);
 	}
 
 	// The time, or what is being waited for.
@@ -510,7 +518,8 @@ void SVDSDriveHud::UpdateRun(const UVDSChallengeSubsystem* Challenge, const AVDS
 	if (Sample.bChain)
 	{
 		if (Changed(ChainKey, Feed.GetChainWrecks())) Say(ChainText, FString::FromInt(Feed.GetChainWrecks()));
-		Fill(ChainBar, ChainShown, FMath::Clamp(Run.GetChainLeft() / Spec.ChainSeconds, 0.0f, 1.0f));
+		// The last settle is not timed by the chain.
+		Fill(ChainBar, ChainShown, Run.IsFinalSettle() ? 1.0f : FMath::Clamp(Run.GetChainLeft() / Spec.ChainSeconds, 0.0f, 1.0f));
 	}
 }
 
@@ -613,7 +622,8 @@ void SVDSDriveHud::UpdatePrompt(const AVDSSandboxPlayerController* PC, const UVD
 		{
 			if (Spec.MaxBlastsPerRun != 0 && Run.GetBlastsHeld() > 0) Prompt = 1;
 			else if (Run.CanTakeFreshCar()) Prompt = 2;
-			else if (Hint == 0 && Spec.ChainSeconds > 0.0f && Run.IsInvolved() && !Run.IsChainLive()) Hint = 2;
+			// Said beside the prompt too: a blast or a fresh car is there to start the scoring again.
+			if (Hint == 0 && Spec.ChainSeconds > 0.0f && (Run.IsInvolved() || Prompt != 0) && !Run.IsChainLive()) Hint = 2;
 		}
 	}
 
@@ -626,7 +636,7 @@ void SVDSDriveHud::UpdatePrompt(const AVDSSandboxPlayerController* PC, const UVD
 	Show(HintPanel, Hint != 0);
 	if (Hint != 0 && Changed(HintKey, Hint))
 	{
-		Say(HintText, Hint == 1 ? TEXT("Spectator  |  V: Drive  |  Tab: Staging") : TEXT("Not scoring: hit another vehicle"));
+		Say(HintText, Hint == 1 ? TEXT("Looking around  |  Esc: menu, then Back to the car") : TEXT("Not scoring: hit another vehicle"));
 	}
 }
 
@@ -664,7 +674,7 @@ void SVDSDriveHud::UpdateExtras(const AVDSSandboxPlayerController* PC, UWorld* W
 	const bool bFps = UVDSPlayerSettings::Get()->bShowFps;
 	Show(FpsPanel, bFps);
 	Show(DetailPanel, bFps);
-	Show(PropertyPanel, bFreeDrive);
+	Show(PropertyPanel, bFreeDrive && Arena); // a replay has none, and no damage tally
 	if (bFps)
 	{
 		FpsSeconds += DeltaSeconds;
@@ -720,7 +730,11 @@ FString SVDSDriveHud::GetDetails(const AVDSSandboxPlayerController* PC, UWorld* 
 			if (Car->bHasBentAxle) Lines.Add(TEXT("Axle bent"));
 		}
 	}
-	if (PC) Lines.Add(FString::Printf(TEXT("Auto slow-mo [K]: %s"), PC->bAutoImpactSlowMo ? TEXT("on") : TEXT("off")));
+	if (PC)
+	{
+		const TCHAR* SlowMo = PC->IsSlowMoAlways() ? TEXT("always") : PC->bAutoImpactSlowMo ? TEXT("on impact") : TEXT("off");
+		Lines.Add(FString::Printf(TEXT("Slow motion: %s"), SlowMo));
+	}
 	if (const UVDSScoringSubsystem* Scoring = World->GetSubsystem<UVDSScoringSubsystem>())
 	{
 		const FVDSDamageTelemetry T = Scoring->GetDamageTelemetry();

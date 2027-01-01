@@ -25,7 +25,9 @@ namespace VDS
 
 	void DriveFeed::Reset()
 	{
+		const uint32_t Kept = Serial;
 		*this = DriveFeed();
+		Serial = Kept;
 	}
 
 	void DriveFeed::Update(const DriveSample& Now, float DeltaSeconds)
@@ -55,7 +57,16 @@ namespace VDS
 		const int NewWrecks = Now.Wrecks - Last.Wrecks;
 		const double Blast = std::max(0.0, Now.BlastBonus - Last.BlastBonus);
 		const double Target = std::max(0.0, Now.TargetBonus - Last.TargetBonus);
-		if (NewWrecks > 0) AddLine(FeedKind::Wrecked, NewWrecks, std::max(0.0, Now.Score - Last.Score - Blast - Target));
+		// A wreck's line has all that no line has given yet, so the lines add up to the score.
+		if (NewWrecks > 0)
+		{
+			AddLine(FeedKind::Wrecked, NewWrecks, std::max(0.0, Now.Score - Told - Blast - Target));
+			Told = Now.Score;
+		}
+		else
+		{
+			Told += Blast + Target;
+		}
 		if (Blast > 0.0) AddLine(FeedKind::BlastBonus, 1, Blast);
 		if (Target > 0.0) AddLine(FeedKind::Marked, 1, Target);
 
@@ -66,9 +77,9 @@ namespace VDS
 		}
 		if (Target > 0.0) AddBanner(DriveBanner::Marked);
 		if (Now.BlastsHeld > Last.BlastsHeld && !Now.bTimeUp) AddBanner(DriveBanner::BlastEarned);
-		if (!bBeaten && Now.ToBeat > 0.0 && Now.Score > Now.ToBeat)
+		if (!bBeatenShown && Now.ToBeat > 0.0 && Now.Score > Now.ToBeat)
 		{
-			bBeaten = true;
+			bBeatenShown = true;
 			AddBanner(DriveBanner::Beaten);
 		}
 		if (Now.bTimeUp && !Last.bTimeUp)

@@ -645,7 +645,7 @@ void SVDSGameMenu::BuildSetup()
 		return [this, Member, Value]()
 		{
 			if (!Owner.IsValid()) return;
-			Owner->Setup.*Member = Value;
+			Owner->PickSetup(Member, Value);
 			Rebuild();
 		};
 	};
@@ -664,16 +664,18 @@ void SVDSGameMenu::BuildSetup()
 			FString::Printf(TEXT("Icons/Road%d"), i), FString(), ShortRoads[i], i == Setup.Layout, [this, i]()
 			{
 				if (!Owner.IsValid()) return;
-				Owner->SelectLayout(i);
+				Owner->PickSetup(&FVDSRunSetup::Layout, i);
 				Rebuild();
 			}, VDS::ModeSupportsLayout(Setup.Mode, i));
 	}
 	Label(40.0f, 238.0f, TEXT("Your car"));
 	const int32 HeroCount = FMath::Min<int32>(AVDSHighwayArena::GetHeroChoiceCount(), UE_ARRAY_COUNT(Heroes));
+	// A saved breakable SUV shows as the SUV it drives as, where it is not installed.
+	const int32 Hero = Setup.Hero >= 0 && Setup.Hero < HeroCount ? Setup.Hero : 1;
 	for (int32 i = 0; i < HeroCount; ++i)
 	{
 		Tile(150.0f + 127.6f * i, 210.0f, 117.6f, 84.0f, Key(TEXT("car"), i), Heroes[i],
-			FString::Printf(TEXT("Icons/Car%d"), i), FString(), Heroes[i], i == Setup.Hero, Set(&FVDSRunSetup::Hero, i));
+			FString::Printf(TEXT("Icons/Car%d"), i), FString(), Heroes[i], i == Hero, Set(&FVDSRunSetup::Hero, i));
 	}
 	Label(40.0f, 344.0f, TEXT("Weather"));
 	Label(546.0f, 344.0f, TEXT("Time"));
@@ -715,7 +717,7 @@ void SVDSGameMenu::BuildSetup()
 	Write(966.0f, 160.0f, 280.0f, 36.0f, Roads[Setup.Layout], 28.0f, Style::White, 1);
 	Write(962.0f, 224.0f, 300.0f, 28.0f, bFree ? TEXT("Free drive") : UVDSChallengeSubsystem::GetModeName(Setup.Mode), 22.0f, Style::Yellow);
 	Write(962.0f, 252.0f, 300.0f, 110.0f, FString::Printf(TEXT("%s, %s camera\n%s, %s\n%d vehicles at %.0f km/h"),
-		Heroes[FMath::Clamp(Setup.Hero, 0, 5)], *FString(Cameras[Setup.Camera]).ToLower(),
+		Heroes[Hero], *FString(Cameras[Setup.Camera]).ToLower(),
 		Setup.Time == 1 ? TEXT("Golden hour") : Times[Setup.Time], *FString(Weathers[Setup.Weather]).ToLower(),
 		Chosen.Vehicles, Chosen.SpeedKmh), 21.0f, Style::White);
 
@@ -729,7 +731,8 @@ void SVDSGameMenu::BuildSetup()
 	const double ToBeat = Challenge ? Challenge->GetTotalToBeat(Setup.Mode, Setup.Layout) : 0.0;
 	if (ToBeat > 0.0)
 	{
-		Write(962.0f, 438.0f, 292.0f, 30.0f, FString::Printf(TEXT("To beat: %s"), *Money(ToBeat)), 24.0f, Style::Amber);
+		Write(962.0f, 438.0f, 292.0f, 60.0f, bStandard ? FString::Printf(TEXT("To beat: %s"), *Money(ToBeat))
+			: FString(TEXT("Custom traffic doesn't count against a code.")), bStandard ? 24.0f : 19.0f, Style::Amber);
 	}
 
 	if (bFree)
@@ -921,7 +924,9 @@ void SVDSGameMenu::BuildResults()
 	const double ToBeat = Challenge->GetTotalToBeat(Challenge->GetMode(), Spec.Layout);
 	if (ToBeat > 0.0)
 	{
-		Write(876.0f, 242.0f, 390.0f, 28.0f, Score > ToBeat
+		Write(876.0f, 242.0f, 390.0f, 28.0f, !bStandard ? FString(TEXT("Custom traffic doesn't count against a code."))
+			: !bCounts ? FString(TEXT("A changed layout doesn't count against a code."))
+			: Score > ToBeat
 			? FString::Printf(TEXT("Beaten: %s, by %s"), *Money(ToBeat), *Money(Score - ToBeat))
 			: FString::Printf(TEXT("To beat: %s, %s short"), *Money(ToBeat), *Money(ToBeat - Score)), 21.0f, Style::Amber);
 	}
@@ -985,7 +990,12 @@ void SVDSGameMenu::BuildPause()
 	}
 	Item(TEXT("options"), TEXT("Options"), [this]() { if (Owner.IsValid()) Owner->MenuOptions(); });
 	if (bArena) Item(TEXT("title"), TEXT("Main menu"), [this]() { if (Owner.IsValid()) Owner->MenuQuitToTitle(); });
-	else Item(TEXT("quit"), TEXT("Quit"), [this]() { if (Owner.IsValid()) Owner->MenuQuit(); });
+	else
+	{
+		// A replay: the map has to be loaded again to leave it.
+		Item(TEXT("title"), TEXT("Main menu"), [this]() { if (Owner.IsValid()) Owner->MenuQuitToTitle(); });
+		Item(TEXT("quit"), TEXT("Quit"), [this]() { if (Owner.IsValid()) Owner->MenuQuit(); });
+	}
 
 	if (bFree)
 	{
@@ -1028,7 +1038,7 @@ void SVDSGameMenu::BuildPause()
 				Names[i], PC->Setup.*Member == i, [this, Member, i]()
 				{
 					if (!Owner.IsValid()) return;
-					Owner->Setup.*Member = i;
+					Owner->PickSetup(Member, i);
 					Owner->ApplyLiveSetup();
 					Rebuild();
 				});
@@ -1090,15 +1100,19 @@ void SVDSGameMenu::BuildOptions()
 		UVDSPlayerSettings::Get()->bCalmMenus = Value == 0;
 		VDSGraphics::Save();
 	});
-	Row(TEXT("People near the road"), TEXT("people"), MakeArrayView(People), RoadPeople(), [this](int32 Value)
+	Row(TEXT("People near the road"), TEXT("people"), MakeArrayView(People), RoadPeople(), [](int32 Value)
 	{
 		if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.RoadPeople"))) Variable->Set(Value, ECVF_SetByConsole);
-		if (Owner.IsValid()) Owner->SaveSetup();
+		// Saved only from here, not when the console has set it.
+		UVDSPlayerSettings* Saved = UVDSPlayerSettings::Get();
+		Saved->RoadPeople = Value;
+		Saved->bGameplayChosen = true;
+		VDSGraphics::Save();
 	});
 	Row(TEXT("Slow motion on impact"), TEXT("impact"), MakeArrayView(OffOn), PC->Setup.SlowMo == 1 ? 1 : 0, [this](int32 Value)
 	{
 		if (!Owner.IsValid()) return;
-		Owner->Setup.SlowMo = Value;
+		Owner->PickSetup(&FVDSRunSetup::SlowMo, Value);
 		Owner->ApplyLiveSetup();
 	});
 	Row(TEXT("Frame rate counter"), TEXT("fps"), MakeArrayView(OffOn), Settings->bShowFps ? 1 : 0, [](int32 Value)
@@ -1251,23 +1265,21 @@ void SVDSGameMenu::SetFocus(int32 Index)
 void SVDSGameMenu::Navigate(VDS::MenuDirection Direction)
 {
 	if (!Tiles.IsValidIndex(Focus) || !Owner.IsValid()) return;
+	// A stepped row keeps left and right for its value.
+	if (Tiles[Focus].Step && (Direction == VDS::MenuDirection::Left || Direction == VDS::MenuDirection::Right))
+	{
+		VDSMenuAudio::PlayMenuSound(TEXT("move"));
+		const TFunction<void(int32)> Step = Tiles[Focus].Step;
+		Step(Direction == VDS::MenuDirection::Left ? -1 : 1);
+		return;
+	}
 	std::vector<VDS::MenuTile> Areas;
 	for (const FTile& Each : Tiles)
 	{
 		Areas.push_back(Each.Area);
 	}
 	const int32 Next = VDS::NextTile(Areas, Focus, Direction);
-	if (Next == Focus)
-	{
-		const bool bSideways = Direction == VDS::MenuDirection::Left || Direction == VDS::MenuDirection::Right;
-		if (bSideways && Tiles[Focus].Step)
-		{
-			VDSMenuAudio::PlayMenuSound(TEXT("move"));
-			const TFunction<void(int32)> Step = Tiles[Focus].Step;
-			Step(Direction == VDS::MenuDirection::Left ? -1 : 1);
-		}
-		return;
-	}
+	if (Next == Focus) return;
 	SetFocus(Next);
 	// Along the tray, the piece under the focus is the one in hand.
 	if (Tiles.IsValidIndex(Focus) && Tiles[Focus].Piece != INDEX_NONE)
