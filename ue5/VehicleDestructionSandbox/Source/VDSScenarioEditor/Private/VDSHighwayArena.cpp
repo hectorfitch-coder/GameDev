@@ -1114,6 +1114,11 @@ void AVDSHighwayArena::FeedTraffic()
 	UpdateVehicleHeadlights();
 	FedAt = Now;
 	++FedCount;
+	if (IsTestRun())
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Rush Hour traffic %d at %.1f s: kind %d, %.0f m from the player, %.1f m/s, %d vehicles"), FedCount,
+			Challenge->GetRun().GetElapsed(), static_cast<int32>(Step.What), (Step.X - PlayerVehicle->GetActorLocation().X) / 100.0, Step.SpeedMps, SpawnedVehicles.Num());
+	}
 }
 
 void AVDSHighwayArena::BuildHighwayGeometry()
