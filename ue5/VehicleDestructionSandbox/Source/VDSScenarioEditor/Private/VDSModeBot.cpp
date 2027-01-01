@@ -333,7 +333,9 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 		Bot.SteerError = FMath::FInterpTo(Bot.SteerError, Bot.SteerTarget, DeltaTime, 2.0f);
 		// Until the first wreck the driver aims to hold the starting heading.
 		const float Yaw = static_cast<float>(Vehicle->GetActorRotation().Yaw);
-		float Aim = Run.GetState() == VDS::ChallengeState::Ready || Run.GetElapsed() - Bot.FreshSince < 3.0f ? FMath::FindDeltaAngleDegrees(Yaw, Bot.StartYaw) * 0.02f : 0.0f;
+		// So does a fresh car, for 3 s from setting off.
+		const bool bJustFresh = Bot.FreshSince >= 0.0f && Run.GetElapsed() - FMath::Max(Bot.FreshSince, Bot.SetOffAt) < 3.0f;
+		float Aim = Run.GetState() == VDS::ChallengeState::Ready || bJustFresh ? FMath::FindDeltaAngleDegrees(Yaw, Bot.StartYaw) * 0.02f : 0.0f;
 		if (bUsePlan)
 		{
 			Aim = VDS::AimSteer(AimIn, Bot.Plan.Offset);

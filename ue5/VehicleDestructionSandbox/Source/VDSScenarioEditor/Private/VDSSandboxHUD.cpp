@@ -336,8 +336,8 @@ void AVDSSandboxHUD::DrawHUD()
 			{
 				const VDS::ChallengeSpec& Spec = Run.GetSpec();
 				AddRow(*this, BannerRows, FString(UVDSChallengeSubsystem::GetModeName(Challenge->GetMode())).ToUpper(), TitleColor, TitleFont, BannerMaxText);
-				// Nothing has scored before the first crash, so the goal goes there.
-				if (Run.GetState() == VDS::ChallengeState::Ready) AddBanner(UVDSChallengeSubsystem::GetModeGoal(Spec), FLinearColor::White);
+				// The goal takes the score's place until there is one.
+				if (Run.GetState() == VDS::ChallengeState::Ready && Run.GetScore() <= 0.0) AddBanner(UVDSChallengeSubsystem::GetModeGoal(Spec), FLinearColor::White);
 				else AddBanner(FString::Printf(TEXT("Score: %s | Wrecks: %d"), *Money(Run.GetScore()), Run.GetWrecks()), FLinearColor::White);
 				FString RunLine;
 				if (Run.IsFinalSettle()) RunLine = TEXT("Time is up");

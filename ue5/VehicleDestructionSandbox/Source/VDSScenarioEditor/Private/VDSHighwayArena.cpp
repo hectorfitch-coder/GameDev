@@ -1422,9 +1422,9 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 		{
 			if (!InNearGap(X, HalfW + 90.0f, HalfW + 420.0f))
 			{
-				Small.AddBox(6, FVector(X, -HalfW - 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
+				Small.AddBox(2, FVector(X, -HalfW - 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
 			}
-			Small.AddBox(6, FVector(X, FarHalfW + 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
+			Small.AddBox(2, FVector(X, FarHalfW + 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
 		}
 		for (const float X : RoadPositions(VDS::Road::CentreMinX + 400.0f, 600.0f, ChunkX0, ChunkX1 - 1.0f))
 		{
