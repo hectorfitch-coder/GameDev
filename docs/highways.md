@@ -25,7 +25,7 @@ and layouts that make sense (no ramp facing the wrong way, ramps on the ground).
   the wall from `tools/unreal/import_scenery.py`, its windows lit from dusk, or plain without it), turns off most of their shadows and builds three towers a side in each further group;
   0 builds none.
   `vds.CityTrim` (default 3) saves more in the cheap city, on DirectX 11 only, as Lumen's rays would find what is missing: 1 leaves out the towers' back walls, which show as holes only to a camera flown behind them, and 2 lets six plain
-  unseen boxes cast each tower's shadow. In test builds `vds.SceneryReport 1` lists each instanced mesh's triangles, and `vds.HideScenery` hides them by name.
+  unseen boxes cast each tower's shadow. 4, off by default, draws the second row of towers as boxes. In test builds `vds.SceneryReport 1` lists each instanced mesh's triangles, and `vds.HideScenery` hides them by name.
   By day the towers' own windows have more rooms unlit (at least 0.97 at noon, 0.90 at golden hour, 0.60 at dusk) and are less bright (0.02 by day
   and at dusk, and 0.03 at midnight, of what they came with, times `vds.WindowGlow`, set in stops), and the boxes' windows are dimmed too.
 - **Signs:** the gantry boards name invented places, with distances in km to match the gantry's place on the road. The exit is on the board at the

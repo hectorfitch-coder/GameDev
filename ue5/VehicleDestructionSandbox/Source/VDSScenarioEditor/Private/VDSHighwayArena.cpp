@@ -446,7 +446,7 @@ static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 	TEXT("0: none. Applies on the next layout build or restart."));
 static TAutoConsoleVariable<int32> CVarVDSCityTrim(
 	TEXT("vds.CityTrim"), 3,
-	TEXT("Savings in the cheap city, added together. 1: leave out the towers' back walls, which the road never sees. 2: plain boxes cast each tower's shadow. ")
+	TEXT("Savings in the cheap city, added together. 1: leave out the towers' back walls, which the road never sees. 2: plain boxes cast each tower's shadow. 4: the second row is boxes only. ")
 	TEXT("Only on DirectX 11. Applies on the next layout build or restart."));
 namespace
 {
@@ -2070,19 +2070,6 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		}
 	}
 
-	// Second-row tall skyscraper backdrop (gives authentic dense metropolitan skyline depth).
-	for (int32 Side = -1; Side <= 1; Side += 2)
-	{
-		for (int32 k = 0; k < 6; ++k)
-		{
-			UClass* TallClass = TallClasses[(k + (Side > 0 ? 2 : 0)) % TallClasses.Num()];
-			const float X = -5500.0f + k * 5400.0f + ((Side > 0) ? 1800.0f : 0.0f);
-			const float NearEdgeY = Side * (SidewalkOuterY + 4600.0f + (k % 2) * 1200.0f);
-			const float Yaw = ((k & 1) ? 90.0f : 0.0f) + ((Side > 0) ? 180.0f : 0.0f);
-			SpawnAlignedBuilding(TallClass, X, NearEdgeY, Side, Yaw, false, Side > 0);
-		}
-	}
-
 	// The towers further off. The cheap city never spawns them, so none of their parts are ever looked at: each is
 	// only its box, the size of its class as measured in the front rows.
 	auto AddDistantTower = [&](UClass* BldgClass, float WorldX, float TargetNearY, int32 SideSign, float YawDeg, bool bCenterOnY = false)
@@ -2102,6 +2089,21 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		const double Y = bCenterOnY ? TargetNearY : TargetNearY + SideSign * Size.Y * 0.5;
 		AddBox(FVector(X, Y, Size.Z * 0.5), Size, 0.0f);
 	};
+
+	// Second-row tall skyscraper backdrop (gives authentic dense metropolitan skyline depth).
+	for (int32 Side = -1; Side <= 1; Side += 2)
+	{
+		for (int32 k = 0; k < 6; ++k)
+		{
+			UClass* TallClass = TallClasses[(k + (Side > 0 ? 2 : 0)) % TallClasses.Num()];
+			const float X = -5500.0f + k * 5400.0f + ((Side > 0) ? 1800.0f : 0.0f);
+			const float NearEdgeY = Side * (SidewalkOuterY + 4600.0f + (k % 2) * 1200.0f);
+			const float Yaw = ((k & 1) ? 90.0f : 0.0f) + ((Side > 0) ? 180.0f : 0.0f);
+			// Mostly behind the front row, so a box will do where triangles cost most.
+			if (bCheap && (CityTrimBuilt & 4) != 0) AddDistantTower(TallClass, X, NearEdgeY, Side, Yaw);
+			else SpawnAlignedBuilding(TallClass, X, NearEdgeY, Side, Yaw, false, Side > 0);
+		}
+	}
 
 	// Two smaller groups further along the road.
 	for (const float GroupX : { 140000.0f, 280000.0f })
