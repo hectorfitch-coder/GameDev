@@ -58,6 +58,9 @@ private:
 	/** The longest frames from just before the first hit until three seconds after it. */
 	void AddLongestFrames();
 	bool TakeShot(const FString& Name);
+	/** With -VDSSpeedTestCsv: a file for each row and crash with the time of every part of the game and render threads. */
+	void StartCsv(const FString& Name);
+	void StopCsv();
 	/** Looks at the nearest parked car and its driver from close by, or goes back to the usual view. */
 	void SetCloseView(AVDSSandboxPlayerController& Player, bool bClose);
 	void BuildScene(AVDSSandboxPlayerController& Player);
