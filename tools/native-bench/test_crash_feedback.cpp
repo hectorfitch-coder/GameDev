@@ -392,6 +392,19 @@ namespace
 
 	void TestPlan()
 	{
+		// What is heard is the volume on top of the recording's own level, as recipes.json sets it.
+		float Heard = -200.0f;
+		bool bNeverQuieter = true;
+		for (int i = 0; i <= 600; ++i)
+		{
+			const VDS::CrashMix Mix = VDS::PlanCrash(static_cast<float>(i) * 0.1f);
+			const float File = Mix.Tier == VDS::CrashTier::Medium ? -15.0f : -14.0f;
+			const float Level = File + 20.0f * std::log10(LayerVolume(Mix, VDS::CrashLayerKind::Body));
+			bNeverQuieter = bNeverQuieter && Level >= Heard - 0.02f;
+			Heard = Level;
+		}
+		Check(bNeverQuieter, "A harder hit is never heard quieter, recordings included");
+
 		Check(VDS::TierOf(4.9f) == VDS::CrashTier::Light && VDS::TierOf(5.0f) == VDS::CrashTier::Medium
 			&& VDS::TierOf(11.9f) == VDS::CrashTier::Medium && VDS::TierOf(12.0f) == VDS::CrashTier::Heavy, "Tier limits are 5 and 12 m/s");
 

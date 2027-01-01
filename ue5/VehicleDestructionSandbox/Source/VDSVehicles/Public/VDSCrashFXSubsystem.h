@@ -9,6 +9,7 @@
 class UAudioComponent;
 class UMaterialInterface;
 class UPointLightComponent;
+class UPostProcessComponent;
 class UProceduralMeshComponent;
 class USoundAttenuation;
 class USoundBase;
@@ -107,6 +108,14 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
 	TObjectPtr<UProceduralMeshComponent> BitsMesh;
 
+	/** The sheet explosion, drawn apart from the flames. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
+	TObjectPtr<UProceduralMeshComponent> BlastMesh;
+
+	/** Changes only how fast exposure adapts, so that flashes darken the picture less. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
+	TObjectPtr<UPostProcessComponent> ExposureSpeeds;
+
 	/** Two for flashes, then one for the nearest fire. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
 	TArray<TObjectPtr<UPointLightComponent>> Lights;
@@ -119,6 +128,10 @@ public:
 	void AddBit(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float SizeCm, float GroundZ);
 	/** A ball of flame that slows as it spreads. */
 	void AddFireball(const FVector& Pos, const FVector& Vel, float StartSizeCm, float EndSizeCm, float Lifetime);
+	/** The billboards of one explosion. False if the explosion sheet is not installed. */
+	bool AddBlast(const FVector& Pos, float RadiusCm);
+	/** False once a fire burning here already has all the flames it may. */
+	bool HasRoomForFlame(const FVector& Pos) const;
 	void Flash(const FVector& Pos, float Scale);
 	/** The height of the road or other scenery below a point struck, whose surface faces Normal. */
 	float TraceGroundZ(const FVector& Pos, const FVector& Normal) const;
@@ -207,6 +220,20 @@ private:
 		bool bMirror = false;
 	};
 
+	/** One billboard of an explosion, playing the sheet once. */
+	struct FBlastParticle
+	{
+		FVector Origin = FVector::ZeroVector;
+		/** Which way it is thrown. Zero for the middle one. */
+		FVector Dir = FVector::ZeroVector;
+		float RadiusCm = 700.0f;
+		float SizeScale = 1.0f;
+		float Age = 0.0f;
+		float Lifetime = 1.5f;
+		float Roll = 0.0f;
+		bool bMirror = false;
+	};
+
 	struct FBitParticle
 	{
 		FVector Pos = FVector::ZeroVector;
@@ -219,6 +246,8 @@ private:
 		float Age = 0.0f;
 		int32 Bounces = 0;
 		bool bResting = false;
+		/** Glass that catches the light as it tumbles. */
+		bool bGlint = false;
 	};
 
 	struct FLoopReport
@@ -249,6 +278,7 @@ private:
 	void RebuildFireMesh();
 	void RebuildBloodMesh();
 	void RebuildBitsMesh();
+	void RebuildBlastMesh();
 	void UpdateLights(float DeltaSeconds);
 	void UpdateLoopVoices(float RealDeltaSeconds);
 	void UpdateSoundSpeed();
@@ -262,6 +292,9 @@ private:
 	static constexpr int32 MaxPuddles = 180;
 	static constexpr int32 MaxFire = 160;
 	static constexpr int32 MaxBits = 700;
+	static constexpr int32 MaxBlasts = 42;
+	static constexpr int32 BlastsPerExplosion = 7;
+	static constexpr int32 MaxFlamesAFire = 18;
 	static constexpr int32 MaxLoopVoices = 8;
 	static constexpr int32 FlashLights = 2;
 
@@ -272,6 +305,10 @@ private:
 	TArray<FFireParticle> Fire;
 	TArray<FBloodMark> BloodMarks;
 	TArray<FBitParticle> Bits;
+	TArray<FBlastParticle> Blasts;
+	// Kept between frames, so that sorting far to near allocates nothing.
+	TArray<int32> SortOrder;
+	TArray<double> SortDistanceSq;
 	TArray<FLoopReport> LoopReports;
 	FLoopVoice Voices[MaxLoopVoices];
 	float FlashLeft[FlashLights] = { 0.0f, 0.0f };
@@ -283,6 +320,7 @@ private:
 	int32 SmokeQuads = 0;
 	int32 FireQuads = 0;
 	int32 BitQuads = 0;
+	int32 BlastQuads = 0;
 	int32 SkidQuads = 0;
 	int32 PuddleQuads = 0;
 	int32 BloodQuads = 0;
@@ -294,6 +332,8 @@ private:
 	int32 BurstTraces = 0;
 	bool bSmokeFlipbook = false;
 	bool bFireFlipbook = false;
+	bool bBlastFlipbook = false;
+	bool bBitsGlint = false;
 	int32 BloodWriteIndex = 0;
 	bool bBloodDirty = false;
 	int32 SkidWriteIndex = 0;
@@ -322,6 +362,9 @@ private:
 	TObjectPtr<UMaterialInterface> BitsMat;
 
 	UPROPERTY()
+	TObjectPtr<UMaterialInterface> BlastMat;
+
+	UPROPERTY()
 	TArray<TObjectPtr<UAudioComponent>> LoopComps;
 };
 
@@ -335,6 +378,9 @@ class VDSVEHICLES_API UVDSCrashFXSubsystem : public UWorldSubsystem
 	GENERATED_BODY()
 
 public:
+	/** The colour of broken glass. Fragments of exactly this colour glint. */
+	static const FLinearColor GlassColour;
+
 	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
 	void SpawnSparkBurst(
 		const FVector& WorldPos,

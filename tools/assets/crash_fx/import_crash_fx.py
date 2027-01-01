@@ -2,14 +2,14 @@
 import_crash_fx.py
 
 UE 5.9 Editor Python: imports the crash sounds and the smoke and fire flipbooks,
-and builds the four materials that draw them. Touches no other asset and no config.
+and builds the five materials that draw them. Touches no other asset and no config.
 
     UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=<this file>
 
 VDS_FX_WAVS and VDS_FX_TEXTURES override the input folders (default: wavs and
-sources beside this script). VDS_FX_ONLY takes sound banks, such as WindLoop,Groan:
-only those are imported, and the textures and materials are left alone, because every
-import saves its assets again. Any failure is logged and raised at the end.
+sources beside this script). VDS_FX_ONLY takes sound banks, such as WindLoop,Groan,
+and Flipbooks for the three textures and their materials: only what is named is
+imported, because every import saves its assets again. Any failure is logged and raised at the end.
 """
 
 import os
@@ -22,10 +22,11 @@ import unreal
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Asset name, source file name, columns and rows. A file may carry its grid after the name, e.g. WispySmoke01_8x8.png.
-# The grids must equal VDSSmokeFlip*/VDSFireFlip* in VDSCrashFXSubsystem.cpp, which works out the UVs.
+# The grids must equal VDSSmokeFlip*/VDSFireFlip*/VDSBlastFlip* in VDSCrashFXSubsystem.cpp, which works out the UVs.
 FLIPBOOKS = {
     "smoke": ("T_VDS_SmokeFlip", "WispySmoke01", (8, 8)),
-    "fire": ("T_VDS_FireFlip", "FireBall01", (8, 8)),
+    "fire": ("T_VDS_FireFlip", "Flame02", (16, 4)),
+    "explosion": ("T_VDS_ExplosionFlip", "Explosion00", (5, 5)),
 }
 
 AUDIO_DEST = "/Game/Audio"
@@ -42,7 +43,7 @@ UI_CUES = ("CountdownTick", "BlastReady", "TargetHit", "ResultNone", "ResultBron
            "ResultSilver", "ResultGold", "ResultPlatinum")
 
 IMAGE_EXTS = (".tga", ".png", ".tif", ".tiff", ".exr")
-FIRE_STRENGTH = 14.0  # as M_VDS_Fire, so that the fire is as bright as before
+FLAME_GLOW = 3.0  # how much brighter than its own colour the hottest part of a flame is
 
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 MAT_LIB = unreal.MaterialEditingLibrary
@@ -179,6 +180,8 @@ def import_flipbook(folder, asset_name, source, cpp_grid):
     set_prop(texture, ("address_y",), unreal.TextureAddress.TA_CLAMP)
     set_prop(texture, ("max_texture_size",), 2048)
     set_prop(texture, ("mip_gen_settings",), unreal.TextureMipGenSettings.TMGS_FROM_TEXTURE_GROUP)
+    # Nothing tells the streamer how large the billboards are, and it drew the sheets at their smallest.
+    set_prop(texture, ("never_stream",), True)
     save(f"{TEX_DEST}/{asset_name}")
     return texture
 
@@ -257,7 +260,7 @@ def uv(mat, index, x, y):
 
 def channel(mat, source, name, x, y):
     mask = node(mat, unreal.MaterialExpressionComponentMask, x, y,
-                r=name == "r", g=name == "g", b=False, a=False)
+                r=name == "r", g=name == "g", b=name == "b", a=False)
     link(source, OUT, mask, ("", "Input"))
     return mask
 
@@ -297,29 +300,36 @@ def build_smoke_flip(mat, texture):
     colour, alpha = flipbook(mat, texture)
     vc = node(mat, unreal.MaterialExpressionVertexColor, -600, -350)
     # The sheet is a dark grey (about 0.1 in linear light), which would turn white tyre smoke black.
-    # Lift it to a light shade between 0.45 and 1, and let the particle set the colour.
+    # Lift it to a light shade, keeping the billows' own light and dark, and let the particle set the colour.
     lifted = binary(mat, unreal.MaterialExpressionAdd, multiply(mat, colour, constant(mat, 5.0, -600, -500), -500, -450),
-                    constant(mat, 0.45, -600, -420), -450, -400)
+                    constant(mat, 0.1, -600, -420), -450, -400)
     shade = node(mat, unreal.MaterialExpressionClamp, -400, -350, min_default=0.0, max_default=1.0)
     link(lifted, OUT, shade, ("", "Input"))
     base = multiply(mat, vc, shade, -350, -250, a_out=RGB)
     output(base, OUT, unreal.MaterialProperty.MP_BASE_COLOR)
     output(constant(mat, 0.95, -350, -100), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
-    opacity = multiply(mat, alpha, vc, -350, 100, b_out=ALPHA)
+    # Cut the faintest haze and firm up the rest, so that a puff has an edge.
+    trimmed = binary(mat, unreal.MaterialExpressionSubtract, alpha, constant(mat, 0.1, -500, 200), -450, 150)
+    firmed = node(mat, unreal.MaterialExpressionClamp, -300, 150, min_default=0.0, max_default=1.0)
+    link(multiply(mat, trimmed, constant(mat, 1.6, -450, 250), -380, 150), OUT, firmed, ("", "Input"))
+    opacity = multiply(mat, firmed, vc, -250, 100, b_out=ALPHA)
     output(depth_fade(mat, 60.0, opacity, -150, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
 
 
-def build_fire_flip(mat, texture):
-    setup(mat, unreal.MaterialShadingModel.MSM_UNLIT, unreal.BlendMode.BLEND_ADDITIVE)
+def build_flame_flip(mat, texture):
+    """Fire and explosions: their own colours, brighter where hotter, covering what is behind them."""
+    setup(mat, unreal.MaterialShadingModel.MSM_UNLIT, unreal.BlendMode.BLEND_TRANSLUCENT)
     colour, alpha = flipbook(mat, texture)
+    red, green, blue = (channel(mat, colour, name, -450, -550 + i * 80) for i, name in enumerate("rgb"))
+    hottest = binary(mat, unreal.MaterialExpressionMax,
+                     binary(mat, unreal.MaterialExpressionMax, red, green, -320, -550), blue, -220, -500)
+    gain = binary(mat, unreal.MaterialExpressionAdd, multiply(mat, hottest, constant(mat, FLAME_GLOW, -220, -380), -120, -450),
+                  constant(mat, 1.0, -120, -340), -40, -400)
+    output(multiply(mat, colour, gain, -50, -150), OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    # The particle comes and goes by vertex alpha. The vertex colour is not used.
     vc = node(mat, unreal.MaterialExpressionVertexColor, -600, -350)
-    # The C++ does not premultiply, and the particle dies by vertex alpha, so it goes into the light.
-    tinted = multiply(mat, colour, vc, -350, -250, b_out=RGB)
-    bright = multiply(mat, tinted, constant(mat, FIRE_STRENGTH, -350, -100), -200, -200)
-    coverage = multiply(mat, alpha, vc, -350, 100, b_out=ALPHA)
-    emissive = multiply(mat, bright, coverage, -50, -100)
-    output(emissive, OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-    output(depth_fade(mat, 40.0, None, -150, 150), OUT, unreal.MaterialProperty.MP_OPACITY)
+    opacity = multiply(mat, alpha, vc, -350, 100, b_out=ALPHA)
+    output(depth_fade(mat, 60.0, opacity, -150, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
 
 
 def build_crash_bits(mat):
@@ -327,6 +337,10 @@ def build_crash_bits(mat):
     vc = node(mat, unreal.MaterialExpressionVertexColor, -400, -100)
     output(vc, RGB, unreal.MaterialProperty.MP_BASE_COLOR)
     output(constant(mat, 0.45, -400, 80), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+    # Glass that glints: the C++ lowers vertex alpha, and the colour is added again as light.
+    glint = node(mat, unreal.MaterialExpressionOneMinus, -250, 200)
+    link(vc, ALPHA, glint, ("", "Input"))
+    output(multiply(mat, vc, glint, -150, 180, a_out=RGB), OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
 
 def build_skid_mark(mat):
@@ -385,10 +399,14 @@ def main():
 
     only = tuple(b.strip() for b in os.environ.get("VDS_FX_ONLY", "").split(",") if b.strip())
 
-    import_sounds(wavs, only)
+    banks = tuple(name for name in only if name != "Flipbooks")
+    if banks or not only:
+        import_sounds(wavs, banks)
 
-    for key, mat_name, builder in () if only else (("smoke", "M_VDS_SmokeFlip", build_smoke_flip),
-                                                   ("fire", "M_VDS_FireFlip", build_fire_flip)):
+    flipbooks = (("smoke", "M_VDS_SmokeFlip", build_smoke_flip),
+                 ("fire", "M_VDS_FireFlip", build_flame_flip),
+                 ("explosion", "M_VDS_ExplosionFlip", build_flame_flip))
+    for key, mat_name, builder in flipbooks if not only or "Flipbooks" in only else ():
         try:
             texture = import_flipbook(textures, *FLIPBOOKS[key])
         except Exception as e:
@@ -397,8 +415,9 @@ def main():
             continue
         build_material(mat_name, builder, texture)
 
-    if not only:
+    if not only or "Flipbooks" in only:
         build_material("M_VDS_CrashBits", build_crash_bits)
+    if not only:
         build_material("M_VDS_SkidMark", build_skid_mark)
 
     if ERRORS:

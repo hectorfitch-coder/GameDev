@@ -56,7 +56,9 @@ namespace VDS
 		};
 
 		// Continuous across the tiers, so a harder hit is never quieter.
-		float Body = 0.25f + 0.07f * V;
+		// The Light recording is 1 dB louder than the Medium one, so its volume stops short of Medium's 0.60
+		// by that much.
+		float Body = FeedbackClamp(0.25f + 0.07f * V, 0.0f, 0.534f);
 		if (V >= 12.0f)
 		{
 			Body = 0.84f + 0.02f * (V - 12.0f);
