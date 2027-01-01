@@ -96,7 +96,7 @@ namespace
 	};
 
 	constexpr double SettleSeconds = 2.5;
-	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars
+	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars, or the sky's light and the exposure after a change of time
 	constexpr double MeasureSeconds = 5.0;
 	constexpr double CrashSeconds = 12.0;
 	constexpr double MaxTestSeconds = 1200.0; // about seven minutes is normal
@@ -380,7 +380,8 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		{
 			SetCloseView(*Player, ShotsTaken > 0 && ShotsTaken < WantedShots);
 		}
-		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
+		const bool bNewLight = ShotsTaken == 0 && FCString::Strstr(TestRows[Row].Commands, TEXT("vds.Force")) != nullptr;
+		if (Elapsed > (bFirstRow || bNewLight ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
 		{
 			bFirstRow = false;
 			StepStarted = Now;
