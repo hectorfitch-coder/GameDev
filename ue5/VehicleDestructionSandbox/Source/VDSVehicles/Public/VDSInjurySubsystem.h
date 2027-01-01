@@ -70,6 +70,12 @@ public:
 	bool TryStartTwitch(UVDSRagdollComponent* Person);
 	/** The nearest person still standing, or null. */
 	UVDSRagdollComponent* FindStandingPerson(const FVector& Near) const;
+	/**
+	 * The first standing person a box of this size would meet going Travel, or null. OutAlong is the share of Travel
+	 * gone by then, and OutNormal points from the box to them.
+	 */
+	UVDSRagdollComponent* FindStandingPersonInPath(const FTransform& Box, const FVector& HalfCm, const FVector& Travel,
+		FVector& OutNormal, float& OutAlong) const;
 	int32 GetDecalCount() const { return Decals.Num(); }
 	void RegisterLimb(AVDSSeveredLimb* Limb);
 	/** Removes loose limbs, marks and the summary. People are respawned by the arena. */

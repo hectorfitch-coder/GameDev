@@ -783,6 +783,21 @@ namespace VDS
 		return Result;
 	}
 
+	float SecondsToImpact(float GapM, float ClosingMps, float TimeDilation)
+	{
+		if (!(ClosingMps > 0.0f))
+		{
+			return -1.0f;
+		}
+		const float Dilation = TimeDilation > 0.01f ? TimeDilation : 0.01f;
+		return FeedbackPositive(GapM) / ClosingMps / Dilation;
+	}
+
+	float ImpactSweepMetres(float SpeedMps)
+	{
+		return (FeedbackPositive(SpeedMps) + 30.0f) * 0.75f;
+	}
+
 	void MusicDirector::Glide::Aim(float NewTarget, float Seconds)
 	{
 		if (NewTarget != Target)
@@ -885,7 +900,7 @@ namespace VDS
 		}
 		else if (In.bNewCheck)
 		{
-			const bool bClose = In.SecondsToImpact >= 0.0f && In.SecondsToImpact <= 0.7f && In.ClosingMps >= 12.0f;
+			const bool bClose = In.SecondsToImpact >= 0.0f && In.SecondsToImpact <= 0.7f && In.ClosingMps >= HushClosingMps;
 			CloseChecks = bClose ? (CloseChecks < 2 ? CloseChecks + 1 : 2) : 0;
 			if (CloseChecks >= 2 && HushBlockLeft <= 0.0f)
 			{

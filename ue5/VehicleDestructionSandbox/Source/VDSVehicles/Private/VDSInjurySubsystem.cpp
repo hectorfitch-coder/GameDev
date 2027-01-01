@@ -22,6 +22,21 @@ namespace
 {
 	constexpr float PersonRadiusCm = 25.0f;
 	constexpr float PersonHalfHeightCm = 90.0f;
+
+	/** The box grown by a person's shape along each of its own axes. */
+	VDS::Vec3 GrownByPerson(const FTransform& Box, const FVector& HalfCm, float Radius, float HalfHeight)
+	{
+		VDS::Vec3 Half;
+		float* HalfAxis[3] = { &Half.x, &Half.y, &Half.z };
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			FVector Dir = FVector::ZeroVector;
+			Dir[Axis] = 1.0;
+			const float Up = FMath::Abs(static_cast<float>(Box.TransformVectorNoScale(Dir).Z));
+			*HalfAxis[Axis] = static_cast<float>(HalfCm[Axis]) + Radius * FMath::Sqrt(FMath::Max(0.0f, 1.0f - Up * Up)) + HalfHeight * Up;
+		}
+		return Half;
+	}
 	constexpr float LyingRadiusCm = 60.0f;
 	constexpr float LyingHalfHeightCm = 25.0f;
 	constexpr float MinMoverSpeedCm = 150.0f;
@@ -311,6 +326,34 @@ UVDSRagdollComponent* UVDSInjurySubsystem::FindStandingPerson(const FVector& Nea
 				BestSq = DistSq;
 				Best = P.Get();
 			}
+		}
+	}
+	return Best;
+}
+
+UVDSRagdollComponent* UVDSInjurySubsystem::FindStandingPersonInPath(const FTransform& Box, const FVector& HalfCm,
+	const FVector& Travel, FVector& OutNormal, float& OutAlong) const
+{
+	const VDS::Vec3 Half = GrownByPerson(Box, HalfCm, PersonRadiusCm, PersonHalfHeightCm);
+	// As the box sees it, the person comes towards it.
+	const FVector Towards = -Box.InverseTransformVectorNoScale(Travel);
+	const VDS::Vec3 Delta(static_cast<float>(Towards.X), static_cast<float>(Towards.Y), static_cast<float>(Towards.Z));
+	UVDSRagdollComponent* Best = nullptr;
+	for (const TWeakObjectPtr<UVDSRagdollComponent>& P : People)
+	{
+		if (!P.IsValid() || !P->IsStanding() || !P->CanBeStruck())
+		{
+			continue;
+		}
+		const FVector Local = Box.InverseTransformPositionNoScale(P->GetCentre());
+		float T = 0.0f;
+		VDS::Vec3 N;
+		if (VDS::SweptBoxHit(VDS::Vec3(static_cast<float>(Local.X), static_cast<float>(Local.Y), static_cast<float>(Local.Z)),
+			Delta, Half, T, N) && (!Best || T < OutAlong))
+		{
+			Best = P.Get();
+			OutAlong = T;
+			OutNormal = Box.TransformVectorNoScale(FVector(N.x, N.y, N.z));
 		}
 	}
 	return Best;
@@ -654,18 +697,9 @@ void UVDSInjurySubsystem::DetectStrikes(float DeltaTime)
 				continue;
 			}
 
-			// The box grown by the person's shape along each of its own axes.
 			const float Radius = Person->IsStanding() ? PersonRadiusCm : LyingRadiusCm;
 			const float HalfHeight = Person->IsStanding() ? PersonHalfHeightCm : LyingHalfHeightCm;
-			VDS::Vec3 Half;
-			float* HalfAxis[3] = { &Half.x, &Half.y, &Half.z };
-			for (int32 Axis = 0; Axis < 3; ++Axis)
-			{
-				FVector Dir = FVector::ZeroVector;
-				Dir[Axis] = 1.0;
-				const float Up = FMath::Abs(static_cast<float>(BoxXform.TransformVectorNoScale(Dir).Z));
-				*HalfAxis[Axis] = static_cast<float>(Extent[Axis]) + Radius * FMath::Sqrt(FMath::Max(0.0f, 1.0f - Up * Up)) + HalfHeight * Up;
-			}
+			const VDS::Vec3 Half = GrownByPerson(BoxXform, Extent, Radius, HalfHeight);
 
 			// Sweep from where the person was relative to the box to where they will be, so nothing tunnels.
 			const FVector Local = BoxXform.InverseTransformPositionNoScale(PersonPos);

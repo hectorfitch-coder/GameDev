@@ -1,6 +1,7 @@
 #include "VDSMusicSubsystem.h"
 #include "VDSCrashFXSubsystem.h"
 #include "VDSDestructibleVehicle.h"
+#include "VDSInjurySubsystem.h"
 #include "VDSRagdollComponent.h"
 #include "VDSVolume.h"
 #include "Components/AudioComponent.h"
@@ -9,6 +10,7 @@
 #include "Engine/StreamableManager.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/WorldSettings.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
@@ -21,7 +23,6 @@ namespace
 	constexpr int32 VDSMusicListSizes[] = { 4, 6, 2 };
 
 	constexpr float VDSImpactCheckSeconds = 0.05f;
-	constexpr float VDSImpactAheadSeconds = 0.75f;
 
 	/** The command-line switches of AVDSHighwayArena::IsTestRun. */
 	bool IsVDSMusicTestRun()
@@ -140,43 +141,81 @@ bool UVDSMusicSubsystem::FindImpactAhead(const AVDSDestructibleVehicle& Car, flo
 	{
 		return false;
 	}
+	// The whole body, which for a soft car is more than its chassis box.
+	FTransform BoxXform;
+	FVector Half;
+	Car.GetStrikeBox(BoxXform, Half);
 	// 10 cm in from each side, and raised so that it clears the road.
-	const FVector Extent = Chassis->GetScaledBoxExtent() - FVector(10.0f);
-	const FVector Start = Chassis->GetComponentLocation() + FVector(0.0f, 0.0f, 15.0f);
-	const FVector End = Start + Velocity * VDSImpactAheadSeconds;
-	const FCollisionShape Box = FCollisionShape::MakeBox(Extent);
+	Half -= FVector(10.0f);
+	BoxXform.AddToTranslation(FVector(0.0f, 0.0f, 15.0f));
+	const float SpeedMps = static_cast<float>(Velocity.Size()) * 0.01f;
+	const FVector Travel = Velocity.GetSafeNormal() * (VDS::ImpactSweepMetres(SpeedMps) * 100.0f);
+	const FVector Start = BoxXform.GetLocation();
+	const FCollisionShape Box = FCollisionShape::MakeBox(Half);
+	const AWorldSettings* Settings = World->GetWorldSettings();
+	const float Dilation = Settings ? Settings->GetEffectiveTimeDilation() : 1.0f;
+
+	bool bFound = false;
+	// Of what is closing fast enough to hush for, the soonest. Normal points from it to the car.
+	auto Consider = [&](float Along, const FVector& Normal, const FVector& OtherVelocity)
+	{
+		const float GapM = Along * static_cast<float>(-FVector::DotProduct(Travel, Normal)) * 0.01f;
+		const float ClosingMps = static_cast<float>(FVector::DotProduct(OtherVelocity - Velocity, Normal)) * 0.01f;
+		const float Seconds = VDS::SecondsToImpact(GapM, ClosingMps, Dilation);
+		if (Seconds >= 0.0f && ClosingMps >= VDS::HushClosingMps && (!bFound || Seconds < OutSeconds))
+		{
+			bFound = true;
+			OutSeconds = Seconds;
+			OutClosingMps = ClosingMps;
+		}
+	};
 
 	// What the car collides with, and people, whom its person hull meets for it.
 	FCollisionResponseParams Response(Chassis->GetCollisionResponseToChannels());
 	Response.CollisionResponse.SetResponse(ECC_VDSPerson, ECR_Block);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(VDSImpactAhead), false, &Car);
 
-	// A few goes, past the road and loose litter to what lies beyond.
-	for (int32 Try = 0; Try < 4; ++Try)
+	// The first thing met need not be the first struck, as it may move off or another come on faster. So the
+	// look goes on past what moves, the road and loose litter, and stops at what stands still.
+	float Open = 1.0f;
+	for (int32 Try = 0; Try < 6; ++Try)
 	{
 		FHitResult Hit;
-		if (!World->SweepSingleByChannel(Hit, Start, End, Chassis->GetComponentQuat(), Chassis->GetCollisionObjectType(),
+		if (!World->SweepSingleByChannel(Hit, Start, Start + Travel, BoxXform.GetRotation(), Chassis->GetCollisionObjectType(),
 			Box, Params, Response))
 		{
-			return false;
+			break;
 		}
 		UPrimitiveComponent* Other = Hit.GetComponent();
 		if (!Other)
 		{
-			return false;
+			break;
 		}
 		const bool bSimulating = Other->IsSimulatingPhysics(Hit.BoneName);
-		if (FMath::Abs(Hit.ImpactNormal.Z) > 0.7f || (bSimulating && Other->GetMass() < 60.0f))
+		if (FMath::Abs(Hit.ImpactNormal.Z) <= 0.7f && !(bSimulating && Other->GetMass() < 60.0f))
 		{
-			Params.AddIgnoredComponent(Other);
-			continue;
+			const FVector OtherVelocity = bSimulating ? Other->GetPhysicsLinearVelocity(Hit.BoneName) : Other->GetComponentVelocity();
+			Consider(Hit.Time, Hit.ImpactNormal, OtherVelocity);
+			if (OtherVelocity.SizeSquared() < FMath::Square(100.0))
+			{
+				Open = Hit.Time;
+				break;
+			}
 		}
-		const FVector OtherVelocity = bSimulating ? Other->GetPhysicsLinearVelocity(Hit.BoneName) : Other->GetComponentVelocity();
-		OutSeconds = Hit.Time * VDSImpactAheadSeconds;
-		OutClosingMps = static_cast<float>(FVector::DotProduct(OtherVelocity - Velocity, Hit.ImpactNormal)) * 0.01f;
-		return true;
+		Params.AddIgnoredComponent(Other);
 	}
-	return false;
+
+	// Standing people have no collision to sweep into. Those behind what stands in the way are left out.
+	if (const UVDSInjurySubsystem* Injury = World->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		FVector Normal;
+		float Along = 0.0f;
+		if (Injury->FindStandingPersonInPath(BoxXform, Half, Travel * Open, Normal, Along))
+		{
+			Consider(Along * Open, -Normal, FVector::ZeroVector);
+		}
+	}
+	return bFound;
 }
 
 void UVDSMusicSubsystem::LoadList(int32 Index)
@@ -221,6 +260,7 @@ void UVDSMusicSubsystem::UpdateTrack(const VDS::MusicOutput& Out, float Dt)
 		}
 		PlayingList = Index;
 		bTrackStarted = false;
+		bTrackLate = false;
 		GapLeft = 0.0f;
 		if (!Out.bResume)
 		{
@@ -236,7 +276,16 @@ void UVDSMusicSubsystem::UpdateTrack(const VDS::MusicOutput& Out, float Dt)
 	if (!bTrackStarted)
 	{
 		GapLeft -= Dt;
-		if (GapLeft > 0.0f || !List.Handle.IsValid() || !List.Handle->HasLoadCompleted())
+		if (GapLeft > 0.0f || !List.Handle.IsValid())
+		{
+			return;
+		}
+		if (!List.Handle->HasLoadCompleted())
+		{
+			bTrackLate = true;
+			return;
+		}
+		if (List.Paths.Num() == 0)
 		{
 			return;
 		}
@@ -253,9 +302,13 @@ void UVDSMusicSubsystem::UpdateTrack(const VDS::MusicOutput& Out, float Dt)
 		USoundWave* Wave = Cast<USoundWave>(List.Paths[List.Track].ResolveObject());
 		if (!Wave)
 		{
+			UE_LOG(LogTemp, Warning, TEXT("VDS music: %s did not load."), *List.Paths[List.Track].ToString());
+			List.Paths.RemoveAt(List.Track);
+			List.Track = List.LastTrack = INDEX_NONE;
 			return;
 		}
-		// Crash sounds may take its voice when there are none left. It then goes on unheard, and comes back.
+		// When voices run out, crash sounds take this one first. This asks the engine to keep it and not stop it;
+		// that it is heard again afterwards has not been tried.
 		Wave->VirtualizationMode = EVirtualizationMode::PlayWhenSilent;
 		if (!Comp)
 		{
@@ -273,7 +326,17 @@ void UVDSMusicSubsystem::UpdateTrack(const VDS::MusicOutput& Out, float Dt)
 		Comp->Stop();
 		Comp->SetSound(Wave);
 		Comp->SetVolumeMultiplier(Volume);
-		Comp->Play(Wave->Duration > 0.0f ? FMath::Fmod(List.Played, Wave->Duration) : 0.0f);
+		const float From = Wave->Duration > 0.0f ? FMath::Fmod(List.Played, Wave->Duration) : 0.0f;
+		if (bTrackLate)
+		{
+			// The director's fade is over or part way: without its own it would start at full level.
+			bTrackLate = false;
+			Comp->FadeIn(0.6f, 1.0f, From);
+		}
+		else
+		{
+			Comp->Play(From);
+		}
 		bTrackStarted = true;
 		return;
 	}

@@ -938,6 +938,64 @@ void TestMusic(float Fps, const char* Rate)
 	}
 }
 
+/**
+ * The player's car closing on something along a straight road, looked for 20 times a second as the game does.
+ * Speeds in m/s, the other's negative if it comes on. With LeaveAt, the car changes lane that many seconds short of
+ * reaching it. Returns the loop gain as they meet, or the lowest there was if they do not.
+ */
+float Approach(float Fps, float OwnMps, float OtherMps, float GapM, float Dilation, float LeaveAt = -1.0f)
+{
+	MusicRig Rig(Fps);
+	const float Closing = OwnMps - OtherMps;
+	float CheckLeft = 0.0f;
+	float Lowest = 1.0f;
+	for (int i = 0; i < static_cast<int>(20.0f * Fps); ++i)
+	{
+		const bool bGone = LeaveAt >= 0.0f && GapM <= LeaveAt * Closing;
+		CheckLeft -= 1.0f / Fps;
+		Rig.In.bNewCheck = CheckLeft <= 0.0f;
+		if (Rig.In.bNewCheck)
+		{
+			CheckLeft += 0.05f;
+			const bool bSeen = !bGone && GapM <= VDS::ImpactSweepMetres(OwnMps);
+			Rig.In.SecondsToImpact = bSeen ? VDS::SecondsToImpact(GapM, Closing, Dilation) : -1.0f;
+			Rig.In.ClosingMps = Closing;
+		}
+		Rig.Step();
+		Lowest = std::fmin(Lowest, Rig.Out.LoopGain);
+		GapM -= Closing * Dilation / Fps;
+		if (LeaveAt < 0.0f && GapM <= 0.0f)
+		{
+			return Rig.Out.LoopGain;
+		}
+	}
+	return Lowest;
+}
+
+void TestTimeToImpact(float Fps, const char* Rate)
+{
+	const std::string At = std::string(" at ") + Rate;
+	auto Is = [&At](bool Condition, const char* Name) { Check(Condition, (std::string(Name) + At).c_str()); };
+
+	Is(Near(VDS::SecondsToImpact(10.0f, 20.0f, 1.0f), 0.5f) && Near(VDS::SecondsToImpact(10.0f, 20.0f, 0.25f), 2.0f),
+		"Time to impact is gap over closing speed, in real time");
+	Is(VDS::SecondsToImpact(10.0f, 0.0f, 1.0f) < 0.0f && VDS::SecondsToImpact(10.0f, -5.0f, 1.0f) < 0.0f
+		&& VDS::SecondsToImpact(10.0f, NAN, 1.0f) < 0.0f, "No time to impact unless closing");
+	Is(Near(VDS::SecondsToImpact(-1.0f, 20.0f, 1.0f), 0.0f) && Near(VDS::SecondsToImpact(10.0f, 20.0f, 0.0f), 50.0f),
+		"Touching is no time, and dilation is held to 0.01");
+	Is(Near(VDS::ImpactSweepMetres(20.0f), 37.5f), "The look ahead allows for 30 m/s coming on");
+
+	Is(Near(Approach(Fps, 30.0f, 0.0f, 80.0f, 1.0f), 0.3f), "Loops are down at a standing target");
+	Is(Near(Approach(Fps, 35.0f, 15.0f, 60.0f, 1.0f), 0.3f), "Loops are down at a slower car ahead");
+	Is(Near(Approach(Fps, 14.0f, 1.0f, 40.0f, 1.0f), 0.3f), "Loops are down at a crawling car");
+	Is(Near(Approach(Fps, 25.0f, -30.0f, 120.0f, 1.0f), 0.3f), "Loops are down meeting an oncoming car");
+	Is(Near(Approach(Fps, 12.5f, -30.0f, 100.0f, 1.0f), 0.3f), "Loops are down when a slow car meets a fast one");
+	Is(Near(Approach(Fps, 30.0f, 0.0f, 60.0f, 0.2f), 0.3f), "Loops are down in slow motion");
+	Is(Near(Approach(Fps, 25.0f, -30.0f, 100.0f, 0.4f), 0.3f), "Loops are down meeting a car in slow motion");
+	Is(Near(Approach(Fps, 30.0f, 30.0f, 8.0f, 1.0f), 1.0f), "No hush following at the same speed");
+	Is(Near(Approach(Fps, 35.0f, 20.0f, 60.0f, 1.0f, 1.5f), 1.0f), "No hush overtaking with a lane change 1.5 s short");
+}
+
 int main()
 {
 	std::cout << "=== Crash feedback core tests ===\n";
@@ -963,6 +1021,9 @@ int main()
 	TestMusic(20.0f, "20 fps");
 	TestMusic(60.0f, "60 fps");
 	TestMusic(144.0f, "144 fps");
+	TestTimeToImpact(20.0f, "20 fps");
+	TestTimeToImpact(60.0f, "60 fps");
+	TestTimeToImpact(144.0f, "144 fps");
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

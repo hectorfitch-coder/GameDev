@@ -323,6 +323,18 @@ namespace VDS
 		float Trauma = 0.0f;
 	};
 
+	/** An impact closing slower than this is not hushed for. */
+	constexpr float HushClosingMps = 12.0f;
+
+	/**
+	 * Real seconds until contact: GapM to the surface and ClosingMps towards it, both along its normal, in game time.
+	 * Negative when not closing.
+	 */
+	VDS_CORE_API float SecondsToImpact(float GapM, float ClosingMps, float TimeDilation);
+
+	/** How far ahead to look for what may be struck: far enough for something coming on at 30 m/s, 0.75 s away. */
+	VDS_CORE_API float ImpactSweepMetres(float SpeedMps);
+
 	enum class MusicScreen : uint8_t { Menu, Driving, Results };
 
 	struct MusicInput

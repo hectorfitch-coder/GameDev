@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Core/CrashFeedback.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "UObject/SoftObjectPath.h"
 #include "VDSMusicSubsystem.generated.h"
 
 class AVDSDestructibleVehicle;
@@ -54,7 +55,7 @@ private:
 		bool bAsked = false;
 	};
 
-	/** One box sweep along the car's way. */
+	/** What the car would strike first, going on as it is, and in how many real seconds. */
 	bool FindImpactAhead(const AVDSDestructibleVehicle& Car, float& OutSeconds, float& OutClosingMps) const;
 	void LoadList(int32 Index);
 	void UpdateTrack(const VDS::MusicOutput& Out, float Dt);
@@ -78,5 +79,7 @@ private:
 	bool bScreenSet = false;
 	bool bHit = false;
 	bool bTrackStarted = false;
+	/** The track wanted was not loaded yet, so it fades in when it does play. */
+	bool bTrackLate = false;
 	bool bLoggedMissing = false;
 };
