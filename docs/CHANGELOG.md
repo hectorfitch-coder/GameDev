@@ -376,7 +376,7 @@
 
 - In the four layouts without a contraflow, cars now pass the other way on the far carriageway. They are scenery: they never count as vehicles, score or start a crash.
 - They keep their distance, stop short of anything in their lane, turn solid beside a vehicle that has crossed over, and have lamps at dusk and midnight.
-- `vds.FarTraffic` sets how many (default 40, at most 60, 0 for none) from the next layout build.
+- `vds.FarTraffic` sets how many (default 0 for none, at most 60) from the next layout build.
 - They are drawn with the shared meshes of undamaged traffic. Without those there is no far traffic.
 
 ## 2027-01-01 (A marked vehicle in Pile-Up; not compiled in Unreal yet)
@@ -393,3 +393,11 @@
 - Shade by day is less blue.
 - During a run the left panel shows only speed, damage, the engine and DLSS, and the key bar goes after 12 seconds. The menu lists the keys.
 - Rush Hour no longer runs out of traffic: more keeps coming after the player, and old wrecks out of view make room for it.
+
+## 2027-01-01 (Medals in the menu, a goal line, and cheaper towers)
+
+- The Game setup page shows the mode's goal, your best score, the next medal and the medals you have won. The goal also shows on screen before a run.
+- Roadside drums stand upright; they lay on their sides before. Footways and bridge decks are concrete.
+- A test driver for Rush Hour that goes after traffic and takes a fresh car when it can.
+- `vds.CityTrim` leaves out tower walls that face away from the road, on DirectX 11 only: about 4% faster on a laptop.
+- Compiled, and all 21 layouts passed, at `60e5d93`; the last change to the towers compiled at `566a65b`. Not tried on an RTX card.
