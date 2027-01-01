@@ -297,6 +297,7 @@ void UVDSChallengeSubsystem::HandleScoreEvent(const VDS::CollisionScoreEvent& Ev
 		Damage.Parts = Event.DetachedPartsCount;
 		Damage.Glass = Event.ShatteredGlassCount;
 		Damage.TimeSeconds = Event.TimeSeconds;
+		Damage.WreckRatio = VDS::GetWreckRatio(static_cast<VDS::VehicleCategory>(static_cast<uint8>(Vehicle->VehicleCategory)));
 		// The throttle may have been opened only this frame.
 		if (Player) Run.NoteInput(Player->ThrottleInput, Player->bBoost);
 		if (Damage.bTouchedByPlayer && Run.GetSpec().ChainSeconds > 0.0f)

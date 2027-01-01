@@ -1,6 +1,7 @@
 // Rules of the game modes: what a run scores and when it ends. See docs/game-modes.md.
 #pragma once
 
+#include "DeformationLattice.h"
 #include "DeformationMath.h"
 #include <algorithm>
 #include <cstddef>
@@ -100,7 +101,14 @@ namespace VDS
 		uint32_t Parts = 0;
 		uint32_t Glass = 0;
 		float TimeSeconds = 0.0f;
+		float WreckRatio = 0.0f; // for this kind of vehicle; zero for the run's own
 	};
+
+	/**
+	 * The damage at which a vehicle of this kind counts as wrecked. Heavy ones hardly gain any, so it is what a car driven into
+	 * one at 60 km/h does to it, and never more than the 5% that wrecks a car. Worked out once from the damage rules themselves.
+	 */
+	VDS_CORE_API float GetWreckRatio(VehicleCategory Category);
 
 	struct ChallengeFacts
 	{

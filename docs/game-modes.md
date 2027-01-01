@@ -21,6 +21,8 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 ## Shared rules
 
 - **Wrecked:** a traffic vehicle whose damage in this run reaches `WreckRatio` or that loses a part. Each vehicle counts once.
+- **Wrecked:** a vehicle counts as wrecked at 5% damage or its first lost part. Heavier ones hardly gain damage, so theirs is the damage that a car driven into one
+  at 60 km/h does (`GetWreckRatio`), worked out from the damage rules themselves, so it follows them when they change.
 - **Score:** damage value in pounds for traffic vehicles, plus `WreckBonus` for each one wrecked. The player's own car never scores.
   In Pile-Up each vehicle first wrecked within `BlastWindowSeconds` (2 s) of your own blast adds £25,000 more, shown on the results as the blast
   bonus, so that timing a blast counts for more than what piles in by itself. The amount and the window are first guesses, to be tuned.

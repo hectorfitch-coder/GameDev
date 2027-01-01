@@ -153,6 +153,46 @@ namespace VDS
 		return Medal;
 	}
 
+	float GetWreckRatio(VehicleCategory Category)
+	{
+		constexpr int Count = static_cast<int>(VehicleCategory::Lorry) + 1;
+		static const std::vector<float> Ratios = []
+		{
+			std::vector<float> Out;
+			for (int c = 0; c < Count; ++c)
+			{
+				const VehicleSpec Hit = GetVehicleSpec(static_cast<VehicleCategory>(c));
+				const Vec3 Size = Hit.DimensionsMeters;
+				const Vec3 Points[3] = { { 0.0f, -Size.y * 0.1f, Size.z * 0.5f }, { 0.0f, -Size.y * 0.1f, -Size.z * 0.5f }, { Size.x * 0.5f, 0.0f, Size.z * 0.11f } };
+				const Vec3 Pushes[3] = { { 0.0f, 0.0f, -1.0f }, { 0.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 0.0f } };
+				const float CarKg = GetVehicleSpec(VehicleCategory::Car).MassKg;
+				// The game gives 1.3 times the real push, in several contacts.
+				const float PushNs = 1.3f * CarKg * Hit.MassKg / (CarKg + Hit.MassKg) * (60.0f / 3.6f);
+				constexpr int Contacts = 5;
+				float Sum = 0.0f;
+				for (int Face = 0; Face < 3; ++Face)
+				{
+					DeformationLattice Lattice(static_cast<VehicleCategory>(c), 7, 4, 11);
+					for (int i = 0; i < Contacts; ++i)
+					{
+						ImpactEvent Event;
+						Event.LocalPoint = Points[Face];
+						Event.LocalDirection = Pushes[Face];
+						Event.ImpulseNs = PushNs / Contacts;
+						Event.ContactRadius = 1.15f;
+						Event.TimeSeconds = 1.0f + 0.02f * static_cast<float>(i);
+						Lattice.ApplyImpact(Event);
+					}
+					Sum += Lattice.GetTotalDamageRatio();
+				}
+				Out.push_back(std::clamp(Sum / 3.0f, 0.00001f, 0.05f));
+			}
+			return Out;
+		}();
+		const int Index = static_cast<int>(Category);
+		return Index >= 0 && Index < Count ? Ratios[static_cast<size_t>(Index)] : 0.05f;
+	}
+
 	int SetPieceCost(int Brush)
 	{
 		static const int Costs[8] = { 1, 1, 2, 4, 5, 2, 1, 3 };
@@ -287,12 +327,13 @@ namespace VDS
 		const float Added = std::max(0.0f, Damage.AddedRatio);
 		const float Before = Hit.Ratio;
 		Hit.Ratio = std::min(1.0f, Hit.Ratio + Added);
+		const float WreckAt = Damage.WreckRatio > 0.0f ? Damage.WreckRatio : Spec.WreckRatio;
 		if (!bInvolved) return;
 		if (!IsChainLive())
 		{
 			// Wrecked for nothing: it shows that there is a crash, but can't be counted later.
 			Hit.InvolvedRatio += Added;
-			if (Hit.InvolvedRatio < Spec.WreckRatio && Damage.Parts == 0) return;
+			if (Hit.InvolvedRatio < WreckAt && Damage.Parts == 0) return;
 			Hit.bWrecked = true;
 			State = ChallengeState::Live;
 			return;
@@ -316,7 +357,7 @@ namespace VDS
 		}
 
 		Hit.InvolvedRatio += Added;
-		if (Hit.bWrecked || (Hit.InvolvedRatio < Spec.WreckRatio && Damage.Parts == 0)) return;
+		if (Hit.bWrecked || (Hit.InvolvedRatio < WreckAt && Damage.Parts == 0)) return;
 		Hit.bWrecked = true;
 		// Even a vehicle that does not count shows that there is a crash.
 		State = ChallengeState::Live;

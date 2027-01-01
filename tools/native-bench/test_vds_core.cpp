@@ -2058,6 +2058,24 @@ namespace
 		Check(Pick({ Coming(1, 6000.0f) }, 0) == 1, "One soon past is marked when none other fits");
 		Check(!IsMarkLeftBehind(0.0f, -3200.0f, 90.0f, -5000.0f, -5000.0f, Layouts::TBone), "Junction marks come round again");
 
+		// Each kind of vehicle has its own damage at which it is wrecked.
+		const float BusLimit = GetWreckRatio(VehicleCategory::Bus);
+		Check(GetWreckRatio(VehicleCategory::Car) >= BusLimit && GetWreckRatio(VehicleCategory::Van) >= BusLimit
+			&& GetWreckRatio(VehicleCategory::Car) <= 0.05f && GetWreckRatio(VehicleCategory::Lorry) > 0.0f, "A heavier vehicle is wrecked by less damage, never by none");
+		{
+			ChallengeRun Crash = DrivenRun(ChallengeMode::PileUp, 0);
+			Crash.SetInvolved();
+			ChallengeDamage Hit;
+			Hit.VehicleId = 9;
+			Hit.BaseValue = 10000.0;
+			Hit.WreckRatio = 0.002f;
+			Hit.AddedRatio = 0.0015f;
+			Crash.RecordDamage(Hit);
+			const int Early = Crash.GetWrecks();
+			Crash.RecordDamage(Hit);
+			Check(Early == 0 && Crash.GetWrecks() == 1, "A heavy vehicle is wrecked at its own limit");
+		}
+
 		// At the T-Bone junction nothing due at the right time: the nearest still coming.
 		const LayoutVehicle Hero = GetHeroStart(Layouts::TBone);
 		const std::vector<TargetCandidate> Far = { At(1, -60000.0f, 0), At(2, -30000.0f, 1), At(3, 9000.0f, 2) };
