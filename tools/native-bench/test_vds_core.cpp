@@ -1206,6 +1206,10 @@ namespace
 			const bool bNudge = !Run.IsChainLive();
 			// Pulling away hard is no shove, and nor is the kick of a blast.
 			for (float Speed = 800.0f; Speed < 1500.0f; Speed += 40.0f) Run.NoteVelocity({ Speed, 0.0f, 0.0f }, 0.033f);
+			for (const float Frame : { 0.016f, 0.045f, 0.1f }) // with nitro, at any frame rate
+			{
+				for (float Speed = 0.0f; Speed < 3000.0f; Speed += 3600.0f * Frame) Run.NoteVelocity({ Speed, 0.0f, 0.0f }, Frame);
+			}
 			Run.NoteContact(27, Driving, Still, Ahead);
 			Check(bHeadOn && bJolted && bNudge && Run.IsChainLive(), "A jolt into another vehicle is not the player's hit, nor is a nudge at its own speed");
 			Check(bShoved && bPassing && bHit && bOnce && Run.IsChainLive() && Run.GetWrecks() == 3,

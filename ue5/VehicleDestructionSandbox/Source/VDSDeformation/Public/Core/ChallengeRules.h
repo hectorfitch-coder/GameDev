@@ -27,7 +27,7 @@ namespace VDS
 	constexpr float OwnPathCmPerSec = 600.0f; // driving this fast into the way of what hits them is their doing too
 	constexpr float OwnHitInputSeconds = 3.0f;
 	constexpr float ShoveCmPerSec = 80.0f; // gained in a frame, beyond what the engine gives
-	constexpr float EngineCmPerSec2 = 1500.0f;
+	constexpr float EngineCmPerSec2 = 4000.0f; // with nitro
 	constexpr float FreshCarSeconds = 10.0f;
 	constexpr float ShovedSeconds = 1.5f;  // once run into, where the player's car goes is not their doing for this long
 	constexpr float PushSeconds = 4.0f;    // and while what hit them stays against them, up to this long
