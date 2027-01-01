@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <sstream>
 
 namespace VDS
 {
@@ -203,5 +204,46 @@ namespace VDS
 		Out.Job = Job < JobCount ? Job : -1;
 		Out.Score = Held & MaxCodeScore;
 		return Out;
+	}
+
+	std::string WriteProgress(const Progress& Kept)
+	{
+		std::string Out = "pileup-lab-progress 1\nrules " + std::to_string(JobRulesVersion) + "\ngore " + std::to_string(Kept.Gore)
+			+ "\ncalm " + (Kept.bCalmMenus ? "1" : "0") + "\n";
+		for (int i = 0; i < JobCount; ++i)
+		{
+			const long long Best = std::isfinite(Kept.Best[i]) ? static_cast<long long>(std::clamp(Kept.Best[i], 0.0, 1.0e12)) : 0;
+			Out += "job " + std::to_string(i) + " " + std::to_string(Best) + " " + std::to_string(Kept.Aims[i]) + "\n";
+		}
+		return Out;
+	}
+
+	bool ReadProgress(const char* Text, Progress& Out)
+	{
+		std::istringstream In(Text ? Text : "");
+		std::string Word;
+		int Format = 0;
+		if (!(In >> Word >> Format) || Word != "pileup-lab-progress" || Format != 1) return false;
+		Progress Read;
+		int Rules = 0;
+		for (std::string Line; std::getline(In, Line);)
+		{
+			std::istringstream Values(Line);
+			int Number = 0;
+			if (!(Values >> Word >> Number)) continue;
+			if (Word == "rules") Rules = Number;
+			else if (Word == "gore") Read.Gore = std::clamp(Number, -1, 2);
+			else if (Word == "calm") Read.bCalmMenus = Number != 0;
+			else if (Word == "job" && Number >= 0 && Number < JobCount)
+			{
+				double Best = 0.0;
+				int Aims = 0;
+				if (!(Values >> Best >> Aims)) continue;
+				Read.Best[Number] = Rules == JobRulesVersion ? std::clamp(Best, 0.0, 1.0e12) : 0.0;
+				Read.Aims[Number] = Aims & 7;
+			}
+		}
+		Out = Read;
+		return true;
 	}
 }

@@ -3466,6 +3466,31 @@ namespace
 		Check(bOff, "A wreck off the road counts in no lane");
 	}
 
+	void TestKeptProgress()
+	{
+		VDS::Progress Kept;
+		Kept.Gore = 2;
+		Kept.bCalmMenus = true;
+		Kept.Best[0] = 1234567.0;
+		Kept.Best[VDS::JobCount - 1] = 5.0;
+		Kept.Aims[3] = 5;
+		VDS::Progress Read;
+		const std::string Text = VDS::WriteProgress(Kept);
+		Check(VDS::ReadProgress(Text.c_str(), Read) && Read.Gore == 2 && Read.bCalmMenus && Read.Best[0] == 1234567.0
+			&& Read.Best[VDS::JobCount - 1] == 5.0 && Read.Aims[3] == 5 && Read.Best[1] == 0.0, "Kept progress reads back as written");
+
+		std::string Other = Text;
+		const std::string Rules = "rules " + std::to_string(VDS::JobRulesVersion);
+		Other.replace(Other.find(Rules), Rules.size(), "rules 999");
+		Check(VDS::ReadProgress(Other.c_str(), Read) && Read.Best[0] == 0.0 && Read.Aims[3] == 5, "Scores under other rules are left out, aims stay");
+
+		Read.Gore = 1;
+		Check(!VDS::ReadProgress("", Read) && !VDS::ReadProgress(nullptr, Read) && !VDS::ReadProgress("pileup-lab-progress 2", Read) && Read.Gore == 1,
+			"A file that is not progress changes nothing");
+		Check(VDS::ReadProgress("pileup-lab-progress 1\nrules x\njob 99 5 5\njob -1 2 2\njob 2\ngore 77\n\xff\xfe", Read) && Read.Gore == 2 && Read.Best[2] == 0.0,
+			"Broken lines are passed over");
+	}
+
 	void TestJobCodes()
 	{
 		using Result = VDS::CodeResult;
@@ -4157,6 +4182,7 @@ int main(int argc, char** argv)
 		TestJobAims,
 		TestRoadClosed,
 		TestJobCodes,
+		TestKeptProgress,
 		TestMenuFlow,
 		TestNextTile,
 		TestMenuChoices,

@@ -2,6 +2,7 @@
 
 #include "VDSPlayerSettings.h"
 #include "VDSSpeedTest.h"
+#include "Core/JobRules.h"
 #include "ComponentRecreateRenderStateContext.h"
 #include "Engine/Engine.h"
 #include "Engine/GameEngine.h"
@@ -9,9 +10,13 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformProcess.h"
 #include "HAL/PlatformProperties.h"
+#include "Misc/App.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreDelegates.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "RenderUtils.h"
 #include "RHIGlobals.h"
 #include "UnrealClient.h"
@@ -52,8 +57,77 @@ UVDSPlayerSettings* UVDSPlayerSettings::Get()
 		bLoaded = true;
 		Settings->LoadConfig(nullptr, *GGameUserSettingsIni);
 		if (Settings->GoreLevel < 0) Settings->GoreLevel = Settings->bGore ? 1 : 0;
+		Settings->LoadKept();
 	}
 	return Settings;
+}
+
+namespace VDSKept
+{
+	FString GetPath()
+	{
+		return FPaths::Combine(FPlatformProcess::UserSettingsDir(), TEXT("PileupLab"), TEXT("progress.txt"));
+	}
+
+	FString GetKey(int32 Job)
+	{
+		const VDS::Job& Of = VDS::GetJob(Job);
+		return FString::Printf(TEXT("%d:%d="), static_cast<int32>(Of.Mode), Of.Layout);
+	}
+
+	double Find(const TArray<FString>& Entries, const FString& Key)
+	{
+		const FString* Entry = Entries.FindByPredicate([&Key](const FString& Each) { return Each.StartsWith(Key); });
+		return Entry ? FCString::Atod(*Entry->RightChop(Key.Len())) : 0.0;
+	}
+
+	void Put(TArray<FString>& Entries, const FString& Key, double Value)
+	{
+		Entries.RemoveAll([&Key](const FString& Each) { return Each.StartsWith(Key); });
+		Entries.Add(Key + FString::Printf(TEXT("%.0f"), Value));
+	}
+
+	bool Read(VDS::Progress& Out)
+	{
+		FString Text;
+		return FPaths::FileExists(GetPath()) && FFileHelper::LoadFileToString(Text, *GetPath()) && VDS::ReadProgress(TCHAR_TO_ANSI(*Text), Out);
+	}
+}
+
+void UVDSPlayerSettings::LoadKept()
+{
+	VDS::Progress Kept;
+	if (FApp::IsUnattended() || !VDSKept::Read(Kept)) return;
+	for (int32 i = 0; i < VDS::JobCount; ++i)
+	{
+		const FString Key = VDSKept::GetKey(i);
+		if (Kept.Best[i] > VDSKept::Find(BestScores, Key)) VDSKept::Put(BestScores, Key, Kept.Best[i]);
+		const int32 Here = static_cast<int32>(VDSKept::Find(JobAims, Key));
+		if ((Kept.Aims[i] & ~Here) != 0) VDSKept::Put(JobAims, Key, Here | Kept.Aims[i]);
+	}
+	if (!bGoreAsked && Kept.Gore >= 0)
+	{
+		GoreLevel = Kept.Gore;
+		bGoreAsked = true;
+		bCalmMenus = Kept.bCalmMenus;
+	}
+}
+
+void UVDSPlayerSettings::SaveKept() const
+{
+	if (FApp::IsUnattended()) return;
+	// Another copy of the game may have added to the file since it was read.
+	VDS::Progress Kept;
+	VDSKept::Read(Kept);
+	for (int32 i = 0; i < VDS::JobCount; ++i)
+	{
+		const FString Key = VDSKept::GetKey(i);
+		Kept.Best[i] = FMath::Max(Kept.Best[i], VDSKept::Find(BestScores, Key));
+		Kept.Aims[i] |= static_cast<int32>(VDSKept::Find(JobAims, Key));
+	}
+	if (bGoreAsked) Kept.Gore = GoreLevel;
+	Kept.bCalmMenus = bCalmMenus;
+	FFileHelper::SaveStringToFile(FString(VDS::WriteProgress(Kept).c_str()), *VDSKept::GetPath());
 }
 
 const TCHAR* UVDSPlayerSettings::GetVolumeCVar(int32 Index)
@@ -553,5 +627,6 @@ namespace VDSGraphics
 			}
 		}
 		Settings->SaveConfig(CPF_Config, *GGameUserSettingsIni);
+		Settings->SaveKept();
 	}
 }

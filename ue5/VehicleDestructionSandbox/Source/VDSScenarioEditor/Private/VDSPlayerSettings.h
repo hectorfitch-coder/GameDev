@@ -80,6 +80,13 @@ public:
 
 	static UVDSPlayerSettings* Get();
 
+	/**
+	 * Scores, aims and the gore answer are kept a second time in the user's own folder, because these builds save inside the
+	 * game's folder and each download is a new one. Takes the better of the two. Neither does anything in unattended runs.
+	 */
+	void LoadKept();
+	void SaveKept() const;
+
 	/** Sets the volumes, vds.Gore and vds.RoadPeople from the saved choices. A later console or -ExecCmds value still wins. */
 	void ApplyGameplayCvars() const;
 };

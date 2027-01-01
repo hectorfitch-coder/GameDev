@@ -93,6 +93,8 @@ game is paused behind it, except in Build. `SVDSPauseMenu` stays for Graphics, C
 - **Amount of traffic:** Quiet, Standard, Busy, Packed are 0.5, 1, 1.5 and 2.5 times the road's standard number; **speed:** Slow, Standard, Fast are 0.6, 1 and 1.5 times
   its standard speed, both rounded and limited as today. A saved choice that is none of these shows as the nearest.
 - **Gore** is `vds.Gore`: 0 off, 1 low, 2 full, saved as a number. A saved "off" from before stays off; "on" becomes low.
+- **Kept between downloads:** best scores, aims, the gore answer and menu movement are also written to `PileupLab/progress.txt` in the user's own settings
+  folder (`%LOCALAPPDATA%` on Windows), and the better of the two copies counts. Scores from another `JobRulesVersion` are left out. Unattended runs leave it alone.
 - **A total to beat**, from a code, shows in Setup, above the score while driving, and in the results as beaten or by how much not. It holds for that job until another is chosen.
 
 ## Keys

@@ -61,6 +61,19 @@ namespace VDS
 	/** Zero at the top rank. */
 	VDS_CORE_API int PointsToNextRank(int Points);
 
+	/** What is kept for the player outside the game's folder, so that the next download starts from it. */
+	struct Progress
+	{
+		int Gore = -1; // -1 until it has been asked
+		bool bCalmMenus = false;
+		double Best[JobCount] = {};
+		int Aims[JobCount] = {};
+	};
+
+	VDS_CORE_API std::string WriteProgress(const Progress& Kept);
+	/** False, with Out unchanged, if Text is not such a file. Scores from another version of the rules are left out; aims stay. */
+	VDS_CORE_API bool ReadProgress(const char* Text, Progress& Out);
+
 	enum class CodeResult : uint8_t { NotACode, OtherVersion, Good };
 
 	struct CodeRead
