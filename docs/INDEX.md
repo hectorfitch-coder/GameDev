@@ -1,12 +1,12 @@
 # Vehicle Destruction Sandbox — Documentation Index
 
 **Target engine:** Unreal Engine 5.9 (locked; no engine substitution).  
-**Last updated:** 1 January 2027 (`dlss-suv-test-2`; before it test build 3, `ADR-020` to `ADR-025`). Newest first; older entries below are history.
+**Last updated:** 1 January 2027 (`dlss-suv-test-3`; before it test build 3, `ADR-020` to `ADR-025`). Newest first; older entries below are history.
 
 ## Status Snapshot
 
 - **Playable build:** GitHub release `test-3` (real broken parts, less bounce, ragdolls and injuries, traffic variety, pause menu). Not measured on an RTX card.
-- **Latest DLSS build:** [`dlss-suv-test-2`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-2): new sounds and effects, game modes, longer road, cheaper city. Not tried on an RTX card. Next: optimisation, then the SUV fixes.
+- **Latest DLSS build:** [`dlss-suv-test-3`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-3): 16 to 24% faster in crashes on the laptop than test 2, trees, real flames, saved scenes and a speed test. Not tried on an RTX card. Next: the SUV fixes.
 - **Before that:** the combined DLSS and destructible SUV build (`feature/dlss`) is published as [`dlss-suv-test-1`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-1). DLSS and frame generation have been seen working on an RTX 5070 Ti in the previous DLSS build. This combined build has not been tried on an RTX card yet.
 - **Next:** feedback from the RTX PC, the DLSS test there, then the short cloud streaming test.
 

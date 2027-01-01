@@ -371,3 +371,12 @@
 - Stand-in boxes start to show 475 m from their middle at every view distance setting. Before, some covered the real towers close to.
 - The layout check fails if a tower or its box reaches over the road.
 - Unreal's own test keys are off: `F5` and `F9` only save and load the scene.
+
+## 2027-01-01 (Combined build 2, published as `dlss-suv-test-3`)
+
+- Merged sounds and flames (`1747cb2`), game modes, trees and tower fixes (`042873a`) and the speed work (`9b42ef7`), packaged them and published [`dlss-suv-test-3`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-3), tagged at `f414b5e`.
+- Laptop crash tests (DX11, low settings, TAA, DLSS off, `VDS.FXAuto 0`, middle of 3 runs), test 2 then this build: SUV from outside 54.5 and 46.0 ms, SUV from the seat 48.2 and 36.5 ms, ordinary car 55.8 and 45.7 ms. The slowest single frames are still about 170 to 340 ms.
+- Thirty parked vehicles: 60.6 ms a frame drawn the old way, 44.1 ms the new way.
+- All 21 layouts, one run of each mode, effects, sound, and saving and loading passed. The three launchers start. Not tried on an RTX card, and the full speed test has not been run.
+- On DX12 this laptop draws no scenery and logs 46 pipeline errors, the same ones as test 2.
+- `Test-Scene.ps1` saves and loads a scene with the real keys. `Test-Launchers.ps1` starts each launcher and times parked traffic. `Test-Extras.ps1` takes pictures of each mode.

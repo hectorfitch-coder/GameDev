@@ -2,8 +2,8 @@
 
 ## Active Decisions & Cloud Operations (31 Dec 2026)
 
-- **`dlss-suv-test-2` on an RTX card:** frame rate driving and in a crash, with and without frame generation and nitro, and any faults.
-- **Faults seen in build 1:** the explosion is almost white and the picture then goes dark; airbags fill the driver's view; smoke looks like round balls; T-bone Pile-Up always gives platinum and head-on none. How the game modes look has not been checked.
+- **`dlss-suv-test-3` on an RTX card:** are all cars drawn and painted, what is the frame rate driving and in a crash, and what does the speed test report?
+- **Faults seen in build 2:** Rush Hour runs out of traffic, because only undamaged vehicles come round again and wrecked ones are never replaced; airbags fill the driver's view; the moment of impact still hitches. The white explosion and round smoke of build 1 are fixed.
 - **TSR without DLSS:** should the game switch to TAA by itself at low anti-aliasing quality? It is the default, and very slow on built-in graphics. With the optimisation work.
 - **Crash tests without nitro:** `dlss-suv-test-1` has no switch for it and does not log impact speed. Unfinished destructible SUV work adds both (`-VDSNoNitro` and `vds.CrashLog 1`), and `Test-Build.ps1` uses them when a build has them.
 
