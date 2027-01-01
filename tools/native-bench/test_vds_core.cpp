@@ -1658,6 +1658,8 @@ namespace
 		// The same with the step part way up the second layer, and a wide cornice near the top.
 		Pieces.clear();
 		FlatWall(0.0f, 6000.0f, 0.0f, 0.0f, 4800.0f, false);
+		FlatWall(0.0f, 6000.0f, 6000.0f, 0.0f, 4800.0f, false);
+		FlatWall(1500.0f, 3000.0f, 3000.0f, 4800.0f, 18000.0f, false);
 		FlatWall(1500.0f, 3000.0f, 1500.0f, 4800.0f, 18000.0f, false);
 		Pieces.push_back({ 0.0f, 4500.0f, 1000.0f, 3500.0f, 16400.0f, 16600.0f });
 		bool bNarrow = true;
