@@ -73,6 +73,7 @@ namespace
 	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars
 	constexpr double MeasureSeconds = 5.0;
 	constexpr double CrashSeconds = 12.0;
+	constexpr double MaxTestSeconds = 1200.0; // about four minutes is normal
 	constexpr int32 MinSamples = 20;       // for slow PCs, where five seconds hold few frames
 	constexpr int32 MinSettleFrames = 15;
 	constexpr float CrashSpeedCmS = 3300.0f; // 119 km/h
@@ -197,6 +198,7 @@ void UVDSSpeedTestSubsystem::EndRow()
 {
 	AddResult(TestRows[Row].Name);
 	RestoreCVars();
+	WriteReport(false); // after the settings are back, because it lists them
 }
 
 void UVDSSpeedTestSubsystem::AddResult(const TCHAR* Name)
@@ -230,6 +232,15 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	const float FrameMs = LastFrame > 0.0 ? static_cast<float>((Now - LastFrame) * 1000.0) : 0.0f;
 	LastFrame = Now;
 
+	if (TestStarted <= 0.0) TestStarted = Now;
+	if (Now - TestStarted > MaxTestSeconds && Step < EStep::Exit)
+	{
+		Lines.Add(TEXT("Stopped early: the test took too long."));
+		RestoreCVars();
+		WriteReport(true);
+		Step = EStep::Done;
+		FPlatformMisc::RequestExit(false);
+	}
 	AVDSSandboxPlayerController* Player = Cast<AVDSSandboxPlayerController>(GetWorld()->GetFirstPlayerController());
 	if (!Player || Step == EStep::Done) return;
 	if (StepStarted <= 0.0)
@@ -325,7 +336,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			AddResult(TEXT("Crash into the 30 cars"));
 			Lines.Add(FString::Printf(TEXT("Vehicles damaged in the crash: %d"), Damaged));
 			RestoreCVars();
-			WriteReport();
+			WriteReport(true);
 			TakeShot(TEXT("Crash"));
 			Step = EStep::Exit;
 			StepStarted = Now;
@@ -347,7 +358,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	}
 }
 
-void UVDSSpeedTestSubsystem::WriteReport()
+void UVDSSpeedTestSubsystem::WriteReport(bool bFinished)
 {
 	// Nothing here names the player or their folders, so the file can be passed on.
 	auto Value = [](const TCHAR* Name)
@@ -373,11 +384,12 @@ void UVDSSpeedTestSubsystem::WriteReport()
 	Report.Add(FString::Printf(TEXT("%-38s %7s %8s %8s %8s %7s %7s %7s %7s %7s %6s"),
 		TEXT("Test"), TEXT("FPS"), TEXT("Average"), TEXT("Worst 1%"), TEXT("Worst"), TEXT("Game"), TEXT("Render"), TEXT("RHI"), TEXT("GPU"), TEXT("Draws"), TEXT("Frames")));
 	Report.Append(Lines);
+	if (!bFinished) Report.Add(TEXT("The test was still running when this was written."));
 
 	const FString Path = RunFile(TEXT(".txt"));
 	const bool bSaved = FFileHelper::SaveStringArrayToFile(Report, *Path);
 	UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] %s %s"), bSaved ? TEXT("Report:") : TEXT("Could not write"), *Path);
-	if (bSaved && !FApp::IsUnattended())
+	if (bSaved && bFinished && !FApp::IsUnattended())
 	{
 		FPlatformProcess::ExploreFolder(*FPaths::ConvertRelativePathToFull(Path)); // shows the file to send back
 	}

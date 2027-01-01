@@ -27,6 +27,7 @@ public:
 	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
+	virtual bool IsTickableWhenPaused() const override { return true; } // a pause must not leave the test waiting for ever
 
 protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
@@ -52,10 +53,12 @@ private:
 	void RestoreCVars();
 	bool IsRowWanted(int32 Row) const;
 	void AddResult(const TCHAR* Name);
-	void WriteReport();
+	/** Written again after every row, so that a crash on the way loses nothing. Only the last one opens the folder. */
+	void WriteReport(bool bFinished);
 
 	EStep Step = EStep::Load;
 	int32 Row = -1;
+	double TestStarted = 0.0;
 	double StepStarted = 0.0;
 	int32 StepFrames = 0;
 	double LastFrame = 0.0;
