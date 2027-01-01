@@ -3528,6 +3528,7 @@ void UVDSCrashFXSubsystem::LoadSoundBanks()
 	{
 		TEXT("CountdownTick"), TEXT("BlastReady"), TEXT("TargetHit"), TEXT("ResultNone"),
 		TEXT("ResultBronze"), TEXT("ResultSilver"), TEXT("ResultGold"), TEXT("ResultPlatinum"),
+		TEXT("MenuMove"), TEXT("MenuSelect"), TEXT("MenuBack"), TEXT("ScoreTick"), TEXT("MedalLand"), TEXT("AimWon"),
 	};
 	static_assert(UE_ARRAY_COUNT(CueNames) == static_cast<int32>(EVDSUICue::Count), "One name for each EVDSUICue");
 	UICues.Reset();

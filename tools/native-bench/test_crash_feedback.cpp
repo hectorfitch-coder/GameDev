@@ -841,6 +841,22 @@ void TestMusic(float Fps, const char* Rate)
 		Is(Rig.Out.LoopGain < 1.0f, "Hush again after 6 s");
 	}
 	{
+		MusicRig Rig(Fps);
+		Rig.Ahead(0.5f, 20.0f);
+		Rig.Run(0.4f);
+		Rig.Hit(1.0f);
+		// Still closing while the cars crush.
+		Rig.Ahead(0.0f, 20.0f);
+		Rig.Run(0.2f);
+		Rig.Clear();
+		Rig.Run(0.3f);
+		Is(Near(Rig.Out.LoopGain, 1.0f), "The crush after a hit does not hush again");
+		Rig.Run(2.0f);
+		Rig.Ahead(0.5f, 20.0f);
+		Rig.Run(0.4f);
+		Is(Near(Rig.Out.LoopGain, 0.3f), "The next impact of a pile-up is hushed too");
+	}
+	{
 		const float Cases[][2] = { { 0.8f, 20.0f }, { 0.5f, 11.0f }, { -1.0f, 20.0f }, { 1e30f, 1e30f }, { NAN, NAN } };
 		bool bQuiet = true;
 		for (const auto& Case : Cases)
@@ -1107,7 +1123,7 @@ void TestMeetings()
 	};
 	const float Rates[3] = { 20.0f, 60.0f, 144.0f };
 	const char* const Names[] = { "Crossing", "Crossing, the other brakes", "Oncoming, next lane", "Oncoming, one changes lane", "Oncoming, head on",
-		"Slower car ahead", "Braking car ahead", "Overtaking", "Wall at an angle" };
+		"Slower car ahead", "Braking car ahead", "Overtaking", "Wall at an angle (as a body, not by the game's own sweep)" };
 	constexpr int Kinds = 9;
 	MeetingTally All;
 	MeetingTally Each[Kinds];

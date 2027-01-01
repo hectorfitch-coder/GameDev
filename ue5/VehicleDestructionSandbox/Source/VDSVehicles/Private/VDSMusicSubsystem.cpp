@@ -9,8 +9,12 @@
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Containers/Ticker.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/WorldSettings.h"
+#include "HAL/IConsoleManager.h"
+#include "HAL/PlatformMisc.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
@@ -30,13 +34,21 @@ namespace
 	VDS::ImpactBody ToImpactBody(const FTransform& Xform, const FVector& HalfCm, const FVector& Origin, const FVector& VelocityCm, float YawRateDeg)
 	{
 		const FVector Centre = (Xform.GetLocation() - Origin) * 0.01;
-		const FVector Forward = Xform.GetUnitAxis(EAxis::X);
+		const FVector Axes[3] = { Xform.GetUnitAxis(EAxis::X), Xform.GetUnitAxis(EAxis::Y), Xform.GetUnitAxis(EAxis::Z) };
+		// Whichever side is up gives the height, so that a fallen post is long and low.
+		int32 Up = 2;
+		for (int32 i = 0; i < 2; ++i)
+		{
+			Up = FMath::Abs(Axes[i].Z) > FMath::Abs(Axes[Up].Z) + 0.1 ? i : Up;
+		}
+		const int32 Ahead = Up == 0 ? 1 : 0;
+		const int32 Across = Up == 2 ? 1 : 2;
+		const FVector& Forward = Axes[Ahead];
 		const double Flat = FMath::Sqrt(Forward.X * Forward.X + Forward.Y * Forward.Y);
 		VDS::ImpactBody Out;
 		Out.Centre = VDS::Vec3(static_cast<float>(Centre.X), static_cast<float>(Centre.Y), static_cast<float>(Centre.Z));
-		Out.Half = VDS::Vec3(static_cast<float>(HalfCm.X), static_cast<float>(HalfCm.Y), static_cast<float>(HalfCm.Z)) * 0.01f;
+		Out.Half = VDS::Vec3(static_cast<float>(HalfCm[Ahead]), static_cast<float>(HalfCm[Across]), static_cast<float>(HalfCm[Up])) * 0.01f;
 		Out.Velocity = VDS::Vec3(static_cast<float>(VelocityCm.X), static_cast<float>(VelocityCm.Y), static_cast<float>(VelocityCm.Z)) * 0.01f;
-		// One standing on its end keeps the default heading.
 		if (Flat > 0.1)
 		{
 			Out.ForwardX = static_cast<float>(Forward.X / Flat);
@@ -59,6 +71,83 @@ namespace
 		}();
 		return bTest;
 	}
+
+	/** Puts the player's car 40 m behind the nearest other vehicle at 25 m/s, so that it drives into it. */
+	void DriveVDSIntoNearest(UWorld& World)
+	{
+		const APlayerController* PC = World.GetFirstPlayerController();
+		AVDSDestructibleVehicle* Car = PC ? Cast<AVDSDestructibleVehicle>(PC->GetPawn()) : nullptr;
+		const AVDSDestructibleVehicle* Nearest = nullptr;
+		for (TActorIterator<AVDSDestructibleVehicle> It(&World); Car && It; ++It)
+		{
+			if (*It != Car && (!Nearest || FVector::DistSquared(It->GetActorLocation(), Car->GetActorLocation())
+				< FVector::DistSquared(Nearest->GetActorLocation(), Car->GetActorLocation())))
+			{
+				Nearest = *It;
+			}
+		}
+		if (!Nearest)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[VDSMusicTest] No car of the player's, or nothing to hit."));
+			return;
+		}
+		const FRotator Yaw(0.0f, Nearest->GetActorRotation().Yaw, 0.0f);
+		FVector At = Nearest->GetActorLocation() - Yaw.Vector() * 4000.0;
+		At.Z = Car->GetActorLocation().Z;
+		Car->SetStagingFrozen(false);
+		Car->ResetVehicle(FTransform(Yaw, At), 25.0f, Car->VehicleCategory, false);
+	}
+
+	/** VDS.MusicTest [quit]: menu music for 10 s, driving for 10 s, a crash, 15 s of what follows it, then results for 10 s. */
+	void RunVDSMusicTest(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!World)
+		{
+			return;
+		}
+		static constexpr float Waits[] = { 10.0f, 10.0f, 15.0f, 10.0f };
+		TSharedRef<int32> Step = MakeShared<int32>(0);
+		TSharedRef<double> Next = MakeShared<double>(0.0);
+		const TWeakObjectPtr<UWorld> Where = World;
+		const bool bQuit = Args.Contains(TEXT("quit"));
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Step, Next, Where, bQuit](float)
+		{
+			UWorld* Current = Where.Get();
+			UVDSMusicSubsystem* Music = Current && !Current->bIsTearingDown ? Current->GetSubsystem<UVDSMusicSubsystem>() : nullptr;
+			if (!Music)
+			{
+				return false;
+			}
+			const double Now = FPlatformTime::Seconds();
+			if (Now < *Next)
+			{
+				return true;
+			}
+			const int32 At = (*Step)++;
+			if (At >= static_cast<int32>(UE_ARRAY_COUNT(Waits)))
+			{
+				UE_LOG(LogTemp, Display, TEXT("[VDSMusicTest] Finished"));
+				if (bQuit) FPlatformMisc::RequestExit(false);
+				return false;
+			}
+			UE_LOG(LogTemp, Display, TEXT("[VDSMusicTest] Step %d"), At + 1);
+			if (At == 2)
+			{
+				DriveVDSIntoNearest(*Current);
+			}
+			else
+			{
+				Music->SetScreen(At == 0 ? EVDSMusicScreen::Menu : At == 1 ? EVDSMusicScreen::Driving : EVDSMusicScreen::Results);
+			}
+			*Next = Now + Waits[At];
+			return true;
+		}));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs GVDSMusicTestCommand(
+		TEXT("VDS.MusicTest"),
+		TEXT("VDS.MusicTest [quit] plays the menu, driving and results music in turn, with a crash between, and logs the hush."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunVDSMusicTest));
 }
 
 void UVDSMusicSubsystem::SetScreen(EVDSMusicScreen InScreen)
@@ -145,8 +234,18 @@ void UVDSMusicSubsystem::Tick(float DeltaTime)
 		}
 	}
 
+	const float GainBefore = LoopGain;
 	const VDS::MusicOutput Out = Director.Update(In);
 	LoopGain = Out.LoopGain;
+	// How often the hush comes, and how long before the blow, can only be judged in play.
+	if (In.bNewCheck && GainBefore >= 1.0f && LoopGain < 1.0f)
+	{
+		UE_LOG(LogTemp, Log, TEXT("VDS music: hush, impact expected in %.2f s at %.0f m/s."), In.SecondsToImpact, In.ClosingMps);
+	}
+	if (bStruck && GainBefore < 1.0f)
+	{
+		UE_LOG(LogTemp, Log, TEXT("VDS music: the blow came with the engine at %.2f."), GainBefore);
+	}
 	UpdateTrack(Out, Dt);
 }
 
@@ -224,6 +323,12 @@ bool UVDSMusicSubsystem::FindImpactAhead(const AVDSDestructibleVehicle& Car, flo
 			const double Slope = FMath::Abs(Hit.ImpactNormal.Z);
 			if (Slope <= 0.7)
 			{
+				// Along a barrier it only slides: what matters is further on.
+				if (-FVector::DotProduct(Travel.GetSafeNormal(), Hit.ImpactNormal) * SpeedMps < VDS::HushClosingMps)
+				{
+					Params.AddIgnoredComponent(Other);
+					continue;
+				}
 				bMeets = true;
 				OutAlong = Hit.Time;
 				OutNormal = Hit.ImpactNormal;

@@ -978,6 +978,8 @@ namespace VDS
 			{
 				QuietLeft = 4.0f;
 				Crash.Aim(0.0f, 0.05f);
+				// The cars go on closing while they crush, which is no new impact.
+				HushBlockLeft = HushBlockLeft > 0.5f ? HushBlockLeft : 0.5f;
 			}
 		}
 		else
