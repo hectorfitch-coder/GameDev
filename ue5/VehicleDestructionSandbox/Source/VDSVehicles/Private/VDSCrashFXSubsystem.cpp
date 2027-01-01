@@ -44,6 +44,12 @@ namespace
 		TEXT("1 eases the effects off while frames are slow, on top of VDS.FXScale. 0 turns that off."),
 		ECVF_Scalability);
 
+	TAutoConsoleVariable<int32> CVarVDSFXOneSmokeMesh(
+		TEXT("VDS.FXOneSmokeMesh"),
+		1,
+		TEXT("1 sorts smoke and flames together, which costs twice the texture samples. 0 draws smoke behind flames. Read once, at the start of a level."),
+		ECVF_Default);
+
 	/** Set by the FX actor from its FxGovernor. */
 	float GVDSAutoScale = 1.0f;
 	/** Above zero while an effects test runs, which must measure every effect in full. */
@@ -638,6 +644,10 @@ AVDSCrashFXActor::AVDSCrashFXActor()
 	BitsMesh->bUseAsyncCooking = false;
 
 	// The three are separate meshes, which would otherwise be drawn in no fixed order.
+	// Marks lie on the ground, so everything else is drawn over them.
+	SkidMesh->TranslucencySortPriority = -1;
+	PuddleMesh->TranslucencySortPriority = -1;
+	BloodMesh->TranslucencySortPriority = -1;
 	SmokeMesh->TranslucencySortPriority = 0;
 	FireMesh->TranslucencySortPriority = 1;
 
@@ -723,20 +733,22 @@ void AVDSCrashFXActor::ApplyMaterials()
 	// Without it an explosion is made of fireballs instead.
 	BlastMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_ExplosionFlip.M_VDS_ExplosionFlip"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	bBlastFlipbook = BlastMat != nullptr;
+	// Smoke and flames in one mesh, sorted together. Without this material they stay apart, flames in front.
+	UMaterialInterface* Both = CVarVDSFXOneSmokeMesh.GetValueOnGameThread() != 0
+		? LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SmokeFlameFlip.M_VDS_SmokeFlameFlip"), nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr;
+	if (Both)
+	{
+		SmokeMat = Both;
+		bSmokeFlipbook = true;
+		bSmokeWithFlames = true;
+	}
 	static bool bWarned = false;
 	if (!bWarned)
 	{
 		bWarned = true;
 		if (!bSmokeFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_SmokeFlip is missing, so the smoke is the plain kind."));
-		if (!bFireFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_FlameFlip is missing, so the fire is the plain kind."));
+		if (!bFireFlipbook && !bSmokeWithFlames) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_FlameFlip is missing, so the fire is the plain kind."));
 		if (!bBlastFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_ExplosionFlip is missing, so explosions are made of fireballs."));
-	}
-	// Smoke and flames in one mesh, sorted together. Without this material they stay apart, flames in front.
-	if (UMaterialInterface* Both = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SmokeFlameFlip.M_VDS_SmokeFlameFlip"), nullptr, LOAD_NoWarn | LOAD_Quiet))
-	{
-		SmokeMat = Both;
-		bSmokeFlipbook = true;
-		bSmokeWithFlames = true;
 	}
 	BitsMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_CrashBits.M_VDS_CrashBits"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	bBitsGlint = BitsMat != nullptr; // only this material reads the glint from vertex alpha
