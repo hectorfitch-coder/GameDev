@@ -79,9 +79,9 @@ public:
 		const FVector& InitialVelocityCmPerSec,
 		const FVector& SpinDegPerSec);
 
-	/** It hangs from a vehicle: it passes through vehicles and is never tidied away. LetGo ends that. */
-	void HoldOn();
-	void LetGo();
+	/** Fixes the piece to a vehicle that moves it itself: no physics, and it is never tidied away. LetGo ends that. */
+	void HoldOn(USceneComponent* To);
+	void LetGo(const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec);
 
 	/** Lands on the road, but ignores vehicles, their wheels and the camera. */
 	void PassThroughVehicles();

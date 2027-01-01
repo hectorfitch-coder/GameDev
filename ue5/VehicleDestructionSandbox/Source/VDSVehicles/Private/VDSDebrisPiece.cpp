@@ -244,25 +244,42 @@ void AVDSDebrisPiece::WaitUntilClear()
 	GetWorldTimerManager().SetTimer(ClearanceTimer, this, &AVDSDebrisPiece::CollideOnceClear, 0.5f, true);
 }
 
-void AVDSDebrisPiece::HoldOn()
+void AVDSDebrisPiece::HoldOn(USceneComponent* To)
 {
-	PassThroughVehicles();
 	GetWorldTimerManager().ClearTimer(ClearanceTimer);
+	GetWorldTimerManager().ClearTimer(ListenTimer);
 	if (UVDSDebrisSubsystem* Debris = GetWorld()->GetSubsystem<UVDSDebrisSubsystem>())
 	{
 		Debris->Unregister(this);
 	}
+	// The vehicle strikes people, not each of its doors.
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->UnregisterMover(CollisionBox);
+	}
+	CollisionBox->SetSimulatePhysics(false);
+	CollisionBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	AttachToComponent(To, FAttachmentTransformRules::KeepWorldTransform);
 }
 
-void AVDSDebrisPiece::LetGo()
+void AVDSDebrisPiece::LetGo(const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec)
 {
-	WaitUntilClear();
+	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	CollisionBox->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	CollisionBox->SetSimulatePhysics(true);
+	CollisionBox->SetPhysicsLinearVelocity(VelocityCmPerSec);
+	CollisionBox->SetPhysicsAngularVelocityInDegrees(SpinDegPerSec);
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->RegisterMover(CollisionBox, nullptr);
+	}
 	if (UVDSDebrisSubsystem* Debris = GetWorld()->GetSubsystem<UVDSDebrisSubsystem>())
 	{
 		Debris->Register(this);
 	}
-	StartListenTimer();
 	CollisionBox->SetNotifyRigidBodyCollision(true);
+	StartListenTimer();
+	WaitUntilClear();
 }
 
 void AVDSDebrisPiece::CollideOnceClear()

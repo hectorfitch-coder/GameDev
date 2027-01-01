@@ -19,7 +19,6 @@ class UStaticMeshComponent;
 class UVDSDeformationComponent;
 class UVDSSoftBodyComponent;
 class AVDSDebrisPiece;
-class UPhysicsConstraintComponent;
 struct FVDSCutSection;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnVDSDebrisActorSpawned, AVDSDebrisPiece*, DebrisPiece);
@@ -303,6 +302,8 @@ private:
 	void HangLoosenedParts();
 	/** Hinges a part that has just been cut out at its closed place. Bounds are in the body's space. */
 	void HangPart(uint8 Part, AVDSDebrisPiece* Piece, const FBox& Bounds);
+	/** Swings the hanging parts: gravity, the car's own braking and turning, and the wind. */
+	void SwingHungParts(float DeltaSeconds);
 	/** Lets a hanging part go. False if it was not hanging. */
 	bool DropHungPart(uint8 Part, const FVector& LocalVelCm);
 	/** Removes every hanging part, for a repaired car or one that is going away. */
@@ -472,7 +473,18 @@ private:
 	{
 		uint8 Part = 0;
 		TWeakObjectPtr<AVDSDebrisPiece> Piece;
-		TWeakObjectPtr<UPhysicsConstraintComponent> Hinge;
+		// All in the chassis box's space.
+		FTransform Shut;
+		FVector Pivot = FVector::ZeroVector;
+		FVector Free = FVector::ForwardVector; // from the hinge to the end that swings, when shut
+		FVector Open = FVector::UpVector;      // the way that end moves as it opens
+		FVector LastPivotVelCm = FVector::ZeroVector; // in the world
+		float ReachCm = 50.0f;  // from the hinge to the part's middle
+		float SailM2PerKg = 0.03f; // area the wind can catch, for its mass
+		float AngleDeg = 0.0f;
+		float SpeedDeg = 0.0f;
+		float MinDeg = 0.0f;
+		float MaxDeg = 65.0f;
 	};
 	TArray<FHungPart> HungParts;
 	double LastRammedSeconds = -10.0;
