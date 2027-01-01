@@ -699,6 +699,8 @@ public:
 	UMaterialInterface* GetBloodStainMaterial() { EnsureBloodLoaded(); return BloodStainMat; }
 	/** VDS.FXScale, held to its range. */
 	static float EffectsScale();
+	/** VDS.FXTest or VDS.GoreTest is under way. */
+	static bool IsTestRunning();
 
 	/** A body struck, by a car or by what it lands on. */
 	void PlayBodyHit(const FVector& WorldPos, float SpeedMps);

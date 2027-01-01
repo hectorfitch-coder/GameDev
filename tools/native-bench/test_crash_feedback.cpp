@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <string>
 
 namespace
 {
@@ -772,6 +773,171 @@ namespace
 	}
 }
 
+/** A MusicDirector fed at a steady frame rate. */
+struct MusicRig
+{
+	VDS::MusicDirector Director;
+	VDS::MusicInput In;
+	VDS::MusicOutput Out;
+	float Fps = 60.0f;
+
+	explicit MusicRig(float InFps, VDS::MusicScreen Screen = VDS::MusicScreen::Driving) : Fps(InFps)
+	{
+		In.RealSeconds = 1.0f / Fps;
+		In.Screen = Screen;
+		Run(2.0f);
+	}
+	void Step() { Out = Director.Update(In); In.bHit = false; }
+	void Run(float Seconds)
+	{
+		for (int i = static_cast<int>(Seconds * Fps + 0.5f); i > 0; --i) Step();
+	}
+	void Hit(float Strength) { In.bHit = true; In.HitStrength = Strength; Step(); }
+	/** The road ahead, looked at every frame from now on. */
+	void Ahead(float Seconds, float ClosingMps) { In.bNewCheck = true; In.SecondsToImpact = Seconds; In.ClosingMps = ClosingMps; }
+	void Clear() { Ahead(-1.0f, 0.0f); }
+};
+
+bool Near(float A, float B, float Tolerance = 0.001f) { return std::fabs(A - B) <= Tolerance; }
+
+void TestMusic(float Fps, const char* Rate)
+{
+	using VDS::MusicScreen;
+	const std::string At = std::string(" at ") + Rate;
+	auto Is = [&At](bool Condition, const char* Name) { Check(Condition, (std::string(Name) + At).c_str()); };
+	// Within one frame's glide.
+	const float Slack = 0.03f;
+
+	{
+		MusicRig Menu(Fps, MusicScreen::Menu), Drive(Fps), Results(Fps, MusicScreen::Results);
+		Is(Near(Menu.Out.MusicGain, 1.0f) && Near(Results.Out.MusicGain, 1.0f), "Music is full in menu and results");
+		Is(Near(Drive.Out.MusicGain, 0.55f) && Near(Drive.Out.LoopGain, 1.0f), "Music is 0.55 driving");
+		Drive.In.bPaused = true;
+		Drive.Run(0.4f);
+		Is(Near(Drive.Out.MusicGain, 0.55f * 0.675f, Slack), "Pause glides over 0.8 s");
+		Drive.Run(0.4f);
+		Drive.Step();
+		Is(Near(Drive.Out.MusicGain, 0.55f * 0.35f), "Paused music is 0.35 of itself");
+	}
+	{
+		MusicRig Rig(Fps);
+		Rig.Ahead(0.6f, 20.0f);
+		Rig.Step();
+		Is(Near(Rig.Out.LoopGain, 1.0f), "One check does not hush");
+		Rig.Step();
+		Rig.Run(0.15f);
+		Is(Near(Rig.Out.MusicGain, 0.0f) && Near(Rig.Out.LoopGain, 0.3f), "Hush in 0.15 s");
+		Rig.Clear();
+		Rig.Run(0.9f);
+		Is(Near(Rig.Out.LoopGain, 0.3f), "Hush holds without a hit");
+		Rig.Run(0.25f + 0.3f);
+		Is(Near(Rig.Out.LoopGain, 1.0f) && Rig.Out.MusicGain < 0.3f, "Loops come back in 0.3 s after 1.2 s without a hit");
+		Rig.Run(1.2f);
+		Is(Near(Rig.Out.MusicGain, 0.55f), "Music comes back in 1.5 s");
+		Rig.Ahead(0.5f, 20.0f);
+		Rig.Run(3.0f);
+		Is(Near(Rig.Out.LoopGain, 1.0f), "No new hush for 6 s");
+		Rig.Run(2.0f);
+		Is(Rig.Out.LoopGain < 1.0f, "Hush again after 6 s");
+	}
+	{
+		const float Cases[][2] = { { 0.8f, 20.0f }, { 0.5f, 11.0f }, { -1.0f, 20.0f }, { 1e30f, 1e30f }, { NAN, NAN } };
+		bool bQuiet = true;
+		for (const auto& Case : Cases)
+		{
+			MusicRig Rig(Fps);
+			Rig.Ahead(Case[0], Case[1]);
+			Rig.Run(0.5f);
+			bQuiet = bQuiet && Near(Rig.Out.LoopGain, 1.0f);
+		}
+		Is(bQuiet, "Far, slow, absent or nonsense impacts do not hush");
+		MusicRig Menu(Fps, MusicScreen::Menu);
+		Menu.Ahead(0.5f, 20.0f);
+		Menu.Run(0.5f);
+		Is(Near(Menu.Out.LoopGain, 1.0f), "No hush off the road");
+		MusicRig Edge(Fps);
+		Edge.Ahead(0.0f, 12.0f);
+		Edge.Run(0.5f);
+		Is(Near(Edge.Out.LoopGain, 0.3f), "Hush at the edges of its range");
+	}
+	{
+		MusicRig Rig(Fps);
+		Rig.Ahead(0.5f, 20.0f);
+		Rig.Run(0.5f);
+		Rig.Clear();
+		Rig.Hit(0.8f);
+		Rig.Run(0.05f);
+		Is(Near(Rig.Out.MusicGain, 0.0f) && Near(Rig.Out.LoopGain, 1.0f), "A crash ends the hush at once and keeps the music out");
+		MusicRig Cut(Fps);
+		Cut.Hit(0.25f);
+		Cut.Run(0.05f);
+		Is(Near(Cut.Out.MusicGain, 0.0f) && Near(Cut.Out.LoopGain, 1.0f), "A crash cuts the music in 0.05 s and leaves the loops");
+		Cut.Run(3.0f);
+		Cut.Hit(1.0f);
+		Cut.Run(3.9f);
+		Is(Near(Cut.Out.MusicGain, 0.0f), "Music stays out until 4 s without a crash");
+		Cut.Run(2.1f);
+		Is(Near(Cut.Out.MusicGain, 0.275f, Slack), "Music returns over 4 s");
+		Cut.Run(2.1f);
+		Is(Near(Cut.Out.MusicGain, 0.55f), "Music is back");
+		MusicRig Light(Fps);
+		Light.Hit(0.2f);
+		Light.Run(0.2f);
+		Is(Near(Light.Out.MusicGain, 0.55f), "A light hit leaves the music");
+		Light.Ahead(0.5f, 20.0f);
+		Light.Run(0.3f);
+		Light.Clear();
+		Light.Hit(0.1f);
+		Light.Run(0.3f);
+		Is(Near(Light.Out.LoopGain, 1.0f), "Any hit ends the hush");
+	}
+	{
+		MusicRig Rig(Fps, MusicScreen::Menu);
+		Rig.In.Screen = MusicScreen::Driving;
+		Rig.Run(0.3f);
+		Is(Rig.Out.List == MusicScreen::Menu && Rig.Out.MusicGain < 0.6f && Rig.Out.MusicGain > 0.2f, "Old track fades out");
+		bool bResumed = true;
+		while (Rig.Out.List == MusicScreen::Menu) { Rig.Step(); bResumed = Rig.Out.bResume; }
+		Is(!bResumed, "A list not heard before starts afresh");
+		Rig.Run(0.3f);
+		Is(Near(Rig.Out.MusicGain, 0.275f, Slack), "New track fades in over 0.6 s");
+		Rig.Run(5.0f);
+		Rig.In.Screen = MusicScreen::Menu;
+		while (Rig.Out.List == MusicScreen::Driving) Rig.Step();
+		Is(Rig.Out.bResume, "Back within 30 s resumes");
+		Rig.Run(31.0f);
+		Rig.In.Screen = MusicScreen::Driving;
+		while (Rig.Out.List == MusicScreen::Menu) Rig.Step();
+		Is(!Rig.Out.bResume, "Back after 30 s starts afresh");
+	}
+	{
+		MusicRig Rig(Fps);
+		Rig.Hit(1.0f);
+		Rig.Run(0.5f);
+		Rig.In.Screen = MusicScreen::Results;
+		Rig.Run(0.95f);
+		Is(Near(Rig.Out.MusicGain, 0.0f) && Rig.Out.List == MusicScreen::Driving, "Results music waits 1 s after a crash");
+		Rig.Run(0.1f);
+		Is(Rig.Out.List == MusicScreen::Results, "Results music starts within the crash's quiet");
+		Rig.Run(0.8f);
+		Is(Near(Rig.Out.MusicGain, 1.0f), "Results music reaches full level");
+	}
+	{
+		MusicRig Rig(Fps);
+		Rig.In.RealSeconds = 1e30f;
+		Rig.Step();
+		Rig.In.RealSeconds = NAN;
+		Rig.Step();
+		Rig.In.RealSeconds = 0.0f;
+		Rig.Step();
+		Is(Near(Rig.Out.MusicGain, 0.55f) && Near(Rig.Out.LoopGain, 1.0f), "Huge, zero and nonsense frame times are harmless");
+		Rig.In.RealSeconds = 5.0f;
+		Rig.In.bPaused = true;
+		Rig.Step();
+		Is(Near(Rig.Out.MusicGain, 0.55f * (1.0f - 0.65f / 8.0f)), "A long frame counts as 0.1 s");
+	}
+}
+
 int main()
 {
 	std::cout << "=== Crash feedback core tests ===\n";
@@ -794,6 +960,9 @@ int main()
 	TestVoiceClasses();
 	TestAftermath();
 	TestWreckCurves();
+	TestMusic(20.0f, "20 fps");
+	TestMusic(60.0f, "60 fps");
+	TestMusic(144.0f, "144 fps");
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

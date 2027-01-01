@@ -782,4 +782,152 @@ namespace VDS
 		Result.Yaw = Value(5);
 		return Result;
 	}
+
+	void MusicDirector::Glide::Aim(float NewTarget, float Seconds)
+	{
+		if (NewTarget != Target)
+		{
+			Target = NewTarget;
+			Rate = std::fabs(NewTarget - Value) / Seconds;
+		}
+	}
+
+	void MusicDirector::Glide::Step(float Dt)
+	{
+		const float Move = Rate * Dt;
+		if (std::fabs(Target - Value) <= Move + 0.00001f)
+		{
+			Value = Target;
+		}
+		else
+		{
+			Value += Value < Target ? Move : -Move;
+		}
+	}
+
+	void MusicDirector::EndHush(float LoopSeconds)
+	{
+		bHushed = false;
+		CloseChecks = 0;
+		HushLoops.Aim(1.0f, LoopSeconds);
+		HushMusic.Aim(1.0f, 1.5f);
+	}
+
+	MusicOutput MusicDirector::Update(const MusicInput& In)
+	{
+		const float Dt = FeedbackClamp(FeedbackPositive(In.RealSeconds), 0.0f, 0.1f);
+		// A pause holds the crash and the hush where they are.
+		const float Passed = In.bPaused ? 0.0f : Dt;
+		const bool bDriving = In.Screen == MusicScreen::Driving;
+		const float Wanted = (bDriving ? 0.55f : 1.0f) * (In.bPaused ? 0.35f : 1.0f);
+		Clock += Dt;
+		if (!bStarted)
+		{
+			bStarted = true;
+			List = LastScreen = In.Screen;
+			Level.Value = Level.Target = Wanted;
+			Switch.Value = Switch.Target = 0.0f;
+		}
+
+		if (In.Screen != LastScreen)
+		{
+			if (bDriving)
+			{
+				HoldLeft = 0.0f;
+			}
+			else if (LastScreen == MusicScreen::Driving && (QuietLeft > 0.0f || Crash.Value < 1.0f))
+			{
+				HoldLeft = 1.0f;
+			}
+			LastScreen = In.Screen;
+		}
+
+		if (In.bHit)
+		{
+			CloseChecks = 0;
+			const bool bCrash = In.HitStrength >= 0.25f;
+			if (bHushed)
+			{
+				EndHush(bCrash ? 0.05f : 0.3f);
+			}
+			if (bCrash)
+			{
+				QuietLeft = 4.0f;
+				Crash.Aim(0.0f, 0.05f);
+			}
+		}
+		else
+		{
+			QuietLeft = FeedbackPositive(QuietLeft - Passed);
+			if (QuietLeft <= 0.0f)
+			{
+				Crash.Aim(1.0f, 4.0f);
+			}
+		}
+
+		HushBlockLeft = FeedbackPositive(HushBlockLeft - Passed);
+		if (bHushed)
+		{
+			HushAge += Passed;
+			if (!bDriving)
+			{
+				EndHush(0.3f);
+			}
+			else if (HushAge >= 1.2f)
+			{
+				EndHush(0.3f);
+				HushBlockLeft = 6.0f;
+			}
+		}
+		else if (!bDriving || In.bHit)
+		{
+			CloseChecks = 0;
+		}
+		else if (In.bNewCheck)
+		{
+			const bool bClose = In.SecondsToImpact >= 0.0f && In.SecondsToImpact <= 0.7f && In.ClosingMps >= 12.0f;
+			CloseChecks = bClose ? (CloseChecks < 2 ? CloseChecks + 1 : 2) : 0;
+			if (CloseChecks >= 2 && HushBlockLeft <= 0.0f)
+			{
+				bHushed = true;
+				HushAge = 0.0f;
+				HushMusic.Aim(0.0f, 0.15f);
+				HushLoops.Aim(0.3f, 0.15f);
+			}
+		}
+
+		if (HoldLeft > 0.0f)
+		{
+			HoldLeft = FeedbackPositive(HoldLeft - Dt);
+			if (HoldLeft <= 0.0f)
+			{
+				// The old track has faded out by now, so neither step is heard.
+				QuietLeft = 0.0f;
+				Crash = Glide();
+				HushMusic = Glide();
+			}
+		}
+
+		Level.Aim(Wanted, 0.8f);
+		Switch.Aim(List == In.Screen ? 1.0f : 0.0f, 0.6f);
+		Level.Step(Dt);
+		HushMusic.Step(Dt);
+		HushLoops.Step(Dt);
+		Crash.Step(Dt);
+		Switch.Step(Dt);
+
+		MusicOutput Out;
+		if (List != In.Screen && Switch.Value <= 0.0f && HoldLeft <= 0.0f)
+		{
+			LeftAt[static_cast<int>(List)] = Clock;
+			bLeft[static_cast<int>(List)] = true;
+			List = In.Screen;
+			const int Next = static_cast<int>(List);
+			Out.bResume = bLeft[Next] && Clock - LeftAt[Next] < 30.0;
+		}
+		Out.MusicGain = Level.Value * HushMusic.Value * Crash.Value * Switch.Value;
+		Out.LoopGain = HushLoops.Value;
+		Out.List = List;
+		return Out;
+	}
 }

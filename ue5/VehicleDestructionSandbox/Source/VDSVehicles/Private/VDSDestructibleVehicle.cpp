@@ -10,6 +10,8 @@
 #include "VDSDebrisPiece.h"
 #include "VDSDeformationComponent.h"
 #include "VDSDriverHelper.h"
+#include "VDSMusicSubsystem.h"
+#include "VDSVolume.h"
 #include "Core/DeformationLattice.h"
 #include "Camera/CameraComponent.h"
 #include "Containers/ArrayView.h"
@@ -2098,7 +2100,7 @@ namespace
 				Volume *= *Ramp;
 			}
 			// A silent loop keeps running, so that it is in step when it comes back.
-			Comp->SetVolumeMultiplier(FMath::Max(Volume, 0.001f));
+			Comp->SetVolumeMultiplier(FMath::Max(Volume * VDSEffectsVolume(), 0.001f));
 			Comp->SetPitchMultiplier(Pitch);
 			if (bStarting)
 			{
@@ -2256,7 +2258,9 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	const AWorldSettings* Settings = GetWorld() ? GetWorld()->GetWorldSettings() : nullptr;
 	const float Dilation = Settings ? Settings->GetEffectiveTimeDilation() : 1.0f;
 	LoopDipAge = FMath::Min(LoopDipAge + DeltaSeconds / FMath::Max(Dilation, 0.01f), 100.0f);
-	const float Dip = VDS::CrashDipGain(LoopDipAge);
+	// The music subsystem hushes them just before an impact.
+	const UVDSMusicSubsystem* Music = GetWorld() ? GetWorld()->GetSubsystem<UVDSMusicSubsystem>() : nullptr;
+	const float Dip = VDS::CrashDipGain(LoopDipAge) * (Music ? Music->GetLoopGain() : 1.0f);
 	const float RealSeconds = DeltaSeconds / FMath::Max(Dilation, 0.01f);
 	DriveVDSLoop(RoadAudioComp, bLive && SpeedKmh > 8.0f, 0.5f * SpeedNorm * Dip, FMath::Lerp(0.85f, 1.2f, SpeedNorm),
 		&LoopRamps[3], RealSeconds);
@@ -3275,6 +3279,10 @@ void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVec
 		if (VDS::TierOf(DeltaVMps) == VDS::CrashTier::Heavy)
 		{
 			LoopDipAge = 0.0f;
+		}
+		if (UVDSMusicSubsystem* Music = World->GetSubsystem<UVDSMusicSubsystem>())
+		{
+			Music->ReportPlayerHit(DeltaVMps);
 		}
 		if (DeltaVMps > 2.2f)
 		{

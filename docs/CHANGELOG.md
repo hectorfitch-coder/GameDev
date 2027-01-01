@@ -1,5 +1,11 @@
 # Changelog
 
+## Music, volume settings and the hush before impact (test 7)
+
+- Console variables `vds.VolumeMaster`, `VolumeEffects`, `VolumeMusic` and `VolumeInterface` (0 to 1, heard squared), applied to every sound.
+- `UVDSMusicSubsystem`: menu, driving and results music once `SetScreen` is called; music and the player's engine, road and wind hush just before an impact; no music over a crash. The rules are `VDS::MusicDirector`, with core tests.
+- `import_crash_fx.py` imports the tracks listed in `sources/music/MUSIC.json` as streamed, looping waves. No tracks are in the project yet.
+
 ## 2026-12-30 — Initial Foundation, UE 5.9 Scaffold, Native Core Verification & Browser Feasibility
 
 - Assessed local machine (`ASUS Vivobook S 14 S3407QA`, Windows 11 ARM64, Snapdragon X, Adreno X1-45 `128 MB` dedicated VRAM, `15.6 GB` RAM, `495.1 GB` free `C:`) against **Unreal Engine 5.9** requirements; documented exact blockers in `docs/environment-blockers.md` without substituting engines.

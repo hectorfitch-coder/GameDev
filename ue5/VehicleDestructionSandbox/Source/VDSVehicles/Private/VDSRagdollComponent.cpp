@@ -2,6 +2,7 @@
 #include "VDSCrashFXSubsystem.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSInjurySubsystem.h"
+#include "VDSMusicSubsystem.h"
 #include "VDSSeveredLimb.h"
 #include "Components/BoxComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -390,6 +391,12 @@ void UVDSRagdollComponent::Strike(AVDSDestructibleVehicle* Vehicle, const FVecto
 	{
 		LastHitSoundTime = LastStrikeTime;
 		FX->PlayBodyHit(Point, ClosingMps);
+	}
+	// A person is not something the chassis hits, so the music hears of it from here.
+	UVDSMusicSubsystem* Music = Vehicle && !Vehicle->bAIControlled ? GetWorld()->GetSubsystem<UVDSMusicSubsystem>() : nullptr;
+	if (Music)
+	{
+		Music->ReportPlayerHit(ClosingMps);
 	}
 	if (UVDSInjurySubsystem* Subsystem = ThisStrike.MaxAis() >= 2 ? GetInjurySubsystem() : nullptr)
 	{

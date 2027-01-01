@@ -2,12 +2,15 @@
 import_crash_fx.py
 
 UE 5.9 Editor Python: imports the crash sounds, the smoke and fire flipbooks and the
-sheet of blood shapes, and builds the eleven materials that draw them. Touches no other asset and no config.
+sheet of blood shapes, and builds the eleven materials that draw them. Imports the music tracks listed in
+sources/music/MUSIC.json, if there are any. Touches no other asset and no config.
 
     UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=<this file>
 
-VDS_FX_WAVS and VDS_FX_TEXTURES override the input folders (default: wavs and
-sources beside this script). VDS_FX_ONLY takes sound banks, such as WindLoop,Groan,
+VDS_FX_WAVS, VDS_FX_TEXTURES and VDS_FX_MUSIC override the input folders (default: wavs,
+sources and sources/music beside this script). Music, as a name in VDS_FX_ONLY, is the tracks.
+MUSIC.json is {"tracks": [{"file": "a.ogg", "asset": "MUS_Drive_01", "title": ..., "artist": ...,
+"licence": ..., "url": ..., "gain_db": -3.0}]}, with each file beside it. VDS_FX_ONLY takes sound banks, such as WindLoop,Groan,
 Flipbooks for the four textures, their materials and M_VDS_CrashBits, and the name of a
 single texture or material, such as M_VDS_SmokeFlameFlip: only what is named is imported
 or built, because every import saves its assets again. A material whose texture is not
@@ -17,6 +20,7 @@ with the textures (VDS_FX_ONLY=Flipbooks,CrashLight) unless it has been already.
 Any failure is logged and raised at the end.
 """
 
+import json
 import os
 import re
 import shutil
@@ -39,6 +43,7 @@ FLIPBOOKS = {
 MASKS = ("T_VDS_BloodSheet",)
 
 AUDIO_DEST = "/Game/Audio"
+MUSIC_DEST = "/Game/Audio/Music"
 TEX_DEST = "/Game/Textures"
 MAT_DEST = "/Game/Materials"
 
@@ -50,6 +55,11 @@ ONE_SHOT_BANKS = ("CrashLight", "CrashMedium", "CrashHeavy", "Crunch", "DebrisTa
                   "ScenicHit", "Groan", "CrashRumble", "HotMetal", "BodyHit")
 UI_CUES = ("CountdownTick", "BlastReady", "TargetHit", "ResultNone", "ResultBronze",
            "ResultSilver", "ResultGold", "ResultPlatinum")
+
+# The names that VDSMusicSubsystem.cpp loads: MUS_<list>_01 up to this many.
+MUSIC_LISTS = {"Menu": 4, "Drive": 6, "Results": 2}
+MUSIC_FIELDS = ("file", "asset", "title", "artist", "licence", "url", "gain_db")
+MUSIC_QUALITY = 60
 
 IMAGE_EXTS = (".tga", ".png", ".tif", ".tiff", ".exr")
 # A flame's light is its sheet's brightness at this strength, tinted orange, with the sheet's colour deepened by the
@@ -165,6 +175,52 @@ def import_sounds(folder, only=()):
             save(f"{AUDIO_DEST}/{name}")
         except Exception as e:
             fail(f"sound {name}: {e}")
+
+
+# --- music --------------------------------------------------------------------
+
+def import_music(folder):
+    listing = os.path.join(folder, "MUSIC.json")
+    if not os.path.isfile(listing):
+        unreal.log(f"[VDS] No music imported: there is no {listing}")
+        return
+    try:
+        with open(listing, encoding="utf-8") as f:
+            tracks = json.load(f)["tracks"]
+    except Exception as e:
+        fail(f"{listing}: {e}")
+        return
+    if not tracks:
+        unreal.log(f"[VDS] No music imported: {listing} lists none")
+        return
+
+    names = {f"MUS_{kind}_{i:02d}" for kind, count in MUSIC_LISTS.items() for i in range(1, count + 1)}
+    ensure_dir(MUSIC_DEST)
+    for track in tracks:
+        try:
+            missing = [field for field in MUSIC_FIELDS if track.get(field) in (None, "")]
+            if missing:
+                raise RuntimeError(f"{track} lacks {', '.join(missing)}")
+            name = track["asset"]
+            if name not in names:
+                raise RuntimeError(f"the game loads no track called {name}")
+            path = os.path.join(folder, track["file"])
+            if not os.path.isfile(path):
+                unreal.log_warning(f"[VDS] Skipped {name}: there is no {path}")
+                continue
+            # Interchange names an asset after its file, so import a renamed copy.
+            with tempfile.TemporaryDirectory() as work:
+                renamed = os.path.join(work, name + os.path.splitext(path)[1].lower())
+                shutil.copyfile(path, renamed)
+                wave = import_file(renamed, MUSIC_DEST, name)
+            set_prop(wave, ("looping",), True)
+            # Streamed: only the part about to be heard is in memory.
+            set_prop(wave, ("loading_behavior",), unreal.SoundWaveLoadingBehavior.LOAD_ON_DEMAND)
+            set_prop(wave, ("compression_quality",), MUSIC_QUALITY)
+            set_prop(wave, ("volume",), 10.0 ** (float(track["gain_db"]) / 20.0))
+            save(f"{MUSIC_DEST}/{name}")
+        except Exception as e:
+            fail(f"music {track.get('asset') if isinstance(track, dict) else track}: {e}")
 
 
 # --- textures -----------------------------------------------------------------
@@ -684,10 +740,12 @@ def main():
 
     only = tuple(b.strip() for b in os.environ.get("VDS_FX_ONLY", "").split(",") if b.strip())
 
-    assets = {"Flipbooks", *MATERIALS, *(flipbook_asset[0] for flipbook_asset in FLIPBOOKS.values())}
+    assets = {"Flipbooks", "Music", *MATERIALS, *(flipbook_asset[0] for flipbook_asset in FLIPBOOKS.values())}
     banks = tuple(name for name in only if name not in assets)
     if banks or not only:
         import_sounds(wavs, banks)
+    if not only or "Music" in only:
+        import_music(os.environ.get("VDS_FX_MUSIC") or os.path.join(SCRIPT_DIR, "sources", "music"))
 
     everything, books = not only, "Flipbooks" in only
     # A texture that fails here is None, and the materials that need it are left alone.

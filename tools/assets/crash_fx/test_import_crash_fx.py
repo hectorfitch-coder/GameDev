@@ -1,5 +1,6 @@
 """Runs import_crash_fx.py against a fake `unreal` module that records calls. Plain asserts."""
 
+import json
 import os
 import runpy
 import sys
@@ -42,7 +43,7 @@ class Fake:
         self.decal_outputs = set(decal_outputs)
         self.no_import, self.no_save = set(no_import), set(no_save)
         self.assets = {p: Obj("Old", p) for p in existing}
-        self.saved, self.errors, self.links, self.reset = [], [], [], []
+        self.saved, self.errors, self.links, self.reset, self.logged = [], [], [], [], []
         self.module = self._module()
 
     def unknown(self, source, out):
@@ -111,7 +112,7 @@ class Fake:
         m.AssetImportTask = Task
         m.MaterialEditingLibrary, m.EditorAssetLibrary = MatLib, EditorLib
         m.load_asset = lambda p: fake.assets.get(p)
-        m.log = m.log_warning = lambda s: None
+        m.log = m.log_warning = fake.logged.append
         m.log_error = fake.errors.append
         m.LinearColor = lambda *a: a
         m.Material, m.MaterialFactoryNew = "Material", lambda: None
@@ -268,6 +269,50 @@ def check_blood(links, mark, stain):
         assert close(value(links, source, out, dict(uv={0: (0.25, 0.5)}, decal=(0.5, 0.75, 0.0, 1.0))), wanted), material
 
 
+def check_music(root):
+    folder = os.path.join(root, "music")
+    os.environ["VDS_FX_MUSIC"], os.environ["VDS_FX_ONLY"] = folder, "Music"
+    # No folder, then no tracks in the list: nothing is done, and it says so.
+    none = Fake()
+    assert none.run() is None and not none.saved and any("No music" in m for m in none.logged)
+    os.makedirs(folder)
+    listing = os.path.join(folder, "MUSIC.json")
+
+    def write(*tracks):
+        with open(listing, "w", encoding="utf-8") as f:
+            json.dump({"tracks": list(tracks)}, f)
+
+    write()
+    empty = Fake()
+    assert empty.run() is None and not empty.saved and any("No music" in m for m in empty.logged)
+
+    track = dict(file="a b.ogg", asset="MUS_Drive_06", title="T", artist="A", licence="CC0", url="u", gain_db=-6.0)
+    # A listed file that has not arrived is passed over.
+    write(track)
+    absent = Fake()
+    assert absent.run() is None and not absent.saved and any("MUS_Drive_06" in m for m in absent.logged)
+
+    touch(folder, "a b.ogg")
+    good = Fake()
+    assert good.run() is None and good.saved == ["/Game/Audio/Music/MUS_Drive_06"], good.saved
+    props = good.assets["/Game/Audio/Music/MUS_Drive_06"].props
+    assert props["looping"] is True and props["compression_quality"] == 60
+    assert props["loading_behavior"] == "SoundWaveLoadingBehavior.LOAD_ON_DEMAND"
+    assert abs(props["volume"] - 10.0 ** -0.3) < 1e-9
+
+    for wrong in (dict(track, asset="MUS_Drive_07"), dict(track, licence=""), {k: v for k, v in track.items() if k != "gain_db"}):
+        write(wrong)
+        bad = Fake()
+        assert bad.run() is not None and not bad.saved, wrong
+    write(track)
+    assert Fake(no_import=["/Game/Audio/Music/MUS_Drive_06"]).run() is not None
+    with open(listing, "w") as f:
+        f.write("{")
+    assert Fake().run() is not None
+    del os.environ["VDS_FX_ONLY"]
+    os.environ["VDS_FX_MUSIC"] = os.path.join(root, "nowhere")
+
+
 def main():
     s = script_names()
     loops, shots, cues = s["LOOP_BANKS"], s["ONE_SHOT_BANKS"], s["UI_CUES"]
@@ -291,6 +336,7 @@ def main():
         os.makedirs(os.path.join(tex, "generated"))
         touch(os.path.join(tex, "generated"), "blood_sheet.png")
         os.environ["VDS_FX_WAVS"], os.environ["VDS_FX_TEXTURES"] = wavs, tex
+        check_music(root)
 
         # A clean run, over materials that already exist.
         good = Fake(existing=materials)

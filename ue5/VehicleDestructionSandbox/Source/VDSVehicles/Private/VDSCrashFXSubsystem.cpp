@@ -4,6 +4,7 @@
 #include "VDSDriverHelper.h"
 #include "VDSInjurySubsystem.h"
 #include "VDSRagdollComponent.h"
+#include "VDSVolume.h"
 #include "AudioMixerBlueprintLibrary.h"
 #include "Camera/CameraActor.h"
 #include "Camera/PlayerCameraManager.h"
@@ -2879,6 +2880,7 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 				Shift = Voice.Doppler.Update(GameDeltaSeconds, SourceM, ListenerM);
 			}
 			const bool bNewShot = R.Shot != 0 && R.Shot != Voice.Shot;
+			const float Setting = VDSEffectsVolume();
 			if (bNewShot)
 			{
 				// A one-off sound keeps its attack: no ramp.
@@ -2893,8 +2895,8 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 			}
 			Comp->SetWorldLocation(R.Pos);
 			Comp->SetPitchMultiplier(R.Pitch * Shift);
-			Comp->SetVolumeMultiplier(FMath::Max(Voice.Volume, 0.001f));
-			if (R.Shot != 0 ? bNewShot : !Comp->IsPlaying()) Comp->Play();
+			Comp->SetVolumeMultiplier(FMath::Max(Voice.Volume * Setting, 0.001f));
+			if (R.Shot != 0 ? bNewShot && Setting > 0.0f : !Comp->IsPlaying()) Comp->Play();
 		}
 		else
 		{
@@ -2912,7 +2914,7 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 			}
 			else
 			{
-				Comp->SetVolumeMultiplier(Voice.Volume);
+				Comp->SetVolumeMultiplier(FMath::Max(Voice.Volume * VDSEffectsVolume(), 0.001f));
 			}
 		}
 	}
@@ -3426,6 +3428,11 @@ void UVDSCrashFXSubsystem::EnsureBloodLoaded()
 	}
 }
 
+bool UVDSCrashFXSubsystem::IsTestRunning()
+{
+	return GVDSAutoHeld > 0;
+}
+
 float UVDSCrashFXSubsystem::EffectsScale()
 {
 	return GetVDSUserScale();
@@ -3614,7 +3621,9 @@ void UVDSCrashFXSubsystem::PlayPicked(USoundBase* Sound, const FVector& WorldPos
 	{
 		return;
 	}
-	UGameplayStatics::PlaySoundAtLocation(World, Sound, WorldPos, FRotator::ZeroRotator, Volume, Pitch, 0.0f,
+	const float Heard = Volume * VDSEffectsVolume();
+	if (Heard <= 0.0f) return;
+	UGameplayStatics::PlaySoundAtLocation(World, Sound, WorldPos, FRotator::ZeroRotator, Heard, Pitch, 0.0f,
 		bSmall ? SmallAttenuation.Get() : ImpactAttenuation.Get(),
 		bGroan ? GroanConcurrency.Get() : (bSmall ? SmallConcurrency.Get() : ImpactConcurrency.Get()));
 }
@@ -4128,7 +4137,9 @@ void UVDSCrashFXSubsystem::PlayUICue(EVDSUICue Cue)
 	const int32 Index = static_cast<int32>(Cue);
 	if (UICues.IsValidIndex(Index) && UICues[Index])
 	{
-		UGameplayStatics::PlaySound2D(World, UICues[Index]);
+		// Over 0.64, the default setting squared, so that the cues are as loud as before at that setting.
+		const float Volume = VDSInterfaceVolume() / 0.64f;
+		if (Volume > 0.0f) UGameplayStatics::PlaySound2D(World, UICues[Index], Volume);
 	}
 }
 
