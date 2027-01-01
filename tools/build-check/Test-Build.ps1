@@ -3,7 +3,7 @@
   Runs the same three crashes in a packaged build and writes one results file, so that builds can be compared.
 .DESCRIPTION
   Tests: destructible SUV from outside, the same from the driver's seat, and the SUV with the game's ordinary damage.
-  After one start that is not counted, each runs three times (-Repeat) and the medians are compared. Each runs with nitro, and without it if the build understands -VDSNoNitro.
+  After one start that is not counted, each runs three times (-Repeat) and the medians are compared. Each runs with nitro, and the SUV crashes also without it if the build understands -VDSNoNitro.
   The destructible SUV's contacts, crush and lost parts are recorded if the build has the vds.CrashLog setting.
   The car with ordinary damage has no such log.
   To try one setting, give -ExtraCommand and the same build's normal results as -Baseline. -Only picks the tests.
@@ -264,7 +264,7 @@ if ($ReadOnly) {
     try {
         # The first start after a build is slow while Windows and the game fill their caches, so it is not counted.
         Invoke-Game "$Out\warmup" 'warmup' $Tests.suv_outside | Out-Null
-        foreach ($Round in 1..$Repeat) { foreach ($Nitro in @($true) + @(if ($NoNitro) { $false })) { foreach ($Test in $Tests.Keys | Where-Object { $_ -in $Only }) {
+        foreach ($Round in 1..$Repeat) { foreach ($Nitro in @($true) + @(if ($NoNitro) { $false })) { foreach ($Test in $Tests.Keys | Where-Object { $_ -in $Only -and ($Nitro -or $_ -like 'suv_*') }) {
             if ($Other = Get-OtherWork) { throw "the PC came into use by $($Other -join ', ')" }
             $Id = "$Test-$(if ($Nitro) { 'nitro' } else { 'nonitro' })-$Round"; $Ids += $Id
             $Disturbed[$Id] = Invoke-Game $Out $Id "$($Tests[$Test]) $(if (-not $Nitro) { '-VDSNoNitro' })"
