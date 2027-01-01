@@ -8,6 +8,7 @@
 #include "VDSScoringSubsystem.h"
 #include "Components/BoxComponent.h"
 #include "DynamicRHI.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMemory.h"
@@ -171,12 +172,14 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 	StepFrames = 0;
 	if (Row >= UE_ARRAY_COUNT(TestRows))
 	{
+		Announce(TEXT("Crash into the 30 cars"));
 		SetCVars(NoFrameGeneration);
 		SetCVars(TEXT("VDS.FXAuto 0")); // or a slow PC would draw fewer effects, and two crashes could not be compared
 		BuildScene(Player);
 		Step = EStep::CrashSettle;
 		return;
 	}
+	Announce(TestRows[Row].Name);
 	if (Row > 0) SetCVars(NoFrameGeneration);
 	if (Row >= FirstMaximumRow && !FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestKeepSettings"))) SetCVars(Maximum);
 	SetCVars(TestRows[Row].Commands);
@@ -197,8 +200,17 @@ bool UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
 void UVDSSpeedTestSubsystem::EndRow()
 {
 	AddResult(TestRows[Row].Name);
-	RestoreCVars();
-	WriteReport(false); // after the settings are back, because it lists them
+	RestoreCVars(); // the report lists the settings, so they go back before the next one is written
+}
+
+void UVDSSpeedTestSubsystem::Announce(const TCHAR* StepName)
+{
+	CurrentStep = StepName;
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(0x5D5, 120.0f, FColor::White, TEXT("Speed test: ") + CurrentStep);
+	}
+	WriteReport(false); // before the step's settings are switched on
 }
 
 void UVDSSpeedTestSubsystem::AddResult(const TCHAR* Name)
@@ -384,7 +396,7 @@ void UVDSSpeedTestSubsystem::WriteReport(bool bFinished)
 	Report.Add(FString::Printf(TEXT("%-38s %7s %8s %8s %8s %7s %7s %7s %7s %7s %6s"),
 		TEXT("Test"), TEXT("FPS"), TEXT("Average"), TEXT("Worst 1%"), TEXT("Worst"), TEXT("Game"), TEXT("Render"), TEXT("RHI"), TEXT("GPU"), TEXT("Draws"), TEXT("Frames")));
 	Report.Append(Lines);
-	if (!bFinished) Report.Add(TEXT("The test was still running when this was written."));
+	if (!bFinished) Report.Add(TEXT("Not finished. It was on this step: ") + CurrentStep);
 
 	const FString Path = RunFile(TEXT(".txt"));
 	const bool bSaved = FFileHelper::SaveStringArrayToFile(Report, *Path);

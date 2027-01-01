@@ -55,6 +55,8 @@ private:
 	void AddResult(const TCHAR* Name);
 	/** Written again after every row, so that a crash on the way loses nothing. Only the last one opens the folder. */
 	void WriteReport(bool bFinished);
+	/** Names the step on screen and in the unfinished report, for when the game crashes in it. */
+	void Announce(const TCHAR* StepName);
 
 	EStep Step = EStep::Load;
 	int32 Row = -1;
@@ -68,5 +70,6 @@ private:
 	TArray<FSample> Samples;
 	TArray<int32> WantedRows;
 	TArray<FString> Lines;
+	FString CurrentStep;
 	TArray<TPair<FString, FString>> Changed; // cvar and the value to put back
 };
