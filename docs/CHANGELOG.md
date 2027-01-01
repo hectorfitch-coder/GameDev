@@ -327,15 +327,19 @@
 - `vds.CityDetail` (default 1) stops drawing small tower parts at a distance, puts plain boxes beyond, drops most tower shadows and never spawns the further groups or the end towers, which are plain boxes even close to; 2 is the city as before.
 - The gantry boards name invented places, with distances in km and the exit on the driver's left.
 
-## 2026-12-31 (Scenery; not compiled or measured in Unreal yet)
+## 2026-12-31 (Scenery)
 
 - Low rolling hills, 15 to 60 m, run along both sides of the whole road from 240 m out, hiding the sea horizon.
 - The ornate city lamps stand only along the original stretch. Elsewhere plain columns, drawn with the road's small parts, with no shadows or collision, to 300 m.
 - `vds.SkyFill` (default 1) multiplies the sky light at noon and golden hour, applied as soon as it is changed.
 - Up to 1,200 trees in clumps on the bank tops and lower hill slopes, once `tools/unreal/import_scenery.py` has made their meshes from pictures with alpha. Without them there are none.
 
-## 2026-12-31 (Saved scenes, one score and clear junction mouths; not compiled in Unreal yet)
+## 2026-12-31 (Saved scenes, one score and clear junction mouths)
 
 - `F5` in staging saves the mode, layout, traffic speed and number, player vehicle, time of day, weather and every placed object; `F9` restores them under the usual placement rules and Set Piece budget. A missing or damaged file changes nothing. Test runs do not save.
 - In the modes the top-right panel is titled DAMAGE and no longer shows a second score.
 - People keep 3 m clear of the mouths of the side road and slip road.
+
+## 2027-01-01 (Dimmer building windows)
+
+- The lit windows of the towers and far-off boxes are much dimmer at every time of day. The towers' brightness is now set in stops, so `vds.WindowGlow` changes them too.

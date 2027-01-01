@@ -1417,6 +1417,9 @@ namespace
 		}
 		Check(bSame, "The view distance setting does not move where a tower part stops");
 		Check(std::isfinite(CityUnscaledCm(25500.0f, 0.0f)), "A view distance scale of nothing does not divide by nothing");
+		Check(std::fabs(CityWindowExposure(3.0f, 1.0f) - 3.0f) < 0.001f && std::fabs(CityWindowExposure(3.0f, 0.25f) - 1.0f) < 0.001f
+			&& std::isfinite(CityWindowExposure(3.0f, 0.0f)) && CityWindowExposure(3.0f, 0.0f) < -8.0f,
+			"Window brightness is set in stops, and no light at all is still a number");
 		// A tower 50 m square and 400 m tall, wider of bounds than any expected, is not looked at from 1.3 km.
 		const float Radius = std::sqrt(2500.0f * 2500.0f * 2.0f + 20000.0f * 20000.0f);
 		Check(CityComponentDrawDistanceCm(CityMaxDrawDistanceCm, Radius) < 75000.0f, "A large part of a very tall tower is off at 750 m");

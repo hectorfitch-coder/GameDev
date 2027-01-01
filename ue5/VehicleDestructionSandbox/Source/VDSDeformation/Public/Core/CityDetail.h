@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 
 namespace VDS
 {
@@ -70,5 +71,14 @@ namespace VDS
 	constexpr float CityBoxStartCm(float WallDrawDistanceCm)
 	{
 		return WallDrawDistanceCm * 0.95f;
+	}
+
+	/**
+	 * The tower windows' Exposure for lights this many times as bright. It is taken to be in photographic stops, where
+	 * each one doubles the brightness, because the material's own default is below zero.
+	 */
+	inline float CityWindowExposure(float OriginalStops, float Brightness)
+	{
+		return OriginalStops + std::log2(std::max(Brightness, 0.0001f));
 	}
 }

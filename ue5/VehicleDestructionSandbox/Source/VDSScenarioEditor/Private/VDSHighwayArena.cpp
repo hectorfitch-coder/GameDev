@@ -67,15 +67,15 @@ namespace
 	struct FWindowSetting
 	{
 		const TCHAR* Name;
-		bool bAtLeast;  // true: raised to this if it came lower. False: multiplied by this and by vds.WindowGlow.
+		bool bAtLeast;  // true: raised to this if it came lower. False: in stops, made this times as bright, times vds.WindowGlow.
 		float ByTime[4];
 	};
 	const FWindowSetting WindowSettings[] = {
 		{ TEXT("AmountOff"), true, { 0.97f, 0.90f, 0.60f, 0.0f } }, // the share of rooms with their lights off
-		{ TEXT("Exposure"), false, { 0.1f, 0.2f, 0.5f, 0.8f } },
+		{ TEXT("Exposure"), false, { 0.05f, 0.09f, 0.15f, 0.25f } },
 	};
 	// The far-off boxes' Glow at the same times, before vds.WindowGlow.
-	constexpr float BoxGlowByTime[4] = { 0.034f, 0.1f, 0.6f, 1.2f };
+	constexpr float BoxGlowByTime[4] = { 0.02f, 0.06f, 0.12f, 0.2f };
 
 	int32 WindowSettingIndex(FName Name)
 	{
@@ -709,7 +709,7 @@ void AVDSHighwayArena::ApplyWindowGlow()
 		const FWindowSetting& Setting = WindowSettings[Value.Setting];
 		const float Now = Setting.bAtLeast
 			? FMath::Max(Value.Original, Setting.ByTime[Time])
-			: FMath::Max(0.0f, Value.Original * Setting.ByTime[Time] * Multiplier);
+			: VDS::CityWindowExposure(Value.Original, Setting.ByTime[Time] * Multiplier);
 		Material->SetScalarParameterValueByInfo(Value.Info, Now);
 	}
 	FacadeGlow = BoxGlowByTime[Time] * Multiplier;
