@@ -15,4 +15,4 @@ if not exist "%UE_EXE%" (
 
 echo Launching Pileup Lab in Unreal Engine 5.9 %RHI%...
 echo Once open, click the green Play button (or press Alt+P) to drive!
-start "" "%UE_EXE%" "%UPROJECT%" %RHI%
+start "" "%UE_EXE%" "%UPROJECT%" %RHI% %*
