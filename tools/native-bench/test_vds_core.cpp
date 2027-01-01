@@ -1379,7 +1379,7 @@ namespace
 							{
 								const Vec3 Eye(Side * Away, Away * 0.3f, EyeZ);
 								const bool bBox = std::sqrt(LengthSq(Eye - BoxCentre)) >= BoxStart;
-								const bool bComponent = std::sqrt(LengthSq(Eye - Wall.Centre)) <= CityWallDrawDistanceCm(Offset);
+								const bool bComponent = std::sqrt(LengthSq(Eye - Wall.Centre)) - Radius <= CityWallComponentLimitCm(Offset, Radius);
 								bool bPieces = true;
 								// The corners of its bounds are the furthest that a piece can be.
 								for (int Corner = 0; Corner < 8; ++Corner)
@@ -1431,7 +1431,7 @@ namespace
 			"Window brightness is set in stops, and no light at all is still a number");
 		// A tower 50 m square and 400 m tall, wider of bounds than any expected, is not looked at from 1.3 km.
 		const float Radius = std::sqrt(2500.0f * 2500.0f * 2.0f + 20000.0f * 20000.0f);
-		Check(CityComponentDrawDistanceCm(CityMaxDrawDistanceCm, Radius) < 75000.0f, "A large part of a very tall tower is off at 750 m");
+		Check(CityMaxDrawDistanceCm + Radius < 75000.0f, "A large part of a very tall tower is off at 750 m");
 		Check(CityIsWall(9.0f, 50.0f, 100.0f) && !CityIsWall(8.0f, 50.0f, 100.0f) && CityIsWall(5.0f, 5.0f, 100.0f)
 			&& !CityIsWall(0.0f, 0.0f, 0.0f), "Walls are the components with much of the surface, and always the largest");
 		Check(CityUsesTower(5342) && CityUsesTower(CityMaxTowerInstances) && !CityUsesTower(23669),

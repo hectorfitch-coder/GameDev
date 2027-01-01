@@ -27,15 +27,6 @@ namespace VDS
 	}
 
 	/**
-	 * The distance past which a whole component of parts is not looked at. It is measured from the middle of its
-	 * bounds, so its nearest parts are closer than that by the radius.
-	 */
-	constexpr float CityComponentDrawDistanceCm(float PartDrawDistanceCm, float BoundsRadiusCm)
-	{
-		return PartDrawDistanceCm + BoundsRadiusCm;
-	}
-
-	/**
 	 * What to give the engine so that it culls at CullCm: it multiplies maximum draw distances by r.ViewDistanceScale.
 	 */
 	constexpr float CityUnscaledCm(float CullCm, float ViewDistanceScale)
@@ -59,6 +50,12 @@ namespace VDS
 	constexpr float CityWallDrawDistanceCm(float CentreOffsetCm)
 	{
 		return CityMaxDrawDistanceCm + CentreOffsetCm;
+	}
+
+	/** The same limit as the engine measures it for a whole component: to the near edge of its bounding sphere. */
+	constexpr float CityWallComponentLimitCm(float CentreOffsetCm, float BoundsRadiusCm)
+	{
+		return std::max(CityWallDrawDistanceCm(CentreOffsetCm) - BoundsRadiusCm, 100.0f);
 	}
 
 	/** Far enough that no one piece of a wall is dropped before its component is. */

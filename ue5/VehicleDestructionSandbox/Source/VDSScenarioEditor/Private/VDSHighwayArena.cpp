@@ -1628,7 +1628,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			LargestSurface = FMath::Max(LargestSurface, Surface);
 			TotalSurface += Surface;
 			const float PartCm = VDS::CityDrawDistanceCm(Radius);
-			SkylineParts.Add({ Mesh, PartCm, VDS::CityComponentDrawDistanceCm(PartCm, static_cast<float>(Mesh->Bounds.SphereRadius)) });
+			SkylineParts.Add({ Mesh, PartCm, PartCm }); // measured to the component's near edge, so no part is closer
 			if (!bKeepShadow) Mesh->SetCastShadow(false);
 		}
 		for (int32 i = FirstPart; i < SkylineParts.Num(); ++i)
@@ -1639,7 +1639,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			{
 				const float OffsetCm = Bounds.IsValid ? static_cast<float>(FVector::Dist(Part.Mesh->Bounds.Origin, Bounds.GetCenter())) : 0.0f;
 				Part.PartCm = VDS::CityWallPieceDrawDistanceCm(OffsetCm, static_cast<float>(Part.Mesh->Bounds.SphereRadius));
-				Part.ComponentCm = VDS::CityWallDrawDistanceCm(OffsetCm);
+				Part.ComponentCm = VDS::CityWallComponentLimitCm(OffsetCm, static_cast<float>(Part.Mesh->Bounds.SphereRadius));
 			}
 			ApplyTowerDrawDistance(Part);
 		}
@@ -1696,6 +1696,12 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 					const float DeltaY = TargetNearY - Bounds.Max.Y;
 					Adjusted.Y += DeltaY;
 				}
+			}
+			else
+			{
+				// Beyond an end of the road, with its near wall at WorldX.
+				Adjusted.X += WorldX > 0.0f ? WorldX - Bounds.Min.X : WorldX - Bounds.Max.X;
+				Adjusted.Y += TargetNearY - Bounds.GetCenter().Y;
 			}
 			if (USceneComponent* RootComp = Bldg->GetRootComponent())
 			{
@@ -1766,8 +1772,10 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		const FVector Offset = Shape->Centre.RotateAngleAxis(YawDeg, FVector::UpVector);
 		FVector Size = Shape->Size;
 		if (FMath::IsNearlyEqual(FMath::Fmod(YawDeg, 180.0f), 90.0f, 1.0f)) Swap(Size.X, Size.Y);
-		const double Y = bCenterOnY ? TargetNearY + Offset.Y : TargetNearY + SideSign * Size.Y * 0.5;
-		AddBox(FVector(WorldX + Offset.X, Y, Size.Z * 0.5), Size, 0.0f);
+		// Those beyond an end of the road stand with their near wall at WorldX.
+		const double X = bCenterOnY ? WorldX + (WorldX > 0.0f ? 0.5 : -0.5) * Size.X : WorldX + Offset.X;
+		const double Y = bCenterOnY ? TargetNearY : TargetNearY + SideSign * Size.Y * 0.5;
+		AddBox(FVector(X, Y, Size.Z * 0.5), Size, 0.0f);
 	};
 
 	// Two smaller groups further along the road.
