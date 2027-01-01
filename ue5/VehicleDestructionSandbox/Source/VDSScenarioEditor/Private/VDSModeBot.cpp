@@ -250,6 +250,8 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 		AimIn.Car.YawDeg = static_cast<float>(Vehicle->GetActorRotation().Yaw);
 		AimIn.Car.YawRateDeg = static_cast<float>(Vehicle->ChassisBox->GetPhysicsAngularVelocityInDegrees().Z);
 		AimIn.Car.SpeedCm = static_cast<float>(FVector::DotProduct(Vehicle->ChassisBox->GetPhysicsLinearVelocity(), Vehicle->GetActorForwardVector()));
+		AimIn.Car.GripG = Vehicle->GetHandlingGripG();
+		AimIn.Car.WheelBaseCm = Vehicle->GetWheelBaseCm();
 		AimIn.Half = { static_cast<float>(Half.X), static_cast<float>(Half.Y) };
 		AimIn.StartX = Bot.StartX;
 		AimIn.StartY = Bot.StartY;

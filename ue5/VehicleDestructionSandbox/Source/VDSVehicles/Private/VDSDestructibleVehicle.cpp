@@ -10,6 +10,7 @@
 #include "VDSDebrisPiece.h"
 #include "VDSDeformationComponent.h"
 #include "VDSDriverHelper.h"
+#include "Core/CarHandling.h"
 #include "Core/DeformationLattice.h"
 #include "Camera/CameraComponent.h"
 #include "Containers/ArrayView.h"
@@ -23,6 +24,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "HAL/IConsoleManager.h"
+#include "PhysicsEngine/BodyInstance.h"
 #include "KismetProceduralMeshLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInstance.h"
@@ -43,6 +45,10 @@ static TAutoConsoleVariable<int32> CVarVDSTrimTraffic(
 static TAutoConsoleVariable<int32> CVarVDSPrepareCars(
 	TEXT("vds.PrepareCars"), 1,
 	TEXT("1: cars the player is about to reach get their deformable copy before the hit, one a frame. 0: at the hit."));
+
+static TAutoConsoleVariable<int32> CVarVDSHandling(
+	TEXT("vds.Handling"), 1,
+	TEXT("1: the player's car steers with its front wheels and has tyre grip, see Core/CarHandling.h. 0: as up to test 6, which slides."));
 
 // -VDSOldCars, from Play-Pileup-Lab-DLSS-Safe.bat: both settings above count as 0 for the whole run.
 static bool UseOldCars()
@@ -540,6 +546,9 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	FireScorchCount = 0;
 	bFireScorchTried = false;
 	SteeringBias = 0.0f;
+	Handling = VDS::CarHandlingState();
+	WheelSteerDeg = 0.0f;
+	for (float& Slip : TyreSlipDeg) Slip = 0.0f;
 	bBonnetAttached = true;
 	bFrontBumperAttached = true;
 	bRearBumperAttached = true;
@@ -2534,6 +2543,11 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 	const float BaseLateralGrip = (bHandbrake ? 2.1f : 8.2f) * FMath::Clamp(RoadFrictionMultiplier, 0.25f, 1.25f);
 	const float EffectiveSteer = FMath::Clamp(SteerInput + SteeringBias, -1.0f, 1.0f);
 
+	// Traffic keeps the simple tyres: its lane keeping is tuned to them.
+	const bool bNewHandling = !bAIControlled && CVarVDSHandling.GetValueOnGameThread() != 0;
+	if (!bNewHandling) WheelSteerDeg = EffectiveSteer * 26.0f;
+	VDS::CarWheel Tyres[4];
+
 	int32 GroundedWheels = 0;
 	const float ForwardSpeedCm = FVector::DotProduct(ChassisBox->GetPhysicsLinearVelocity(), Fwd);
 	const float SpeedKmh = ChassisBox->GetPhysicsLinearVelocity().Size() * 0.036f;
@@ -2550,6 +2564,8 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 
 	for (int32 i = 0; i < 4; ++i)
 	{
+		Tyres[i].bFront = i < 2;
+		Tyres[i].bGrounded = false;
 		if (!bWheelAttached[i])
 		{
 			bHadLastSkid[i] = false;
@@ -2590,14 +2606,27 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 			// Pacejka-style lateral slip curve: peaks cleanly then breaks away into slide + skid marks.
 			const float LatVel = FVector::DotProduct(PointVel, Right);
 			const float AbsLat = FMath::Abs(LatVel);
-			const float SlipRatio = FMath::Clamp(AbsLat / 420.0f + (bHandbrake && i >= 2 ? 0.85f : 0.0f) + (bWheelLocked[i] ? 0.9f : 0.0f) + (bOnPuddle ? 0.45f : 0.0f), 0.0f, 1.5f);
+			// The new tyres' slip is last frame's: 5 degrees, a hard corner, is where they begin to squeal.
+			const float SideSlip = bNewHandling ? FMath::Abs(TyreSlipDeg[i]) * 0.07f : AbsLat / 420.0f;
+			const float SlipRatio = FMath::Clamp(SideSlip + (bHandbrake && i >= 2 ? 0.85f : 0.0f) + (bWheelLocked[i] ? 0.9f : 0.0f) + (bOnPuddle ? 0.45f : 0.0f), 0.0f, 1.5f);
 			CurrentMaxSlip = FMath::Max(CurrentMaxSlip, SlipRatio);
 			const float GripFalloff = (SlipRatio > 0.55f) ? FMath::Lerp(1.0f, 0.52f, FMath::Clamp((SlipRatio - 0.55f) / 0.85f, 0.0f, 1.0f)) : 1.0f;
-			const float LatForce = -LatVel * (Mass * 0.25f) * BaseLateralGrip * GripFalloff * SurfaceGripScale;
+			if (bNewHandling)
+			{
+				Tyres[i].bGrounded = true;
+				Tyres[i].bJammed = bWheelLocked[i];
+				Tyres[i].LoadShare = SpringForce / (Mass * Gravity);
+				Tyres[i].SurfaceScale = SurfaceGripScale;
+			}
+			const float LatForce = bNewHandling ? 0.0f : -LatVel * (Mass * 0.25f) * BaseLateralGrip * GripFalloff * SurfaceGripScale;
 			ChassisBox->AddForceAtLocation(Right * LatForce, AnchorWorld);
 
 			// Drive/brake force along forward axis.
-			if (bWheelLocked[i])
+			if (bNewHandling)
+			{
+				// DriveOnTyres, below, once every wheel's load is known.
+			}
+			else if (bWheelLocked[i])
 			{
 				const float LockDrag = -ForwardSpeedCm * (Mass * 0.25f) * 2.8f;
 				ChassisBox->AddForceAtLocation(Fwd * LockDrag, AnchorWorld);
@@ -2645,7 +2674,7 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 
 			if (WheelMeshes[i])
 			{
-				const float SteerYaw = ((i < 2) ? (EffectiveSteer * 26.0f) : 0.0f) + WheelToeDeg[i];
+				const float SteerYaw = ((i < 2) ? WheelSteerDeg : 0.0f) + WheelToeDeg[i];
 				const float WobbleDeg = (WheelDamage[i] > 0.05f) ? FMath::Sin(WheelWobblePhase + i * 1.7f) * (WheelDamage[i] * 14.0f) : 0.0f;
 				const float SpinOut = bWheelLocked[i] ? 0.0f : -WheelSpinDegrees;
 				WheelMeshes[i]->SetRelativeLocationAndRotation(
@@ -2658,7 +2687,7 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 			bHadLastSkid[i] = false;
 			if (WheelMeshes[i])
 			{
-				const float SteerYaw = ((i < 2) ? (EffectiveSteer * 26.0f) : 0.0f) + WheelToeDeg[i];
+				const float SteerYaw = ((i < 2) ? WheelSteerDeg : 0.0f) + WheelToeDeg[i];
 				WheelMeshes[i]->SetRelativeLocationAndRotation(
 					WheelLocalOffsets[i] - FVector(0.0f, 0.0f, CornerRestLen),
 					FRotator(bWheelLocked[i] ? 0.0f : -WheelSpinDegrees, SteerYaw, WheelCamberDeg[i]));
@@ -2692,13 +2721,80 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 		ChassisBox->AddForce(Fwd * (Mass * 420.0f));
 	}
 
-	if (GroundedWheels > 0 && FMath::Abs(EffectiveSteer) > 0.01f && FMath::Abs(ForwardSpeedCm) > 40.0f)
+	if (bNewHandling)
+	{
+		DriveOnTyres(Tyres, EffectiveAccel, DeltaSeconds);
+	}
+	else if (GroundedWheels > 0 && FMath::Abs(EffectiveSteer) > 0.01f && FMath::Abs(ForwardSpeedCm) > 40.0f)
 	{
 		const float DirSign = (ForwardSpeedCm >= 0.0f) ? 1.0f : -1.0f;
 		const float SpeedScale = FMath::Clamp(FMath::Abs(ForwardSpeedCm) / 900.0f, 0.25f, 1.0f);
 		const float TurnStrength = (VehicleCategory == EVDSVehicleCategory::Bus || VehicleCategory == EVDSVehicleCategory::Lorry) ? 1.7f : 2.9f;
 		ChassisBox->AddTorqueInRadians(Up * (EffectiveSteer * DirSign * SpeedScale * TurnStrength * Mass * 180000.0f));
 	}
+}
+
+void AVDSDestructibleVehicle::DriveOnTyres(VDS::CarWheel (&Tyres)[4], float DriveAccelCm, float DeltaSeconds)
+{
+	const FTransform T = ChassisBox->GetComponentTransform();
+	const FVector Up = T.GetUnitAxis(EAxis::Z);
+	const FVector Fwd = T.GetUnitAxis(EAxis::X);
+	const FVector Right = T.GetUnitAxis(EAxis::Y);
+	const FVector Centre = T.InverseTransformPositionNoScale(ChassisBox->GetCenterOfMass());
+
+	VDS::CarHandlingSpec Spec;
+	Spec.MassKg = ChassisMassKg;
+	Spec.GripG = GetHandlingGripG();
+	Spec.WheelBaseCm = GetWheelBaseCm();
+	Spec.DriveAccelCm = DriveAccelCm;
+	Spec.RoadFriction = RoadFrictionMultiplier;
+	// The soft-body SUV sets its own inertia and changes it as it dents, so read what the body has now.
+	if (const FBodyInstance* Body = ChassisBox->GetBodyInstance())
+	{
+		const FVector Axis = Body->GetMassSpaceToWorldSpace().InverseTransformVectorNoScale(Up);
+		const float YawInertia = static_cast<float>(FVector::DotProduct(Axis * Axis, Body->GetBodyInertiaTensor()));
+		if (YawInertia > 1.0f) Spec.YawInertia = YawInertia;
+	}
+
+	for (int32 i = 0; i < 4; ++i)
+	{
+		Tyres[i].X = static_cast<float>(WheelLocalOffsets[i].X - Centre.X);
+		Tyres[i].Y = static_cast<float>(WheelLocalOffsets[i].Y - Centre.Y);
+	}
+
+	const FVector Velocity = ChassisBox->GetPhysicsLinearVelocity();
+	VDS::CarMotion Motion;
+	Motion.Forward = static_cast<float>(FVector::DotProduct(Velocity, Fwd));
+	Motion.Right = static_cast<float>(FVector::DotProduct(Velocity, Right));
+	Motion.YawRate = static_cast<float>(FVector::DotProduct(ChassisBox->GetPhysicsAngularVelocityInRadians(), Up));
+
+	VDS::CarControls Controls;
+	Controls.Throttle = ThrottleInput;
+	Controls.Steer = SteerInput;
+	Controls.SteerBias = SteeringBias;
+	Controls.bHandbrake = bHandbrake;
+
+	const VDS::CarForces Forces = VDS::StepCarHandling(Spec, Tyres, Motion, Controls, Handling, DeltaSeconds);
+	for (int32 i = 0; i < 4; ++i)
+	{
+		TyreSlipDeg[i] = FMath::RadiansToDegrees(Forces.SlipRad[i]);
+		if (!Tyres[i].bGrounded) continue;
+		// A little below the centre of mass, so the car leans out of a corner gently and cannot be tripped over by its own tyres.
+		const FVector Point(WheelLocalOffsets[i].X, WheelLocalOffsets[i].Y, Centre.Z - 10.0);
+		ChassisBox->AddForceAtLocation(Fwd * Forces.Forward[i] + Right * Forces.Right[i], T.TransformPositionNoScale(Point));
+	}
+	ChassisBox->AddTorqueInRadians(Up * Forces.YawTorque);
+	WheelSteerDeg = FMath::RadiansToDegrees(Handling.SteerRad);
+}
+
+float AVDSDestructibleVehicle::GetHandlingGripG() const
+{
+	return VDS::CarGripG(static_cast<int32>(VehicleCategory));
+}
+
+float AVDSDestructibleVehicle::GetWheelBaseCm() const
+{
+	return FMath::Max(100.0f, static_cast<float>(WheelLocalOffsets[0].X - WheelLocalOffsets[2].X));
 }
 
 void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)

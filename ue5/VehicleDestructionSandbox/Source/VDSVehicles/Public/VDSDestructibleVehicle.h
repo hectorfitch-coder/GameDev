@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/CarHandling.h"
 #include "Core/CrashFeedback.h"
 #include "GameFramework/Pawn.h"
 #include "Math/RandomStream.h"
@@ -240,6 +241,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "VDS|Camera")
 	void AddCameraOrbitInput(float YawDelta, float PitchDelta);
 
+	/** For the test bot, which reckons ahead how the car will turn. */
+	float GetHandlingGripG() const;
+	float GetWheelBaseCm() const;
+
 	UFUNCTION(BlueprintPure, Category = "VDS|Vehicle")
 	float GetSpeedKmh() const;
 
@@ -332,6 +337,7 @@ private:
 	void BuildHingedBonnetAndBumpers(const FVector& DimensionsCm);
 	void BuildWheelCylinder(UProceduralMeshComponent* WheelComp, float RadiusCm, float WidthCm);
 	void UpdateSuspensionAndDrive(float DeltaSeconds);
+	void DriveOnTyres(VDS::CarWheel (&Tyres)[4], float DriveAccelCm, float DeltaSeconds);
 	void UpdateMechanicalAndFX(float DeltaSeconds);
 	/** Sparks, and the scraping they go with, where the bare metal or a rim meets the ground. */
 	void UpdateScrapeSparks(float DeltaSeconds, class UVDSCrashFXSubsystem& FX);
@@ -438,6 +444,10 @@ private:
 	bool bHadLastSkid[4] = { false, false, false, false };
 	float WheelWobblePhase = 0.0f;
 	float SteeringBias = 0.0f;
+	VDS::CarHandlingState Handling;
+	/** Where the front wheels point, before damage. */
+	float WheelSteerDeg = 0.0f;
+	float TyreSlipDeg[4] = {};
 
 	// Hinged panel & bumper states.
 	bool bBonnetAttached = true;

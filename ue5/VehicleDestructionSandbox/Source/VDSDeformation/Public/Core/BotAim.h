@@ -17,6 +17,8 @@ namespace VDS
 		float YawDeg = 0.0f;
 		float YawRateDeg = 0.0f;
 		float SpeedCm = 0.0f; // forwards, per second
+		float GripG = 1.09f;  // as CarHandlingSpec
+		float WheelBaseCm = 288.0f;
 	};
 
 	/** Steer and throttle are as the car takes them. It does not go into reverse. */
