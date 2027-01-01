@@ -108,6 +108,7 @@ namespace VDS
 		float PeakDisplacementMeters = 0.0f;
 		uint32_t AffectedNodes = 0;
 		std::vector<DetachedPartEvent> DetachedParts;
+		std::vector<DetachablePartId> LoosenedParts; // the latch has given, but the part still hangs on
 		std::vector<GlassShatterEvent> ShatteredGlass;
 		std::vector<DebrisSpawnEvent> DebrisSpawns;
 	};
@@ -125,7 +126,10 @@ namespace VDS
 	// A latch gives before the hinges do, so a panel swings open before it comes off. As a share of the limit at which it comes
 	// off: above what the real crash tests reach, because their doors and bonnets stayed shut.
 	inline constexpr float DoorLatchRatio = 0.75f;
-	inline constexpr float BonnetLatchRatio = 0.90f;
+	inline constexpr float BonnetLatchRatio = 0.90f; // also boot lids and the first side of a bumper
+
+	/** 0 for a part that has nothing to hang from and simply comes off. */
+	VDS_CORE_API float GetLatchRatio(DetachablePartId Part);
 
 	class VDS_CORE_API DeformationLattice
 	{
@@ -187,6 +191,7 @@ namespace VDS
 			float CrashLoad = 0.0f;         // N s in the current crash
 			float Weakening = 0.0f;         // N s, kept for good
 			float BreakThreshold = 1.0f;
+			bool bLoose = false;
 			bool bDetached = false;
 		};
 

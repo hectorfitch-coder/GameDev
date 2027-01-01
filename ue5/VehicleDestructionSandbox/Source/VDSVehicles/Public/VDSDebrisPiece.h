@@ -79,6 +79,10 @@ public:
 		const FVector& InitialVelocityCmPerSec,
 		const FVector& SpinDegPerSec);
 
+	/** It hangs from a vehicle: it passes through vehicles and is never tidied away. LetGo ends that. */
+	void HoldOn();
+	void LetGo();
+
 	/** Lands on the road, but ignores vehicles, their wheels and the camera. */
 	void PassThroughVehicles();
 
@@ -106,6 +110,7 @@ private:
 
 	void SetUpBody(const FVector& HalfExtentsCm, float MassKg, const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec);
 	void CollideOnceClear();
+	void WaitUntilClear();
 	void BuildShardMesh(float RadiusCm, float HalfThicknessCm, const FLinearColor& Colour);
 	void BuildCylinderMesh(float RadiusCm, float WidthCm, const FLinearColor& Colour, int32 Segments = 12);
 	void ApplyDefaultMaterial();

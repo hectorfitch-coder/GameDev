@@ -566,6 +566,45 @@ namespace
 		}
 	}
 
+	void TestLatchesGiveBeforeHinges()
+	{
+		using EPart = VDS::DetachablePartId;
+		for (const VDS::VehicleCategory Category : { VDS::VehicleCategory::Car, VDS::VehicleCategory::SUV, VDS::VehicleCategory::Van })
+		{
+			const VDS::Vec3 Size = VDS::GetVehicleSpec(Category).DimensionsMeters;
+			VDS::DeformationLattice Car(Category, 7, 4, 11);
+			for (int Round = 0; Round < 2; ++Round)
+			{
+				int LooseAt[static_cast<int>(EPart::Count)] = {};
+				bool bOrder = true, bOnce = true, bNoneTwice = true;
+				for (int i = 0; i < 60; ++i)
+				{
+					VDS::ImpactEvent Hit;
+					Hit.LocalPoint = { 0.0f, -Size.y * 0.1f, Size.z * 0.5f };
+					Hit.LocalDirection = { 0.0f, 0.0f, -1.0f };
+					Hit.ImpulseNs = 1.3f * Car.GetSpec().MassKg * 0.5f;
+					Hit.ContactRadius = 1.15f;
+					Hit.TimeSeconds = 1.0f + 0.002f * static_cast<float>(i);
+					const VDS::ImpactResult Res = Car.ApplyImpact(Hit);
+					for (const EPart Part : Res.LoosenedParts)
+					{
+						bOnce = bOnce && LooseAt[static_cast<int>(Part)] == 0;
+						bOrder = bOrder && !Car.IsPartDetached(Part) && VDS::GetLatchRatio(Part) > 0.0f;
+						LooseAt[static_cast<int>(Part)] = i + 1;
+					}
+					for (const VDS::DetachedPartEvent& Off : Res.DetachedParts)
+					{
+						const int Loose = LooseAt[static_cast<int>(Off.Part)];
+						bNoneTwice = bNoneTwice && (VDS::GetLatchRatio(Off.Part) == 0.0f || (Loose > 0 && Loose <= i));
+					}
+				}
+				Check(LooseAt[static_cast<int>(EPart::Bonnet)] > 0 && LooseAt[static_cast<int>(EPart::FrontBumper)] > 0, "A hard crash springs the bonnet and loosens the bumper");
+				Check(bOrder && bOnce && bNoneTwice, "Each latch gives once, and before its part comes off");
+				Car.Reset();
+			}
+		}
+	}
+
 	// No published tests here, so only the minimum: knocks at walking pace and gentle crashes leave them whole.
 	void TestHeavyVehicleParts()
 	{
@@ -2951,6 +2990,7 @@ int main(int argc, char** argv)
 		TestStrainStressAndDeformedBounds,
 		TestRealCrashFigures,
 		TestHeavyVehicleParts,
+		TestLatchesGiveBeforeHinges,
 		TestInjuryModel,
 		TestChallengeRules,
 		TestChallengeFacts,

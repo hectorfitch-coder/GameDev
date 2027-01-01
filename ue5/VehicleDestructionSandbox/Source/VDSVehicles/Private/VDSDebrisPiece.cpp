@@ -234,9 +234,35 @@ void AVDSDebrisPiece::InitialiseVehiclePart(
 	ListenForLanding(!bSheetMetal, bSheetMetal); // the parts that are not sheet metal are wheels
 
 	// The part starts inside its own vehicle. Pass through vehicles until it is clear, or the overlap would throw both apart.
+	WaitUntilClear();
+}
+
+void AVDSDebrisPiece::WaitUntilClear()
+{
 	PassThroughVehicles();
 	ClearanceChecksLeft = 8;
 	GetWorldTimerManager().SetTimer(ClearanceTimer, this, &AVDSDebrisPiece::CollideOnceClear, 0.5f, true);
+}
+
+void AVDSDebrisPiece::HoldOn()
+{
+	PassThroughVehicles();
+	GetWorldTimerManager().ClearTimer(ClearanceTimer);
+	if (UVDSDebrisSubsystem* Debris = GetWorld()->GetSubsystem<UVDSDebrisSubsystem>())
+	{
+		Debris->Unregister(this);
+	}
+}
+
+void AVDSDebrisPiece::LetGo()
+{
+	WaitUntilClear();
+	if (UVDSDebrisSubsystem* Debris = GetWorld()->GetSubsystem<UVDSDebrisSubsystem>())
+	{
+		Debris->Register(this);
+	}
+	StartListenTimer();
+	CollisionBox->SetNotifyRigidBodyCollision(true);
 }
 
 void AVDSDebrisPiece::CollideOnceClear()

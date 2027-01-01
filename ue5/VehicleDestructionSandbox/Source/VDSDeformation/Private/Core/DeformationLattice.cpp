@@ -52,6 +52,25 @@ namespace VDS
 		return VehicleCategory::Car;
 	}
 
+	float GetLatchRatio(DetachablePartId Part)
+	{
+		switch (Part)
+		{
+		case DetachablePartId::DoorFrontLeft:
+		case DetachablePartId::DoorFrontRight:
+		case DetachablePartId::DoorRearLeft:
+		case DetachablePartId::DoorRearRight:
+			return DoorLatchRatio;
+		case DetachablePartId::Bonnet:
+		case DetachablePartId::BootLid:
+		case DetachablePartId::FrontBumper:
+		case DetachablePartId::RearBumper:
+			return BonnetLatchRatio;
+		default:
+			return 0.0f;
+		}
+	}
+
 	const char* DetachablePartName(DetachablePartId Part)
 	{
 		const size_t Idx = static_cast<size_t>(Part);
@@ -499,6 +518,15 @@ namespace VDS
 				Ev.TimeSeconds = Event.TimeSeconds;
 				Result.DetachedParts.push_back(Ev);
 			}
+			else if (!Slot.bLoose)
+			{
+				const float Latch = GetLatchRatio(static_cast<DetachablePartId>(i));
+				if (Latch > 0.0f && Slot.AccumulatedStress >= Latch * Slot.BreakThreshold)
+				{
+					Slot.bLoose = true;
+					Result.LoosenedParts.push_back(static_cast<DetachablePartId>(i));
+				}
+			}
 		}
 
 		// Accumulate stress on glass panes (global shockwave also transfers stress).
@@ -648,6 +676,7 @@ namespace VDS
 			Slot.AccumulatedStress = 0.0f;
 			Slot.CrashLoad = 0.0f;
 			Slot.Weakening = 0.0f;
+			Slot.bLoose = false;
 			Slot.bDetached = false;
 		}
 		for (GlassSlot& Slot : Glass)

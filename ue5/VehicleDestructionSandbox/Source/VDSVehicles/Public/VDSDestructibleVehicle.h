@@ -19,6 +19,7 @@ class UStaticMeshComponent;
 class UVDSDeformationComponent;
 class UVDSSoftBodyComponent;
 class AVDSDebrisPiece;
+class UPhysicsConstraintComponent;
 struct FVDSCutSection;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnVDSDebrisActorSpawned, AVDSDebrisPiece*, DebrisPiece);
@@ -296,7 +297,16 @@ private:
 	void HandleSoftContact(AActor* OtherActor, const FVector& Point, const FVector& Push, const FVector& Impulse);
 
 	void ReleaseLooseParts();
-	void SpawnLoosePart(const TArray<FVDSCutSection>& Sections, const FTransform& MeshTransform, bool bSheetMetal, float MassKg, const FVector& LocalVelCm);
+	AVDSDebrisPiece* SpawnLoosePart(const TArray<FVDSCutSection>& Sections, const FTransform& MeshTransform, bool bSheetMetal, float MassKg, const FVector& LocalVelCm, FBox* OutBounds = nullptr);
+
+	/** Queues the parts whose latch has just given, so that they are cut out and hung on a hinge. */
+	void HangLoosenedParts();
+	/** Hinges a part that has just been cut out at its closed place. Bounds are in the body's space. */
+	void HangPart(uint8 Part, AVDSDebrisPiece* Piece, const FBox& Bounds);
+	/** Lets a hanging part go. False if it was not hanging. */
+	bool DropHungPart(uint8 Part, const FVector& LocalVelCm);
+	/** Removes every hanging part, for a repaired car or one that is going away. */
+	void ClearHungParts();
 	void RebuildBodyAndWheelMeshes();
 	bool TryBuildBodyFromStaticMesh();
 
@@ -453,8 +463,18 @@ private:
 	{
 		uint8 Part = 0; // VDS::DetachablePartId
 		FVector LocalVelCm = FVector::ZeroVector;
+		bool bHang = false; // only its latch has given
 	};
 	TArray<FLoosePart> LooseParts;
+
+	/** Parts that swing on a hinge: doors, the bonnet, the boot lid, or a bumper held at one end. */
+	struct FHungPart
+	{
+		uint8 Part = 0;
+		TWeakObjectPtr<AVDSDebrisPiece> Piece;
+		TWeakObjectPtr<UPhysicsConstraintComponent> Hinge;
+	};
+	TArray<FHungPart> HungParts;
 	double LastRammedSeconds = -10.0;
 
 	// FX & camera punch accumulators.
