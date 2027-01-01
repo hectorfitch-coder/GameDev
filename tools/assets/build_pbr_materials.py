@@ -200,6 +200,8 @@ def build_car_paint():
     MAT_LIB.connect_material_property(paint, "", unreal.MaterialProperty.MP_BASE_COLOR)
     # Without this the game draws undamaged cars without Nanite.
     MAT_LIB.set_base_material_usage(mat, unreal.MaterialUsage.MATUSAGE_NANITE, True)
+    # Far traffic is drawn as instances of the same meshes, which a packaged game would otherwise draw in default grey.
+    MAT_LIB.set_base_material_usage(mat, unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES, True)
 
     metallic = make_expr(mat, unreal.MaterialExpressionConstant, -400, 0)
     metallic.set_editor_property("r", 0.65)
