@@ -77,6 +77,7 @@ namespace VDS
 	public:
 		static constexpr int MaxBursts = 12;
 		static constexpr int MaxOutlines = 40;
+		static constexpr int MaxSparksDrawn = 60;
 		static constexpr float BurstSeconds = 0.55f;
 		static constexpr float LabelSeconds = 1.6f;
 		/** Softer knocks get no burst, and only harder ones a number. */

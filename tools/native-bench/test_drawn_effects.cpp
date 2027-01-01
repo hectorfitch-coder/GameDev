@@ -76,6 +76,9 @@ int main()
 	Check(Build(VDS::DrawnEffects(), CrashStyle::ChalkAndTape, 5).empty(), "Chalk leaves the smoke realistic");
 	Check(!Build(VDS::DrawnEffects(), CrashStyle::Marker, 5).empty(), "Marker draws the smoke");
 
+	const VDS::DrawnEffects None;
+	Check(Build(None, CrashStyle::SprayPaint, 0, 5).size() == 5 && Build(None, CrashStyle::SprayPaint, 0, 400).size() <= 60, "A few sparks are all drawn, and a shower is thinned");
+
 	const VDS::Vec3 Corners[4] = { { 0, 0, 0 }, { 450, 0, 0 }, { 450, 190, 0 }, { 0, 190, 0 } };
 	VDS::Vec3 Moved[4];
 	for (int i = 0; i < 4; ++i) Moved[i] = Corners[i] + VDS::Vec3{ 200.0f, 0.0f, 0.0f };

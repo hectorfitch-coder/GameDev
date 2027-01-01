@@ -362,22 +362,24 @@ namespace VDS
 			}
 		}
 
+		// A few bold ones read better than a shower.
+		const std::size_t SparkStep = 1 + Sparks.size() / MaxSparksDrawn;
 		for (int Layer = bMarker ? 0 : 1; Layer < 2; ++Layer)
 		{
-			for (std::size_t i = 0; i < Sparks.size(); ++i)
+			for (std::size_t i = 0; i < Sparks.size(); i += SparkStep)
 			{
-				// Every third one, drawn bolder.
-				if (i % 3 != 0) continue;
 				const DrawnSpark& Spark = Sparks[i];
+				// One beside the camera would cross the whole picture.
+				const float Alpha = Clamp(Length(Spark.Head - View.Place) / 60.0f - 1.0f, 0.0f, 1.0f);
 				const float Pixel = Draw.PixelAt(Spark.Head);
 				const float Width = std::max(2.5f, 4.0f * Pixel) * (1.0f - 0.7f * Spark.Age);
 				if (Layer == 0)
 				{
-					Draw.Line(Spark.Head, Spark.Tail, Width + 4.0f * Pixel, Width * 0.3f + 3.0f * Pixel, Black, 1.0f, Spark.Seed);
+					Draw.Line(Spark.Head, Spark.Tail, Width + 4.0f * Pixel, Width * 0.3f + 3.0f * Pixel, Black, Alpha, Spark.Seed);
 				}
 				else
 				{
-					Draw.Line(Spark.Head, Spark.Tail, Width, Width * 0.3f, bSpray ? (Spark.Seed < 0.5f ? Cyan : Lime) : (Spark.Seed < 0.35f ? White : Yellow), 1.0f, Spark.Seed);
+					Draw.Line(Spark.Head, Spark.Tail, Width, Width * 0.3f, bSpray ? (Spark.Seed < 0.5f ? Cyan : Lime) : (Spark.Seed < 0.35f ? White : Yellow), Alpha, Spark.Seed);
 				}
 			}
 		}
