@@ -14,10 +14,10 @@ struct FSlateBrush;
 
 namespace VDSMenuAudio
 {
-	/** "move", "select", "back", "tick", "medal" or "aim". Silent for now. */
-	void PlayMenuSound(const TCHAR* Name);
-	/** Notes which music is wanted, and logs a change. */
-	void SetMusicState(VDS::MusicState State);
+	/** "move", "select", "back", "tick", "medal" or "aim". */
+	void PlayMenuSound(const AActor* Context, const TCHAR* Name);
+	/** Asks for the music of a screen, once for each change. */
+	void SetMusicState(const AActor* Context, VDS::MusicState State);
 }
 
 /**

@@ -25,19 +25,51 @@
 #include <string>
 #include <vector>
 
+// The music and the menu sounds come with another branch, and are silent until it is merged.
+#include "VDSCrashFXSubsystem.h"
+#if __has_include("VDSMusicSubsystem.h")
+#include "VDSMusicSubsystem.h"
+#define VDS_HAS_MUSIC 1
+#else
+#define VDS_HAS_MUSIC 0
+#endif
+
 namespace VDSMenuAudio
 {
-	void PlayMenuSound(const TCHAR*)
+	void PlayMenuSound(const AActor* Context, const TCHAR* Name)
 	{
+#if VDS_HAS_MUSIC
+		UWorld* World = Context ? Context->GetWorld() : nullptr;
+		UVDSCrashFXSubsystem* Sounds = World ? World->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
+		if (!Sounds) return;
+		const FStringView Wanted(Name);
+		Sounds->PlayUICue(Wanted == TEXTVIEW("select") ? EVDSUICue::MenuSelect
+			: Wanted == TEXTVIEW("back") ? EVDSUICue::MenuBack
+			: Wanted == TEXTVIEW("tick") ? EVDSUICue::ScoreTick
+			: Wanted == TEXTVIEW("medal") ? EVDSUICue::MedalLand
+			: Wanted == TEXTVIEW("aim") ? EVDSUICue::AimWon : EVDSUICue::MenuMove);
+#endif
 	}
 
-	void SetMusicState(VDS::MusicState State)
+	void SetMusicState(const AActor* Context, VDS::MusicState State)
 	{
-		static VDS::MusicState Wanted = VDS::MusicState::Menu;
-		if (State == Wanted) return;
-		Wanted = State;
+		UWorld* World = Context ? Context->GetWorld() : nullptr;
+		if (!World) return;
+		// The music belongs to the world, so a new one has to be told again.
+		static TWeakObjectPtr<UWorld> ToldWorld;
+		static VDS::MusicState Told = VDS::MusicState::Menu;
+		if (ToldWorld.Get() == World && Told == State) return;
+		ToldWorld = World;
+		Told = State;
 		UE_LOG(LogTemp, Display, TEXT("[VDSMenu] Music: %s"), State == VDS::MusicState::Menu ? TEXT("menu")
 			: State == VDS::MusicState::Driving ? TEXT("driving") : TEXT("results"));
+#if VDS_HAS_MUSIC
+		if (UVDSMusicSubsystem* Music = World->GetSubsystem<UVDSMusicSubsystem>())
+		{
+			Music->SetScreen(State == VDS::MusicState::Menu ? EVDSMusicScreen::Menu
+				: State == VDS::MusicState::Driving ? EVDSMusicScreen::Driving : EVDSMusicScreen::Results);
+		}
+#endif
 	}
 }
 
@@ -1260,7 +1292,7 @@ void SVDSGameMenu::SetFocus(int32 Index)
 	Focus = Index;
 	if (Tiles[Index].Key != TEXT("quit")) bQuitArmed = false;
 	Owner->MenuFocus[static_cast<int32>(Owner->Flow.GetScreen())] = Tiles[Index].Key;
-	VDSMenuAudio::PlayMenuSound(TEXT("move"));
+	VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("move"));
 }
 
 void SVDSGameMenu::Navigate(VDS::MenuDirection Direction)
@@ -1269,7 +1301,7 @@ void SVDSGameMenu::Navigate(VDS::MenuDirection Direction)
 	// A stepped row keeps left and right for its value.
 	if (Tiles[Focus].Step && (Direction == VDS::MenuDirection::Left || Direction == VDS::MenuDirection::Right))
 	{
-		VDSMenuAudio::PlayMenuSound(TEXT("move"));
+		VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("move"));
 		const TFunction<void(int32)> Step = Tiles[Focus].Step;
 		Step(Direction == VDS::MenuDirection::Left ? -1 : 1);
 		return;
@@ -1293,7 +1325,7 @@ void SVDSGameMenu::Navigate(VDS::MenuDirection Direction)
 void SVDSGameMenu::Press(int32 Index)
 {
 	if (!Tiles.IsValidIndex(Index) || !Tiles[Index].Area.bEnabled || !Tiles[Index].Act) return;
-	VDSMenuAudio::PlayMenuSound(TEXT("select"));
+	VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("select"));
 	// A copy, as the screen may be rebuilt by it.
 	const TFunction<void()> Act = Tiles[Index].Act;
 	Act();
@@ -1303,7 +1335,7 @@ void SVDSGameMenu::Back()
 {
 	if (AVDSSandboxPlayerController* PC = Owner.Get())
 	{
-		VDSMenuAudio::PlayMenuSound(TEXT("back"));
+		VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("back"));
 		PC->MenuBack();
 	}
 }
@@ -1317,7 +1349,7 @@ void SVDSGameMenu::TypeCode(TCHAR Character)
 	int32 Found = INDEX_NONE;
 	if (!Owner.IsValid() || Code.Len() >= CodeLetters || !FString(Alphabet).FindChar(Typed, Found)) return;
 	Code.AppendChar(Typed);
-	VDSMenuAudio::PlayMenuSound(TEXT("tick"));
+	VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("tick"));
 	// A full, good code is one press from its job.
 	if (Code.Len() == CodeLetters && ReadTyped(CodeWithDash(Code)).Result == VDS::CodeResult::Good)
 	{
@@ -1352,7 +1384,7 @@ void SVDSGameMenu::PlaceAtPointer()
 {
 	FVector Origin, Direction;
 	if (!PointerRay(Origin, Direction)) return;
-	VDSMenuAudio::PlayMenuSound(TEXT("select"));
+	VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("select"));
 	Owner->PlaceFromView(Origin, Direction);
 	Rebuild();
 }
@@ -1361,7 +1393,7 @@ void SVDSGameMenu::RemoveAtPointer()
 {
 	FVector Origin, Direction;
 	if (!PointerRay(Origin, Direction)) return;
-	VDSMenuAudio::PlayMenuSound(TEXT("back"));
+	VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("back"));
 	Owner->RemoveFromView(Origin, Direction);
 	Rebuild();
 }
@@ -1571,7 +1603,7 @@ FReply SVDSGameMenu::OnMouseButtonUp(const FGeometry& MyGeometry, const FPointer
 	if (Tiles[Down].Step)
 	{
 		// The left half steps down, the right half up.
-		VDSMenuAudio::PlayMenuSound(TEXT("select"));
+		VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("select"));
 		const TFunction<void(int32)> Step = Tiles[Down].Step;
 		Step(At.X < Tiles[Down].Area.X + Tiles[Down].Area.W * 0.5f ? -1 : 1);
 	}
@@ -1644,13 +1676,13 @@ void SVDSGameMenu::Tick(const FGeometry& AllottedGeometry, const double InCurren
 		if (CountAge < CountSeconds && ResultTotal > 0.0 && CountAge >= NextTickAge)
 		{
 			NextTickAge = CountAge + 0.08f;
-			VDSMenuAudio::PlayMenuSound(TEXT("tick"));
+			VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("tick"));
 		}
 		if (CountAge >= CountSeconds && !bSounded)
 		{
 			bSounded = true;
-			if (MedalToSound > 0) VDSMenuAudio::PlayMenuSound(TEXT("medal"));
-			for (int32 i = 0; i < AimsToSound; ++i) VDSMenuAudio::PlayMenuSound(TEXT("aim"));
+			if (MedalToSound > 0) VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("medal"));
+			for (int32 i = 0; i < AimsToSound; ++i) VDSMenuAudio::PlayMenuSound(Owner.Get(), TEXT("aim"));
 		}
 	}
 

@@ -94,7 +94,7 @@ void AVDSSandboxPlayerController::ShowMenuScreen()
 	UGameViewportClient* Viewport = World ? World->GetGameViewport() : nullptr;
 	if (!Viewport) return;
 	const VDS::MenuScreen Screen = Flow.GetScreen();
-	VDSMenuAudio::SetMusicState(Flow.GetMusic());
+	VDSMenuAudio::SetMusicState(this, Flow.GetMusic());
 
 	if (Screen == VDS::MenuScreen::Drive)
 	{
