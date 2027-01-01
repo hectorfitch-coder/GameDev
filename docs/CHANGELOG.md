@@ -388,6 +388,7 @@
 - **Feel:** hits shake every camera and rumble the gamepad by their force. The view widens a little with speed.
 - **After a crash:** fragments stay on the road until the scene is reset, wrecks steam and smoke less after a while, and dragging metal sparks where it touches the ground. Sliding traffic near the camera smokes. Explosions leave a scorch mark, small fires and a rising column of smoke, and a car burning where it stands scorches the road under it. Oil and coolant lie as ragged wet patches that reflect the sky and lamps (`M_VDS_WetPatch`).
 - **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit] [record]` shows, pictures and times every effect and can record its sound, and `VDS.RecordAudio <seconds> <name>` records the sound.
+- **Checked on the laptop (DX11, low settings):** the effects test, a showcase crash and recorded play ran without errors or clipping. Effects cost 0.06 to 0.44 ms a frame, and puddles nothing measurable. Not checked: DX12, an RTX card, puddles from a real leak, and whether steam is loud enough beside the engine.
 
 ## 2027-01-01 (Traffic on the far carriageway; not compiled in Unreal yet)
 
@@ -453,3 +454,9 @@
 - Rain with effects High 58.4 ms, Medium 50.3, Low 45.3. Puddle mirror High 111.5 ms, Medium 86.5, Low 71.5; it is off by default.
 - Dusk and midnight skies tuned, and the dusk sun keeps its height. Near-road brightness is within 20% of the old look at golden hour, noon and dusk, and slightly over at midnight (27 against 22).
 - All 21 road layouts pass. The Motion blur, Colour grade, Sky and Puddle mirror rows step, save and reset.
+## 2027-01-01 (More gore, on three levels)
+
+- `vds.Gore`: 0 no blood, 1 blood (still the default), 2 more of it, and limbs come off, more easily than before. Nobody is hurt more or less at any level. The pause menu still offers only 0 and 1, so 2 is set in the console.
+- Bursts of drops that land and leave marks, ground marks from a sheet of 16 shapes, stains on cars, walls, clothing and drivers, tyre prints through pools, spurting stumps, bleeding limbs, some movement after landing, and a body-hit sound.
+- `VDS.GoreTest [quit]` shows the shapes, both levels, two people struck and two stains on the car, with pictures and frame times.
+- Native core tests, the importer test and the sound test pass. The C++ has not been compiled or run in Unreal. Run `import_crash_fx.py` in the editor to make the new sound, texture and materials.

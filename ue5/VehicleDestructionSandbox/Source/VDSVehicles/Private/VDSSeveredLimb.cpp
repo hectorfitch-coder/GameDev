@@ -1,4 +1,5 @@
 #include "VDSSeveredLimb.h"
+#include "VDSCrashFXSubsystem.h"
 #include "VDSRagdollComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -62,6 +63,30 @@ UStaticMeshComponent* AVDSSeveredLimb::AddWoundCap(USceneComponent* Parent, FNam
 		Cap->SetMaterial(0, Material);
 	}
 	return Cap;
+}
+
+void AVDSSeveredLimb::StartBleeding(float InGroundZ)
+{
+	BleedLeft = 3.0f;
+	GroundZ = InGroundZ;
+}
+
+void AVDSSeveredLimb::Bleed(float DeltaTime, UVDSCrashFXSubsystem& FX)
+{
+	if (BleedLeft <= 0.0f)
+	{
+		return;
+	}
+	BleedLeft -= DeltaTime;
+	BleedWait -= DeltaTime;
+	const FVector Velocity = Capsule->GetPhysicsLinearVelocity();
+	if (BleedWait <= 0.0f && Velocity.SizeSquared() > FMath::Square(150.0))
+	{
+		BleedWait = 0.05f;
+		// The cut is the capsule's lower end.
+		const FVector Cut = Capsule->GetComponentLocation() - Capsule->GetUpVector() * Capsule->GetScaledCapsuleHalfHeight();
+		FX.SpawnBloodDrip(Cut, Velocity * 0.6f, GroundZ);
+	}
 }
 
 AVDSSeveredLimb* AVDSSeveredLimb::Spawn(

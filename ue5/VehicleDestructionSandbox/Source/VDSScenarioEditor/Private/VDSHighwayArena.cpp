@@ -578,7 +578,7 @@ AVDSHighwayArena::AVDSHighwayArena()
 
 	// The same places and sizes as the visuals in BuildRoadStretch.
 	{
-		auto AddPersonOnly = [this](const FVector& WorldCentre, const FVector& Half)
+		auto AddPersonOnly = [this](const FVector& WorldCentre, const FVector& Half) -> UBoxComponent*
 		{
 			UBoxComponent* Box = CreateDefaultSubobject<UBoxComponent>(FName(*FString::Printf(TEXT("PersonOnlyCollider%d"), PersonOnlyColliders.Num())));
 			Box->SetupAttachment(RoadVisualMesh);
@@ -590,9 +590,10 @@ AVDSHighwayArena::AVDSHighwayArena()
 			Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 			Box->SetGenerateOverlapEvents(false);
 			PersonOnlyColliders.Add(Box);
+			return Box;
 		};
-		AddPersonOnly(FVector(RoadMidX, -HighwayHalfW - 480.0f, 8.0f), FVector(RoadHalfLen, 395.0f, 8.0f));
-		AddPersonOnly(FVector(RoadMidX, FarHalfW + 480.0f, 8.0f), FVector(RoadHalfLen, 395.0f, 8.0f));
+		AddPersonOnly(FVector(RoadMidX, -HighwayHalfW - 480.0f, 8.0f), FVector(RoadHalfLen, 395.0f, 8.0f))->ComponentTags.Add(VDSFootwayTag);
+		AddPersonOnly(FVector(RoadMidX, FarHalfW + 480.0f, 8.0f), FVector(RoadHalfLen, 395.0f, 8.0f))->ComponentTags.Add(VDSFootwayTag);
 		for (const float X : BridgeXs())
 		{
 			AddPersonOnly(FVector(X, BridgeCentreY, 702.0f), FVector(210.0f, BridgeHalfY, 18.0f));
@@ -1311,6 +1312,14 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 	}
 	bRoadBuilt = true;
 	BuildContraflow();
+
+	if (UVDSCrashFXSubsystem* FX = GetWorld() ? GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr)
+	{
+		// The footway drawn behind the near barrier has a gap of its own, as a slip road crosses it at an angle.
+		float FootMin = 0.0f, FootMax = 0.0f;
+		GetNearSideGap(RoadLayoutPreset, HighwayHalfW + 90.0f, HighwayHalfW + 420.0f, FootMin, FootMax);
+		FX->SetFootwayGap(FootMin, FootMax);
+	}
 
 	// Barrier collision matches what is drawn, gap included.
 	auto PlaceNearBarrier = [](UBoxComponent* Box, float X0, float X1)

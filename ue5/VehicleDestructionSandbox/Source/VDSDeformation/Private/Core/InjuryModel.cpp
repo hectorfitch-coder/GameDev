@@ -278,6 +278,11 @@ namespace VDS
 		DoneCuts = 0;
 	}
 
+	void InjuryModel::SetSeverEase(float Ease)
+	{
+		SeverEase = std::max(0.4f, std::min(1.0f, Ease));
+	}
+
 	void InjuryModel::Raise(BodyRegion Region, uint8_t Ais, float Metric, float PeakG, float PeakForceN)
 	{
 		RegionInjury& R = Regions[static_cast<int>(Region)];
@@ -287,7 +292,7 @@ namespace VDS
 		R.PeakForceN = std::max(R.PeakForceN, PeakForceN);
 	}
 
-	void InjuryModel::Sever(BodyRegion Region)
+	void InjuryModel::Sever(BodyRegion Region, bool bRaise)
 	{
 		LimbCut Cut;
 		uint8_t Ais = 3;
@@ -307,7 +312,10 @@ namespace VDS
 		RegionInjury& R = Regions[static_cast<int>(Region)];
 		R.bSevered = true;
 		R.bFractured = true;
-		R.Ais = std::max(R.Ais, Ais);
+		if (bRaise)
+		{
+			R.Ais = std::max(R.Ais, Ais);
+		}
 
 		// Nothing further down a limb that is already off can come off again.
 		LimbCut Parent = LimbCut::Count;
@@ -364,9 +372,9 @@ namespace VDS
 				Ais = 1;
 			}
 			Raise(Region, Ais, Load, 0.0f, Load);
-			if (Load >= 25000.0f * Tol)
+			if (Load >= 25000.0f * Tol * SeverEase)
 			{
-				Sever(Region);
+				Sever(Region, Load >= 25000.0f * Tol);
 			}
 			return;
 		}
@@ -491,9 +499,9 @@ namespace VDS
 			// Traumatic amputation: only an edge at extreme speed. No published force threshold exists,
 			// so these are closing speeds. Knee: Teresinski's mean for complete amputation. The rest are [E].
 			const float CutSpeed = bShin ? 25.6f : (bThigh ? 34.7f : (bUpperArm ? 36.0f : 28.0f));
-			if (Impact.bEdgeContact && DeltaV >= CutSpeed * Tol)
+			if (Impact.bEdgeContact && DeltaV >= CutSpeed * Tol * SeverEase)
 			{
-				Sever(Region);
+				Sever(Region, DeltaV >= CutSpeed * Tol);
 			}
 			break;
 		}

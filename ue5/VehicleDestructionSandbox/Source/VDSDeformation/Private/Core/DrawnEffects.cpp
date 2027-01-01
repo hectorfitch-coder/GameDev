@@ -112,14 +112,14 @@ namespace VDS
 			{
 			case '0': return "0313042413110003";
 			case '1': return "031410";
-			case '2': return "0314231220";
-			case '3': return "04241211200000";
+			case '2': return "0314230020";
+			case '3': return "042412211000";
 			case '4': return "140121 1310";
 			case '5': return "24040213211000";
-			case '6': return "1401102112";
+			case '6': return "140110211201";
 			case '7': return "042410";
 			case '8': return "1403211001231404";
-			case '9': return "2314031223 2310";
+			case '9': return "231403122310";
 			case '.': return "1011";
 			case 'k': return "0400 220120";
 			case 'm': return "000212101222 2220";

@@ -9,7 +9,7 @@ class AVDSDestructibleVehicle;
 class AVDSSeveredLimb;
 class UBoxComponent;
 class UDecalComponent;
-class UMaterialInterface;
+class UVDSCrashFXSubsystem;
 class UPhysicalMaterial;
 class UVDSDriverMeshComponent;
 class UVDSRagdollComponent;
@@ -31,7 +31,7 @@ struct FVDSInjurySummary
 /**
  * Finds people struck by vehicles, debris, wheels and shockwaves, keeps the number of
  * active ragdolls, loose limbs and blood decals within limits, and totals the injuries.
- * Console variable vds.Gore (default 1) turns off blood and dismemberment.
+ * Console variable vds.Gore: 0 no blood, 1 blood (default), 2 more of it, and limbs come off.
  */
 UCLASS()
 class VDSVEHICLES_API UVDSInjurySubsystem : public UTickableWorldSubsystem
@@ -55,15 +55,32 @@ public:
 
 	void AddBlood(const FVector& Pos, float RadiusCm);
 	void AddBloodSmear(const FVector& A, const FVector& B, float WidthCm);
-	/** Returns null if the material is missing or gore is off. */
-	UDecalComponent* AddBloodDecal(USceneComponent* Parent, FName Bone, const FVector& Location, const FRotator& Rotation, float SizeCm);
+	/**
+	 * Blood as a decal on a car, a wall or a person: one cell of the blood sheet. HalfCm is half its width, DepthCm
+	 * how far it reaches either way. Returns null if no material is installed or gore is off.
+	 */
+	UDecalComponent* AddStain(USceneComponent* Parent, FName Bone, const FVector& Location, const FRotator& Rotation,
+		float HalfCm, float DepthCm, int32 Cell);
+	/** The burst at the contact and the blood on the car. Normal points from the vehicle to the person. */
+	void BloodFromStrike(AVDSDestructibleVehicle* Vehicle, const FVector& Point, const FVector& Normal, const FVector& Velocity, float ClosingMps);
+	void AddCarStain(AVDSDestructibleVehicle* Vehicle, const FVector& Point, const FVector& Normal, const FVector& Travel, float SpeedMps, int32 Cell = -1);
+	/** On a wall, barrier or post. */
+	void AddSurfaceSplat(USceneComponent* Surface, const FVector& Point, const FVector& Normal, float SpeedMps);
+	/** True if this person may move about now: only a few do at once. */
+	bool TryStartTwitch(UVDSRagdollComponent* Person);
+	/** The nearest person still standing, or null. */
+	UVDSRagdollComponent* FindStandingPerson(const FVector& Near) const;
+	int32 GetDecalCount() const { return Decals.Num(); }
 	void RegisterLimb(AVDSSeveredLimb* Limb);
 	/** Removes loose limbs, marks and the summary. People are respawned by the arena. */
 	void ResetAll();
 
 	const FVDSInjurySummary& GetSummary() const { return Summary; }
 	UPhysicalMaterial* GetBodyPhysicalMaterial();
-	static bool IsGoreEnabled();
+	/** vds.Gore, held to 0..2. */
+	static int32 GoreLevel();
+	static bool IsGoreEnabled() { return GoreLevel() > 0; }
+	static bool CanSever() { return GoreLevel() >= 2; }
 	static void DescribeInjuries(const VDS::InjuryModel& Model, int32 MaxLines, TArray<FString>& OutLines);
 	static const TCHAR* StatusWord(VDS::Consciousness Status);
 
@@ -83,12 +100,27 @@ private:
 	void DetectStrikes(float DeltaTime);
 	void DetectRunOvers(float DeltaTime);
 	void UpdatePersonHulls();
+	void AddDriverBlood(AVDSDestructibleVehicle* Vehicle, UVDSDriverMeshComponent* Driver);
+	/** Wheels that roll through a pool leave a fading print. */
+	void UpdateTyrePrints(UVDSCrashFXSubsystem& FX);
+	void RemoveLimbs();
 	void ClearGore();
 	void RebuildSummary();
 
 	static constexpr int32 MaxActiveRagdolls = 8;
 	static constexpr int32 MaxLooseLimbs = 6;
-	static constexpr int32 MaxDecals = 24;
+	static constexpr int32 MaxDecalsLow = 24;
+	static constexpr int32 MaxDecalsFull = 56;
+	static constexpr int32 MaxTwitching = 3;
+	static constexpr int32 MaxTyreTrails = 4;
+
+	struct FTyreTrail
+	{
+		TWeakObjectPtr<AVDSDestructibleVehicle> Vehicle;
+		/** Where each wheel's last print ended, and how far it still prints. */
+		FVector Last[4];
+		float LeftCm[4] = {};
+	};
 
 	TArray<FMover> Movers;
 	TArray<TWeakObjectPtr<UVDSRagdollComponent>> People;
@@ -98,8 +130,13 @@ private:
 	TWeakObjectPtr<UVDSDriverMeshComponent> PlayerDriver;
 	FVDSInjurySummary Summary;
 	bool bSummaryDirty = false;
-	bool bGoreWasEnabled = true;
+	int32 GoreLevelSeen = 1;
 	bool bHullsOn = false;
+	TArray<TWeakObjectPtr<UVDSRagdollComponent>> Twitching;
+	FTyreTrail TyreTrails[MaxTyreTrails];
+	/** Kept between checks, so that none allocates. */
+	TArray<FVector4> Pools;
+	float TyreSeconds = 0.0f;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSSeveredLimb>> Limbs;
@@ -108,10 +145,5 @@ private:
 	TArray<TObjectPtr<UDecalComponent>> Decals;
 
 	UPROPERTY()
-	TObjectPtr<UMaterialInterface> DecalMaterial;
-
-	UPROPERTY()
 	TObjectPtr<UPhysicalMaterial> BodyPhysicalMaterial;
-
-	bool bDecalMaterialTried = false;
 };
