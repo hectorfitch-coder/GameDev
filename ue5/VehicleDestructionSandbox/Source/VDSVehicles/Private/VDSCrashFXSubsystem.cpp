@@ -501,7 +501,7 @@ namespace
 		{
 			const FVector Normal = (FVector::UpVector * 0.4f - Side).GetSafeNormal();
 			const FVector Velocity = Side * (DeltaVMps * 60.0f);
-			FX->SpawnSparkBurst(Pos, Normal, Velocity, FMath::Clamp(static_cast<int32>(DeltaVMps * 2.8f), 8, 48), 1.2f);
+			FX->SpawnSparkBurst(Pos, Normal, Velocity, VDS::ImpactSparkCount(DeltaVMps, DeltaVMps * 0.6f), 1.0f);
 			for (int32 i = 0; i < FMath::Clamp(static_cast<int32>(DeltaVMps / 3.0f), 2, 6); ++i)
 			{
 				FX->SpawnSmokePuff(Pos + FMath::VRand() * 35.0f, FVector(0.0f, 0.0f, 80.0f), FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, 1.2f);
@@ -572,7 +572,7 @@ namespace
 			}
 			else if (Step == 7)
 			{
-				for (int32 i = 0; i < Due; ++i) FX->SpawnSparkBurst(Along + FVector(0.0f, 0.0f, 10.0f), FVector::UpVector, Side * 700.0f, 3, 0.7f);
+				for (int32 i = 0; i < Due; ++i) FX->SpawnScrapeSparks(Along, FVector::UpVector, Side * 1200.0f, 3);
 				FX->ReportLoop(FX, EVDSSound::MetalScrape, Along, 0.7f, 1.0f);
 			}
 			else if (Step == 8 || Step == 10)
@@ -2442,8 +2442,8 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 		const float AgeFrac = P.Age / P.Lifetime;
 		const float LifeFrac = 1.0f - AgeFrac;
 		const FVector VelDir = P.Vel.GetSafeNormal();
-		// As long as the spark travels while a camera's shutter is open for 1/20 s, or 1/30 s drawn thin.
-		const float TailLen = bSparkStreak ? FMath::Clamp(static_cast<float>(P.Vel.Size()) / 20.0f, 8.0f, 160.0f)
+		// As long as the spark travels while a camera's shutter is open for 1/45 s, or 1/30 s drawn thin.
+		const float TailLen = bSparkStreak ? FMath::Clamp(static_cast<float>(P.Vel.Size()) / 45.0f, 3.0f, 80.0f)
 			: FMath::Clamp(static_cast<float>(P.Vel.Size()) / 30.0f, 6.0f, 130.0f);
 		const FVector Head = P.Pos;
 		const FVector Tail = P.Pos - (VelDir.IsNearlyZero() ? FVector::UpVector : VelDir) * TailLen;
@@ -2451,18 +2451,23 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 		FVector Side = FVector::CrossProduct(VelDir, ToCam).GetSafeNormal();
 		if (Side.IsNearlyZero()) Side = FVector::RightVector;
 		// Temporal anti-aliasing averages away a line only a pixel wide, however bright: the streak material
-		// gets 3 pixels at the head and 2 at the tail. The old one keeps 1.2.
-		const float Pixel = static_cast<float>(FVector::Dist(CamLoc, P.Pos)) * PixelPerCm;
-		const FVector TailSide = Side * (bSparkStreak ? FMath::Max(0.5f, Pixel) : FMath::Max(0.6f * 0.4f, 0.6f * Pixel));
-		Side *= bSparkStreak ? FMath::Max(1.0f, 1.5f * Pixel) : FMath::Max(0.6f, 0.6f * Pixel);
+		// gets 3 pixels at the head and 2 at the tail, each for its own distance. The old one keeps 1.2. A spark is
+		// a speck under a millimetre across, so close to the camera it stays nearly as thin.
+		const float Pixel = static_cast<float>(FVector::Dist(CamLoc, Head)) * PixelPerCm;
+		const float TailPixel = static_cast<float>(FVector::Dist(CamLoc, Tail)) * PixelPerCm;
+		const FVector TailSide = Side * (bSparkStreak ? FMath::Max(0.03f, TailPixel) : FMath::Max(0.03f, 0.6f * TailPixel));
+		Side *= bSparkStreak ? FMath::Max(0.06f, 1.5f * Pixel) : FMath::Max(0.06f, 0.6f * Pixel);
+		// Right at the lens it would still be a bar across the picture.
+		const float Near = FMath::Clamp((static_cast<float>(FMath::PointDistToSegment(CamLoc, Head, Tail)) - 20.0f) / 40.0f, 0.0f, 1.0f);
+		if (Near <= 0.0f) continue;
 
 		// Cools from white through orange to a dull red.
 		const FLinearColor Hot = (AgeFrac < 0.2f)
 			? FMath::Lerp(FLinearColor(1.0f, 0.95f, 0.82f), P.Color, AgeFrac / 0.2f)
 			: FMath::Lerp(P.Color, FLinearColor(0.45f, 0.05f, 0.01f), (AgeFrac - 0.2f) / 0.8f);
 		// The streak material fades by alpha alone, after a full first 40%. The old one fades its colour too.
-		const float Glow = bSparkStreak ? 1.0f : 0.4f + 0.6f * LifeFrac;
-		const float Fade = bSparkStreak ? FMath::Clamp(LifeFrac / 0.6f, 0.0f, 1.0f) : LifeFrac;
+		const float Glow = bSparkStreak ? 0.5f : 0.4f + 0.6f * LifeFrac;
+		const float Fade = Near * (bSparkStreak ? FMath::Clamp(LifeFrac / 0.6f, 0.0f, 1.0f) : LifeFrac);
 		const FLinearColor Col(Hot.R * Glow, Hot.G * Glow, Hot.B * Glow, Fade);
 		const FLinearColor TailCol(Hot.R * Glow * 0.5f, Hot.G * Glow * 0.25f, 0.02f, 0.0f);
 
@@ -3784,16 +3789,18 @@ void UVDSCrashFXSubsystem::SpawnScrapeSparks(const FVector& OnGround, const FVec
 void UVDSCrashFXSubsystem::EmitSparks(AVDSCrashFXActor& Actor, const FVector& WorldPos, const FVector& Norm, const FVector& BaseVel,
 	int32 Count, int32 Spawned, float SpeedScale, float GroundZ)
 {
+	const FVector Along = FVector::VectorPlaneProject(BaseVel, Norm);
 	for (int32 i = 0; i < Spawned; ++i)
 	{
+		// Torn off by the rubbing, so they fly on along the surface the way the metal slid, each slower than it, and
+		// only a little off it.
 		const FVector RandDir = FMath::VRandCone(Norm + FVector(0.0f, 0.0f, 0.35f), FMath::DegreesToRadians(72.0f));
-		const float Speed = FMath::FRandRange(380.0f, 1280.0f) * SpeedScale;
-		const FVector Vel = BaseVel * 0.25f + RandDir * Speed;
+		const FVector Vel = Along * FMath::FRandRange(0.25f, 0.75f) + RandDir * (FMath::FRandRange(120.0f, 600.0f) * SpeedScale);
 		const FLinearColor Col = (i % 3 == 0)
 			? FLinearColor(1.0f, 0.72f, 0.30f, 1.0f)
 			: FLinearColor(1.0f, 0.50f, 0.10f, 1.0f);
 		// A heavy burst leaves a few embers that skitter on.
-		const bool bLong = Count >= 20 && i % 8 == 0;
+		const bool bLong = Count >= 10 && i % 8 == 0;
 		const float Life = bLong ? FMath::FRandRange(1.0f, 1.8f) : FMath::FRandRange(0.22f, 0.62f);
 		Actor.AddSpark(WorldPos + Norm * 6.0f, Vel, Col, Life, GroundZ);
 	}
@@ -3879,7 +3886,7 @@ void UVDSCrashFXSubsystem::SpawnExplosion(const FVector& Pos, float RadiusCm)
 			FLinearColor(0.42f, 0.36f, 0.30f, 0.6f), 70.0f, Radius * 0.55f, FMath::FRandRange(1.2f, 2.2f));
 	}
 	const FVector Above = Pos + FVector(0.0f, 0.0f, 40.0f);
-	SpawnSparkBurst(Above, FVector::UpVector, FVector::ZeroVector, 50, 1.4f);
+	SpawnSparkBurst(Above, FVector::UpVector, FVector::ZeroVector, 24, 2.5f);
 	SpawnBits(Above, FVector::ZeroVector, FVector::UpVector, 70, FLinearColor(0.03f, 0.028f, 0.025f), 2.5f, 8.0f, Radius * 1.5f);
 	// The glow of the fireball on the road first, then the flash, so that the flash does not take the glow's light.
 	// Flash() raises the light by VDSFlashLiftCm.

@@ -755,6 +755,10 @@ namespace
 		Check(VDS::ScrapeSparkCount(0.0f) == 3 && VDS::ScrapeSparkCount(15.0f) == 3, "A slow scrape throws 3 sparks");
 		Check(VDS::ScrapeSparkCount(100.0f) == 10 && VDS::ScrapeSparkCount(300.0f) == 10, "A fast scrape throws 10 sparks");
 		Check(VDS::ScrapeSparkCount(57.5f) > 5 && VDS::ScrapeSparkCount(57.5f) < 8, "Sparks rise with speed");
+		Check(VDS::ImpactSparkCount(4.0f, 2.0f) == 0, "A light bump throws no sparks");
+		Check(VDS::ImpactSparkCount(19.0f, 2.0f) >= 1 && VDS::ImpactSparkCount(19.0f, 2.0f) <= 5, "A square hit throws a few");
+		Check(VDS::ImpactSparkCount(5.0f, 25.0f) > 2 * VDS::ImpactSparkCount(19.0f, 2.0f), "A fast slide throws more than a square hit");
+		Check(VDS::ImpactSparkCount(100.0f, 100.0f) == 18 && VDS::ImpactSparkCount(-5.0f, -5.0f) == 0, "Impact sparks keep to their limits");
 
 		const VDS::WreckSmoke Fresh = VDS::WreckSmokeAt(20.0f);
 		Check(Fresh.Rate == 1.0f && Fresh.Size == 1.0f && Fresh.Opacity == 1.0f, "A wreck smokes in full for 20 s");

@@ -2948,9 +2948,9 @@ void AVDSDestructibleVehicle::UpdateScrapeSparks(float DeltaSeconds, UVDSCrashFX
 	{
 		ScrapeSparkAccum = 0.0f;
 		const int32 Count = VDS::ScrapeSparkCount(SpeedKmh);
-		// The rims on the ground share one throw between them, and each has at least 2.
+		// The rims on the ground share half a throw, as alloy hardly sparks: it is the steel behind it that does.
 		const int32 Rims = static_cast<int32>(FMath::CountBits(static_cast<uint32>(RimContactMask)));
-		const int32 PerRim = FMath::Max(2, Count / FMath::Max(1, Rims));
+		const int32 PerRim = FMath::Max(1, Count / (2 * FMath::Max(1, Rims)));
 		for (int32 i = 0; i < 4; ++i)
 		{
 			if (RimContactMask & (1 << i))
@@ -3228,10 +3228,8 @@ void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVec
 		if (DeltaVMps > 2.2f)
 		{
 			const FVector Velocity = ChassisBox->GetPhysicsLinearVelocity();
-			// Scraping along a surface throws far more sparks than meeting it head on.
 			const float AlongMps = static_cast<float>(FVector::VectorPlaneProject(Velocity, Normal.GetSafeNormal()).Size()) * 0.01f;
-			const int32 SparkCount = FMath::Clamp(static_cast<int32>(DeltaVMps * 2.0f + AlongMps * 0.8f), 8, 48);
-			FX->SpawnSparkBurst(Point, Normal, Velocity, SparkCount, 1.0f + FMath::Min(AlongMps / 50.0f, 0.5f));
+			FX->SpawnSparkBurst(Point, Normal, Velocity, VDS::ImpactSparkCount(DeltaVMps, AlongMps), 1.0f);
 
 			const int32 Puffs = FMath::Clamp(2 + static_cast<int32>((DeltaVMps - 2.2f) / 3.0f), 2, 6);
 			for (int32 i = 0; i < Puffs; ++i)

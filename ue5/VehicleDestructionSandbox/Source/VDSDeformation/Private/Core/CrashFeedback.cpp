@@ -340,6 +340,13 @@ namespace VDS
 		return 3 + static_cast<int>(7.0f * Share + 0.5f);
 	}
 
+	int ImpactSparkCount(float DeltaVMps, float SlideMps)
+	{
+		const float Slide = FeedbackClamp((FeedbackPositive(SlideMps) - 4.5f) * 0.6f, 0.0f, 13.0f);
+		const float Crush = FeedbackClamp((FeedbackPositive(DeltaVMps) - 6.0f) * 0.3f, 0.0f, 5.0f);
+		return static_cast<int>(Slide + Crush + 0.5f);
+	}
+
 	WreckSmoke WreckSmokeAt(float Seconds)
 	{
 		const float Calm = FeedbackClamp((FeedbackPositive(Seconds) - 20.0f) / 40.0f, 0.0f, 1.0f);

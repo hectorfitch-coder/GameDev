@@ -219,6 +219,12 @@ namespace VDS
 	/** Sparks from bodywork or a rim dragging, each time they are thrown: 3 at 15 km/h to 10 at 100. */
 	VDS_CORE_API int ScrapeSparkCount(float SpeedKmh);
 
+	/**
+	 * Sparks from one blow between a car and something hard, 0 to 18. Steel sparks by rubbing at about 10 mph or more,
+	 * so most come from how fast the surfaces slide past each other, and a square hit gives a few at most.
+	 */
+	VDS_CORE_API int ImpactSparkCount(float DeltaVMps, float SlideMps);
+
 	/** What a damaged car's steam or smoke has come to, as shares of what it was at first. */
 	struct WreckSmoke
 	{
