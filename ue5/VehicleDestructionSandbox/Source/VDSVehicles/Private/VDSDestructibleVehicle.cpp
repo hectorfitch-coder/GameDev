@@ -2890,7 +2890,7 @@ void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector L
 	// Most of a broken pane is small fragments, which cost next to nothing.
 	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
 	{
-		FX->SpawnBits(BaseLoc, BaseVel, FVector::UpVector, 45, UVDSCrashFXSubsystem::GlassColour, 1.0f, 3.0f, 260.0f);
+		FX->SpawnGlassBurst(BaseLoc, BaseVel, 45);
 	}
 
 	// Each shard is a physics actor, so limit how many a multi-car hit can spawn in one frame.

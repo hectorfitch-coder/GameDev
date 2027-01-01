@@ -132,7 +132,7 @@ public:
 	bool AddBlast(const FVector& Pos, float RadiusCm);
 	/** False once a fire burning here already has all the flames it may. */
 	bool HasRoomForFlame(const FVector& Pos) const;
-	void Flash(const FVector& Pos, float Scale);
+	void Flash(const FVector& Pos, float Scale, float Seconds = 0.12f);
 	/** The height of the road or other scenery below a point struck, whose surface faces Normal. */
 	float TraceGroundZ(const FVector& Pos, const FVector& Normal) const;
 	/** The same, saying whether anything was found. */
@@ -298,7 +298,7 @@ private:
 	static constexpr int32 BlastsPerExplosion = 7;
 	static constexpr int32 MaxFlamesAFire = 18;
 	static constexpr int32 MaxLoopVoices = 8;
-	static constexpr int32 FlashLights = 2;
+	static constexpr int32 FlashLights = 3;
 
 	TArray<FSparkParticle> Sparks;
 	TArray<FSmokeParticle> Smoke;
@@ -315,8 +315,9 @@ private:
 	TArray<int32> FlameIndices;
 	TArray<FLoopReport> LoopReports;
 	FLoopVoice Voices[MaxLoopVoices];
-	float FlashLeft[FlashLights] = { 0.0f, 0.0f };
-	float FlashScale[FlashLights] = { 0.0f, 0.0f };
+	float FlashLeft[FlashLights] = {};
+	float FlashScale[FlashLights] = {};
+	float FlashSeconds[FlashLights] = {};
 	double LastRealSeconds = 0.0;
 	float LastDilation = 1.0f;
 	// Quads that each pooled mesh section was created with.
@@ -340,6 +341,7 @@ private:
 	bool bSmokeWithFlames = false;
 	bool bBlastFlipbook = false;
 	bool bBitsGlint = false;
+	bool bSparkStreak = false;
 	/** Seconds for which either exposure speed is still overridden. */
 	float ExposureLeft = 0.0f;
 	int32 BloodWriteIndex = 0;
@@ -452,7 +454,10 @@ public:
 
 	/** Small flat fragments that fly, bounce and lie on the ground for a while. */
 	void SpawnBits(const FVector& Pos, const FVector& BaseVel, const FVector& Normal, int32 Count, const FLinearColor& Colour,
-		float SizeMin, float SizeMax, float SpreadCmS);
+		float SizeMin, float SizeMax, float SpreadCmS, float ClumpShare = 0.0f);
+
+	/** The fragments of a broken window: small ones, and a few larger clumps that fly further. */
+	void SpawnGlassBurst(const FVector& Pos, const FVector& BaseVel, int32 Count);
 
 	/** A short light where something struck or blew up. */
 	void FlashAt(const FVector& WorldPos, float Scale = 1.0f);

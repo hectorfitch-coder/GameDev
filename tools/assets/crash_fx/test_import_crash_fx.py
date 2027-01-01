@@ -143,7 +143,7 @@ def script_names():
 def main():
     s = script_names()
     loops, shots, cues = s["LOOP_BANKS"], s["ONE_SHOT_BANKS"], s["UI_CUES"]
-    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip", "SmokeFlameFlip")]
+    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip", "SmokeFlameFlip", "SparkStreak")]
 
     with tempfile.TemporaryDirectory() as root:
         wavs, tex = os.path.join(root, "wavs"), os.path.join(root, "tex")
@@ -203,7 +203,22 @@ def main():
         assert graph(materials[1]) <= graph(materials[5]), graph(materials[1]) - graph(materials[5])
         emissive = {t for t in materials for source, _, target, pin in good.links
                     if target is None and source.path == t and pin.endswith("MP_EMISSIVE_COLOR")}
-        assert emissive == {materials[1], materials[4], materials[5]}
+        assert emissive == {materials[1], materials[4], materials[5], materials[6]}
+        # Only flames fade towards their foot, by the height in UV2.y. The explosion does not.
+        footed = {t.path for source, _, t, _ in good.links
+                  if t and t.kind == "ComponentMask" and t.props["g"] and source.kind == "TextureCoordinate"
+                  and source.props["coordinate_index"] == 2}
+        assert footed == {materials[1], materials[5]}, footed
+        fades = {source.path: source.props["fade_distance_default"] for source, _, target, _ in good.links
+                 if target is None and source.kind == "DepthFade"}
+        assert fades == {materials[0]: 60.0, materials[1]: 60.0, materials[4]: 150.0, materials[5]: 60.0}, fades
+        glows = {path: sorted(source.props["r"] for source, _, target, _ in good.links
+                              if target and target.path == path and source.kind == "Constant" and source.props["r"] in (1.5, 3.0))
+                 for path in (materials[1], materials[4], materials[5])}
+        assert glows == {materials[1]: [1.5], materials[4]: [3.0], materials[5]: [1.5]}, glows
+        spark = good.assets[materials[6]].props
+        assert spark["shading_model"] == "MaterialShadingModel.MSM_UNLIT" and spark["blend_mode"] == "BlendMode.BLEND_ADDITIVE"
+        assert spark["two_sided"] is True and spark["enable_responsive_aa"] is True
         # A glint is a smoother, shinier fragment, not a light of its own.
         bits = {pin.split(".")[-1]: source for source, _, target, pin in good.links
                 if target is None and source.path == materials[2]}

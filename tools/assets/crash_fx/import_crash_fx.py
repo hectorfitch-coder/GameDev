@@ -2,7 +2,7 @@
 import_crash_fx.py
 
 UE 5.9 Editor Python: imports the crash sounds and the smoke and fire flipbooks,
-and builds the six materials that draw them. Touches no other asset and no config.
+and builds the seven materials that draw them. Touches no other asset and no config.
 
     UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=<this file>
 
@@ -48,7 +48,9 @@ UI_CUES = ("CountdownTick", "BlastReady", "TargetHit", "ResultNone", "ResultBron
            "ResultSilver", "ResultGold", "ResultPlatinum")
 
 IMAGE_EXTS = (".tga", ".png", ".tif", ".tiff", ".exr")
-FLAME_GLOW = 3.0  # how much brighter than its own colour the hottest part of a flame is
+# How much brighter than its own colour the hottest part is.
+FLAME_GLOW = 1.5
+EXPLOSION_GLOW = 3.0
 
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 MAT_LIB = unreal.MaterialEditingLibrary
@@ -316,18 +318,25 @@ def smoke_look(mat, texture):
     return base, multiply(mat, firmed, vc, -250, 100, b_out=ALPHA)
 
 
-def flame_look(mat, texture):
+def flame_look(mat, texture, glow, base_fade):
     """A flame's own light, brighter where hotter, and its opacity before the depth fade."""
     colour, alpha = flipbook(mat, texture)
     red, green, blue = (channel(mat, colour, name, -450, -550 + i * 80) for i, name in enumerate("rgb"))
     hottest = binary(mat, unreal.MaterialExpressionMax,
                      binary(mat, unreal.MaterialExpressionMax, red, green, -320, -550), blue, -220, -500)
-    gain = binary(mat, unreal.MaterialExpressionAdd, multiply(mat, hottest, constant(mat, FLAME_GLOW, -220, -380), -120, -450),
+    gain = binary(mat, unreal.MaterialExpressionAdd, multiply(mat, hottest, constant(mat, glow, -220, -380), -120, -450),
                   constant(mat, 1.0, -120, -340), -40, -400)
     emissive = multiply(mat, colour, gain, -50, -150)
     # The particle comes and goes by vertex alpha. The vertex colour is not used.
     vc = node(mat, unreal.MaterialExpressionVertexColor, -600, -350)
-    return emissive, multiply(mat, alpha, vc, -350, 100, b_out=ALPHA)
+    opacity = multiply(mat, alpha, vc, -350, 100, b_out=ALPHA)
+    if base_fade:
+        # The sheet's flames end in a flat foot: fade it in over the lowest fifth of the quad (UV2.y), squared.
+        height = channel(mat, uv(mat, 2, -600, 600), "g", -450, 600)
+        rise = node(mat, unreal.MaterialExpressionClamp, -250, 600, min_default=0.0, max_default=1.0)
+        link(multiply(mat, height, constant(mat, 5.0, -450, 680), -350, 600), OUT, rise, ("", "Input"))
+        opacity = multiply(mat, opacity, multiply(mat, rise, rise, -150, 600), -50, 200)
+    return emissive, opacity
 
 
 def lit_translucent(mat):
@@ -337,8 +346,8 @@ def lit_translucent(mat):
     output(constant(mat, 0.95, -350, -100), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
 
 
-def faded_opacity(mat, opacity):
-    output(depth_fade(mat, 60.0, opacity, -150, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
+def faded_opacity(mat, opacity, distance_cm=60.0):
+    output(depth_fade(mat, distance_cm, opacity, -150, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
 
 
 def build_smoke_flip(mat, texture):
@@ -348,12 +357,37 @@ def build_smoke_flip(mat, texture):
     faded_opacity(mat, opacity)
 
 
-def build_flame_flip(mat, texture):
+def unlit_flames(mat, texture, glow, base_fade, fade_cm):
     """Fire and explosions: their own colours, covering what is behind them."""
     setup(mat, unreal.MaterialShadingModel.MSM_UNLIT, unreal.BlendMode.BLEND_TRANSLUCENT)
-    emissive, opacity = flame_look(mat, texture)
+    emissive, opacity = flame_look(mat, texture, glow, base_fade)
     output(emissive, OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-    faded_opacity(mat, opacity)
+    faded_opacity(mat, opacity, fade_cm)
+
+
+def build_flame_flip(mat, texture):
+    unlit_flames(mat, texture, FLAME_GLOW, True, 60.0)
+
+
+def build_explosion_flip(mat, texture):
+    # Wider and softer where it meets the ground, which it sits on. Its sheet has no flat foot.
+    unlit_flames(mat, texture, EXPLOSION_GLOW, False, 150.0)
+
+
+def build_spark_streak(mat):
+    """Additive streaks, bright down the middle (UV0.x is across), kept sharp by responsive anti-aliasing."""
+    setup(mat, unreal.MaterialShadingModel.MSM_UNLIT, unreal.BlendMode.BLEND_ADDITIVE)
+    set_prop(mat, ("enable_responsive_aa",), True)
+    across = channel(mat, uv(mat, 0, -900, 100), "r", -750, 100)
+    other_side = node(mat, unreal.MaterialExpressionOneMinus, -600, 180)
+    link(across, OUT, other_side, ("", "Input"))
+    nearest = binary(mat, unreal.MaterialExpressionMin, across, other_side, -450, 100)
+    profile = multiply(mat, nearest, constant(mat, 2.0, -450, 200), -350, 100)
+    soft = multiply(mat, profile, profile, -250, 100)
+    vc = node(mat, unreal.MaterialExpressionVertexColor, -600, -200)
+    bright = multiply(mat, vc, constant(mat, 30.0, -450, -120), -300, -200, a_out=RGB)
+    output(multiply(mat, bright, soft, -150, -100), OUT, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    output(vc, ALPHA, unreal.MaterialProperty.MP_OPACITY)
 
 
 def build_smoke_flame_flip(mat, smoke_texture, flame_texture):
@@ -361,7 +395,7 @@ def build_smoke_flame_flip(mat, smoke_texture, flame_texture):
     and 1 for a flame. Smoke looks as in M_VDS_SmokeFlip; a flame is black to the lights and glows."""
     lit_translucent(mat)
     base, smoke_opacity = smoke_look(mat, smoke_texture)
-    emissive, flame_opacity = flame_look(mat, flame_texture)
+    emissive, flame_opacity = flame_look(mat, flame_texture, FLAME_GLOW, True)
     kind = channel(mat, uv(mat, 3, -500, 500), "r", -350, 500)
     smoke = node(mat, unreal.MaterialExpressionOneMinus, -250, 450)
     link(kind, OUT, smoke, ("", "Input"))
@@ -442,10 +476,11 @@ def build_material(mat_name, builder, *args):
 MATERIALS = {
     "M_VDS_SmokeFlip": (build_smoke_flip, ("smoke",)),
     "M_VDS_FlameFlip": (build_flame_flip, ("fire",)),
-    "M_VDS_ExplosionFlip": (build_flame_flip, ("explosion",)),
+    "M_VDS_ExplosionFlip": (build_explosion_flip, ("explosion",)),
     "M_VDS_SmokeFlameFlip": (build_smoke_flame_flip, ("smoke", "fire")),
     "M_VDS_CrashBits": (build_crash_bits, ()),
     "M_VDS_SkidMark": (build_skid_mark, ()),
+    "M_VDS_SparkStreak": (build_spark_streak, ()),
 }
 
 
@@ -482,7 +517,7 @@ def main():
                 fail(f"{key} flipbook: {e}")
 
     for mat_name, (builder, keys) in MATERIALS.items():
-        if not (everything or mat_name in only or (books and mat_name != "M_VDS_SkidMark")):
+        if not (everything or mat_name in only or (books and (keys or mat_name == "M_VDS_CrashBits"))):
             continue
         # Without its texture a material is not touched: the game then keeps what it had.
         if any(key in imported and imported[key] is None for key in keys):

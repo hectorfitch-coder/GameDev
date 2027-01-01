@@ -118,7 +118,9 @@ namespace
 	constexpr int32 VDSBlastFlipRows = 5;
 
 	constexpr float VDSFlashCandelas = 1500.0f;
-	constexpr float VDSFireCandelas = 350.0f;
+	constexpr float VDSFireCandelas = 60.0f; // the low sun gives the road only about 1 lux
+	constexpr float VDSFlashSeconds = 0.12f;
+	constexpr float VDSFlashLiftCm = 80.0f;
 
 	/** How long the slow adaptation to brightness outlasts a flash or explosion, and the quick return after that. */
 	constexpr float VDSExposureUpSeconds = 0.5f;
@@ -167,7 +169,8 @@ namespace
 			{
 				UV0.Add(FrameA[k]);
 				UV1.Add(FrameB[k]);
-				UV2.Add(FVector2D(Blend, 0.0f));
+				// UV2.y is the height within the quad, whose last two corners are the top ones.
+				UV2.Add(FVector2D(Blend, k < 2 ? 0.0f : 1.0f));
 				UV3.Add(FVector2D(Kind, 0.0f));
 			}
 		}
@@ -255,7 +258,8 @@ namespace
 		const float HalfWidth = Size * (bBall ? 0.5f : 0.375f);
 		const FVector Along = View.Upright * Cos + View.Sideways * Sin;
 		const FVector Across = (View.Sideways * Cos - View.Upright * Sin) * HalfWidth;
-		const FVector Bottom = F.Pos - Along * (bBall ? HalfWidth * 2.0f : Size * 0.25f);
+		// A flame's foot is below its place by more than shows, as the material fades its lowest fifth.
+		const FVector Bottom = F.Pos - Along * (bBall ? HalfWidth * 2.0f : Size * 0.4f);
 		const FVector Top = Bottom + Along * (HalfWidth * 4.0f);
 		// Only alpha is used: the sheet has its own colours.
 		const float Alpha = FMath::Clamp(T * 6.0f, 0.0f, 1.0f) * FMath::Pow(FMath::Max(1.0f - T, 0.0f), 0.8f)
@@ -426,7 +430,9 @@ namespace
 			case 3: Hit(FX, Pos, 18.0f); break;
 			case 4: Hit(FX, Pos, 9.0f, true); break; // as hard as Medium, to compare the two
 			case 5:
-				FX->SpawnBits(Pos, Side * 200.0f, FVector::UpVector, 90, UVDSCrashFXSubsystem::GlassColour, 1.0f, 3.0f, 260.0f);
+				// As a window breaks in the game: the burst and the pale puff.
+				FX->SpawnGlassBurst(Pos, Side * 200.0f, 45);
+				FX->SpawnSmokePuff(Pos, FVector(0.0f, 0.0f, 95.0f), FLinearColor(0.88f, 0.92f, 0.96f, 0.52f), 32.0f, 130.0f, 1.0f);
 				FX->PlayGlassShatterSound(Pos);
 				break;
 			case 9: FX->PlayTyreBlowoutSound(Pos); break;
@@ -714,7 +720,12 @@ void AVDSCrashFXActor::ApplyMaterials()
 	}
 	bMaterialsApplied = true;
 	const TCHAR* Fallback = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
-	SparkMat  = LoadFXMat(TEXT("/Game/Materials/M_VDS_Spark.M_VDS_Spark"), Fallback);
+	SparkMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SparkStreak.M_VDS_SparkStreak"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	bSparkStreak = SparkMat != nullptr;
+	if (!SparkMat)
+	{
+		SparkMat = LoadFXMat(TEXT("/Game/Materials/M_VDS_Spark.M_VDS_Spark"), Fallback);
+	}
 	SmokeMat  = LoadFXMat(TEXT("/Game/Materials/M_VDS_Smoke.M_VDS_Smoke"), Fallback);
 	SkidMat   = LoadFXMat(TEXT("/Game/Materials/M_VDS_SkidMark.M_VDS_SkidMark"), Fallback);
 	PuddleMat = LoadFXMat(TEXT("/Game/Materials/M_VDS_FluidPuddle.M_VDS_FluidPuddle"), Fallback);
@@ -746,6 +757,7 @@ void AVDSCrashFXActor::ApplyMaterials()
 	if (!bWarned)
 	{
 		bWarned = true;
+		if (!bSparkStreak) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_SparkStreak is missing, so the sparks are the thin kind."));
 		if (!bSmokeFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_SmokeFlip is missing, so the smoke is the plain kind."));
 		if (!bFireFlipbook && !bSmokeWithFlames) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_FlameFlip is missing, so the fire is the plain kind."));
 		if (!bBlastFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_ExplosionFlip is missing, so explosions are made of fireballs."));
@@ -812,7 +824,7 @@ void AVDSCrashFXActor::AddBit(const FVector& Pos, const FVector& Vel, const FLin
 	B.GroundZ = GroundZ;
 	B.Rotation = FRotator(FMath::FRandRange(-180.0f, 180.0f), FMath::FRandRange(-180.0f, 180.0f), FMath::FRandRange(-180.0f, 180.0f));
 	B.Spin = FRotator(FMath::FRandRange(-720.0f, 720.0f), FMath::FRandRange(-360.0f, 360.0f), FMath::FRandRange(-720.0f, 720.0f));
-	B.bGlint = Color.Equals(UVDSCrashFXSubsystem::GlassColour) && FMath::FRand() < 0.2f;
+	B.bGlint = Color.Equals(UVDSCrashFXSubsystem::GlassColour) && FMath::FRand() < 0.35f;
 	Bits.Add(B);
 	bBitsDirty = true;
 }
@@ -920,8 +932,12 @@ void AVDSCrashFXActor::AddFireball(const FVector& Pos, const FVector& Vel, float
 void AVDSCrashFXActor::HoldExposure(float DeltaSeconds)
 {
 	// A flash, an explosion sheet or the fireballs that stand in for it.
-	const bool bBlazing = FlashLeft[0] > 0.0f || FlashLeft[1] > 0.0f || Blasts.Num() > 0
+	bool bBlazing = Blasts.Num() > 0
 		|| Fire.ContainsByPredicate([](const FFireParticle& F) { return F.Drag > 0.0f; });
+	for (const float Left : FlashLeft)
+	{
+		bBlazing |= Left > 0.0f;
+	}
 	ExposureLeft = bBlazing ? VDSExposureUpSeconds + VDSExposureDownSeconds : FMath::Max(ExposureLeft - DeltaSeconds, 0.0f);
 	if (ExposureSpeeds)
 	{
@@ -953,14 +969,21 @@ bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm)
 		return false;
 	}
 	const int32 Count = VDS::ThinnedCount(BlastsPerExplosion, GetVDSFXScale());
+	const float FirstAngle = FMath::FRandRange(-PI, PI);
 	for (int32 i = 0; i < Count; ++i)
 	{
 		TrimVDSPool(Blasts, MaxBlasts, 1);
 		const bool bMiddle = i == 0;
 		FBlastParticle P;
-		// Raised, so that the ground does not cut through the middle of it.
-		P.Origin = Pos + FVector(0.0f, 0.0f, 40.0f + RadiusCm * 0.35f);
-		if (!bMiddle)
+		// Low, so that it sits on the ground. The depth fade hides where the ground cuts it.
+		P.Origin = Pos + FVector(0.0f, 0.0f, 20.0f + RadiusCm * 0.12f);
+		if (i == 1 || i == 2)
+		{
+			// The first two thrown run along the ground, roughly opposite ways.
+			const float Angle = i == 1 ? FirstAngle : FirstAngle + PI + FMath::FRandRange(-0.35f, 0.35f);
+			P.Dir = FVector(FMath::Cos(Angle), FMath::Sin(Angle), FMath::FRandRange(0.0f, 0.15f));
+		}
+		else if (!bMiddle)
 		{
 			P.Dir = FVector(FMath::FRandRange(-1.0f, 1.0f), FMath::FRandRange(-1.0f, 1.0f), FMath::FRandRange(0.0f, 0.8f));
 		}
@@ -974,18 +997,24 @@ bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm)
 	return true;
 }
 
-void AVDSCrashFXActor::Flash(const FVector& Pos, float Scale)
+void AVDSCrashFXActor::Flash(const FVector& Pos, float Scale, float Seconds)
 {
 	if (Lights.Num() <= FlashLights)
 	{
 		return;
 	}
-	const int32 Index = FlashLeft[0] <= FlashLeft[1] ? 0 : 1;
+	// The one with the least time left.
+	int32 Index = 0;
+	for (int32 i = 1; i < FlashLights; ++i)
+	{
+		if (FlashLeft[i] < FlashLeft[Index]) Index = i;
+	}
 	if (UPointLightComponent* Light = Lights[Index])
 	{
-		FlashLeft[Index] = 0.12f;
+		FlashLeft[Index] = Seconds;
+		FlashSeconds[Index] = Seconds;
 		FlashScale[Index] = Scale;
-		Light->SetWorldLocation(Pos + FVector(0.0f, 0.0f, 80.0f));
+		Light->SetWorldLocation(Pos + FVector(0.0f, 0.0f, VDSFlashLiftCm));
 		Light->SetIntensity(VDSFlashCandelas * Scale);
 		Light->SetVisibility(true);
 	}
@@ -1353,8 +1382,8 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 	const UWorld* World = GetWorld();
 	const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 	const float FovDegrees = PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetFOVAngle() : 90.0f;
-	// Half of 1.2 pixels, for each cm of distance, in a picture 1920 by 1080.
-	const float MinHalfPerCm = 0.6f * FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(FovDegrees, 10.0f, 170.0f) * 0.5f)) / 960.0f;
+	// The size of a pixel, for each cm of distance, in a picture 1920 by 1080.
+	const float PixelPerCm = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(FovDegrees, 10.0f, 170.0f) * 0.5f)) / 960.0f;
 
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	for (const FSparkParticle& P : Sparks)
@@ -1362,23 +1391,28 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 		const float AgeFrac = P.Age / P.Lifetime;
 		const float LifeFrac = 1.0f - AgeFrac;
 		const FVector VelDir = P.Vel.GetSafeNormal();
-		// As long as the spark travels while a camera's shutter is open for 1/30 s.
-		const float TailLen = FMath::Clamp(static_cast<float>(P.Vel.Size()) / 30.0f, 6.0f, 130.0f);
+		// As long as the spark travels while a camera's shutter is open for 1/20 s, or 1/30 s drawn thin.
+		const float TailLen = bSparkStreak ? FMath::Clamp(static_cast<float>(P.Vel.Size()) / 20.0f, 8.0f, 160.0f)
+			: FMath::Clamp(static_cast<float>(P.Vel.Size()) / 30.0f, 6.0f, 130.0f);
 		const FVector Head = P.Pos;
 		const FVector Tail = P.Pos - (VelDir.IsNearlyZero() ? FVector::UpVector : VelDir) * TailLen;
 		const FVector ToCam = (CamLoc - P.Pos).GetSafeNormal();
 		FVector Side = FVector::CrossProduct(VelDir, ToCam).GetSafeNormal();
 		if (Side.IsNearlyZero()) Side = FVector::RightVector;
-		const float MinHalf = static_cast<float>(FVector::Dist(CamLoc, P.Pos)) * MinHalfPerCm;
-		const FVector TailSide = Side * FMath::Max(0.6f * 0.4f, MinHalf);
-		Side *= FMath::Max(0.6f, MinHalf);
+		// Temporal anti-aliasing averages away a line only a pixel wide, however bright: the streak material
+		// gets 3 pixels at the head and 2 at the tail. The old one keeps 1.2.
+		const float Pixel = static_cast<float>(FVector::Dist(CamLoc, P.Pos)) * PixelPerCm;
+		const FVector TailSide = Side * (bSparkStreak ? FMath::Max(0.5f, Pixel) : FMath::Max(0.6f * 0.4f, 0.6f * Pixel));
+		Side *= bSparkStreak ? FMath::Max(1.0f, 1.5f * Pixel) : FMath::Max(0.6f, 0.6f * Pixel);
 
 		// Cools from white through orange to a dull red.
 		const FLinearColor Hot = (AgeFrac < 0.2f)
 			? FMath::Lerp(FLinearColor(1.0f, 0.95f, 0.82f), P.Color, AgeFrac / 0.2f)
 			: FMath::Lerp(P.Color, FLinearColor(0.45f, 0.05f, 0.01f), (AgeFrac - 0.2f) / 0.8f);
-		const float Glow = 0.4f + 0.6f * LifeFrac;
-		const FLinearColor Col(Hot.R * Glow, Hot.G * Glow, Hot.B * Glow, LifeFrac);
+		// The streak material fades by alpha alone, after a full first 40%. The old one fades its colour too.
+		const float Glow = bSparkStreak ? 1.0f : 0.4f + 0.6f * LifeFrac;
+		const float Fade = bSparkStreak ? FMath::Clamp(LifeFrac / 0.6f, 0.0f, 1.0f) : LifeFrac;
+		const FLinearColor Col(Hot.R * Glow, Hot.G * Glow, Hot.B * Glow, Fade);
 		const FLinearColor TailCol(Hot.R * Glow * 0.5f, Hot.G * Glow * 0.25f, 0.02f, 0.0f);
 
 		Batch.Add(Head + Side, Head - Side, Tail - TailSide, Tail + TailSide, ToCam, FProcMeshTangent(1, 0, 0), Col, TailCol);
@@ -1530,7 +1564,9 @@ void AVDSCrashFXActor::UpdateLights(float DeltaSeconds)
 		}
 		else
 		{
-			Lights[i]->SetIntensity(VDSFlashCandelas * FlashScale[i] * (FlashLeft[i] / 0.12f));
+			// A flash falls off evenly; a longer glow with the square of what is left.
+			const float Left = FlashLeft[i] / FlashSeconds[i];
+			Lights[i]->SetIntensity(VDSFlashCandelas * FlashScale[i] * (FlashSeconds[i] > VDSFlashSeconds ? Left * Left : Left));
 		}
 	}
 
@@ -1559,7 +1595,7 @@ void AVDSCrashFXActor::UpdateLights(float DeltaSeconds)
 		FireLight->SetVisibility(false);
 		return;
 	}
-	const FVector Target = Nearest->Pos + FVector(0.0f, 0.0f, 40.0f);
+	const FVector Target = Nearest->Pos + FVector(0.0f, 0.0f, 80.0f);
 	FireLight->SetWorldLocation(FireLight->IsVisible()
 		? FMath::VInterpTo(FireLight->GetComponentLocation(), Target, DeltaSeconds, 6.0f)
 		: Target);
@@ -2305,7 +2341,7 @@ void UVDSCrashFXSubsystem::SpawnSparkBurst(const FVector& WorldPos, const FVecto
 }
 
 void UVDSCrashFXSubsystem::SpawnBits(const FVector& Pos, const FVector& BaseVel, const FVector& Normal, int32 Count,
-	const FLinearColor& Colour, float SizeMin, float SizeMax, float SpreadCmS)
+	const FLinearColor& Colour, float SizeMin, float SizeMax, float SpreadCmS, float ClumpShare)
 {
 	AVDSCrashFXActor* Actor = GetOrCreateFXActor();
 	if (!Actor) return;
@@ -2319,7 +2355,8 @@ void UVDSCrashFXSubsystem::SpawnBits(const FVector& Pos, const FVector& BaseVel,
 	for (int32 i = 0; i < Spawned; ++i)
 	{
 		const FVector Dir = FMath::VRandCone(Norm + FVector(0.0f, 0.0f, 0.35f), FMath::DegreesToRadians(75.0f));
-		const FVector Vel = BaseVel * FMath::FRandRange(0.35f, 0.8f) + Dir * (FMath::FRandRange(0.3f, 1.0f) * SpreadCmS);
+		const bool bClump = ClumpShare > 0.0f && FMath::FRand() < ClumpShare;
+		const FVector Vel = BaseVel * FMath::FRandRange(0.35f, 0.8f) + Dir * (FMath::FRandRange(0.3f, 1.0f) * SpreadCmS * (bClump ? 1.3f : 1.0f));
 		const FVector Start = Pos + FMath::VRand() * 12.0f;
 		// Roughly where it will come down, with the drag that Tick applies, to pick the nearest ground.
 		const double Height = FMath::Max(Start.Z - Ground[0].Z, 0.0);
@@ -2334,8 +2371,13 @@ void UVDSCrashFXSubsystem::SpawnBits(const FVector& Pos, const FVector& BaseVel,
 				Nearest = g;
 			}
 		}
-		Actor->AddBit(Start, Vel, Colour, FMath::FRandRange(SizeMin, SizeMax), static_cast<float>(Ground[Nearest].Z));
+		Actor->AddBit(Start, Vel, Colour, FMath::FRandRange(SizeMin, SizeMax) * (bClump ? 2.0f : 1.0f), static_cast<float>(Ground[Nearest].Z));
 	}
+}
+
+void UVDSCrashFXSubsystem::SpawnGlassBurst(const FVector& Pos, const FVector& BaseVel, int32 Count)
+{
+	SpawnBits(Pos, BaseVel, FVector::UpVector, Count, GlassColour, 1.0f, 3.0f, 260.0f, 1.0f / 6.0f);
 }
 
 void UVDSCrashFXSubsystem::FlashAt(const FVector& WorldPos, float Scale)
@@ -2375,6 +2417,11 @@ void UVDSCrashFXSubsystem::SpawnExplosion(const FVector& Pos, float RadiusCm)
 	const FVector Above = Pos + FVector(0.0f, 0.0f, 40.0f);
 	SpawnSparkBurst(Above, FVector::UpVector, FVector::ZeroVector, 50, 1.4f);
 	SpawnBits(Above, FVector::ZeroVector, FVector::UpVector, 70, FLinearColor(0.03f, 0.028f, 0.025f), 2.5f, 8.0f, Radius * 1.5f);
+	// The glow of the fireball on the road first, then the flash, so that the flash does not take the glow's light.
+	float GroundZ = static_cast<float>(Pos.Z);
+	Actor->FindGroundZ(Pos, FVector::UpVector, GroundZ);
+	// Flash() raises the light by VDSFlashLiftCm.
+	Actor->Flash(FVector(Pos.X, Pos.Y, GroundZ + Radius * 0.35f - VDSFlashLiftCm), 0.15f, 0.9f);
 	Actor->Flash(Above, 4.0f);
 
 	if (APlayerController* PC = World->GetFirstPlayerController())
