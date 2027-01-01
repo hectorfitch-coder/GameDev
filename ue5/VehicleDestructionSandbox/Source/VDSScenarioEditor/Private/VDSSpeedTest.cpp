@@ -120,7 +120,8 @@ namespace
 		// Unreal's own Cinematic in the two settings that cost most, as in test 5. DefaultScalability.ini has our values. Keep
 		// it after the other Cinematic rows: once set by name, these no longer follow the quality level.
 		{ TEXT("Cinematic for films, view and light"), TEXT("r.ViewDistanceScale 10; r.Lumen.ScreenProbeGather.DownsampleFactor 8; r.Lumen.ScreenProbeGather.TracingOctahedronResolution 16") },
-		// Against "Every car its own mesh, settled": what it saves to cast a car's shadow in one piece.
+		// Against "Every car its own mesh, settled": what casting shadows in one piece saves. Run the two
+		// next to each other, more than once (-VDSSpeedTestRows=42,51).
 		{ TEXT("Settled, a shadow for each part"),    TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0; vds.SettledMeshes 2"), true },
 	};
 
@@ -326,14 +327,25 @@ void UVDSSpeedTestSubsystem::StartCsv(const FString& Name)
 	if (!bWanted || Profiler->IsCapturing()) return;
 	const FString File = RunFile(TEXT("-") + Name + TEXT(".csv"));
 	Profiler->BeginCapture(-1, FPaths::GetPath(File), FPaths::GetCleanFilename(File));
+	bCsvOn = true;
+	bCsvStopping = false;
 #endif
 }
 
-void UVDSSpeedTestSubsystem::StopCsv()
+bool UVDSSpeedTestSubsystem::StopCsv()
 {
 #if CSV_PROFILER
-	if (FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestCsv")) && FCsvProfiler::Get()->IsCapturing()) FCsvProfiler::Get()->EndCapture();
+	if (!bCsvOn) return false;
+	if (!bCsvStopping)
+	{
+		FCsvProfiler::Get()->EndCapture();
+		bCsvStopping = true;
+		return true;
+	}
+	if (FCsvProfiler::Get()->IsCapturing()) return true;
+	bCsvOn = false;
 #endif
+	return false;
 }
 
 bool UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
@@ -453,6 +465,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	if (TestStarted <= 0.0) TestStarted = Now;
 	if (Now - TestStarted > MaxTestSeconds && Step < EStep::Exit)
 	{
+		StopCsv();
 		Lines.Add(TEXT("Stopped early: the test took too long. It was on this step: ") + CurrentStep);
 		RestoreCVars();
 		WriteReport(true);
@@ -548,7 +561,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		Samples.Add(Sample);
 		if (Elapsed > MeasureSeconds && Samples.Num() >= MinSamples)
 		{
-			StopCsv();
+			if (StopCsv()) break; // or the file would hold the work for the next step
 			EndRow();
 			BeginRow(*Player);
 		}
@@ -591,7 +604,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		}
 		if (Elapsed > CrashSeconds && Samples.Num() >= MinSamples)
 		{
-			StopCsv();
+			if (StopCsv()) break; // or the file would hold the work for the next step
 			AddResult(*CurrentStep);
 			Lines.Add(FString::Printf(TEXT("Vehicles damaged in the crash: %d"), Damaged));
 			AddLongestFrames();

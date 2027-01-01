@@ -198,18 +198,17 @@ namespace
 
 		virtual void DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) override
 		{
-			// A shadow needs no more than the shape, so all opaque parts cast theirs in one piece. So does the depth pass, but
-			// only for what never moves: as in Unreal's own static meshes, whose rules these are.
+			// A shadow needs no more than the shape, so all opaque parts cast theirs in one piece, as in Unreal's own static
+			// meshes. Those also merge the depth pass, but only for meshes that are not movable, and all of ours are.
 			const bool bMerge = CVarSettledMeshes.GetValueOnAnyThread() != 2;
-			const bool bMergeDepth = !IsMovable() && ShouldUseAsOccluder();
-			for (int32 Group = 0; Group < NumShadowGroups && bMerge && (bCastsShadow || bMergeDepth); ++Group)
+			for (int32 Group = 0; Group < NumShadowGroups && bMerge && bCastsShadow; ++Group)
 			{
 				if (ShadowGroups[Group].NumParts < 2) continue;
 				FMeshBatch Batch;
 				FillBatch(Batch, ShadowGroups[Group], Parts.Num() + Group, IsLocalToWorldDeterminantNegative());
 				Batch.bUseForMaterial = false;
-				Batch.bUseForDepthPass = bMergeDepth;
-				Batch.bUseAsOccluder = bMergeDepth;
+				Batch.bUseForDepthPass = false;
+				Batch.bUseAsOccluder = false;
 				PDI->DrawMesh(Batch, FLT_MAX);
 			}
 			for (int32 i = 0; i < Parts.Num(); ++i)
@@ -219,11 +218,6 @@ namespace
 				if (bMerge && Parts[i].ShadowGroup < NumShadowGroups && ShadowGroups[Parts[i].ShadowGroup].NumParts >= 2)
 				{
 					Batch.CastShadow = false; // CastRayTracedShadow stays
-					if (bMergeDepth)
-					{
-						Batch.bUseForDepthPass = false;
-						Batch.bUseAsOccluder = false;
-					}
 				}
 				PDI->DrawMesh(Batch, FLT_MAX);
 			}

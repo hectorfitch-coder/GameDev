@@ -58,9 +58,11 @@ private:
 	/** The longest frames from just before the first hit until three seconds after it. */
 	void AddLongestFrames();
 	bool TakeShot(const FString& Name);
-	/** With -VDSSpeedTestCsv: a file for each row and crash with the time of every part of the game and render threads. */
+	/** With -VDSSpeedTestCsv: a file for each row and crash with the time of every part of the game and render threads.
+	 *  Writing it takes time too, so compare such a run only with others like it. */
 	void StartCsv(const FString& Name);
-	void StopCsv();
+	/** True while the file is still being closed. */
+	bool StopCsv();
 	/** Looks at the nearest parked car and its driver from close by, or goes back to the usual view. */
 	void SetCloseView(AVDSSandboxPlayerController& Player, bool bClose);
 	void BuildScene(AVDSSandboxPlayerController& Player);
@@ -93,6 +95,8 @@ private:
 	double ShadersReadySince = 0.0;
 	TArray<int32> CrashSkips; // empty: one crash with nothing left out
 	int32 CrashIndex = 0;
+	bool bCsvOn = false;
+	bool bCsvStopping = false;
 	int32 HitSample = INDEX_NONE;
 	TArray<FString> Lines;
 	TMap<TWeakObjectPtr<UStreamableRenderAsset>, FIntPoint> StreamingSeen; // levels of detail in memory, and asked for
