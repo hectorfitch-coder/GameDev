@@ -3,7 +3,8 @@
   Runs the game's own checks in a packaged build: the layout check, one short run of each game mode, frame times 1.5 km along the road and looking back at the city, the crash effects test at normal and quarter effects, and a crash for its sound.
 .DESCRIPTION
   Needs exclusive use of the PC. Saves the logs and summary.md in a new folder under dist\checks, with the
-  effects pictures, sound recordings (WAV) and their logs in its for-sounds folder, one folder a test. The game plays its sound aloud. Exits with 1 if anything failed.
+  effects pictures, sound recordings (WAV) and their logs in its for-sounds folder, one folder a test.
+  Pictures of each game mode in play are taken from the game's own window. The game plays its sound aloud. Exits with 1 if anything failed.
 #>
 param([Parameter(Mandatory)][string]$BuildDir, [int]$TimeoutSeconds = 420, [string[]]$Only)
 $ErrorActionPreference = 'Stop'
@@ -19,10 +20,10 @@ $Low = 'sg.ViewDistanceQuality 1,sg.AntiAliasingQuality 0,sg.ShadowQuality 0,sg.
 $Heard = '-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0' # the test window is often in the background
 $Checks = @(
     @{ Id = 'layouts'; Args = '-VDSLayoutCheck'; Pass = '\[VDSLayoutCheck\] Done: 0 of [1-9]\d* builds failed'; Show = '\[VDSLayoutCheck\] (FAIL|Done)' }
-    @{ Id = 'pileup'; Args = '-VDSModeBot=pileup,tbone,human,1,1'; Pass = '\[VDSModeBot\] pileup,tbone,'; Show = '\[VDSModeBot\] pileup' }
-    @{ Id = 'rushhour'; Args = '-VDSModeBot=rushhour,tbone,human,1,1'; Pass = '\[VDSModeBot\] rushhour,tbone,'; Show = '\[VDSModeBot\] rushhour' }
-    @{ Id = 'roadblock'; Args = '-VDSModeBot=roadblock,sliproad,human,1,1'; Pass = '\[VDSModeBot\] roadblock,sliproad,'; Show = '\[VDSModeBot\] roadblock' }
-    @{ Id = 'setpiece'; Args = '-VDSModeBot=setpiece,pileup15,human,1,1'; Pass = '\[VDSModeBot\] setpiece,pileup15,'; Show = '\[VDSModeBot\] setpiece' }
+    @{ Id = 'pileup'; Pictures = 6; Args = '-VDSModeBot=pileup,tbone,human,1,1'; Pass = '\[VDSModeBot\] pileup,tbone,'; Show = '\[VDSModeBot\] pileup' }
+    @{ Id = 'rushhour'; Pictures = 6; Args = '-VDSModeBot=rushhour,tbone,human,1,1'; Pass = '\[VDSModeBot\] rushhour,tbone,'; Show = '\[VDSModeBot\] rushhour' }
+    @{ Id = 'roadblock'; Pictures = 6; Args = '-VDSModeBot=roadblock,sliproad,human,1,1'; Pass = '\[VDSModeBot\] roadblock,sliproad,'; Show = '\[VDSModeBot\] roadblock' }
+    @{ Id = 'setpiece'; Pictures = 6; Args = '-VDSModeBot=setpiece,pileup15,human,1,1'; Pass = '\[VDSModeBot\] setpiece,pileup15,'; Show = '\[VDSModeBot\] setpiece' }
     # The city is built before -ExecCmds runs, so its detail is set on the launch line. The game closes itself after the last frame.
     foreach ($Detail in 2, 1, 0) {
         @{ Id = "far-road-city$Detail"; Args = "-ini:Engine:[ConsoleVariables]:vds.CityDetail=$Detail"; Csv = $true
@@ -47,6 +48,27 @@ function Get-Peak([string]$Path) {
     [math]::Round($Peak / 32768, 3)
 }
 
+# Saves a picture of one window only, even when others cover it. Returns $false if it is blank or there is no window.
+function Save-Window([IntPtr]$Window, [string]$Path) {
+    Add-Type -AssemblyName System.Drawing
+    if (-not ('VDSWindow' -as [type])) {
+        Add-Type 'using System; using System.Runtime.InteropServices; public static class VDSWindow {
+            public struct Rect { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr w, IntPtr dc, uint flags);
+            [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c); }'
+    }
+    [VDSWindow]::SetThreadDpiAwarenessContext([IntPtr]-4) | Out-Null # real pixels on a scaled screen
+    $Rect = [VDSWindow+Rect]::new()
+    if (-not [VDSWindow]::GetClientRect($Window, [ref]$Rect) -or $Rect.Right -lt 100 -or $Rect.Bottom -lt 100) { return $false }
+    $Picture = [Drawing.Bitmap]::new($Rect.Right, $Rect.Bottom); $Graphics = [Drawing.Graphics]::FromImage($Picture); $Dc = $Graphics.GetHdc()
+    $Ok = [VDSWindow]::PrintWindow($Window, $Dc, 3) # 3: the inside of the window, including what the graphics card drew
+    $Graphics.ReleaseHdc($Dc); $Graphics.Dispose()
+    $Light = 0.0; foreach ($X in 1..19) { foreach ($Y in 1..19) { $Light = [math]::Max($Light, [double]$Picture.GetPixel($Rect.Right * $X / 20, $Rect.Bottom * $Y / 20).GetBrightness()) } }
+    if ($Ok -and $Light -gt 0.05) { $Picture.Save($Path) } else { $Ok = $false }
+    $Picture.Dispose(); $Ok
+}
+
 # Seconds from the first line matching $From to the first matching $To, or nothing if either is missing.
 function Get-Gap([string[]]$Lines, [string]$From, [string]$To) {
     $Times = foreach ($Pattern in $From, $To) {
@@ -59,9 +81,18 @@ function Get-Gap([string[]]$Lines, [string]$From, [string]$To) {
 $Text = @("# Extra checks: $(Split-Path $BuildDir -Leaf)", ''); $Failed = 0
 foreach ($Check in $Checks) {
     $Log = "$Out\$($Check.Id).log"; $Began = Get-Date
+    $Taken = 0; $Next = 0
     Start-Process $Exe -ArgumentList "$Settings $($Check.Args) -abslog=`"$Log`" -ExecCmds=`"$Low$($Check.Commands)`"" | Out-Null
     do { Start-Sleep 1; $Age = ((Get-Date) - $Began).TotalSeconds
         $Running = @(Get-Process -Name 'VehicleDestructionSandbox*' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$BuildDir\", [StringComparison]::OrdinalIgnoreCase) })
+        # Every 7 seconds from when the engine is ready, up to the number asked for.
+        if ($Check.Pictures -gt $Taken -and $Running.Count -and $Age -ge $Next) {
+            if ($Next -or ((Test-Path -LiteralPath $Log) -and (Select-String -LiteralPath $Log -SimpleMatch 'Engine is initialized' -Quiet))) {
+                $Window = ($Running | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle
+                if ($Next -and $Window -and (Save-Window $Window "$Out\$($Check.Id)-$($Taken + 1).png")) { $Taken++ }
+                $Next = $Age + 7
+            }
+        }
     } while (($Running.Count -or $Age -lt 15) -and $Age -lt $TimeoutSeconds)
     $Late = $Running.Count -gt 0
     if ($Late) { $Running | Stop-Process -Force; Start-Sleep 3 }
@@ -101,11 +132,12 @@ foreach ($Check in $Checks) {
             }
         }
     }
-    $Passed = $Frames -ne 'NO FRAME TIMES' -and $Sound -notmatch 'SILENT|NO RECORDING|NOT HEARD' -and [bool]($Lines -match $Check.Pass) -and -not $Late -and -not $Errors.Count -and [bool]($Lines -match 'LogExit: Exiting')
+    $Passed = (-not $Check.Pictures -or $Taken) -and $Frames -ne 'NO FRAME TIMES' -and $Sound -notmatch 'SILENT|NO RECORDING|NOT HEARD' -and [bool]($Lines -match $Check.Pass) -and -not $Late -and -not $Errors.Count -and [bool]($Lines -match 'LogExit: Exiting')
     if (-not $Passed) { $Failed++ }
     $Text += "## $($Check.Id): $(if ($Passed) { 'passed' } else { 'FAILED' }) in $([int]$Age) s$(if ($Late) { ', closed at the time limit' })", ''
     if ($Sound) { $Text += "- Sound: $Sound" }
     if ($Frames) { $Text += "- $Frames" }
+    if ($Check.Pictures) { $Text += "- Pictures: $Taken" }
     $Text += @($Lines -match $Check.Show | ForEach-Object { "- $($_ -replace '^\[.*?\]\[.*?\]')" }) + @($Errors | ForEach-Object { "- ERROR $_" }) + ''
     $Text | Set-Content -LiteralPath "$Out\summary.md" -Encoding utf8
 }
