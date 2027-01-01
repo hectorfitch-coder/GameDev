@@ -18,12 +18,17 @@
 #include "UObject/ConstructorHelpers.h"
 
 static TAutoConsoleVariable<int32> CVarVDSFarTraffic(
-	TEXT("vds.FarTraffic"), 40,
-	TEXT("Cars passing on the far carriageway, 0 to 60. Applies on the next layout build or restart."));
+	TEXT("vds.FarTraffic"), 0,
+	TEXT("Cars passing on the far carriageway, 0 to 60. Off by default: 40 add about 550 draw calls a frame. Applies on the next layout build or restart."));
+static TAutoConsoleVariable<int32> CVarVDSFarTrafficLooks(
+	TEXT("vds.FarTrafficLooks"), 4,
+	TEXT("How many kinds of car pass on the far carriageway, 1 to 10. Each kind adds draw calls. Applies with vds.FarTraffic."));
+static TAutoConsoleVariable<int32> CVarVDSFarTrafficExtras(
+	TEXT("vds.FarTrafficExtras"), 0,
+	TEXT("Costly parts of the far cars, added together. 1: glass. 2: motion vectors, for cleaner edges as they move. Applies with vds.FarTraffic."));
 
 namespace VDSFarTrafficSetup
 {
-	constexpr int32 MaxLooks = 10;
 	constexpr int32 SolidCount = 6;
 	constexpr float LookEverySec = 0.2f;
 	constexpr int32 CullCm = 95000;
@@ -168,6 +173,8 @@ bool UVDSFarTraffic::Build(const AVDSHighwayArena& Arena)
 	if (Count == 0 || VDS::GetContraflowDivider(Layout, DividerY)) return true;
 
 	CullScale = ViewScale();
+	const int32 MaxLooks = FMath::Clamp(CVarVDSFarTrafficLooks.GetValueOnGameThread(), 1, 10);
+	const int32 Extras = CVarVDSFarTrafficExtras.GetValueOnGameThread();
 	TArray<FString> Seen;
 	TArray<FString> PartKeys; // as PartMeshes
 	std::vector<VDS::FarLook> Kinds;
@@ -207,7 +214,7 @@ bool UVDSFarTraffic::Build(const AVDSHighwayArena& Arena)
 			const FBox PartBounds = Source->GetStaticMesh()->GetBoundingBox().TransformBy(FromCar);
 			Bounds += PartBounds;
 			if (i >= 2) WheelBottom = FMath::Min(WheelBottom, PartBounds.Min.Z);
-			if (i == 1 && !CanInstance(*Source)) continue;
+			if (i == 1 && ((Extras & 1) == 0 || !CanInstance(*Source))) continue;
 
 			// Parts that look the same share a component, so that all the wheels of a kind are drawn at once.
 			const TArray<float>& Data = Source->GetCustomPrimitiveData().Data;
@@ -309,9 +316,10 @@ bool UVDSFarTraffic::Build(const AVDSHighwayArena& Arena)
 		RearLamps->AddInstance(FTransform::Identity, true);
 	}
 	// Only now that the instances exist, so that each gets a previous transform.
-	for (UInstancedStaticMeshComponent* Meshes : PartMeshes) Meshes->SetHasPerInstancePrevTransforms(true);
-	if (FrontLamps) FrontLamps->SetHasPerInstancePrevTransforms(true);
-	if (RearLamps) RearLamps->SetHasPerInstancePrevTransforms(true);
+	bMotionVectors = (Extras & 2) != 0;
+	for (UInstancedStaticMeshComponent* Meshes : PartMeshes) Meshes->SetHasPerInstancePrevTransforms(bMotionVectors);
+	if (FrontLamps) FrontLamps->SetHasPerInstancePrevTransforms(bMotionVectors);
+	if (RearLamps) RearLamps->SetHasPerInstancePrevTransforms(bMotionVectors);
 	UpdateLamps();
 	Draw(true);
 	return true;
@@ -346,9 +354,10 @@ void UVDSFarTraffic::Draw(bool bStill)
 	bDrawnMoving = !bStill;
 
 	// The components are at the world's origin, so these local transforms are world ones too.
-	auto Update = [](UInstancedStaticMeshComponent& Meshes, const TArray<FTransform>& Places, const TArray<FTransform>& Previous)
+	auto Update = [this](UInstancedStaticMeshComponent& Meshes, const TArray<FTransform>& Places, const TArray<FTransform>& Previous)
 	{
-		Meshes.BatchUpdateInstancesTransforms(0, Places, Previous, false, false, true);
+		if (bMotionVectors) Meshes.BatchUpdateInstancesTransforms(0, Places, Previous, false, false, true);
+		else Meshes.BatchUpdateInstancesTransforms(0, Places, false, false, true);
 		// The instances are sent without remaking the render state; the bounds they are culled by are sent here.
 		Meshes.UpdateBounds();
 		Meshes.MarkRenderTransformDirty();
