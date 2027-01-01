@@ -44,6 +44,9 @@ enum class EVDSSound : uint8
 	Groan,
 	WindLoop,
 	CrashRumble,
+	SteamHiss,
+	HotMetal,
+	HornStuck,
 	Count
 };
 
@@ -139,7 +142,7 @@ public:
 	bool FindGroundZ(const FVector& Pos, const FVector& Normal, float& OutZ) const;
 	/** The ground below a burst and at four points round it. Returns how many were filled in, 1 or 5. */
 	int32 TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5], bool bSides);
-	void AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch);
+	void AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch, bool bDoppler, uint32 Shot);
 	void AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime, float Share = 1.0f);
 	void AddSkid(const FVector& StartWorld, const FVector& EndWorld, float WidthCm, float Alpha);
 	void AddFluidPuddle(const FVector& WorldPos, const FLinearColor& Tint, float MaxRadiusCm);
@@ -258,6 +261,10 @@ private:
 		float Volume = 0.0f;
 		float Pitch = 1.0f;
 		float Loudness = 0.0f;
+		/** False for the player's own car, which gets no Doppler shift. */
+		bool bDoppler = true;
+		/** 0 for a loop. Otherwise a one-off sound, played once for each new number. */
+		uint32 Shot = 0;
 	};
 
 	struct FLoopVoice
@@ -268,6 +275,9 @@ private:
 		bool bInUse = false;
 		/** Still chosen at the last update, not fading out. */
 		bool bKept = false;
+		/** The last one-off sound this voice played. */
+		uint32 Shot = 0;
+		VDS::DopplerTrack Doppler;
 	};
 
 	void ApplyMaterials();
@@ -282,7 +292,7 @@ private:
 	/** Overrides the exposure speeds around flashes and explosions only. */
 	void HoldExposure(float DeltaSeconds);
 	void UpdateLights(float DeltaSeconds);
-	void UpdateLoopVoices(float RealDeltaSeconds);
+	void UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaSeconds);
 	void UpdateSoundSpeed();
 	void StopLoopVoices();
 
@@ -447,8 +457,21 @@ public:
 	/** A loose panel or wheel hitting something. */
 	void PlayPartLanding(const FVector& WorldPos, float DeltaVMps, bool bWheel);
 
-	/** A noise that a vehicle without audio components of its own is making. Call it every tick while it lasts. */
-	void ReportLoop(const UObject* Owner, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch);
+	/**
+	 * A noise played on a lent voice. Call it every tick while it lasts. bDoppler is false for the player's own car.
+	 * A Shot other than 0 marks a one-off sound, which starts once for each new number.
+	 */
+	void ReportLoop(const UObject* Owner, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch,
+		bool bDoppler = true, uint32 Shot = 0);
+
+	/** How far this is from the camera, 0 if there is none. */
+	float DistanceToListener(const FVector& WorldPos) const;
+
+	/** Whether this blow leaves a car's horn stuck: see VDS::HornRule. */
+	bool TryStartHorn(const FVector& Pos, float DeltaVMps, bool bFront, VDS::HornBlast& Out);
+
+	/** Whether this car, not the player's, is one of the two nearest the camera with cooling metal. */
+	bool ClaimMetalTicks(const UObject* Car, const FVector& Pos);
 
 	void PlayUICue(EVDSUICue Cue);
 
@@ -470,6 +493,8 @@ public:
 
 	/** The first variant of a bank, for loops. Null if none is installed. */
 	USoundBase* GetSound(EVDSSound Kind) const;
+	/** One of the variants of a bank, never the same twice running. Null if none is installed. */
+	USoundBase* PickSound(EVDSSound Kind);
 	USoundAttenuation* GetLoopAttenuation() const { return LoopAttenuation; }
 
 	void AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm);
@@ -504,10 +529,8 @@ private:
 	void CreateSoundSettings();
 	/** Holds the whole mix below full scale, above which the engine cuts it off flat. */
 	void AddLimiter(const UWorld& World);
-	USoundBase* PickSound(EVDSSound Kind);
 	void PlayPicked(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, bool bGroan = false);
 	void PlayLater(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, float DelaySeconds, bool bGroan = false);
-	float DistanceToListener(const FVector& WorldPos) const;
 	/** The camera, looked up once a frame. False if there is none. */
 	bool GetView(FVector& OutLocation, FVector& OutForward) const;
 	/** The share of a burst or puff to make here: see VDS::EffectShare. */
@@ -519,6 +542,9 @@ private:
 	mutable bool bViewFound = false;
 	/** Set while an explosion is made, which is never thinned by distance. */
 	bool bFullEffects = false;
+
+	VDS::HornRule Horns;
+	VDS::NearestPair TickingCars;
 
 	UPROPERTY()
 	TArray<FVDSSoundBank> Banks;

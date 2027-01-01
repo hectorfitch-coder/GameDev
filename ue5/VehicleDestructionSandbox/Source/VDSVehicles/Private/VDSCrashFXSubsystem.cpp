@@ -328,6 +328,24 @@ namespace
 		}
 	}
 
+	/** Road noise gives way to crash noises: see VDS::SelectLoopVoicesByClass. */
+	VDS::LoopClass VDSLoopClass(EVDSSound Kind)
+	{
+		switch (Kind)
+		{
+		case EVDSSound::RoadNoise:
+			return VDS::LoopClass::Road;
+		case EVDSSound::EngineIdle:
+		case EVDSSound::EngineLow:
+		case EVDSSound::EngineHigh:
+		case EVDSSound::TruckIdle:
+		case EVDSSound::TruckHigh:
+			return VDS::LoopClass::Engine;
+		default:
+			return VDS::LoopClass::Crash;
+		}
+	}
+
 	TWeakObjectPtr<UWorld> GVDSRecordingWorld;
 	FString GVDSRecordingName;
 	uint32 GVDSRecordingNumber = 0;
@@ -452,6 +470,18 @@ namespace
 
 		void During(UVDSCrashFXSubsystem* FX, float Elapsed, float Delta) const
 		{
+			if (Step == 11)
+			{
+				// The sounds of a wreck after a crash, with the parts.
+				const FVector Wreck = Spot + FVector(0.0f, 0.0f, 70.0f);
+				FX->ReportLoop(FX, EVDSSound::SteamHiss, Wreck, VDS::SteamHissVolume(0.0f), 1.0f, false);
+				FX->ReportLoop(FX, EVDSSound::HornStuck, Wreck, 0.35f, VDS::HornPitch(Elapsed, StepSeconds, 2.5f), false);
+				const int32 TickIndex = FMath::FloorToInt32(Elapsed / 0.5f);
+				if (Elapsed - 0.5f * TickIndex < 0.3f)
+				{
+					FX->ReportLoop(FX, EVDSSound::HotMetal, Wreck, 0.3f, 1.0f, false, static_cast<uint32>(TickIndex) + 1);
+				}
+			}
 			const FVector Along = Spot + Side * (Elapsed * 500.0f - 500.0f);
 			// Sixty a second at any frame rate, so that runs can be compared.
 			const int32 Due = FMath::Clamp(FMath::FloorToInt32(Elapsed * 60.0f) - FMath::FloorToInt32((Elapsed - Delta) * 60.0f), 0, 6);
@@ -1084,7 +1114,7 @@ int32 AVDSCrashFXActor::TraceBurstGround(const FVector& Pos, const FVector& Norm
 	return 5;
 }
 
-void AVDSCrashFXActor::AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch)
+void AVDSCrashFXActor::AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch, bool bDoppler, uint32 Shot)
 {
 	if (!Source || Volume <= 0.0f)
 	{
@@ -1096,6 +1126,8 @@ void AVDSCrashFXActor::AddLoopReport(const UObject* Source, EVDSSound Kind, cons
 	Report.Pos = Pos;
 	Report.Volume = Volume;
 	Report.Pitch = Pitch;
+	Report.bDoppler = bDoppler;
+	Report.Shot = Shot;
 	// The latest report of a noise wins.
 	for (FLoopReport& Existing : LoopReports)
 	{
@@ -1329,7 +1361,7 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 	{
 		const double Now = World->GetRealTimeSeconds();
 		const float FrameSeconds = static_cast<float>(Now - LastRealSeconds);
-		UpdateLoopVoices(FMath::Clamp(FrameSeconds, 0.0f, 0.1f));
+		UpdateLoopVoices(FMath::Clamp(FrameSeconds, 0.0f, 0.1f), DeltaSeconds);
 		LastRealSeconds = Now;
 		if (CVarVDSFXAuto.GetValueOnGameThread() == 0 || GVDSAutoHeld > 0)
 		{
@@ -1606,7 +1638,7 @@ void AVDSCrashFXActor::UpdateLights(float DeltaSeconds)
 	FireLight->SetVisibility(true);
 }
 
-void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds)
+void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaSeconds)
 {
 	SCOPE_CYCLE_COUNTER(STAT_VDSVoiceUpdate);
 	UWorld* World = GetWorld();
@@ -1632,6 +1664,7 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds)
 		TArray<float, TInlineAllocator<64>> Loudness;
 		TArray<bool, TInlineAllocator<64>> bHasVoice;
 		TArray<bool, TInlineAllocator<64>> bChosen;
+		TArray<VDS::LoopClass, TInlineAllocator<64>> Classes;
 		for (const FLoopReport& R : LoopReports)
 		{
 			bool bHeld = false;
@@ -1641,9 +1674,10 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds)
 			}
 			Loudness.Add(R.Loudness);
 			bHasVoice.Add(bHeld);
+			Classes.Add(VDSLoopClass(R.Kind));
 		}
 		bChosen.SetNumZeroed(LoopReports.Num());
-		VDS::SelectLoopVoices(Loudness.GetData(), bHasVoice.GetData(), LoopReports.Num(), MaxLoopVoices, bChosen.GetData());
+		VDS::SelectLoopVoicesByClass(Loudness.GetData(), bHasVoice.GetData(), Classes.GetData(), LoopReports.Num(), MaxLoopVoices, bChosen.GetData());
 		for (int32 r = LoopReports.Num() - 1; r >= 0; --r)
 		{
 			if (!bChosen[r])
@@ -1698,6 +1732,8 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds)
 				Voices[v].Owner = LoopReports[r].Owner;
 				Voices[v].Kind = LoopReports[r].Kind;
 				Voices[v].Volume = 0.0f;
+				Voices[v].bKept = false;
+				Voices[v].Shot = 0;
 				LoopComps[v]->SetSound(FX->GetSound(LoopReports[r].Kind));
 				ReportOfVoice[v] = r;
 				bReportTaken[r] = true;
@@ -1713,15 +1749,44 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds)
 		{
 			continue;
 		}
+		const bool bWasKept = Voice.bKept;
 		Voice.bKept = ReportOfVoice[v] != INDEX_NONE;
 		if (ReportOfVoice[v] != INDEX_NONE)
 		{
 			const FLoopReport& R = LoopReports[ReportOfVoice[v]];
-			Voice.Volume += (R.Volume - Voice.Volume) * FMath::Min(1.0f, RealDeltaSeconds / 0.08f);
+			// A voice newly taken, or back after a gap, knows nothing of where its source was.
+			if (!bWasKept)
+			{
+				Voice.Doppler.Reset();
+			}
+			float Shift = 1.0f;
+			if (R.bDoppler)
+			{
+				// Where it is now, as the camera is: the report was made before this frame's movement, and on an
+				// uneven frame that lag would sound like a change of speed.
+				const AActor* Mover = Cast<AActor>(R.Owner.Get());
+				const FVector SourcePos = Mover ? Mover->GetActorLocation() : R.Pos;
+				const VDS::ListenPoint SourceM{ SourcePos.X * 0.01, SourcePos.Y * 0.01, SourcePos.Z * 0.01 };
+				const VDS::ListenPoint ListenerM{ CamLoc.X * 0.01, CamLoc.Y * 0.01, CamLoc.Z * 0.01 };
+				Shift = Voice.Doppler.Update(GameDeltaSeconds, SourceM, ListenerM);
+			}
+			const bool bNewShot = R.Shot != 0 && R.Shot != Voice.Shot;
+			if (bNewShot)
+			{
+				// A one-off sound keeps its attack: no ramp.
+				Voice.Shot = R.Shot;
+				Voice.Volume = R.Volume;
+				Comp->Stop();
+				Comp->SetSound(FX->PickSound(R.Kind));
+			}
+			else
+			{
+				Voice.Volume += (R.Volume - Voice.Volume) * FMath::Min(1.0f, RealDeltaSeconds / 0.08f);
+			}
 			Comp->SetWorldLocation(R.Pos);
-			Comp->SetPitchMultiplier(R.Pitch);
+			Comp->SetPitchMultiplier(R.Pitch * Shift);
 			Comp->SetVolumeMultiplier(FMath::Max(Voice.Volume, 0.001f));
-			if (!Comp->IsPlaying()) Comp->Play();
+			if (R.Shot != 0 ? bNewShot : !Comp->IsPlaying()) Comp->Play();
 		}
 		else
 		{
@@ -2087,6 +2152,9 @@ void UVDSCrashFXSubsystem::LoadSoundBanks()
 		{ TEXT("Groan"), nullptr },
 		{ TEXT("WindLoop"), nullptr },
 		{ TEXT("CrashRumble"), nullptr },
+		{ TEXT("SteamHiss"), nullptr },
+		{ TEXT("HotMetal"), nullptr },
+		{ TEXT("HornStuck"), nullptr },
 	};
 	static_assert(UE_ARRAY_COUNT(Names) == static_cast<int32>(EVDSSound::Count), "One name for each EVDSSound");
 
@@ -2591,12 +2659,30 @@ void UVDSCrashFXSubsystem::PlayPartLanding(const FVector& WorldPos, float DeltaV
 	PlayPicked(PickSound(bWheel ? EVDSSound::WheelDrop : EVDSSound::PanelDrop), WorldPos, Volume, FMath::FRandRange(0.92f, 1.08f), true);
 }
 
-void UVDSCrashFXSubsystem::ReportLoop(const UObject* Owner, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch)
+void UVDSCrashFXSubsystem::ReportLoop(const UObject* Owner, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch,
+	bool bDoppler, uint32 Shot)
 {
 	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
 	{
-		Actor->AddLoopReport(Owner, Kind, Pos, Volume, Pitch);
+		Actor->AddLoopReport(Owner, Kind, Pos, Volume, Pitch, bDoppler, Shot);
 	}
+}
+
+bool UVDSCrashFXSubsystem::TryStartHorn(const FVector& Pos, float DeltaVMps, bool bFront, VDS::HornBlast& Out)
+{
+	// One too far off to be heard must not use up the only horn.
+	if (DistanceToListener(Pos) > 10000.0f)
+	{
+		return false;
+	}
+	const UWorld* World = GetWorld();
+	return World && Horns.Accept(World->GetTimeSeconds(), DeltaVMps, bFront, FMath::FRand(), FMath::FRand(), FMath::FRand(), Out);
+}
+
+bool UVDSCrashFXSubsystem::ClaimMetalTicks(const UObject* Car, const FVector& Pos)
+{
+	const UWorld* World = GetWorld();
+	return World && Car && TickingCars.Claim(World->GetTimeSeconds(), Car->GetUniqueID(), DistanceToListener(Pos));
 }
 
 void UVDSCrashFXSubsystem::PlayUICue(EVDSUICue Cue)
@@ -2617,6 +2703,8 @@ void UVDSCrashFXSubsystem::ClearAllFX()
 	PendingSounds.Reset();
 	CrashBudget.Reset();
 	Groans.Reset();
+	Horns.Reset();
+	TickingCars.Reset();
 	RecentGlass.Reset();
 	if (FXActor.IsValid())
 	{

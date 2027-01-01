@@ -35,9 +35,10 @@ SCRAPES = (530075, 422437, 422431, 104348)
 TYRES = (71741, 76806)
 ENGINES = {391671: 140.0}  # made-up firing frequency of the fake
 AT_LEAST = dict(CrashLight=4, CrashMedium=4, CrashHeavy=4, GlassBreak=4, PanelDrop=4, Crunch=3, DebrisTail=3,
-                GlassTinkle=3, Explosion=3, LowBoom=2, WheelDrop=2, TyreBlowout=2, ScenicHit=4, Groan=3, CrashRumble=2)
+                GlassTinkle=3, Explosion=3, LowBoom=2, WheelDrop=2, TyreBlowout=2, ScenicHit=4, Groan=3, CrashRumble=2,
+                HotMetal=3)
 LOOPS = ("TyreScreech", "MetalScrape", "FireLoop", "EngineIdle", "EngineLow", "EngineHigh",
-         "TruckIdle", "TruckHigh", "RoadNoise", "WindLoop")
+         "TruckIdle", "TruckHigh", "RoadNoise", "WindLoop", "SteamHiss", "HornStuck")
 FIRING = dict(EngineIdle=900 / 15, EngineLow=2600 / 30, EngineHigh=5000 / 30, TruckIdle=600 / 20,
               TruckHigh=1900 / 20)
 MEDALS = ("None", "Bronze", "Silver", "Gold", "Platinum")
@@ -154,7 +155,7 @@ def main():
         table = re.search(r"static const FBankName Names\[\] =\s*\{(.*?)\n\t\};", handle.read(), re.S).group(1)
     named = re.findall(r'\{\s*TEXT\("(\w+)"\)', table)
     assert named == banks, f"Names[] in LoadSoundBanks is not in the order of EVDSSound: {named}"
-    assert len(banks) == 25 and len(cues) == 8, (banks, cues)
+    assert len(banks) == 28 and len(cues) == 8, (banks, cues)
     assert set(recipes["banks"]) == set(banks), set(recipes["banks"]) ^ set(banks)
     assert set(recipes["ui"]["cues"]) == set(cues)
     for bank in banks:
@@ -271,6 +272,20 @@ def main():
         hz = np.fft.rfftfreq(len(wind), 1 / SR)
         assert power[hz > 3000].sum() < 0.05 * power.sum(), "the wind does not fall away above 1.5 kHz"
         assert power.max() < 0.02 * power.sum(), "there is a tone in the wind"
+
+        # The sounds of a wreck after a crash.
+        def spectrum(name):
+            x = load(os.path.join(first, name + ".wav"))
+            return np.abs(np.fft.rfft(x)) ** 2, np.fft.rfftfreq(len(x), 1 / SR)
+
+        assert 3.9 <= seconds["SFX_SteamHiss_01"] <= 4.1
+        power, hz = spectrum("SFX_SteamHiss_01")
+        assert power[(hz >= 2000) & (hz <= 9000)].sum() > 0.85 * power.sum(), "the steam is not mostly 2 to 9 kHz"
+        assert all(0.04 <= seconds[f"SFX_HotMetal_{i:02d}"] <= 0.25 for i in (1, 2, 3))
+        assert 1.9 <= seconds["SFX_HornStuck_01"] <= 2.1
+        power, hz = spectrum("SFX_HornStuck_01")
+        for note in (400, 500):
+            assert power[np.abs(hz - note) < 2].sum() > 0.02 * power.sum(), f"the horn lacks its {note} Hz note"
 
         assert seconds["UI_CountdownTick"] <= 0.12
         medals = [seconds[f"UI_Result{m}"] for m in MEDALS]

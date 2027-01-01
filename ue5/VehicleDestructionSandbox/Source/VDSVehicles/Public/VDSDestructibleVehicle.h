@@ -309,6 +309,9 @@ private:
 	void ApplyWheelMaterial(UProceduralMeshComponent* WheelComp);
 	void InitPlayerAudioComponents();
 	void UpdateAudioLoops(float DeltaSeconds, float SpeedKmh, float MaxSlipRatio, bool bScraping);
+	/** Hissing steam, cooling metal and a stuck horn, all on the effects actor's lent voices. */
+	void UpdateAftermathSounds(float DeltaSeconds, float SpeedKmh);
+	void ResetAftermathSounds();
 
 	/** Measures the car's own change of speed in the moment after a heavy hit, for its driver. */
 	void UpdateDriverCrash(float DeltaSeconds);
@@ -392,6 +395,19 @@ private:
 	/** Since the last heavy blow to the player's car, which dips the engine and road loops. */
 	float LoopDipAge = 100.0f;
 	VDS::ShakeState Shake;
+	/** Since the pale steam started, negative before it has. */
+	float SteamAge = -1.0f;
+	/** The stuck horn: no horn while StuckHorn.Seconds is 0. */
+	VDS::HornBlast StuckHorn;
+	float HornAge = 0.0f;
+	VDS::MetalTicks CoolingTicks;
+	/** The tick now sounding. The number rises with each, and is never reset. */
+	uint32 TickShot = 0;
+	float TickShotLeft = 0.0f;
+	float TickShotVolume = 0.0f;
+	float TickShotPitch = 1.0f;
+	/** How far the player's engine (idle, low, high), road and wind have come up since they started, 0 to 1. */
+	float LoopRamps[5] = {};
 	VDS::EngineModel EngineSound{ 900.0f, 2600.0f, 5000.0f };
 	bool bEngineLayered = false;
 	bool bHeavyEngine = false;

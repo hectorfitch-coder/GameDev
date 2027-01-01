@@ -515,6 +515,7 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	CurrentMaxSlip = 0.0f;
 	bCurrentlyScraping = false;
 	ScrapeHold = 0.0f;
+	ResetAftermathSounds();
 
 	if (BonnetMesh) BonnetMesh->SetVisibility(true);
 	if (FrontBumperMesh) { FrontBumperMesh->SetVisibility(true); FrontBumperMesh->SetRelativeRotation(FRotator::ZeroRotator); }
@@ -1733,17 +1734,38 @@ void AVDSDestructibleVehicle::BuildWheelCylinder(UProceduralMeshComponent* Wheel
 
 namespace
 {
-	/** Keeps one of the player's loops going at this volume and pitch, or lets it fade out. */
-	void DriveVDSLoop(UAudioComponent* Comp, bool bOn, float Volume, float Pitch)
+	/**
+	 * Keeps one of the player's loops going at this volume and pitch, or lets it fade out.
+	 * With a Ramp the loop comes up over 0.4 s, counted here frame by frame. The engine's own fade-in runs on
+	 * the audio update's time, so one long frame can finish a short fade before any of it is heard.
+	 */
+	void DriveVDSLoop(UAudioComponent* Comp, bool bOn, float Volume, float Pitch, float* Ramp = nullptr, float RealSeconds = 0.0f)
 	{
 		if (!Comp || !Comp->Sound) return;
 		const bool bFadingOut = Comp->GetPlayState() == EAudioComponentPlayState::FadingOut;
 		if (bOn)
 		{
+			const bool bStarting = !Comp->IsPlaying() || bFadingOut;
+			if (Ramp)
+			{
+				// A long frame counts as a short one.
+				*Ramp = bStarting ? 0.0f : FMath::Min(1.0f, *Ramp + FMath::Min(RealSeconds, 1.0f / 30.0f) / 0.4f);
+				Volume *= *Ramp;
+			}
 			// A silent loop keeps running, so that it is in step when it comes back.
 			Comp->SetVolumeMultiplier(FMath::Max(Volume, 0.001f));
 			Comp->SetPitchMultiplier(Pitch);
-			if (!Comp->IsPlaying() || bFadingOut) Comp->FadeIn(0.1f);
+			if (bStarting)
+			{
+				if (Ramp)
+				{
+					Comp->Play();
+				}
+				else
+				{
+					Comp->FadeIn(0.1f);
+				}
+			}
 		}
 		else if (Comp->IsPlaying() && !bFadingOut)
 		{
@@ -1843,6 +1865,7 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	const float ScrapeVolume = FMath::Clamp(SpeedKmh / 90.0f, 0.2f, 0.72f);
 	const float ScrapePitch = FMath::Lerp(0.88f, 1.18f, FMath::Clamp(SpeedKmh / 120.0f, 0.0f, 1.0f));
 	const bool bBurning = bLive && bEngineOnFire;
+	UpdateAftermathSounds(DeltaSeconds, SpeedKmh);
 
 	if (bAIControlled)
 	{
@@ -1868,6 +1891,12 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 			const EVDSSound Engine = (bHeavy && FX->GetSound(EVDSSound::TruckHigh)) ? EVDSSound::TruckHigh : EVDSSound::EngineLow;
 			FX->ReportLoop(this, Engine, Where, 0.22f, FMath::Lerp(0.7f, 1.5f, FMath::Clamp(SpeedKmh / 120.0f, 0.0f, 1.0f)));
 		}
+		// Tyre noise of a car passing near the camera.
+		const float RoadVolume = VDS::TrafficRoadVolume(SpeedKmh);
+		if (RoadVolume > 0.0f && !bYieldedToPhysics && FX->DistanceToListener(Where) < 4000.0f)
+		{
+			FX->ReportLoop(this, EVDSSound::RoadNoise, Where, RoadVolume, FMath::Lerp(0.85f, 1.2f, FMath::Clamp(SpeedKmh / 150.0f, 0.0f, 1.0f)));
+		}
 		return;
 	}
 
@@ -1883,13 +1912,16 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	const float Dilation = Settings ? Settings->GetEffectiveTimeDilation() : 1.0f;
 	LoopDipAge = FMath::Min(LoopDipAge + DeltaSeconds / FMath::Max(Dilation, 0.01f), 100.0f);
 	const float Dip = VDS::CrashDipGain(LoopDipAge);
-	DriveVDSLoop(RoadAudioComp, bLive && SpeedKmh > 8.0f, 0.5f * SpeedNorm * Dip, FMath::Lerp(0.85f, 1.2f, SpeedNorm));
+	const float RealSeconds = DeltaSeconds / FMath::Max(Dilation, 0.01f);
+	DriveVDSLoop(RoadAudioComp, bLive && SpeedKmh > 8.0f, 0.5f * SpeedNorm * Dip, FMath::Lerp(0.85f, 1.2f, SpeedNorm),
+		&LoopRamps[3], RealSeconds);
 
 	// 0.5 is the engine loops' peak volume, below.
 	// Not from the free camera, which leaves the car, nor from any other view of it.
 	const AController* Driver = GetController();
 	const bool bRiding = Driver && Driver->IsPlayerController() && Driver->GetViewTarget() == this;
-	DriveVDSLoop(WindAudioComp, bLive && bRiding && SpeedKmh > 60.0f, VDS::WindVolume(SpeedKmh, 0.5f) * Dip, VDS::WindPitch(SpeedKmh));
+	DriveVDSLoop(WindAudioComp, bLive && bRiding && SpeedKmh > 60.0f, VDS::WindVolume(SpeedKmh, 0.5f) * Dip, VDS::WindPitch(SpeedKmh),
+		&LoopRamps[4], RealSeconds);
 
 	const bool bEngineRunning = bLive && EngineHealth > 0.12f;
 	const float Throttle = FMath::Min(FMath::Abs(ThrottleInput), 1.0f);
@@ -1901,14 +1933,90 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 		for (int32 i = 0; i < 3; ++i)
 		{
 			const VDS::EngineLayer Layer = EngineSound.Layer(i);
-			DriveVDSLoop(Loops[i], bEngineRunning, Layer.Gain * Master * Dip, Layer.Pitch);
+			DriveVDSLoop(Loops[i], bEngineRunning, Layer.Gain * Master * Dip, Layer.Pitch, &LoopRamps[i], RealSeconds);
 		}
 	}
 	else
 	{
 		const float Pitch = FMath::Lerp(0.72f, bBoost ? 2.25f : 1.90f, SpeedNorm) + (Throttle * 0.18f);
 		const float Volume = FMath::Lerp(0.18f, 0.42f, FMath::Max(SpeedNorm, Throttle * 0.7f));
-		DriveVDSLoop(EngineAudioComp, bEngineRunning, Volume * Dip, Pitch);
+		DriveVDSLoop(EngineAudioComp, bEngineRunning, Volume * Dip, Pitch, &LoopRamps[1], RealSeconds);
+	}
+}
+
+void AVDSDestructibleVehicle::ResetAftermathSounds()
+{
+	SteamAge = -1.0f;
+	StuckHorn = VDS::HornBlast();
+	HornAge = 0.0f;
+	CoolingTicks.Reset();
+	TickShotLeft = 0.0f;
+}
+
+void AVDSDestructibleVehicle::UpdateAftermathSounds(float DeltaSeconds, float SpeedKmh)
+{
+	if (bStagingFrozen)
+	{
+		ResetAftermathSounds();
+		return;
+	}
+	UWorld* World = GetWorld();
+	UVDSCrashFXSubsystem* FX = World ? World->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
+	if (!FX || !ChassisBox)
+	{
+		return;
+	}
+	const FVector Where = GetActorLocation();
+
+	// The pale steam of UpdateMechanicalAndFX, which the soft SUV gives off too. The dark smoke does not hiss.
+	const bool bPaleSteam = EngineHealth < 0.65f && EngineHealth >= 0.35f;
+	if (bPaleSteam && SteamAge < 0.0f)
+	{
+		SteamAge = 0.0f;
+	}
+	if (SteamAge >= 0.0f)
+	{
+		const float Hiss = VDS::SteamHissVolume(SteamAge);
+		SteamAge += DeltaSeconds;
+		if (bPaleSteam && Hiss > 0.0f)
+		{
+			const FVector Nose = ChassisBox->GetComponentTransform().TransformPosition(
+				FVector(RestChassisHalfCm.X * 0.72f, 0.0f, RestChassisHalfCm.Z * 0.45f));
+			FX->ReportLoop(this, EVDSSound::SteamHiss, Nose, Hiss, 1.0f, bAIControlled);
+		}
+	}
+
+	// Cooling metal: the player's car and the two nearest others.
+	if (CoolingTicks.IsArmed())
+	{
+		const bool bHeard = !bAIControlled || (SpeedKmh < 5.0f && FX->ClaimMetalTicks(this, Where));
+		float TickVolume = 0.0f;
+		if (CoolingTicks.Update(World->GetTimeSeconds(), SpeedKmh, FMath::FRand(), TickVolume) && bHeard)
+		{
+			++TickShot;
+			TickShotLeft = 0.3f; // longer than any of the ticks
+			TickShotVolume = TickVolume;
+			TickShotPitch = FMath::FRandRange(0.92f, 1.08f);
+		}
+	}
+	if (TickShotLeft > 0.0f)
+	{
+		TickShotLeft -= DeltaSeconds;
+		FX->ReportLoop(this, EVDSSound::HotMetal, Where, TickShotVolume, TickShotPitch, bAIControlled, TickShot);
+	}
+
+	if (StuckHorn.Seconds > 0.0f)
+	{
+		HornAge += DeltaSeconds;
+		if (HornAge < StuckHorn.Seconds)
+		{
+			FX->ReportLoop(this, EVDSSound::HornStuck, Where, 0.35f,
+				VDS::HornPitch(HornAge, StuckHorn.Seconds, StuckHorn.SagSemitones), bAIControlled);
+		}
+		else
+		{
+			StuckHorn = VDS::HornBlast();
+		}
 	}
 }
 
@@ -2623,6 +2731,18 @@ void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVec
 			}
 		}
 		FX->PlayCrashSound(Point, DeltaVMps, bScenery);
+
+		if (DeltaVMps >= 10.0f)
+		{
+			CoolingTicks.Arm();
+		}
+		const bool bFront = ChassisBox->GetComponentTransform().InverseTransformPosition(Point).X > RestChassisHalfCm.X * 0.35f;
+		VDS::HornBlast Stuck;
+		if (FX->TryStartHorn(Point, DeltaVMps, bFront, Stuck))
+		{
+			StuckHorn = Stuck;
+			HornAge = 0.0f;
+		}
 	}
 
 	if (!bAIControlled)
