@@ -155,13 +155,17 @@ void UVDSHandlingTestSubsystem::Begin(const FRun& Run)
 bool UVDSHandlingTestSubsystem::Drive(const FRun& Run, float DeltaTime)
 {
 	Elapsed += DeltaTime;
-	if (Elapsed < 0.0f) return false;
+	if (Elapsed < 0.0f)
+	{
+		if (bMoving) Car->ThrottleInput = FMath::Clamp((100.0f - Car->GetSpeedKmh()) * 0.1f, 0.0f, 1.0f);
+		return false;
+	}
 
 	UBoxComponent* Box = Car->ChassisBox;
 	if (!bMoving)
 	{
 		bMoving = true;
-		Elapsed = Run.Test == ETest::Launch ? 0.0f : -RollSeconds;
+		Elapsed = Run.Test == ETest::LaneChange || Run.Test == ETest::LaneChangeLeft ? -RollSeconds : 0.0f;
 		const float Kmh = Run.Test == ETest::Launch ? 0.0f : (Run.Test == ETest::Turn || Run.Test == ETest::Handbrake ? 80.0f : 100.0f);
 		// ResetVehicle tells the destructible SUV about the sudden speed, or it would take it for a crash.
 		const float Road = Car->RoadFrictionMultiplier;
