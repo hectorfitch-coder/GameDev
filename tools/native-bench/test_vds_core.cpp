@@ -76,6 +76,7 @@ namespace
 
 		// Second identical hit must add less peak increment due to strain hardening.
 		const float PeakBefore = FrontCar.GetMaxDisplacementMeters();
+		FrontHit.TimeSeconds = 5.0f; // a separate crash: contacts at the same moment are one
 		const auto FrontRes2 = FrontCar.ApplyImpact(FrontHit);
 		const float Delta1 = PeakBefore;
 		const float Delta2 = FrontRes2.PeakDisplacementMeters - PeakBefore;
@@ -438,6 +439,146 @@ namespace
 		const float DefLen = DefMax.z - DefMin.z;
 		Check(DefLen < RestLen - 0.02f, "ComputeDeformedBoundsMeters shrinks longitudinal extent after frontal crush");
 	}
+	// The game's own way of hitting a car: 1.3 times the real push, arriving in several contacts within a tenth of a second.
+	void Crash(VDS::DeformationLattice& Car, VDS::Vec3 Point, VDS::Vec3 Dir, float Kmh, int Contacts, float Start)
+	{
+		for (int i = 0; i < Contacts; ++i)
+		{
+			VDS::ImpactEvent Hit;
+			Hit.LocalPoint = Point;
+			Hit.LocalDirection = Dir;
+			Hit.ImpulseNs = 1.3f * Car.GetSpec().MassKg * Kmh / 3.6f / static_cast<float>(Contacts);
+			Hit.ContactRadius = 1.15f;
+			Hit.TimeSeconds = Start + 0.1f * static_cast<float>(i) / static_cast<float>(Contacts);
+			Car.ApplyImpact(Hit);
+		}
+	}
+
+	int PartsOff(const VDS::DeformationLattice& Car)
+	{
+		int Off = 0;
+		for (int i = 0; i < static_cast<int>(VDS::DetachablePartId::Count); ++i)
+		{
+			Off += Car.IsPartDetached(static_cast<VDS::DetachablePartId>(i)) ? 1 : 0;
+		}
+		return Off;
+	}
+
+	// US government crash tests (NHTSA): see the figures beside CrushPerSpeed. No door, wheel, bonnet or bumper came off in them.
+	void TestRealCrashFigures()
+	{
+		for (const VDS::VehicleCategory Category : { VDS::VehicleCategory::Car, VDS::VehicleCategory::SUV, VDS::VehicleCategory::Van })
+		{
+			const VDS::Vec3 Size = VDS::GetVehicleSpec(Category).DimensionsMeters;
+			const VDS::Vec3 Nose = { 0.0f, -Size.y * 0.1f, Size.z * 0.5f };
+			const VDS::Vec3 Tail = { 0.0f, -Size.y * 0.1f, -Size.z * 0.5f };
+			const VDS::Vec3 Side = { Size.x * 0.5f, -Size.y * 0.1f, 0.0f };
+			const VDS::Vec3 Back = { 0.0f, 0.0f, -1.0f };
+			const VDS::Vec3 Forward = { 0.0f, 0.0f, 1.0f };
+			const VDS::Vec3 Across = { -1.0f, 0.0f, 0.0f };
+
+			float Shallow = 1e9f, Deep = 0.0f;
+			for (const int Contacts : { 1, 3, 10 })
+			{
+				VDS::DeformationLattice Wall(Category, 7, 4, 11);
+				Crash(Wall, Nose, Back, 56.0f, Contacts, 1.0f);
+				Shallow = std::min(Shallow, Wall.GetMaxDisplacementMeters());
+				Deep = std::max(Deep, Wall.GetMaxDisplacementMeters());
+				Check(PartsOff(Wall) == 0, "A 56 km/h wall crash leaves every part on, as in the real tests");
+			}
+			Check(Shallow > 0.43f && Deep < 0.79f, "A 56 km/h wall crushes the nose about 0.61 m, within 30%");
+			Check(Deep < Shallow * 1.15f, "Crush hardly depends on how many contacts the crash arrives in");
+
+			VDS::DeformationLattice Rear(Category, 7, 4, 11), Fast(Category, 7, 4, 11), Bumped(Category, 7, 4, 11), Once(Category, 7, 4, 11), Twice(Category, 7, 4, 11);
+			Crash(Rear, Tail, Forward, 36.0f, 5, 1.0f);
+			Check(PartsOff(Rear) == 0 && Rear.GetMaxDisplacementMeters() > 0.20f && Rear.GetMaxDisplacementMeters() < 0.45f,
+				"Being hit from behind at 80 km/h crushes the tail 0.26 to 0.40 m and leaves every part on");
+			for (const float Along : { -0.7f, -0.4f, 0.0f, 0.4f, 0.7f })
+			{
+				VDS::DeformationLattice Door(Category, 7, 4, 11);
+				Crash(Door, { Side.x, Side.y, Along * Size.z * 0.5f }, Across, 28.0f, 5, 1.0f);
+				Check(PartsOff(Door) == 0 && Door.GetMaxDisplacementMeters() > 0.15f && Door.GetMaxDisplacementMeters() < 0.35f,
+					"A 62 km/h side test crushes the side about 0.23 m wherever it lands and leaves every part on");
+			}
+			for (const float Degrees : { 15.0f, 30.0f, 45.0f, 60.0f })
+			{
+				const float Angle = Degrees * 0.0174533f;
+				VDS::DeformationLattice Angled(Category, 7, 4, 11);
+				Crash(Angled, Nose, { -std::sin(Angle), 0.0f, -std::cos(Angle) }, 56.0f, 5, 1.0f);
+				Check(PartsOff(Angled) == 0 && Angled.GetMaxDisplacementMeters() < Deep * 1.1f, "An angled hit on the nose goes no deeper than a square one");
+			}
+			{
+				// A light scrape just before the wall must not hide part of the crash.
+				VDS::DeformationLattice Clean(Category, 7, 4, 11);
+				Crash(Clean, Nose, Back, 80.0f, 10, 2.0f);
+				for (const float Lead : { 0.3f, 0.55f, 0.6f })
+				{
+					VDS::DeformationLattice Scraped(Category, 7, 4, 11);
+					for (float T = 2.0f - Lead; T < 1.99f; T += 0.05f)
+					{
+						Crash(Scraped, Nose, Back, 1.8f, 1, T);
+					}
+					Crash(Scraped, Nose, Back, 80.0f, 10, 2.0f);
+					Check(Scraped.GetMaxDisplacementMeters() >= Clean.GetMaxDisplacementMeters() - 0.001f && PartsOff(Scraped) >= PartsOff(Clean),
+						"Scraping along first never makes the crash after it milder");
+				}
+				VDS::DeformationLattice WrongWay(Category, 7, 4, 11), RightWay(Category, 7, 4, 11);
+				Crash(WrongWay, Tail, Back, 36.0f, 5, 1.0f);
+				Crash(RightWay, Tail, Forward, 36.0f, 5, 1.0f);
+				Check(WrongWay.GetMaxDisplacementMeters() == RightWay.GetMaxDisplacementMeters(), "A push reported the wrong way round still dents inwards");
+				VDS::ImpactEvent Mad;
+				Mad.LocalPoint = Nose;
+				Mad.ImpulseNs = 1.0e38f;
+				RightWay.ApplyImpact(Mad);
+				Crash(RightWay, Nose, Back, 40.0f, 3, 5.0f);
+				Check(std::isfinite(RightWay.GetMaxDisplacementMeters()) && RightWay.GetFrontDamageRatio() > 0.0f, "An absurd push is ignored and the car still crumples later");
+			}
+			Crash(Fast, Nose, Back, 110.0f, 5, 1.0f);
+			Check(Fast.IsPartDetached(VDS::DetachablePartId::FrontBumper) && Fast.IsPartDetached(VDS::DetachablePartId::Bonnet),
+				"Far beyond the tested speeds the front bumper and bonnet do come off");
+
+			for (int i = 0; i < 20; ++i)
+			{
+				Crash(Bumped, Nose, Back, 5.0f, 1, 1.0f + 2.0f * static_cast<float>(i));
+			}
+			Check(PartsOff(Bumped) == 0 && Bumped.GetMaxDisplacementMeters() < 0.10f,
+				"Twenty car park bumps neither strip the car nor cave it in");
+
+			Crash(Once, Nose, Back, 40.0f, 3, 1.0f);
+			Crash(Twice, Nose, Back, 40.0f, 3, 1.0f);
+			Crash(Twice, Nose, Back, 40.0f, 3, 5.0f);
+			const float Ratio = Twice.GetMaxDisplacementMeters() / Once.GetMaxDisplacementMeters();
+			Check(Ratio > 1.25f && Ratio < 1.6f, "A second equal crash adds about 41%, not as much again");
+			Check(Twice.GetPartStressRatio(VDS::DetachablePartId::FrontBumper) > Once.GetPartStressRatio(VDS::DetachablePartId::FrontBumper),
+				"A hard first crash weakens the bumper for the second");
+
+				Twice.Reset();
+			Crash(Twice, Nose, Back, 40.0f, 3, 1.0f);
+			Check(std::fabs(Twice.GetMaxDisplacementMeters() - Once.GetMaxDisplacementMeters()) < 1e-5f,
+				"A reset car crashes exactly like a new one");
+		}
+	}
+
+	// No published tests here, so only the minimum: knocks at walking pace and gentle crashes leave them whole.
+	void TestHeavyVehicleParts()
+	{
+		for (const VDS::VehicleCategory Category : { VDS::VehicleCategory::Bus, VDS::VehicleCategory::Lorry })
+		{
+			const VDS::Vec3 Size = VDS::GetVehicleSpec(Category).DimensionsMeters;
+			const VDS::Vec3 Nose = { 0.0f, -Size.y * 0.1f, Size.z * 0.5f };
+			VDS::DeformationLattice Bumped(Category, 7, 4, 11), Slow(Category, 7, 4, 11), Fast(Category, 7, 4, 11);
+			for (int i = 0; i < 50; ++i)
+			{
+				Crash(Bumped, Nose, { 0.0f, 0.0f, -1.0f }, 8.0f, 1, 1.0f + 2.0f * static_cast<float>(i));
+			}
+			Check(PartsOff(Bumped) == 0, "Fifty slow bumps take nothing off a bus or lorry");
+			Crash(Slow, Nose, { 0.0f, 0.0f, -1.0f }, 20.0f, 5, 1.0f);
+			Check(PartsOff(Slow) == 0, "A bus or lorry keeps its parts in a 20 km/h crash");
+			Crash(Fast, Nose, { 0.0f, 0.0f, -1.0f }, 60.0f, 5, 1.0f);
+			Check(PartsOff(Fast) > 0, "A bus or lorry loses parts in a 60 km/h crash");
+		}
+	}
+
 	bool Near(float Value, float Expected, float Tolerance)
 	{
 		return std::fabs(Value - Expected) <= Tolerance;
@@ -2793,6 +2934,8 @@ int main(int argc, char** argv)
 		TestOpenings,
 		TestChainReactionScoringAndSimulator,
 		TestStrainStressAndDeformedBounds,
+		TestRealCrashFigures,
+		TestHeavyVehicleParts,
 		TestInjuryModel,
 		TestChallengeRules,
 		TestChallengeFacts,

@@ -118,6 +118,8 @@ namespace VDS
 		Vec3 Displacement;
 		float Stiffness = 1.0f;
 		float PlasticStrain = 0.0f; // 0..1 accumulated hardening factor
+		float CrashSpeed = 0.0f;    // m/s this node has taken so far in the current crash
+		float PastSpeedSq = 0.0f;   // the same, squared and added up over earlier crashes
 	};
 
 	class VDS_CORE_API DeformationLattice
@@ -176,7 +178,9 @@ namespace VDS
 		struct PartSlot
 		{
 			Vec3 LocalAnchor;
-			float AccumulatedStress = 0.0f;
+			float AccumulatedStress = 0.0f; // N s: this crash's load plus the weakening earlier hard crashes left
+			float CrashLoad = 0.0f;         // N s in the current crash
+			float Weakening = 0.0f;         // N s, kept for good
 			float BreakThreshold = 1.0f;
 			bool bDetached = false;
 		};
@@ -190,6 +194,7 @@ namespace VDS
 		};
 
 		void BuildLattice();
+		void FadeCrash(float Keep);
 		void BuildPartAndGlassSlots();
 		size_t NodeIndex(int Ix, int Iy, int Iz) const;
 
@@ -202,6 +207,9 @@ namespace VDS
 		std::array<GlassSlot, static_cast<size_t>(GlassPaneId::Count)> Glass{};
 		float TotalDamageRatio = 0.0f;
 		float MaxDisplacementMeters = 0.0f;
+		// A crash reaches the lattice as many contacts, as few or as many as the frame rate allows. They count as one.
+		float LastContactSeconds = 0.0f;
+		float CrashDeltaV = 0.0f;
 		bool bDirty = false;
 	};
 }
