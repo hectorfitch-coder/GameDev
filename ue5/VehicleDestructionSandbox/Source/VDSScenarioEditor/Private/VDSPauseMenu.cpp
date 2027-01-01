@@ -83,6 +83,12 @@ namespace
 		return CVar ? CVar->GetInt() : Fallback;
 	}
 
+	float CVarFloat(const TCHAR* Name, float Fallback)
+	{
+		const IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(Name);
+		return CVar ? CVar->GetFloat() : Fallback;
+	}
+
 	void SetCVarInt(const TCHAR* Name, int32 Value)
 	{
 		if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(Name))
@@ -616,36 +622,54 @@ void SVDSPauseMenu::BuildGraphicsRows()
 			[this](int32) { Draft.bRayTracing = !Draft.bRayTracing; });
 	}
 
+	// The parts of the look that no quality level above controls. These change at once.
 	auto SaveLook = []()
 	{
 		UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
-		const IConsoleVariable* Blur = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.MotionBlur"));
-		if (Blur) Settings->MotionBlur = Blur->GetFloat();
-		Settings->bPlanarReflections = CVarInt(TEXT("vds.PlanarReflections"), 1) != 0;
+		Settings->MotionBlur = CVarFloat(TEXT("vds.MotionBlur"), 0.35f);
+		Settings->ColourGrade = CVarFloat(TEXT("vds.ColourGrade"), 1.0f);
+		Settings->bPhotographedSky = CVarInt(TEXT("vds.HDRISky"), 1) != 0;
+		Settings->PuddleMirror = CVarInt(TEXT("vds.PlanarReflections"), 0);
 		Settings->bLookChosen = true;
 		VDSGraphics::Save();
 	};
-	AddSelector(TEXT("Motion blur"), TEXT("Shown when you resume; needs Post-processing at Medium or higher"),
+	auto AddStrength = [this, SaveLook](const TCHAR* Label, const TCHAR* Hint, const TCHAR* CVar, float Low, float Medium, float High)
+	{
+		AddSelector(Label, Hint,
+			[CVar, Low, Medium]()
+			{
+				const float Strength = CVarFloat(CVar, 0.0f);
+				return FString(Strength <= 0.0f ? TEXT("Off") : Strength < 0.5f * (Low + Medium) ? TEXT("Low")
+					: Strength <= Medium + 0.01f ? TEXT("Medium") : TEXT("High"));
+			},
+			[SaveLook, CVar, Low, Medium, High](int32 Direction)
+			{
+				if (IConsoleVariable* Strength = IConsoleManager::Get().FindConsoleVariable(CVar))
+				{
+					// In hundredths, as StepValue takes numbers less than a half apart for the same.
+					Strength->Set(StepValue({ 0.0f, 100.0f * Low, 100.0f * Medium, 100.0f * High }, Strength->GetFloat() * 100.0f, Direction) / 100.0f, ECVF_SetByConsole);
+					SaveLook();
+				}
+			});
+	};
+	AddStrength(TEXT("Motion blur"), TEXT("Changes at once; needs Post-processing at Medium or higher"), TEXT("vds.MotionBlur"), 0.2f, 0.35f, 0.6f);
+	AddStrength(TEXT("Colour grade"), TEXT("Changes at once; a tint for each time of day and weather"), TEXT("vds.ColourGrade"), 0.35f, 0.7f, 1.0f);
+	AddSelector(TEXT("Sky"), TEXT("Changes at once; a computed sky has moving clouds from Effects at High"),
+		[]() { return FString(CVarInt(TEXT("vds.HDRISky"), 1) != 0 ? TEXT("Photographed") : TEXT("Computed")); },
+		[SaveLook](int32)
+		{
+			SetCVarInt(TEXT("vds.HDRISky"), CVarInt(TEXT("vds.HDRISky"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+	AddSelector(TEXT("Puddle mirror"), TEXT("Draws the scene twice in rain, so it is slow; needs Effects at Medium or higher"),
 		[]()
 		{
-			const IConsoleVariable* Blur = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.MotionBlur"));
-			const float Strength = Blur ? Blur->GetFloat() : 0.0f;
-			return FString(Strength <= 0.0f ? TEXT("Off") : Strength < 0.3f ? TEXT("Low") : Strength < 0.5f ? TEXT("Medium") : TEXT("High"));
+			const int32 Level = FMath::Clamp(CVarInt(TEXT("vds.PlanarReflections"), 0), 0, 3);
+			return FString(Level == 0 ? TEXT("Off") : QualityNames[Level - 1]);
 		},
 		[SaveLook](int32 Direction)
 		{
-			if (IConsoleVariable* Blur = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.MotionBlur")))
-			{
-				// In hundredths, as StepValue takes numbers less than a half apart for the same.
-				Blur->Set(StepValue({ 0.0f, 20.0f, 35.0f, 60.0f }, Blur->GetFloat() * 100.0f, Direction) / 100.0f, ECVF_SetByConsole);
-				SaveLook();
-			}
-		});
-	AddSelector(TEXT("Puddle mirror"), TEXT("Draws the scene twice in rain; needs Reflections at High or higher"),
-		[]() { return FString(CVarInt(TEXT("vds.PlanarReflections"), 1) != 0 ? TEXT("On") : TEXT("Off")); },
-		[SaveLook](int32)
-		{
-			SetCVarInt(TEXT("vds.PlanarReflections"), CVarInt(TEXT("vds.PlanarReflections"), 1) != 0 ? 0 : 1);
+			SetCVarInt(TEXT("vds.PlanarReflections"), Wrap(FMath::Clamp(CVarInt(TEXT("vds.PlanarReflections"), 0), 0, 3) + Direction, 4));
 			SaveLook();
 		});
 

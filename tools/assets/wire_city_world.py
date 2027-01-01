@@ -27,7 +27,7 @@ import sys
 import unreal
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "look"))
-from surface_nodes import OUTPUT, SAMPLER, compile_material, custom, expr, link, output, texture, world_noise
+from surface_nodes import OUTPUT, SAMPLER, by_quality, compile_material, custom, expr, link, number, output, texture, world_noise
 
 PROJECT_DIR = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
 MAT_DEST = "/Game/Materials"
@@ -135,6 +135,7 @@ def build_asphalt_with_wetness():
 
     Wetness runs from 0 to 1. MirrorTexture and MirrorStrength are set by UVDSWorldLook, which draws the scene
     upside down from under the road; at strength 0 puddles are left to the engine's own reflections.
+    At Low effects the road has no noise, and so no puddles: it is evenly wet.
     """
     names = ("BaseColor", "Normal", "Roughness", "AO")
     diff_tex, norm_tex, rough_tex, ao_tex = (unreal.load_asset(f"{TEX_DEST}/T_Asphalt_{name}") for name in names)
@@ -153,9 +154,11 @@ def build_asphalt_with_wetness():
     mirror_strength = expr(mat, "ScalarParameter", -1400, 500, parameter_name="MirrorStrength", default_value=0.0)
     diff = texture(mat, diff_tex, SAMPLER.SAMPLERTYPE_COLOR, uv, -1000, -300)
     norm = texture(mat, norm_tex, SAMPLER.SAMPLERTYPE_NORMAL, uv, -1000, 0)
-    near_norm = texture(mat, norm_tex, SAMPLER.SAMPLERTYPE_NORMAL, near_uv, -1000, 200)
+    flat = expr(mat, "Constant3Vector", -1000, 260, constant=unreal.LinearColor(0.0, 0.0, 1.0, 1.0))
+    near_norm = by_quality(mat, (texture(mat, norm_tex, SAMPLER.SAMPLERTYPE_NORMAL, near_uv, -1000, 200), "RGB"), flat, flat, -800, 200)
     rough = texture(mat, rough_tex, SAMPLER.SAMPLERTYPE_MASKS, uv, -1000, 400)
-    occlusion = texture(mat, ao_tex, SAMPLER.SAMPLERTYPE_MASKS, uv, -1000, 600)
+    hollows = (texture(mat, ao_tex, SAMPLER.SAMPLERTYPE_MASKS, uv, -1000, 600), "R")
+    occlusion = by_quality(mat, hollows, hollows, number(mat, 1.0, -1000, 700), -800, 600)
     depth = expr(mat, "PixelDepth", -1000, 800)
     # Patches are drawn out along the road, as wear and standing water are.
     patches = world_noise(mat, 420.0, -1000, 1000, stretch=(0.4, 1.0, 1.0))
@@ -175,7 +178,7 @@ return Map * Tint * (1.0 + 0.16 * Patches + 0.07 * Grit) * (1.0 - 0.35 * Puddle)
 float Close = saturate(1.0 - Depth / 1500.0);
 float3 N = normalize(float3(Map.xy + Near.xy * 0.6 * Close, Map.z));
 return normalize(lerp(N, float3(0.0, 0.0, 1.0), Puddle * 0.97));""",
-                     {"Map": (norm, "RGB"), "Near": (near_norm, "RGB"), "Depth": depth, "Puddle": puddle}, -300, 0)
+                     {"Map": (norm, "RGB"), "Near": near_norm, "Depth": depth, "Puddle": puddle}, -300, 0)
     output(surface, P.MP_NORMAL)
     roughness = custom(mat, "Roughness", OUTPUT.CMOT_FLOAT1, """
 float Dry = Map * (1.0 - 0.12 * Patches + 0.05 * Grit);
@@ -183,7 +186,7 @@ return clamp(lerp(lerp(Dry, 0.16, Wet), 0.03, Puddle), 0.03, 1.0);""",
                        {"Map": (rough, "R"), "Wet": wet, "Patches": patches, "Grit": grit, "Puddle": puddle}, -300, 300)
     output(roughness, P.MP_ROUGHNESS)
     output(custom(mat, "Occlusion", OUTPUT.CMOT_FLOAT1, "return lerp(Map, 1.0, Puddle);",
-                  {"Map": (occlusion, "R"), "Puddle": puddle}, -300, 600), P.MP_AMBIENT_OCCLUSION)
+                  {"Map": occlusion, "Puddle": puddle}, -300, 600), P.MP_AMBIENT_OCCLUSION)
     # Where the mirror supplies the reflection, the engine's own is taken away.
     output(custom(mat, "Specular", OUTPUT.CMOT_FLOAT1, "return lerp(0.48, 0.85, Wet) * (1.0 - Puddle * saturate(Mirror));",
                   {"Wet": wet, "Puddle": puddle, "Mirror": mirror_strength}, -300, 800), P.MP_SPECULAR)
@@ -236,7 +239,8 @@ def build_sidewalk_material():
                   {"Map": mul, "Grime": grime}, -100, -240), unreal.MaterialProperty.MP_BASE_COLOR)
     ao_tex = unreal.load_asset(f"{TEX_DEST}/T_Concrete_AO")
     if ao_tex:
-        output((texture(mat, ao_tex, SAMPLER.SAMPLERTYPE_MASKS, uv, -600, 700), "R"), unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
+        hollows = (texture(mat, ao_tex, SAMPLER.SAMPLERTYPE_MASKS, uv, -600, 700), "R")
+        output(by_quality(mat, hollows, hollows, number(mat, 1.0, -600, 800), -300, 700), unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
 
     norm = make_expr(mat, unreal.MaterialExpressionTextureSample, -600, 180)
     norm.set_editor_property("texture", norm_tex)

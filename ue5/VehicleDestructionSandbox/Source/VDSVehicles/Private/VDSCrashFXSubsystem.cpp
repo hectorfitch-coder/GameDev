@@ -63,7 +63,11 @@ namespace
 
 	float GetVDSUserScale()
 	{
-		return FMath::Clamp(CVarVDSFXScale.GetValueOnGameThread(), 0.25f, 1.0f);
+		// The Effects setting: half at Low, three quarters at Medium. An effects test always runs in full.
+		static const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality"));
+		const int32 Level = Quality && GVDSAutoHeld == 0 ? Quality->GetInt() : 2;
+		const float Share = Level <= 0 ? 0.5f : Level == 1 ? 0.75f : 1.0f;
+		return FMath::Clamp(CVarVDSFXScale.GetValueOnGameThread() * Share, 0.25f, 1.0f);
 	}
 
 	/** How much of each new effect to make. */
