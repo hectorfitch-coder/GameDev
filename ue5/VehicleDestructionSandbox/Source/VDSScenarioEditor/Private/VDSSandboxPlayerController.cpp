@@ -584,8 +584,9 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 			if (UVDSScoringSubsystem* Scoring = World->GetSubsystem<UVDSScoringSubsystem>())
 			{
 				const FVDSDamageTelemetry T = Scoring->GetDamageTelemetry();
-				UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Final Damage Summary: Value=£%.0f Bonus=£%.0f VehiclesHit=%d Parts=%d Glass=%d PeakCombo=x%d"),
-					T.TotalPropertyDamage, T.ChainBonusScore, T.VehiclesDamaged, T.DetachedParts, T.ShatteredGlassPanes, T.PeakCombo);
+				UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Final Damage Summary: Value=£%.0f Bonus=£%.0f VehiclesHit=%d Parts=%d Glass=%d PeakCombo=x%d PlayerDamage=%.1f"),
+					T.TotalPropertyDamage, T.ChainBonusScore, T.VehiclesDamaged, T.DetachedParts, T.ShatteredGlassPanes, T.PeakCombo,
+					Arena && Arena->GetPlayerVehicle() ? Arena->GetPlayerVehicle()->GetDamagePercent() : -1.0f);
 			}
 		}
 		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Shot 4/4: VDS_QA_04_Wreckage.png (t=%.2fs)"), AutoShowcaseElapsedRealSec);

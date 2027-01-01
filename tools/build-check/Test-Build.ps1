@@ -62,7 +62,7 @@ function Read-FrameTimes([string]$Path) {
 function Read-Run([string]$Dir, [string]$Id) {
     $R = [ordered]@{ id = $Id; status = 'no log'; avgFrameMs = $null; worstFrameMs = $null; p95FrameMs = $null; avgFps = $null
         frameSource = $null; framesMeasured = 0; speedBeforeImpactKmh = $null; impactSpeedKmh = $null; vehiclesHit = $null
-        looseParts = $null; crushM = $null; contacts = $null; partsOff = @(); nitroInCrash = $null; softSuv = $false; glass = $null; damageValue = $null; screenshots = 0; errors = @(); warnings = 0 }
+        looseParts = $null; crushM = $null; contacts = $null; partsOff = @(); nitroInCrash = $null; softSuv = $false; glass = $null; damageValue = $null; playerDamage = $null; screenshots = 0; errors = @(); warnings = 0 }
     $R.screenshots = @(Get-ChildItem $Dir -Filter "$Id-VDS_QA_*.png" -ErrorAction SilentlyContinue).Count
     $Log = Join-Path $Dir "$Id.log"
     if (-not (Test-Path -LiteralPath $Log)) { return [pscustomobject]$R }
@@ -86,6 +86,7 @@ function Read-Run([string]$Dir, [string]$Id) {
     if ((& $Find 'Final Damage Summary') -match 'Value=\D*([\d.]+).*VehiclesHit=(\d+) Parts=(\d+) Glass=(\d+)') {
         $R.damageValue = [double]$Matches[1]; $R.vehiclesHit = [int]$Matches[2]; $R.looseParts = [int]$Matches[3]; $R.glass = [int]$Matches[4]
     }
+    if ((& $Find 'Final Damage Summary') -match 'PlayerDamage=(-?[\d.]+)') { $R.playerDamage = [double]::Parse($Matches[1], $Inv) }
     # Streamline cannot start without an NVIDIA card, so that one error is expected on other PCs.
     $R.errors = @($Lines | Where-Object { $_ -match ': (Error|Fatal|Critical): |Ensure condition failed|=== Critical error' -and $_ -notmatch 'Failed to initialize Streamline' } |
         ForEach-Object { $_ -replace '^\[.*?\]\[.*?\]' } | Select-Object -Unique -First 20)
@@ -158,6 +159,7 @@ function Get-Problems($Run) {
     if ($Run.screenshots -ne 4) { "$($Run.screenshots) of 4 pictures" }
     if ($Run.id -like 'suv_*' -and -not $Run.softSuv) { 'not the destructible SUV' }
     if (-not $Run.vehiclesHit) { 'no vehicle was hit' }
+    if ($null -ne $Run.playerDamage -and $Run.playerDamage -le 0) { "the player's car shows no damage" } # older builds do not log it
     if (-not $Run.avgFrameMs) { 'no frame time' }
     if ($CrashLog -and $Run.id -like 'suv_*' -and -not $Run.contacts) { 'crash log is empty' }
     if ($Run.id -match '-nonitro-' -and $Run.nitroInCrash) { 'nitro was on' }
