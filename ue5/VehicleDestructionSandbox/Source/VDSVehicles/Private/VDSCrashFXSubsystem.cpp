@@ -117,7 +117,7 @@ namespace
 	constexpr int32 VDSBlastFlipColumns = 5;
 	constexpr int32 VDSBlastFlipRows = 5;
 
-	constexpr float VDSFlashCandelas = 1500.0f;
+	constexpr float VDSFlashCandelas = 400.0f;
 	constexpr float VDSFireCandelas = 60.0f; // the low sun gives the road only about 1 lux
 	constexpr float VDSFlashSeconds = 0.12f;
 	constexpr float VDSFlashLiftCm = 80.0f;
@@ -466,12 +466,14 @@ namespace
 				for (int32 i = 0; i < Due; ++i) FX->SpawnSparkBurst(Along + FVector(0.0f, 0.0f, 10.0f), FVector::UpVector, Side * 700.0f, 3, 0.7f);
 				FX->ReportLoop(FX, EVDSSound::MetalScrape, Along, 0.7f, 1.0f);
 			}
-			else if (Step == 8)
+			else if (Step == 8 || Step == 10)
 			{
 				// Fewer than the other steps: a fire keeps only so many flames.
 				const int32 Flames = FMath::Clamp(FMath::FloorToInt32(Elapsed * 24.0f) - FMath::FloorToInt32((Elapsed - Delta) * 24.0f), 0, 3);
-				for (int32 i = 0; i < Flames; ++i) FX->SpawnFirePuff(Spot + FMath::VRand() * 25.0f + FVector(0.0f, 0.0f, 60.0f), FVector(0.0f, 0.0f, 160.0f), 60.0f, 150.0f, 0.7f);
-				FX->ReportLoop(FX, EVDSSound::FireLoop, Spot, 0.8f, 1.0f);
+				// Beside the explosion, as a car burns on the road when a drum goes up next to it.
+				const FVector Fire = Step == 8 ? Spot : Spot + Side * 350.0f;
+				for (int32 i = 0; i < Flames; ++i) FX->SpawnFirePuff(Fire + FMath::VRand() * 25.0f + FVector(0.0f, 0.0f, 60.0f), FVector(0.0f, 0.0f, 160.0f), 60.0f, 150.0f, 0.7f);
+				FX->ReportLoop(FX, EVDSSound::FireLoop, Fire, 0.8f, 1.0f);
 			}
 		}
 
@@ -2397,7 +2399,11 @@ void UVDSCrashFXSubsystem::SpawnExplosion(const FVector& Pos, float RadiusCm)
 	// An explosion is seen from far off, so it is made in full at any distance.
 	const TGuardValue<bool> Full(bFullEffects, true);
 	const float Radius = FMath::Max(100.0f, RadiusCm);
-	if (!Actor->AddBlast(Pos, Radius))
+	float GroundZ = static_cast<float>(Pos.Z);
+	Actor->FindGroundZ(Pos, FVector::UpVector, GroundZ);
+	// One that goes off at drum or bonnet height still burns from the ground up.
+	const float BaseZ = Pos.Z - GroundZ < 200.0 ? GroundZ : static_cast<float>(Pos.Z);
+	if (!Actor->AddBlast(FVector(Pos.X, Pos.Y, BaseZ), Radius))
 	{
 		for (int32 i = 0; i < 16; ++i)
 		{
@@ -2418,10 +2424,8 @@ void UVDSCrashFXSubsystem::SpawnExplosion(const FVector& Pos, float RadiusCm)
 	SpawnSparkBurst(Above, FVector::UpVector, FVector::ZeroVector, 50, 1.4f);
 	SpawnBits(Above, FVector::ZeroVector, FVector::UpVector, 70, FLinearColor(0.03f, 0.028f, 0.025f), 2.5f, 8.0f, Radius * 1.5f);
 	// The glow of the fireball on the road first, then the flash, so that the flash does not take the glow's light.
-	float GroundZ = static_cast<float>(Pos.Z);
-	Actor->FindGroundZ(Pos, FVector::UpVector, GroundZ);
 	// Flash() raises the light by VDSFlashLiftCm.
-	Actor->Flash(FVector(Pos.X, Pos.Y, GroundZ + Radius * 0.35f - VDSFlashLiftCm), 0.15f, 0.9f);
+	Actor->Flash(FVector(Pos.X, Pos.Y, BaseZ + Radius * 0.35f - VDSFlashLiftCm), 0.6f, 0.9f);
 	Actor->Flash(Above, 4.0f);
 
 	if (APlayerController* PC = World->GetFirstPlayerController())
