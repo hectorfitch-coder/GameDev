@@ -29,6 +29,8 @@
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "UnrealClient.h"
+#include "GenericPlatform/GenericPlatformMisc.h"
 #include "PBDRigidsSolver.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
 #include "PhysicsEngine/PhysicsSettings.h"
@@ -384,6 +386,45 @@ float UVDSSoftBodyComponent::GetCrushNearM(const FVector& LocalPoint, float Radi
 
 void UVDSSoftBodyComponent::PreDrive(float DeltaSeconds)
 {
+	// Test only, -VDSSideHit=<km/h> with -VDSAutoShowcase: one second after driving starts, throw the SUV sideways into a
+	// fixed unseen block (positive: driver's side, negative: passenger's), photograph the view at 0.2, 2, 6 and 9 s, quit.
+	static const float SideHitKmh = []() { float V = 0; FParse::Value(FCommandLine::Get(), TEXT("VDSSideHit="), V); return V; }();
+	if (SideHitKmh != 0 && !Vehicle->bStagingFrozen)
+	{
+		static double From = -1, HitAt = -1;
+		static int32 Shot = 0;
+		UWorld* World = GetWorld();
+		const double Now = World->GetTimeSeconds();
+		if (From < 0) From = Now;
+		if (HitAt < 0 && Now - From >= 1.0)
+		{
+			const double Side = FMath::Sign(SideHitKmh);
+			const FVector Right = Vehicle->GetActorRightVector() * Side, Half(100.0, 50.0, 80.0);
+			const FVector At = Vehicle->GetActorLocation() + Right * (Vehicle->ChassisBox->GetScaledBoxExtent().Y + 40.0 + Half.Y);
+			AActor* Wall = World->SpawnActor<AActor>();
+			UBoxComponent* Box = NewObject<UBoxComponent>(Wall);
+			Box->SetBoxExtent(Half);
+			Box->SetCollisionObjectType(ECC_WorldStatic);
+			Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+			Box->SetCollisionResponseToAllChannels(ECR_Block);
+			Wall->SetRootComponent(Box);
+			Box->SetWorldLocationAndRotation(At, FRotator(0.0, Vehicle->GetActorRotation().Yaw, 0.0));
+			Box->RegisterComponent();
+			Vehicle->ChassisBox->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+			Vehicle->ChassisBox->SetPhysicsLinearVelocity(Right * FMath::Abs(SideHitKmh) / 3.6 * 100.0);
+			ForgetMotion(); // the launch itself is not a crash
+			HitAt = Now;
+			UE_LOG(LogTemp, Log, TEXT("[VDSSideHit] t=%.3f launched sideways at %.0f km/h"), Now, SideHitKmh);
+		}
+		static const double ShotAt[] = { 0.2, 2.0, 6.0, 9.0 };
+		if (HitAt >= 0 && Shot < 4 && Now - HitAt >= ShotAt[Shot])
+		{
+			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("VDS_SideHit_%d.png"), Shot), true, false);
+			UE_LOG(LogTemp, Log, TEXT("[VDSSideHit] t=%.3f picture %d, SUV damage %.1f%%"), Now, Shot, Vehicle->GetDamagePercent());
+			++Shot;
+		}
+		if (Shot == 4 && Now - HitAt >= 9.8) FPlatformMisc::RequestExit(false);
+	}
 	PassOnContacts(DeltaSeconds);
 	ReadDamage(DeltaSeconds);
 	ReportScore(DeltaSeconds);
@@ -693,9 +734,31 @@ void UVDSSoftBodyComponent::UpdateAirbags()
 		}
 		const double Inner = FMath::Max(bFront ? 5.0 : 20.0, Room - 50.0 * Size.Y - 2.0);
 		Place.Y = Side * (bFront ? FMath::Min(FMath::Abs(Place.Y), Inner) : Inner);
+		if (!bFront && !Damage->bOldCurtain)
+		{
+			double Rail = 0;
+			for (int32 i = 0; i < Cage.Nodes.Num(); ++i)
+			{
+				const FVector Rest = USUVDamageComponent::ToUE(Cage.Nodes[i].P0);
+				if (!Cage.Active[i] || Cage.Nodes[i].Part != FName("SM_Body") || Rest.Y * Side < SUVCurtain::RailYMin || Rest.Z < SUVCurtain::RailZMin || Rest.Z > SUVCurtain::RailZMax || FMath::Abs(Rest.X - Place.X) > 32.0) continue;
+				Rail = FMath::Max(Rail, (Rest.Y - USUVDamageComponent::ToUE(Cage.X[i]).Y) * Side);
+			}
+			Place.Y = Side * SUVCurtain::CentreY(Rail);
+		}
 		if (bFront) Place.Z -= SUVAirbag::Get().FrontDrop * FrontSoft;
 		else if (!Damage->bOldCurtain) Place.Z += 16.0 * Soft;
 		Airbags[Bag]->SetRelativeLocation(Place - FVector(0.0, 0.0, VDSSoftBody::CoreHeightCm));
+		if (!bFront && Since >= 0 && VDSSoftBody::CrashLog != 0)
+		{
+			static double Least[2] = { 1e9, 1e9 };
+			const int32 Which = Place.Y > 0 ? 1 : 0;
+			const double Face = FMath::Abs(Place.Y) - 50.0 * Size.Y; // the cushion's edge nearest the middle of the car
+			if (Face < Least[Which] - 0.5)
+			{
+				Least[Which] = Face;
+				UE_LOG(LogTemp, Log, TEXT("[SUVCurtain] t=%.3f %s curtain comes to %.1f cm from the centreline"), GetWorld()->GetTimeSeconds(), Which ? TEXT("driver-side") : TEXT("passenger-side"), Face);
+			}
+		}
 	}
 }
 
