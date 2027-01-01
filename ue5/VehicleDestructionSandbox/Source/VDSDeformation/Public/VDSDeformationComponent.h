@@ -24,6 +24,17 @@ struct FVDSCutSection
 	TArray<FProcMeshTangent> Tangents;
 };
 
+/** One section of a body mesh before any damage. Cars of one model share these, so that a car's first hit has less to copy. */
+struct FVDSRestSection
+{
+	TArray<FVector> Vertices;
+	TArray<FVector> Normals;
+	TArray<FProcMeshTangent> Tangents;
+	TArray<FVector> FaceNormals; // un-normalised sum of the face normals at each vertex
+	TArray<int32> Triangles;
+	TArray<uint8> TriangleParts; // DetachablePartId of each triangle
+};
+
 /**
  * Unreal Engine 5.9 wrapper around the pure C++17 VDS::DeformationLattice.
  * Binds to owner primitive hit events, accumulates permanent plastic crumpling,
@@ -70,6 +81,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
 	void BindAllDeformableProceduralMeshSections(UProceduralMeshComponent* MeshComp);
+
+	/** The same, for a body whose sections are all one colour. Shared is filled by the first car of a model and used by the rest. */
+	void BindSharedBody(UProceduralMeshComponent* MeshComp, TArray<TSharedPtr<FVDSRestSection>>& Shared);
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
 	void ApplyLatticeToProceduralMesh();
@@ -121,26 +135,30 @@ private:
 	struct FVDSBoundMeshSection
 	{
 		int32 SectionIndex = 0;
-		TArray<FVector> RestVerticesCm;
+		TSharedPtr<FVDSRestSection> Rest;
 		TArray<FVector> DeformedVerticesCm;
-		TArray<int32> CachedTriangles;
-		TArray<uint8> TriangleParts;     // DetachablePartId of each triangle in CachedTriangles
-		TArray<int32> UncutTriangles;    // both lists as they were before the first cut; empty until then
-		TArray<uint8> UncutTriangleParts;
-		TArray<FVector2D> CachedUVs;
-		TArray<FVector> RestNormals;
-		TArray<FProcMeshTangent> RestTangents;
-		TArray<FLinearColor> RestColors;
-		TArray<FVector> RestFaceNormals; // un-normalised sum of the face normals at each vertex
+		FLinearColor Colour = FLinearColor::White;
+		TArray<FLinearColor> Colours; // only when the section has more than one
 		bool bPaint = false;
+		// What is left once parts have been cut out. Until then the section uses Rest's own.
+		bool bCut = false;
+		TArray<int32> CutTriangles;
+		TArray<uint8> CutTriangleParts;
+		TArray<FVector> CutFaceNormals; // as Rest's, over the triangles that are left; empty until needed
+
+		const TArray<int32>& Triangles() const { return bCut ? CutTriangles : Rest->Triangles; }
+		const TArray<uint8>& TriangleParts() const { return bCut ? CutTriangleParts : Rest->TriangleParts; }
+		FLinearColor ColourAt(int32 Vertex) const { return Colours.Num() > 0 ? Colours[Vertex] : Colour; }
 	};
 
 	static void WriteTriangles(UProceduralMeshComponent* MeshComp, const FVDSBoundMeshSection& Section);
-	bool CaptureProcMeshSection(UProceduralMeshComponent* MeshComp, int32 SectionIndex, FVDSBoundMeshSection& OutSection) const;
+	/** Shared, if given, is used when it fits the section and filled when it does not. */
+	bool CaptureProcMeshSection(UProceduralMeshComponent* MeshComp, int32 SectionIndex, FVDSBoundMeshSection& OutSection, TSharedPtr<FVDSRestSection>* Shared = nullptr) const;
 
 	TUniquePtr<VDS::DeformationLattice> Lattice;
 	TWeakObjectPtr<UProceduralMeshComponent> BoundProcMesh;
 	TArray<FVDSBoundMeshSection> BoundSections;
+	bool bMeshDeformed = false; // since the mesh was bound or last reset
 	double LastMeshUpdateSeconds = -1.0;
 	uint64 LastMeshUpdateFrame = 0;
 };

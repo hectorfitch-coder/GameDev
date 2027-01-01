@@ -284,6 +284,9 @@ private:
 
 	/** Fills BodyMesh with this car's own copy of the shared body, which can then crumple and lose parts. */
 	bool BuildDeformableBody();
+	/** The same for every car of one model. */
+	int32 GetBodyPatternKey() const;
+	void BindBodyToDeformation();
 
 	/** Shows the shared body and glass on an undamaged car. The car has no copy of its own until ShowDeformableBody. */
 	void ShowIntactBody();

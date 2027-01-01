@@ -656,6 +656,23 @@ namespace
 
 	static TMap<TWeakObjectPtr<UStaticMesh>, FVDSCachedStaticMeshData> GVDSStaticMeshExtractCache;
 
+	/** A model's body, ready to be copied into a car at its first hit. Made by the first car of that model. */
+	struct FVDSBodyPattern
+	{
+		struct FPart
+		{
+			FProcMeshSection Section;
+			int32 MaterialSlot = 0;
+			bool bGlass = false;
+		};
+		TArray<FPart> Parts;
+		TArray<TSharedPtr<FVDSRestSection>> Rest;
+		float UniformScale = 0.0f;
+		float GroundRestZ = 0.0f;
+	};
+
+	static TMap<int32, FVDSBodyPattern> GVDSBodyPatterns;
+
 	const FVDSCachedStaticMeshData* GetOrExtractStaticMeshData(UStaticMesh* SrcMesh)
 	{
 		if (!SrcMesh || !SrcMesh->bAllowCPUAccess)
@@ -1186,7 +1203,7 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 	// The player's car, and the first of each kind, get their copy now: finding the breakable parts of a new body is slow.
 	static TSet<int32> KnownBodies;
 	bool bKnown = false;
-	KnownBodies.Add(static_cast<int32>(VehicleCategory) * 16 + MeshVariant, &bKnown);
+	KnownBodies.Add(GetBodyPatternKey(), &bKnown);
 	if ((!bIntactBodyShown || !bKnown || !bAIControlled) && !BuildDeformableBody())
 	{
 		HideIntactMeshes();
@@ -1227,84 +1244,113 @@ bool AVDSDestructibleVehicle::BuildDeformableBody()
 
 	UStaticMesh* BodyAsset = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(VehicleCategory, MeshVariant, TEXT("")));
 	UStaticMesh* GlassAsset = LoadObject<UStaticMesh>(nullptr, *GetVehicleMeshPath(VehicleCategory, MeshVariant, TEXT("_Glass")));
-	GetOrExtractStaticMeshData(BodyAsset);
-	const FVDSCachedStaticMeshData* GlassData = GetOrExtractStaticMeshData(GlassAsset);
-	const FVDSCachedStaticMeshData* BodyData = GetOrExtractStaticMeshData(BodyAsset); // after the glass, which can move the cache this points into
 	const bool bFixedLivery = GetMeshVariants(VehicleCategory)[MeshVariant].bFixedLivery;
 	const float UniformScale = ImportedUniformScale;
-
-	auto TransformPos = [&](const FVector& RawV) -> FVector
-	{
-		const float Dx = static_cast<float>(RawV.X - BodyFit.RawCentre.X);
-		const float Dy = static_cast<float>(RawV.Y - BodyFit.RawCentre.Y);
-		const float Dz = static_cast<float>(RawV.Z - BodyFit.RawGroundZ);
-		if (BodyFit.bRotateYToX)
-		{
-			return FVector(Dy * UniformScale, -Dx * UniformScale, Dz * UniformScale + BodyFit.GroundRestZ);
-		}
-		return FVector(Dx * UniformScale, Dy * UniformScale, Dz * UniformScale + BodyFit.GroundRestZ);
-	};
-
-	auto TransformDir = [&](const FVector& RawN) -> FVector
-	{
-		if (BodyFit.bRotateYToX)
-		{
-			return FVector(RawN.Y, -RawN.X, RawN.Z);
-		}
-		return RawN;
-	};
-
 	BodyMesh->ClearAllMeshSections();
 	GlassSectionIndices.Reset();
-	int32 NextProcSection = 0;
 
-	auto AppendCachedMeshSections = [&](UStaticMesh* SrcMesh, const FVDSCachedStaticMeshData* CachedData, bool bIsGlassMesh)
+	FVDSBodyPattern& Pattern = GVDSBodyPatterns.FindOrAdd(GetBodyPatternKey());
+	if (Pattern.Parts.Num() == 0 || Pattern.UniformScale != UniformScale || Pattern.GroundRestZ != BodyFit.GroundRestZ)
 	{
-		if (!SrcMesh || !CachedData) return;
-		for (const FVDSCachedMeshSection& SrcSec : CachedData->Sections)
+		Pattern = FVDSBodyPattern();
+		Pattern.UniformScale = UniformScale;
+		Pattern.GroundRestZ = BodyFit.GroundRestZ;
+
+		auto TransformPos = [&](const FVector& RawV) -> FVector
 		{
-			TArray<FVector> Verts = SrcSec.Verts;
-			TArray<FVector> Normals = SrcSec.Normals;
-			TArray<FProcMeshTangent> Tangents = SrcSec.Tangents;
-			for (FVector& V : Verts)
-			{
-				V = TransformPos(V);
-			}
+			const float Dx = static_cast<float>(RawV.X - BodyFit.RawCentre.X);
+			const float Dy = static_cast<float>(RawV.Y - BodyFit.RawCentre.Y);
+			const float Dz = static_cast<float>(RawV.Z - BodyFit.RawGroundZ);
 			if (BodyFit.bRotateYToX)
 			{
-				for (FVector& N : Normals) { N = TransformDir(N); }
-				for (FProcMeshTangent& Tan : Tangents) { Tan.TangentX = TransformDir(Tan.TangentX); }
+				return FVector(Dy * UniformScale, -Dx * UniformScale, Dz * UniformScale + BodyFit.GroundRestZ);
 			}
-			TArray<FLinearColor> Colors;
-			Colors.Init(BodyPaintColour, Verts.Num());
-
-			const int32 ProcSecIdx = NextProcSection++;
-			BodyMesh->CreateMeshSection_LinearColor(ProcSecIdx, Verts, SrcSec.Tris, Normals, SrcSec.UVs, Colors, Tangents, false);
-
-			if (UMaterialInterface* Mat = SrcMesh->GetMaterial(SrcSec.MaterialSlotIndex))
+			return FVector(Dx * UniformScale, Dy * UniformScale, Dz * UniformScale + BodyFit.GroundRestZ);
+		};
+		auto TransformDir = [&](const FVector& RawN) -> FVector
+		{
+			return BodyFit.bRotateYToX ? FVector(RawN.Y, -RawN.X, RawN.Z) : RawN;
+		};
+		auto AddParts = [&](UStaticMesh* SrcMesh, bool bGlass)
+		{
+			const FVDSCachedStaticMeshData* Data = GetOrExtractStaticMeshData(SrcMesh);
+			if (!Data) return;
+			for (const FVDSCachedMeshSection& SrcSec : Data->Sections)
 			{
-				// City Sample paint ignores vertex colours, so every car came out grey. The game's own paint shows the body colour.
-				if (!bIsGlassMesh && !bFixedLivery && IsPaintMaterial(Mat))
-				{
-					Mat = LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CarPaint.M_VDS_CarPaint"));
-				}
-				else if (bIsGlassMesh && bGlassCrackedMaterialApplied)
-				{
-					Mat = LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CrackedGlass.M_VDS_CrackedGlass"));
-				}
-				BodyMesh->SetMaterial(ProcSecIdx, Mat);
-				if (bIsGlassMesh)
-				{
-					GlassSectionIndices.Add(ProcSecIdx);
-				}
-			}
-		}
-	};
+				TArray<FVector> Verts = SrcSec.Verts;
+				TArray<FVector> Normals = SrcSec.Normals;
+				TArray<FProcMeshTangent> Tangents = SrcSec.Tangents;
+				for (FVector& Vert : Verts) { Vert = TransformPos(Vert); }
+				for (FVector& Normal : Normals) { Normal = TransformDir(Normal); }
+				for (FProcMeshTangent& Tangent : Tangents) { Tangent.TangentX = TransformDir(Tangent.TangentX); }
 
-	AppendCachedMeshSections(BodyAsset, BodyData, false);
-	AppendCachedMeshSections(GlassAsset, GlassData, true);
-	bDeformableBodyBuilt = NextProcSection > 0;
+				const int32 Index = Pattern.Parts.Num();
+				BodyMesh->CreateMeshSection_LinearColor(Index, Verts, SrcSec.Tris, Normals, SrcSec.UVs, TArray<FLinearColor>(), Tangents, false);
+				FVDSBodyPattern::FPart& Part = Pattern.Parts.AddDefaulted_GetRef();
+				Part.Section = *BodyMesh->GetProcMeshSection(Index);
+				Part.MaterialSlot = SrcSec.MaterialSlotIndex;
+				Part.bGlass = bGlass;
+			}
+		};
+		AddParts(BodyAsset, false);
+		AddParts(GlassAsset, true);
+	}
+	else
+	{
+		for (int32 i = 0; i < Pattern.Parts.Num(); ++i)
+		{
+			BodyMesh->SetProcMeshSection(i, Pattern.Parts[i].Section);
+		}
+	}
+
+	const FColor Paint = BodyPaintColour.ToFColor(false);
+	for (int32 i = 0; i < Pattern.Parts.Num(); ++i)
+	{
+		for (FProcMeshVertex& Vertex : BodyMesh->GetProcMeshSection(i)->ProcVertexBuffer)
+		{
+			Vertex.Color = Paint;
+		}
+		const bool bGlass = Pattern.Parts[i].bGlass;
+		if (bGlass)
+		{
+			GlassSectionIndices.Add(i);
+		}
+		UMaterialInterface* Mat = (bGlass ? GlassAsset : BodyAsset)->GetMaterial(Pattern.Parts[i].MaterialSlot);
+		if (!Mat)
+		{
+			continue;
+		}
+		// City Sample paint ignores vertex colours, so every car came out grey. The game's own paint shows the body colour.
+		if (!bGlass && !bFixedLivery && IsPaintMaterial(Mat))
+		{
+			Mat = LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CarPaint.M_VDS_CarPaint"));
+		}
+		else if (bGlass && bGlassCrackedMaterialApplied)
+		{
+			Mat = LoadVDSMaterial(TEXT("/Game/Materials/M_VDS_CrackedGlass.M_VDS_CrackedGlass"));
+		}
+		BodyMesh->SetMaterial(i, Mat);
+	}
+	bDeformableBodyBuilt = Pattern.Parts.Num() > 0;
 	return bDeformableBodyBuilt;
+}
+
+int32 AVDSDestructibleVehicle::GetBodyPatternKey() const
+{
+	return static_cast<int32>(VehicleCategory) * 16 + MeshVariant;
+}
+
+void AVDSDestructibleVehicle::BindBodyToDeformation()
+{
+	FVDSBodyPattern* Pattern = bDeformableBodyBuilt ? GVDSBodyPatterns.Find(GetBodyPatternKey()) : nullptr;
+	if (Pattern)
+	{
+		DeformationComponent->BindSharedBody(BodyMesh, Pattern->Rest);
+	}
+	else
+	{
+		DeformationComponent->BindAllDeformableProceduralMeshSections(BodyMesh);
+	}
 }
 
 void AVDSDestructibleVehicle::ShowIntactBody()
@@ -1358,7 +1404,7 @@ void AVDSDestructibleVehicle::ShowDeformableBody()
 		{
 			return;
 		}
-		DeformationComponent->BindAllDeformableProceduralMeshSections(BodyMesh);
+		BindBodyToDeformation();
 		DeformationComponent->AssignParts(RestChassisHalfCm.Y);
 	}
 	bIntactBodyShown = false;
@@ -1566,6 +1612,7 @@ void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 		{
 			Mesh->ClearAllMeshSections();
 		}
+		bDeformableBodyBuilt = false;
 		DeformationComponent->BindAllDeformableProceduralMeshSections(BodyMesh);
 		for (int32 i = 0; i < 4; ++i)
 		{
@@ -1584,6 +1631,7 @@ void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 		GlassSectionIndices.Reset();
 		GlassSectionIndices.Add(1);
 		BodyMesh->ClearAllMeshSections();
+		bDeformableBodyBuilt = false;
 		BuildSubdividedBoxSections(ChassisDimensionsCm);
 		BuildHingedBonnetAndBumpers(ChassisDimensionsCm);
 		ApplyBodyMaterial();
@@ -1591,7 +1639,7 @@ void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 
 	if (DeformationComponent)
 	{
-		DeformationComponent->BindAllDeformableProceduralMeshSections(BodyMesh);
+		BindBodyToDeformation();
 	}
 
 	for (int32 i = 0; i < 4; ++i)
@@ -2345,11 +2393,12 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 
 			if (WheelMeshes[i])
 			{
-				WheelMeshes[i]->SetRelativeLocation(WheelLocalOffsets[i] - FVector(0.0f, 0.0f, FMath::Max(0.0f, Hit.Distance - WheelRadiusCm)));
 				const float SteerYaw = ((i < 2) ? (EffectiveSteer * 26.0f) : 0.0f) + WheelToeDeg[i];
 				const float WobbleDeg = (WheelDamage[i] > 0.05f) ? FMath::Sin(WheelWobblePhase + i * 1.7f) * (WheelDamage[i] * 14.0f) : 0.0f;
 				const float SpinOut = bWheelLocked[i] ? 0.0f : -WheelSpinDegrees;
-				WheelMeshes[i]->SetRelativeRotation(FRotator(SpinOut, SteerYaw + WobbleDeg, WheelCamberDeg[i]));
+				WheelMeshes[i]->SetRelativeLocationAndRotation(
+					WheelLocalOffsets[i] - FVector(0.0f, 0.0f, FMath::Max(0.0f, Hit.Distance - WheelRadiusCm)),
+					FRotator(SpinOut, SteerYaw + WobbleDeg, WheelCamberDeg[i]));
 			}
 		}
 		else
@@ -2357,9 +2406,10 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 			bHadLastSkid[i] = false;
 			if (WheelMeshes[i])
 			{
-				WheelMeshes[i]->SetRelativeLocation(WheelLocalOffsets[i] - FVector(0.0f, 0.0f, CornerRestLen));
 				const float SteerYaw = ((i < 2) ? (EffectiveSteer * 26.0f) : 0.0f) + WheelToeDeg[i];
-				WheelMeshes[i]->SetRelativeRotation(FRotator(bWheelLocked[i] ? 0.0f : -WheelSpinDegrees, SteerYaw, WheelCamberDeg[i]));
+				WheelMeshes[i]->SetRelativeLocationAndRotation(
+					WheelLocalOffsets[i] - FVector(0.0f, 0.0f, CornerRestLen),
+					FRotator(bWheelLocked[i] ? 0.0f : -WheelSpinDegrees, SteerYaw, WheelCamberDeg[i]));
 			}
 		}
 	}

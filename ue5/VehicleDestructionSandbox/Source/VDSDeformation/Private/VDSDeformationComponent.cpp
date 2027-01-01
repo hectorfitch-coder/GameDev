@@ -40,240 +40,6 @@ void UVDSDeformationComponent::BeginPlay()
 	}
 }
 
-bool UVDSDeformationComponent::CaptureProcMeshSection(
-	UProceduralMeshComponent* MeshComp,
-	int32 SectionIndex,
-	FVDSBoundMeshSection& OutSection) const
-{
-	if (!MeshComp)
-	{
-		return false;
-	}
-	FProcMeshSection* Section = MeshComp->GetProcMeshSection(SectionIndex);
-	if (!Section || Section->ProcVertexBuffer.Num() == 0)
-	{
-		return false;
-	}
-
-	OutSection.SectionIndex = SectionIndex;
-	const UMaterialInterface* Material = MeshComp->GetMaterial(SectionIndex);
-	OutSection.bPaint = SectionIndex == 0 || (Material && Material->GetName().Contains(TEXT("CarPaint")));
-	const int32 NumVerts = Section->ProcVertexBuffer.Num();
-	OutSection.RestVerticesCm.SetNumUninitialized(NumVerts);
-	OutSection.DeformedVerticesCm.SetNumUninitialized(NumVerts);
-	OutSection.CachedUVs.SetNumUninitialized(NumVerts);
-	OutSection.RestNormals.SetNumUninitialized(NumVerts);
-	OutSection.RestTangents.SetNumUninitialized(NumVerts);
-	OutSection.RestColors.SetNumUninitialized(NumVerts);
-	for (int32 i = 0; i < NumVerts; ++i)
-	{
-		const FProcMeshVertex& V = Section->ProcVertexBuffer[i];
-		OutSection.RestVerticesCm[i] = V.Position;
-		OutSection.DeformedVerticesCm[i] = V.Position;
-		OutSection.CachedUVs[i] = V.UV0;
-		OutSection.RestNormals[i] = V.Normal;
-		OutSection.RestTangents[i] = V.Tangent;
-		OutSection.RestColors[i] = FLinearColor(V.Color);
-	}
-	const int32 NumIdx = Section->ProcIndexBuffer.Num();
-	OutSection.CachedTriangles.SetNumUninitialized(NumIdx);
-	for (int32 i = 0; i < NumIdx; ++i)
-	{
-		OutSection.CachedTriangles[i] = static_cast<int32>(Section->ProcIndexBuffer[i]);
-	}
-	return true;
-}
-
-void UVDSDeformationComponent::BindDeformableProceduralMesh(UProceduralMeshComponent* MeshComp, int32 SectionIndex)
-{
-	BoundProcMesh = MeshComp;
-	BoundSections.Reset();
-
-	FVDSBoundMeshSection Captured;
-	if (CaptureProcMeshSection(MeshComp, SectionIndex, Captured))
-	{
-		BoundSections.Add(MoveTemp(Captured));
-	}
-}
-
-void UVDSDeformationComponent::BindAllDeformableProceduralMeshSections(UProceduralMeshComponent* MeshComp)
-{
-	BoundProcMesh = MeshComp;
-	BoundSections.Reset();
-	if (!MeshComp)
-	{
-		return;
-	}
-
-	const int32 NumSections = MeshComp->GetNumSections();
-	for (int32 SecIdx = 0; SecIdx < NumSections; ++SecIdx)
-	{
-		FVDSBoundMeshSection Captured;
-		if (CaptureProcMeshSection(MeshComp, SecIdx, Captured))
-		{
-			BoundSections.Add(MoveTemp(Captured));
-		}
-	}
-}
-
-void UVDSDeformationComponent::AssignParts(float BodyHalfWidthCm)
-{
-	if (BoundSections.Num() == 0)
-	{
-		return;
-	}
-	// Many cars share a few body meshes, and the section sizes tell those apart.
-	static TMap<uint32, TArray<uint8>> PartsByMesh;
-	uint32 Key = GetTypeHash(static_cast<uint8>(VehicleCategory));
-	int32 TotalTris = 0;
-	for (const FVDSBoundMeshSection& Sec : BoundSections)
-	{
-		Key = HashCombine(Key, HashCombine(GetTypeHash(Sec.RestVerticesCm.Num()), GetTypeHash(Sec.CachedTriangles.Num())));
-		TotalTris += Sec.CachedTriangles.Num() / 3;
-	}
-
-	const TArray<uint8>* Parts = PartsByMesh.Find(Key);
-	if (!Parts || Parts->Num() != TotalTris)
-	{
-		TRACE_CPUPROFILER_EVENT_SCOPE(VDS_ClassifyParts);
-		std::vector<VDS::Vec3> Positions;
-		std::vector<uint32_t> Indices;
-		Indices.reserve(TotalTris * 3);
-		for (const FVDSBoundMeshSection& Sec : BoundSections)
-		{
-			const uint32_t Base = static_cast<uint32_t>(Positions.size());
-			for (const FVector& V : Sec.RestVerticesCm)
-			{
-				Positions.push_back({ static_cast<float>(V.Y * 0.01), static_cast<float>(V.Z * 0.01), static_cast<float>(V.X * 0.01) });
-			}
-			for (int32 i = 0; i < Sec.CachedTriangles.Num() / 3 * 3; ++i)
-			{
-				Indices.push_back(Base + static_cast<uint32_t>(Sec.CachedTriangles[i]));
-			}
-		}
-		const std::vector<uint8_t> Result = VDS::ClassifyVehicleParts(ToCoreCategory(VehicleCategory), Positions, Indices, BodyHalfWidthCm * 0.01f);
-		Parts = &PartsByMesh.Add(Key, TArray<uint8>(Result.data(), static_cast<int32>(Result.size())));
-	}
-
-	int32 Next = 0;
-	for (FVDSBoundMeshSection& Sec : BoundSections)
-	{
-		const int32 NumTris = Sec.CachedTriangles.Num() / 3;
-		Sec.TriangleParts = TArray<uint8>(Parts->GetData() + Next, NumTris);
-		Next += NumTris;
-	}
-}
-
-void UVDSDeformationComponent::WriteTriangles(UProceduralMeshComponent* MeshComp, const FVDSBoundMeshSection& Section)
-{
-	// The index buffer is only sent to the GPU when the scene proxy is made again. The caller marks the render state dirty.
-	if (FProcMeshSection* Proc = MeshComp->GetProcMeshSection(Section.SectionIndex))
-	{
-		Proc->ProcIndexBuffer.SetNumUninitialized(Section.CachedTriangles.Num());
-		for (int32 i = 0; i < Section.CachedTriangles.Num(); ++i)
-		{
-			Proc->ProcIndexBuffer[i] = static_cast<uint32>(Section.CachedTriangles[i]);
-		}
-	}
-}
-
-void UVDSDeformationComponent::CutParts(TConstArrayView<uint8> PartIds, TArray<TArray<FVDSCutSection>>& Out)
-{
-	Out.Reset();
-	Out.SetNum(PartIds.Num());
-	OnMeshNeeded.ExecuteIfBound();
-	UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
-	const bool bAnyToCut = MeshComp && BoundSections.ContainsByPredicate([&PartIds](const FVDSBoundMeshSection& Sec)
-	{
-		return Sec.TriangleParts.ContainsByPredicate([&PartIds](uint8 Part) { return Part != VDS::NoPart && PartIds.Contains(Part); });
-	});
-	if (!bAnyToCut)
-	{
-		return;
-	}
-	TRACE_CPUPROFILER_EVENT_SCOPE(VDS_CutParts);
-
-	// Marked first, so that the deformation below goes out with the new proxy instead of being uploaded twice.
-	MeshComp->MarkRenderStateDirty();
-	if (Lattice.IsValid() && Lattice->IsDirty())
-	{
-		LastMeshUpdateFrame = GFrameCounter;
-		LastMeshUpdateSeconds = FPlatformTime::Seconds();
-		ApplyLatticeToProceduralMesh();
-	}
-
-	TArray<int32> Remap;
-	for (FVDSBoundMeshSection& Sec : BoundSections)
-	{
-		const FProcMeshSection* Proc = MeshComp->GetProcMeshSection(Sec.SectionIndex);
-		if (!Proc || Proc->ProcVertexBuffer.Num() != Sec.RestVerticesCm.Num())
-		{
-			continue;
-		}
-		for (int32 Slot = 0; Slot < PartIds.Num(); ++Slot)
-		{
-			FVDSCutSection* Cut = nullptr;
-			for (int32 t = 0; t < Sec.TriangleParts.Num(); ++t)
-			{
-				if (Sec.TriangleParts[t] != PartIds[Slot])
-				{
-					continue;
-				}
-				if (!Cut)
-				{
-					Cut = &Out[Slot].AddDefaulted_GetRef();
-					Cut->Material = MeshComp->GetMaterial(Sec.SectionIndex);
-					Remap.Init(INDEX_NONE, Proc->ProcVertexBuffer.Num());
-				}
-				for (int32 k = 0; k < 3; ++k)
-				{
-					const int32 Src = Sec.CachedTriangles[t * 3 + k];
-					if (Remap[Src] == INDEX_NONE)
-					{
-						const FProcMeshVertex& V = Proc->ProcVertexBuffer[Src];
-						Remap[Src] = Cut->Verts.Add(V.Position);
-						Cut->Normals.Add(V.Normal);
-						Cut->UVs.Add(V.UV0);
-						Cut->Colors.Add(V.Color);
-						Cut->Tangents.Add(V.Tangent);
-					}
-					Cut->Tris.Add(Remap[Src]);
-				}
-			}
-		}
-
-		// Drop the triangles that were taken. The vertices stay, so later crumpling needs no other change.
-		int32 Kept = 0;
-		const int32 NumTris = Sec.TriangleParts.Num();
-		for (int32 t = 0; t < NumTris; ++t)
-		{
-			const uint8 Part = Sec.TriangleParts[t];
-			if (Part != VDS::NoPart && PartIds.Contains(Part))
-			{
-				if (Sec.UncutTriangles.Num() == 0)
-				{
-					Sec.UncutTriangles = Sec.CachedTriangles;
-					Sec.UncutTriangleParts = Sec.TriangleParts;
-				}
-				continue;
-			}
-			Sec.TriangleParts[Kept] = Part;
-			for (int32 k = 0; k < 3; ++k)
-			{
-				Sec.CachedTriangles[Kept * 3 + k] = Sec.CachedTriangles[t * 3 + k];
-			}
-			++Kept;
-		}
-		if (Kept != NumTris)
-		{
-			Sec.TriangleParts.SetNum(Kept);
-			Sec.CachedTriangles.SetNum(Kept * 3);
-			Sec.RestFaceNormals.Reset(); // they were summed over the old triangles
-			WriteTriangles(MeshComp, Sec);
-		}
-	}
-}
-
 namespace
 {
 	/** Runs Body(First, End) over all vertices, spread over the worker threads: one body section holds most of a car. */
@@ -297,6 +63,275 @@ namespace
 			Out[A] += N;
 			Out[B] += N;
 			Out[C] += N;
+		}
+	}
+}
+
+bool UVDSDeformationComponent::CaptureProcMeshSection(
+	UProceduralMeshComponent* MeshComp,
+	int32 SectionIndex,
+	FVDSBoundMeshSection& OutSection,
+	TSharedPtr<FVDSRestSection>* Shared) const
+{
+	if (!MeshComp)
+	{
+		return false;
+	}
+	const FProcMeshSection* Section = MeshComp->GetProcMeshSection(SectionIndex);
+	if (!Section || Section->ProcVertexBuffer.Num() == 0)
+	{
+		return false;
+	}
+
+	OutSection.SectionIndex = SectionIndex;
+	const UMaterialInterface* Material = MeshComp->GetMaterial(SectionIndex);
+	OutSection.bPaint = SectionIndex == 0 || (Material && Material->GetName().Contains(TEXT("CarPaint")));
+	const TArray<FProcMeshVertex>& Source = Section->ProcVertexBuffer;
+	const int32 NumVerts = Source.Num();
+	OutSection.Colour = FLinearColor(Source[0].Color);
+	if (!Shared && Source.ContainsByPredicate([&Source](const FProcMeshVertex& Vertex) { return Vertex.Color != Source[0].Color; }))
+	{
+		OutSection.Colours.SetNumUninitialized(NumVerts);
+		for (int32 i = 0; i < NumVerts; ++i)
+		{
+			OutSection.Colours[i] = FLinearColor(Source[i].Color);
+		}
+	}
+
+	if (Shared && Shared->IsValid() && (*Shared)->Vertices.Num() == NumVerts && (*Shared)->Triangles.Num() == Section->ProcIndexBuffer.Num())
+	{
+		OutSection.Rest = *Shared;
+	}
+	else
+	{
+		OutSection.Rest = MakeShared<FVDSRestSection>();
+		FVDSRestSection& Rest = *OutSection.Rest;
+		Rest.Vertices.SetNumUninitialized(NumVerts);
+		Rest.Normals.SetNumUninitialized(NumVerts);
+		Rest.Tangents.SetNumUninitialized(NumVerts);
+		for (int32 i = 0; i < NumVerts; ++i)
+		{
+			Rest.Vertices[i] = Source[i].Position;
+			Rest.Normals[i] = Source[i].Normal;
+			Rest.Tangents[i] = Source[i].Tangent;
+		}
+		const int32 NumIdx = Section->ProcIndexBuffer.Num();
+		Rest.Triangles.SetNumUninitialized(NumIdx);
+		for (int32 i = 0; i < NumIdx; ++i)
+		{
+			Rest.Triangles[i] = static_cast<int32>(Section->ProcIndexBuffer[i]);
+		}
+		SumFaceNormals(Rest.Vertices, Rest.Triangles, Rest.FaceNormals);
+		if (Shared)
+		{
+			*Shared = OutSection.Rest;
+		}
+	}
+	OutSection.DeformedVerticesCm = OutSection.Rest->Vertices;
+	return true;
+}
+
+void UVDSDeformationComponent::BindDeformableProceduralMesh(UProceduralMeshComponent* MeshComp, int32 SectionIndex)
+{
+	BoundProcMesh = MeshComp;
+	BoundSections.Reset();
+	bMeshDeformed = false;
+
+	FVDSBoundMeshSection Captured;
+	if (CaptureProcMeshSection(MeshComp, SectionIndex, Captured))
+	{
+		BoundSections.Add(MoveTemp(Captured));
+	}
+}
+
+void UVDSDeformationComponent::BindAllDeformableProceduralMeshSections(UProceduralMeshComponent* MeshComp)
+{
+	BoundProcMesh = MeshComp;
+	BoundSections.Reset();
+	bMeshDeformed = false;
+	if (!MeshComp)
+	{
+		return;
+	}
+
+	const int32 NumSections = MeshComp->GetNumSections();
+	for (int32 SecIdx = 0; SecIdx < NumSections; ++SecIdx)
+	{
+		FVDSBoundMeshSection Captured;
+		if (CaptureProcMeshSection(MeshComp, SecIdx, Captured))
+		{
+			BoundSections.Add(MoveTemp(Captured));
+		}
+	}
+}
+
+void UVDSDeformationComponent::BindSharedBody(UProceduralMeshComponent* MeshComp, TArray<TSharedPtr<FVDSRestSection>>& Shared)
+{
+	BoundProcMesh = MeshComp;
+	BoundSections.Reset();
+	bMeshDeformed = false;
+	const int32 NumSections = MeshComp ? MeshComp->GetNumSections() : 0;
+	Shared.SetNum(NumSections);
+	for (int32 SecIdx = 0; SecIdx < NumSections; ++SecIdx)
+	{
+		FVDSBoundMeshSection Captured;
+		if (CaptureProcMeshSection(MeshComp, SecIdx, Captured, &Shared[SecIdx]))
+		{
+			BoundSections.Add(MoveTemp(Captured));
+		}
+	}
+}
+
+void UVDSDeformationComponent::AssignParts(float BodyHalfWidthCm)
+{
+	// Nothing to do for a body that an earlier car of the same model has been through.
+	if (!BoundSections.ContainsByPredicate([](const FVDSBoundMeshSection& Sec) { return Sec.Rest->TriangleParts.Num() != Sec.Rest->Triangles.Num() / 3; }))
+	{
+		return;
+	}
+	// Many cars share a few body meshes, and the section sizes tell those apart.
+	static TMap<uint32, TArray<uint8>> PartsByMesh;
+	uint32 Key = GetTypeHash(static_cast<uint8>(VehicleCategory));
+	int32 TotalTris = 0;
+	for (const FVDSBoundMeshSection& Sec : BoundSections)
+	{
+		Key = HashCombine(Key, HashCombine(GetTypeHash(Sec.Rest->Vertices.Num()), GetTypeHash(Sec.Rest->Triangles.Num())));
+		TotalTris += Sec.Rest->Triangles.Num() / 3;
+	}
+
+	const TArray<uint8>* Parts = PartsByMesh.Find(Key);
+	if (!Parts || Parts->Num() != TotalTris)
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(VDS_ClassifyParts);
+		std::vector<VDS::Vec3> Positions;
+		std::vector<uint32_t> Indices;
+		Indices.reserve(TotalTris * 3);
+		for (const FVDSBoundMeshSection& Sec : BoundSections)
+		{
+			const uint32_t Base = static_cast<uint32_t>(Positions.size());
+			for (const FVector& V : Sec.Rest->Vertices)
+			{
+				Positions.push_back({ static_cast<float>(V.Y * 0.01), static_cast<float>(V.Z * 0.01), static_cast<float>(V.X * 0.01) });
+			}
+			for (int32 i = 0; i < Sec.Rest->Triangles.Num() / 3 * 3; ++i)
+			{
+				Indices.push_back(Base + static_cast<uint32_t>(Sec.Rest->Triangles[i]));
+			}
+		}
+		const std::vector<uint8_t> Result = VDS::ClassifyVehicleParts(ToCoreCategory(VehicleCategory), Positions, Indices, BodyHalfWidthCm * 0.01f);
+		Parts = &PartsByMesh.Add(Key, TArray<uint8>(Result.data(), static_cast<int32>(Result.size())));
+	}
+
+	int32 Next = 0;
+	for (FVDSBoundMeshSection& Sec : BoundSections)
+	{
+		const int32 NumTris = Sec.Rest->Triangles.Num() / 3;
+		Sec.Rest->TriangleParts = TArray<uint8>(Parts->GetData() + Next, NumTris);
+		Next += NumTris;
+	}
+}
+
+void UVDSDeformationComponent::WriteTriangles(UProceduralMeshComponent* MeshComp, const FVDSBoundMeshSection& Section)
+{
+	// The index buffer is only sent to the GPU when the scene proxy is made again. The caller marks the render state dirty.
+	if (FProcMeshSection* Proc = MeshComp->GetProcMeshSection(Section.SectionIndex))
+	{
+		const TArray<int32>& Triangles = Section.Triangles();
+		Proc->ProcIndexBuffer.SetNumUninitialized(Triangles.Num());
+		for (int32 i = 0; i < Triangles.Num(); ++i)
+		{
+			Proc->ProcIndexBuffer[i] = static_cast<uint32>(Triangles[i]);
+		}
+	}
+}
+
+void UVDSDeformationComponent::CutParts(TConstArrayView<uint8> PartIds, TArray<TArray<FVDSCutSection>>& Out)
+{
+	Out.Reset();
+	Out.SetNum(PartIds.Num());
+	OnMeshNeeded.ExecuteIfBound();
+	UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
+	const bool bAnyToCut = MeshComp && BoundSections.ContainsByPredicate([&PartIds](const FVDSBoundMeshSection& Sec)
+	{
+		return Sec.TriangleParts().ContainsByPredicate([&PartIds](uint8 Part) { return Part != VDS::NoPart && PartIds.Contains(Part); });
+	});
+	if (!bAnyToCut)
+	{
+		return;
+	}
+	TRACE_CPUPROFILER_EVENT_SCOPE(VDS_CutParts);
+
+	// Marked first, so that the deformation below goes out with the new proxy instead of being uploaded twice.
+	MeshComp->MarkRenderStateDirty();
+	if (Lattice.IsValid() && Lattice->IsDirty())
+	{
+		LastMeshUpdateFrame = GFrameCounter;
+		LastMeshUpdateSeconds = FPlatformTime::Seconds();
+		ApplyLatticeToProceduralMesh();
+	}
+
+	TArray<int32> Remap;
+	for (FVDSBoundMeshSection& Sec : BoundSections)
+	{
+		const FProcMeshSection* Proc = MeshComp->GetProcMeshSection(Sec.SectionIndex);
+		if (!Proc || Proc->ProcVertexBuffer.Num() != Sec.Rest->Vertices.Num())
+		{
+			continue;
+		}
+		const TArray<int32>& Triangles = Sec.Triangles();
+		const TArray<uint8>& TriangleParts = Sec.TriangleParts();
+		for (int32 Slot = 0; Slot < PartIds.Num(); ++Slot)
+		{
+			FVDSCutSection* Cut = nullptr;
+			for (int32 t = 0; t < TriangleParts.Num(); ++t)
+			{
+				if (TriangleParts[t] != PartIds[Slot])
+				{
+					continue;
+				}
+				if (!Cut)
+				{
+					Cut = &Out[Slot].AddDefaulted_GetRef();
+					Cut->Material = MeshComp->GetMaterial(Sec.SectionIndex);
+					Remap.Init(INDEX_NONE, Proc->ProcVertexBuffer.Num());
+				}
+				for (int32 k = 0; k < 3; ++k)
+				{
+					const int32 Src = Triangles[t * 3 + k];
+					if (Remap[Src] == INDEX_NONE)
+					{
+						const FProcMeshVertex& V = Proc->ProcVertexBuffer[Src];
+						Remap[Src] = Cut->Verts.Add(V.Position);
+						Cut->Normals.Add(V.Normal);
+						Cut->UVs.Add(V.UV0);
+						Cut->Colors.Add(V.Color);
+						Cut->Tangents.Add(V.Tangent);
+					}
+					Cut->Tris.Add(Remap[Src]);
+				}
+			}
+		}
+
+		// Drop the triangles that were taken. The vertices stay, so later crumpling needs no other change.
+		TArray<int32> KeptTriangles;
+		TArray<uint8> KeptParts;
+		KeptTriangles.Reserve(Triangles.Num());
+		KeptParts.Reserve(TriangleParts.Num());
+		for (int32 t = 0; t < TriangleParts.Num(); ++t)
+		{
+			if (TriangleParts[t] == VDS::NoPart || !PartIds.Contains(TriangleParts[t]))
+			{
+				KeptParts.Add(TriangleParts[t]);
+				KeptTriangles.Append(&Triangles[t * 3], 3);
+			}
+		}
+		if (KeptParts.Num() != TriangleParts.Num())
+		{
+			Sec.CutTriangles = MoveTemp(KeptTriangles);
+			Sec.CutTriangleParts = MoveTemp(KeptParts);
+			Sec.CutFaceNormals.Reset(); // they were summed over the old triangles
+			Sec.bCut = true;
+			WriteTriangles(MeshComp, Sec);
 		}
 	}
 }
@@ -376,14 +411,15 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 		const FLinearColor ScratchedMetalCol(0.11f, 0.115f, 0.13f, 1.0f);
 		FVDSBoundMeshSection& Sec = BoundSections[SecIdx];
 		FSectionResult& Res = Results[SecIdx];
-		const int32 NumVerts = Sec.RestVerticesCm.Num();
+		const FVDSRestSection& Rest = *Sec.Rest;
+		const int32 NumVerts = Rest.Vertices.Num();
 		std::atomic<bool> bAnyMoved{ false };
-		ForVertexRanges(NumVerts, [this, &Sec, &bAnyMoved](int32 First, int32 End)
+		ForVertexRanges(NumVerts, [this, &Sec, &Rest, &bAnyMoved](int32 First, int32 End)
 		{
 			bool bMoved = false;
 			for (int32 i = First; i < End; ++i)
 			{
-				const FVector NewPos = Sec.RestVerticesCm[i] + EvaluateLocalDisplacementCm(Sec.RestVerticesCm[i]);
+				const FVector NewPos = Rest.Vertices[i] + EvaluateLocalDisplacementCm(Rest.Vertices[i]);
 				if (!NewPos.Equals(Sec.DeformedVerticesCm[i], 0.05))
 				{
 					Sec.DeformedVerticesCm[i] = NewPos;
@@ -404,43 +440,44 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 		if (Sec.bPaint)
 		{
 			Res.Colors.SetNumUninitialized(NumVerts);
-			ForVertexRanges(NumVerts, [this, &Sec, &Res, &ScratchedMetalCol](int32 First, int32 End)
+			ForVertexRanges(NumVerts, [this, &Sec, &Rest, &Res, &ScratchedMetalCol](int32 First, int32 End)
 			{
 				for (int32 i = First; i < End; ++i)
 				{
-					const float ScrapeT = FMath::SmoothStep(0.18f, 0.72f, EvaluateLocalStrain(Sec.RestVerticesCm[i]));
-					Res.Colors[i] = FMath::Lerp(Sec.RestColors[i], ScratchedMetalCol, ScrapeT);
+					const float ScrapeT = FMath::SmoothStep(0.18f, 0.72f, EvaluateLocalStrain(Rest.Vertices[i]));
+					Res.Colors[i] = FMath::Lerp(Sec.ColourAt(i), ScratchedMetalCol, ScrapeT);
 				}
 			});
 		}
 
 		// Turn each authored normal by as much as the faces around it turned. This keeps the model's own smooth and hard
 		// edges, and is far cheaper than working out all normals and tangents again.
-		if (Sec.RestFaceNormals.Num() != NumVerts)
+		if (Sec.bCut && Sec.CutFaceNormals.Num() != NumVerts)
 		{
-			SumFaceNormals(Sec.RestVerticesCm, Sec.CachedTriangles, Sec.RestFaceNormals);
+			SumFaceNormals(Rest.Vertices, Sec.CutTriangles, Sec.CutFaceNormals);
 		}
+		const TArray<FVector>& RestFaceNormals = Sec.bCut ? Sec.CutFaceNormals : Rest.FaceNormals;
 		TArray<FVector> FaceNormals;
-		SumFaceNormals(Sec.DeformedVerticesCm, Sec.CachedTriangles, FaceNormals);
-		Res.Normals = Sec.RestNormals;
-		Res.Tangents = Sec.RestTangents;
-		ForVertexRanges(NumVerts, [&Sec, &Res, &FaceNormals](int32 First, int32 End)
+		SumFaceNormals(Sec.DeformedVerticesCm, Sec.Triangles(), FaceNormals);
+		Res.Normals = Rest.Normals;
+		Res.Tangents = Rest.Tangents;
+		ForVertexRanges(NumVerts, [&Rest, &RestFaceNormals, &Res, &FaceNormals](int32 First, int32 End)
 		{
 			for (int32 i = First; i < End; ++i)
 			{
-				if (FaceNormals[i] == Sec.RestFaceNormals[i])
+				if (FaceNormals[i] == RestFaceNormals[i])
 				{
 					continue; // most of the car has not moved
 				}
-				const FVector From = Sec.RestFaceNormals[i].GetSafeNormal();
+				const FVector From = RestFaceNormals[i].GetSafeNormal();
 				const FVector To = FaceNormals[i].GetSafeNormal();
 				if (From.IsZero() || To.IsZero() || FVector::DotProduct(From, To) > 0.99999)
 				{
 					continue;
 				}
 				const FQuat Turn = FQuat::FindBetweenNormals(From, To);
-				Res.Normals[i] = Turn.RotateVector(Sec.RestNormals[i]);
-				Res.Tangents[i].TangentX = Turn.RotateVector(Sec.RestTangents[i].TangentX);
+				Res.Normals[i] = Turn.RotateVector(Rest.Normals[i]);
+				Res.Tangents[i].TangentX = Turn.RotateVector(Rest.Tangents[i].TangentX);
 			}
 		});
 	});
@@ -451,6 +488,7 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 		const FSectionResult& Res = Results[SecIdx];
 		if (Res.bChanged)
 		{
+			bMeshDeformed = true;
 			MeshComp->UpdateMeshSection_LinearColor(
 				BoundSections[SecIdx].SectionIndex,
 				BoundSections[SecIdx].DeformedVerticesCm,
@@ -482,28 +520,33 @@ void UVDSDeformationComponent::ResetDeformation()
 			UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
 			for (FVDSBoundMeshSection& Sec : BoundSections)
 			{
-				if (Sec.UncutTriangles.Num() > 0)
+				if (Sec.bCut)
 				{
-					Sec.CachedTriangles = MoveTemp(Sec.UncutTriangles);
-					Sec.TriangleParts = MoveTemp(Sec.UncutTriangleParts);
-					Sec.UncutTriangles.Reset();
-					Sec.UncutTriangleParts.Reset();
-					Sec.RestFaceNormals.Reset();
+					Sec.bCut = false;
+					Sec.CutTriangles.Empty();
+					Sec.CutTriangleParts.Empty();
+					Sec.CutFaceNormals.Empty();
 					WriteTriangles(MeshComp, Sec);
 					MeshComp->MarkRenderStateDirty();
 				}
-				if (Sec.RestVerticesCm.Num() > 0)
+				if (bMeshDeformed)
 				{
-					Sec.DeformedVerticesCm = Sec.RestVerticesCm;
+					Sec.DeformedVerticesCm = Sec.Rest->Vertices;
+					TArray<FLinearColor> Colours = Sec.Colours;
+					if (Colours.Num() == 0)
+					{
+						Colours.Init(Sec.Colour, Sec.Rest->Vertices.Num());
+					}
 					MeshComp->UpdateMeshSection_LinearColor(
 						Sec.SectionIndex,
-						Sec.RestVerticesCm,
-						Sec.RestNormals,
+						Sec.Rest->Vertices,
+						Sec.Rest->Normals,
 						TArray<FVector2D>(),
-						Sec.RestColors,
-						Sec.RestTangents);
+						Colours,
+						Sec.Rest->Tangents);
 				}
 			}
+			bMeshDeformed = false;
 		}
 		OnDamageUpdated.Broadcast(0.0f, 0.0f);
 	}
