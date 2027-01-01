@@ -331,6 +331,12 @@ private:
 	/** Sets the towers' draw distances again when the view distance setting changes. */
 	void UpdateSkylineDrawDistances();
 	void ApplyTowerDrawDistance(const FTowerPart& Part) const;
+	/** Takes away the pieces of a tower that only someone behind it could see. SideSign is its side of the road. */
+	void RemoveBackWall(AActor& Tower, int32 SideSign);
+#if !UE_BUILD_SHIPPING
+	/** What vds.SceneryReport and vds.HideScenery ask for. */
+	void ReportScenery() const;
+#endif
 	void ApplyBoxDrawDistance(int32 Index) const;
 
 	/** The first call builds the whole road; later ones only what a layout changes. */
@@ -450,6 +456,10 @@ private:
 	/** One plain box for each tower in the cheap city, drawn only from far off. */
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> SkylineBoxes;
+
+	/** Unseen boxes that cast the near towers' shadows in place of their many pieces. */
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> SkylineShadowBoxes;
 	/** How far off each of those starts to be drawn; 0 for always. */
 	TArray<float> SkylineBoxStarts;
 	/** One wall material for each box, when /Game/Scenery has the wall. */
@@ -468,6 +478,8 @@ private:
 	float SkylineViewScale = 1.0f;
 	/** The vds.CityDetail the city was built with. */
 	int32 CityDetailBuilt = -1;
+	int32 CityTrimBuilt = -1;
+	int32 TrimmedPieces = 0;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSUrbanPedestrian>> UrbanPedestrians;
