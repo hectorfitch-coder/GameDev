@@ -88,7 +88,11 @@ float3 Look = -normalize(Eye);
 float2 Place = float2(atan2(Look.y, Look.x) / 6.2831853 - Turn, acos(clamp(Look.z, -1.0, 0.99999)) / 3.14159265);
 Place.x = frac(Place.x);
 float3 Light = Sky.SampleLevel(SkySampler, Place, 0).rgb;
-return min(Light, Limit) * Scale * Tint;""", inputs, -400, 0)
+// Eased towards Limit in its own colour: cut off flat, the glow of a town was a grey disc with an edge.
+float Bright = max(Light.r, max(Light.g, Light.b));
+float Knee = 0.5 * Limit;
+float Eased = Bright <= Knee ? Bright : Knee * (2.0 - exp(1.0 - Bright / Knee));
+return Light * (Eased / max(Bright, 1.0e-6)) * Scale * Tint;""", inputs, -400, 0)
     output(colour, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     # What was measured, for the game to read.
     for index, name in enumerate(("SunU", "SunElevation", "SunContrast", "Mean")):
@@ -127,6 +131,7 @@ def build_sky_instances(parent, source):
 def translucent(name):
     mat = new_material(name, unreal.BlendMode.BLEND_TRANSLUCENT)
     mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("enable_responsive_aa", True)  # or the smoothing between frames wipes thin, fast drops out
     return mat
 
 
@@ -155,15 +160,15 @@ float3 Centre = (frac(float3(UV1, UV2.x) + Drift) - 0.5) * Box;
 float3 Along = normalize(Fall);
 float3 Side = normalize(cross(Along, Centre) + float3(0.0001, 0.0, 0.0));
 // Never thinner than about a pixel, or drops would flicker. The shader below fades them to make up for it.
-float Half = max(0.12, length(Centre) * 0.0007);
+float Half = max(0.12, length(Centre) * 0.0010);
 return Centre + Side * UV0.x * Half + Along * (UV0.y - 0.5) * (22.0 + 22.0 * UV2.y) - Own;""")
     # None within 2.5 m, so that it doesn't rain inside the car.
     output(custom(mat, "Shape", OUTPUT.CMOT_FLOAT1, """
 float Across = 1.0 - UV0.x * UV0.x;
 float Ends = saturate(UV0.y * (1.0 - UV0.y) * 6.0);
 float Near = saturate((Depth - 250.0) / 150.0) * saturate((1150.0 - Depth) / 350.0);
-return Across * Ends * Near * saturate(0.12 / (Depth * 0.0007)) * Strength;""",
-                  {"UV0": inputs["UV0"], "Depth": expr(mat, "PixelDepth", -1200, 900), "Strength": scalar(mat, "Strength", 0.4)}, -500, 900),
+return Across * Ends * Near * saturate(0.4 / (Depth * 0.0010)) * Strength;""",
+                  {"UV0": inputs["UV0"], "Depth": expr(mat, "PixelDepth", -1200, 900), "Strength": scalar(mat, "Strength", 0.7)}, -500, 900),
            unreal.MaterialProperty.MP_OPACITY)
     output(vector(mat, "Colour"), unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     return finish(mat)
