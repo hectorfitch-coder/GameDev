@@ -132,10 +132,10 @@ namespace
 			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Noon"), 0.21f, FLinearColor::White }
 				: FSkyChoice{ TEXT("MI_VDS_Sky_Overcast"), 0.26f, FLinearColor::White };
 		case EVDSTimeOfDay::Dusk:
-			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Dusk"), 0.006f, FLinearColor(1.5f, 0.95f, 0.62f) }
+			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Dusk"), 0.006f, FLinearColor(1.9f, 0.90f, 0.46f) }
 				: FSkyChoice{ TEXT("MI_VDS_Sky_Overcast"), 0.010f, FLinearColor(1.05f, 0.90f, 0.95f) };
 		case EVDSTimeOfDay::Midnight:
-			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Midnight"), 0.0008f, FLinearColor::White }
+			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_Midnight"), 0.0010f, FLinearColor::White }
 				: FSkyChoice{ TEXT("MI_VDS_Sky_Overcast"), 0.0016f, FLinearColor(0.75f, 0.85f, 1.15f) };
 		default:
 			return bClear ? FSkyChoice{ TEXT("MI_VDS_Sky_GoldenHour"), 0.11f, FLinearColor::White }
@@ -175,7 +175,7 @@ void UVDSWorldLook::Apply(const FVDSLookInput& Input)
 	{
 		if (!Road) continue;
 		Roads.Add(Road);
-		// The road's material may be new since the mirror was last switched.
+		// A road rebuilt while the mirror is on has a new material that hasn't been told.
 		Road->SetScalarParameterValue(TEXT("MirrorStrength"), bMirrorActive ? 1.0f : 0.0f);
 	}
 	ApplySky(Input);
@@ -232,10 +232,11 @@ void UVDSWorldLook::ApplySky(const FVDSLookInput& Input)
 	SkyMaterial->SetVectorParameterValue(TEXT("Tint"), Choice.Tint);
 	if (Input.Sun)
 	{
-		// The sun in the picture goes where the game's sun is. Where their heights are near, the game's follows the picture.
+		// The sun in the picture goes where the game's sun is. Where their heights are near, the game's follows the picture,
+		// but not for a degree or two: nobody sees that in the sky, and a low sun's shadows would shift by many metres.
 		FRotator Turn = Input.Sun->GetComponentRotation();
 		const bool bHasSun = Parameter(*Picture, TEXT("SunContrast")) > 10000.0f && Weather == EVDSWeatherCondition::Clear;
-		if (bHasSun && Turn.Pitch < 0.0 && FMath::Abs(SunElevation + Turn.Pitch) <= 15.0 && SunElevation > 2.0f)
+		if (bHasSun && Turn.Pitch < 0.0 && FMath::Abs(SunElevation + Turn.Pitch) > 3.0 && FMath::Abs(SunElevation + Turn.Pitch) <= 15.0 && SunElevation > 2.0f)
 		{
 			Turn.Pitch = -SunElevation;
 			Input.Sun->GetOwner()->SetActorRotation(Turn);
