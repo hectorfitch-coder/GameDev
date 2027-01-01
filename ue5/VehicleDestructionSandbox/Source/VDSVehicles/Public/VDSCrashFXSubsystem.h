@@ -80,6 +80,13 @@ enum class EVDSUICue : uint8
 	ResultSilver,
 	ResultGold,
 	ResultPlatinum,
+	MenuMove,
+	MenuSelect,
+	MenuBack,
+	/** Plays often, so it is quiet. */
+	ScoreTick,
+	MedalLand,
+	AimWon,
 	Count
 };
 

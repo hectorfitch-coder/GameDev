@@ -649,6 +649,26 @@ def synth_ui(rng, cue):
         notes += [(0.55 + 0.11 * k, name, 0.22, 0.2, 1.8)
                   for k, name in enumerate(("A6", "D6", "F#6", "A6", "D6", "A6", "F#6"))]
         return phrase(rng, 2.45, notes)
+    if cue == "MenuMove":
+        n = n_of(0.09)
+        return modal(rng, n, [(NOTES["D5"], 1.0, 0.016), (NOTES["D5"] * 2.76, 0.25, 0.006)], 0.0)
+    if cue == "MenuSelect":
+        return phrase(rng, 0.3, [(0.0, "A4", 0.8, 0.05, 0.6), (0.055, "D5", 1.0, 0.07, 0.8)])
+    if cue == "MenuBack":
+        return phrase(rng, 0.3, [(0.0, "D5", 0.8, 0.05, 0.5), (0.055, "A4", 1.0, 0.07, 0.5)])
+    if cue == "ScoreTick":
+        n = n_of(0.05)
+        return modal(rng, n, [(NOTES["A5"], 1.0, 0.008), (NOTES["A5"] * 2.76, 0.2, 0.003)], 0.0)
+    if cue == "MedalLand":
+        # A heavy disc set down on wood: the knock, its weight, and a little ring.
+        n = n_of(0.6)
+        weight = sweep(n, 150.0, 62.0, 22.0) * decay(n, 0.09, 0.002)
+        knock = normalise(noise(rng, n, 250.0, 1800.0, 2)) * decay(n, 0.012, 0.0005)
+        ring = phrase(rng, 0.6, [(0.0, "D5", 1.0, 0.1, 1.4), (0.0, "A5", 0.5, 0.08, 1.4)])
+        return normalise(weight) + knock * 0.5 + normalise(ring) * 0.22
+    if cue == "AimWon":
+        return phrase(rng, 0.9, [(0.0, "D5", 0.8, 0.14, 1.1), (0.08, "A5", 0.9, 0.16, 1.1),
+                                 (0.16, "D6", 1.0, 0.28, 1.2)])
     raise RecipeError(f"no interface cue called {cue}")
 
 
@@ -680,7 +700,7 @@ def jobs_from(recipes):
                              engine=info.get("engine")))
     for cue, info in recipes["ui"]["cues"].items():
         jobs.append(dict(name=UI_PREFIX + cue, bank=cue, variant=0, layers=info["layers"],
-                         loudness=recipes["ui"]["loudness"], loop=False, engine=None,
+                         loudness=info.get("loudness", recipes["ui"]["loudness"]), loop=False, engine=None,
                          max_seconds=info.get("max_seconds")))
     return jobs
 

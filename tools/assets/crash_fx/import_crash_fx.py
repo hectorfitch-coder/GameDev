@@ -54,7 +54,8 @@ ONE_SHOT_BANKS = ("CrashLight", "CrashMedium", "CrashHeavy", "Crunch", "DebrisTa
                   "GlassBreak", "GlassTinkle", "PanelDrop", "WheelDrop", "TyreBlowout", "Explosion",
                   "ScenicHit", "Groan", "CrashRumble", "HotMetal", "BodyHit")
 UI_CUES = ("CountdownTick", "BlastReady", "TargetHit", "ResultNone", "ResultBronze",
-           "ResultSilver", "ResultGold", "ResultPlatinum")
+           "ResultSilver", "ResultGold", "ResultPlatinum", "MenuMove", "MenuSelect", "MenuBack",
+           "ScoreTick", "MedalLand", "AimWon")
 
 # The names that VDSMusicSubsystem.cpp loads: MUS_<list>_01 up to this many.
 MUSIC_LISTS = {"Menu": 4, "Drive": 6, "Results": 2}

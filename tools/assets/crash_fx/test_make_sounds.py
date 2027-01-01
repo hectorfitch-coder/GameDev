@@ -159,7 +159,7 @@ def main():
         table = re.search(r"static const FBankName Names\[\] =\s*\{(.*?)\n\t\};", handle.read(), re.S).group(1)
     named = re.findall(r'\{\s*TEXT\("(\w+)"\)', table)
     assert named == banks, f"Names[] in LoadSoundBanks is not in the order of EVDSSound: {named}"
-    assert len(banks) == 29 and len(cues) == 8, (banks, cues)
+    assert len(banks) == 29 and len(cues) == 14, (banks, cues)
     assert set(recipes["banks"]) == set(banks), set(recipes["banks"]) ^ set(banks)
     assert set(recipes["ui"]["cues"]) == set(cues)
     for bank in banks:

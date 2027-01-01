@@ -30,13 +30,21 @@ namespace
 	VDS::ImpactBody ToImpactBody(const FTransform& Xform, const FVector& HalfCm, const FVector& Origin, const FVector& VelocityCm, float YawRateDeg)
 	{
 		const FVector Centre = (Xform.GetLocation() - Origin) * 0.01;
-		const FVector Forward = Xform.GetUnitAxis(EAxis::X);
+		const FVector Axes[3] = { Xform.GetUnitAxis(EAxis::X), Xform.GetUnitAxis(EAxis::Y), Xform.GetUnitAxis(EAxis::Z) };
+		// Whichever side is up gives the height, so that a fallen post is long and low.
+		int32 Up = 2;
+		for (int32 i = 0; i < 2; ++i)
+		{
+			Up = FMath::Abs(Axes[i].Z) > FMath::Abs(Axes[Up].Z) + 0.1 ? i : Up;
+		}
+		const int32 Ahead = Up == 0 ? 1 : 0;
+		const int32 Across = Up == 2 ? 1 : 2;
+		const FVector& Forward = Axes[Ahead];
 		const double Flat = FMath::Sqrt(Forward.X * Forward.X + Forward.Y * Forward.Y);
 		VDS::ImpactBody Out;
 		Out.Centre = VDS::Vec3(static_cast<float>(Centre.X), static_cast<float>(Centre.Y), static_cast<float>(Centre.Z));
-		Out.Half = VDS::Vec3(static_cast<float>(HalfCm.X), static_cast<float>(HalfCm.Y), static_cast<float>(HalfCm.Z)) * 0.01f;
+		Out.Half = VDS::Vec3(static_cast<float>(HalfCm[Ahead]), static_cast<float>(HalfCm[Across]), static_cast<float>(HalfCm[Up])) * 0.01f;
 		Out.Velocity = VDS::Vec3(static_cast<float>(VelocityCm.X), static_cast<float>(VelocityCm.Y), static_cast<float>(VelocityCm.Z)) * 0.01f;
-		// One standing on its end keeps the default heading.
 		if (Flat > 0.1)
 		{
 			Out.ForwardX = static_cast<float>(Forward.X / Flat);
@@ -224,6 +232,12 @@ bool UVDSMusicSubsystem::FindImpactAhead(const AVDSDestructibleVehicle& Car, flo
 			const double Slope = FMath::Abs(Hit.ImpactNormal.Z);
 			if (Slope <= 0.7)
 			{
+				// Along a barrier it only slides: what matters is further on.
+				if (-FVector::DotProduct(Travel.GetSafeNormal(), Hit.ImpactNormal) * SpeedMps < VDS::HushClosingMps)
+				{
+					Params.AddIgnoredComponent(Other);
+					continue;
+				}
 				bMeets = true;
 				OutAlong = Hit.Time;
 				OutNormal = Hit.ImpactNormal;
