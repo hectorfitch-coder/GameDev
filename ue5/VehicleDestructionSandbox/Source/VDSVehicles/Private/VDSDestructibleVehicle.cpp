@@ -494,6 +494,11 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	PuddlesSpawned = 0;
 	FluidLeakAccum = 0.0f;
 	FireAccum = 0.0f;
+	FireScorchId = 0;
+	FireScorchAge = 0.0f;
+	FireRestSeconds = 0.0f;
+	FireScorchCount = 0;
+	bFireScorchTried = false;
 	SteeringBias = 0.0f;
 	bBonnetAttached = true;
 	bFrontBumperAttached = true;
@@ -2500,8 +2505,53 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 		}
 	}
 
+	if (bEngineOnFire)
+	{
+		UpdateFireScorch(DeltaSeconds, *FX);
+	}
+	else
+	{
+		FireScorchId = 0;
+		FireRestSeconds = 0.0f;
+		FireScorchCount = 0;
+		bFireScorchTried = false;
+	}
+
 	UpdateWreckSmoke(DeltaSeconds, *FX);
 	UpdateScrapeSparks(DeltaSeconds, *FX);
+}
+
+void AVDSDestructibleVehicle::UpdateFireScorch(float DeltaSeconds, UVDSCrashFXSubsystem& FX)
+{
+	const bool bAtRest = ChassisBox->GetPhysicsLinearVelocity().Size() * 0.036 < 3.0;
+	FireRestSeconds = bAtRest ? FireRestSeconds + DeltaSeconds : 0.0f;
+	const FVector EngineBay = ChassisBox->GetComponentTransform().TransformPosition(FVector(RestChassisHalfCm.X * 0.65f, 0.0f, 0.0f));
+	const double Moved = FVector::Dist2D(EngineBay, FireScorchAt);
+
+	if (FireScorchId != 0)
+	{
+		// From 40 to 130 cm over 15 s, and no further once the engine bay is a metre from it.
+		FireScorchAge += DeltaSeconds;
+		const float HalfCm = 40.0f + 90.0f * FMath::Min(FireScorchAge / 15.0f, 1.0f);
+		if (Moved > 100.0 || !FX.GrowScorch(FireScorchId, HalfCm) || FireScorchAge >= 15.0f)
+		{
+			FireScorchId = 0;
+		}
+		return;
+	}
+
+	// A mark after a second at rest, and one more if it comes to rest again well away. Each place is tried once.
+	if (FireRestSeconds >= 1.0f && FireScorchCount < 2 && (!bFireScorchTried || Moved > 150.0))
+	{
+		bFireScorchTried = true;
+		FireScorchAt = EngineBay;
+		FireScorchAge = 0.0f;
+		FireScorchId = FX.SpawnScorch(EngineBay, 40.0f);
+		if (FireScorchId != 0)
+		{
+			++FireScorchCount;
+		}
+	}
 }
 
 void AVDSDestructibleVehicle::UpdateWreckSmoke(float DeltaSeconds, UVDSCrashFXSubsystem& FX)
@@ -2619,11 +2669,10 @@ void AVDSDestructibleVehicle::UpdateScrapeSparks(float DeltaSeconds, UVDSCrashFX
 			}
 
 			FHitResult Ground;
-			const FCollisionObjectQueryParams Scenery(ECC_WorldStatic);
 			// The soft car's box is its undamaged outline, which may reach well below the road once it is crushed.
 			const double Lift = SoftBody && bOverturned ? 90.0 : 20.0;
-			bScrapeContact = World && World->LineTraceSingleByObjectType(Ground, Lowest + FVector(0.0, 0.0, Lift),
-				Lowest - FVector(0.0, 0.0, Reach), Scenery);
+			bScrapeContact = World && UVDSCrashFXSubsystem::TraceScenery(*World, Lowest + FVector(0.0, 0.0, Lift),
+				Lowest - FVector(0.0, 0.0, Reach), Ground);
 			if (bScrapeContact)
 			{
 				// Two corners as good as level make an edge: both spark.

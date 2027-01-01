@@ -220,12 +220,23 @@ def check_looks(links, materials):
     for alpha in (1.0, 0.8, 0.5, 0.4, 0.0):
         found = result(links, bits, "MP_EMISSIVE_COLOR", dict(vertex=(0.85, 0.95, 1.0, alpha)))
         assert close(found, tuple(c * min(max(1.0 - 2.0 * alpha, 0.0), 1.0) * 0.3 for c in (0.85, 0.95, 1.0))), (alpha, found)
+    scorch = materials[7]
+    assert result(links, scorch, "MP_BASE_COLOR", {}) == (0.008, 0.007, 0.006)
+    assert result(links, scorch, "MP_ROUGHNESS", {}) == (0.95,) and result(links, scorch, "MP_SPECULAR", {}) == (0.1,)
+    for u, v in ((0.5, 0.5), (0.8, 0.5), (0.5, 0.1), (0.9, 0.9), (1.0, 0.5), (0.0, 0.0)):
+        for sheet_alpha in (0.0, 0.25, 0.5, 1.0):
+            inputs = dict(sheet=(0.1, 0.1, 0.1, sheet_alpha), vertex=(0.0, 0.0, 0.0, 0.8),
+                          uv={0: (u, v), 1: (0.0, 0.0)})
+            rounded = smoothstep((1.0 - 4.0 * ((u - 0.5) ** 2 + (v - 0.5) ** 2)) / 0.6)
+            ragged = min(0.3 + 1.4 * sheet_alpha, 1.0)
+            found = result(links, scorch, "MP_OPACITY", inputs)
+            assert close(found, (0.8 * rounded * ragged,)), (u, v, sheet_alpha, found)
 
 
 def main():
     s = script_names()
     loops, shots, cues = s["LOOP_BANKS"], s["ONE_SHOT_BANKS"], s["UI_CUES"]
-    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip", "SmokeFlameFlip", "SparkStreak")]
+    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip", "SmokeFlameFlip", "SparkStreak", "Scorch")]
 
     with tempfile.TemporaryDirectory() as root:
         wavs, tex = os.path.join(root, "wavs"), os.path.join(root, "tex")
@@ -268,6 +279,8 @@ def main():
             assert good.assets[path].props["blend_mode"] == "BlendMode.BLEND_TRANSLUCENT"
             assert good.assets[path].props["shading_model"] == "MaterialShadingModel.MSM_UNLIT"
         assert good.assets[materials[2]].props["blend_mode"] == "BlendMode.BLEND_OPAQUE"
+        for name in ("shading_model", "blend_mode"):
+            assert good.assets[materials[7]].props[name] == good.assets[materials[3]].props[name], name
         coords = {t.path: set() for _, _, t, _ in good.links if t}
         for source, _, target, _ in good.links:
             if source.kind == "TextureCoordinate":
@@ -276,6 +289,7 @@ def main():
         assert coords[materials[1]] == coords[materials[5]] == {0, 1, 2, 3}
         sheets = {source.props["texture"].path for source, _, target, _ in good.links
                   if source.kind == "TextureSample" and target.path == materials[5]}
+        assert len({s for s, _, t, _ in good.links if s.kind == "TextureSample" and s.path == materials[7]}) == 1
         assert sheets == {textures[0], textures[1]}, sheets
         # All the work of the two separate materials is in the combined one, up to the depth fade.
         def graph(path):
@@ -339,7 +353,7 @@ def main():
         os.environ["VDS_FX_WAVS"] = os.path.join(root, "nowhere")
         books = Fake(existing=materials)
         assert books.run() is None
-        flip_materials = [materials[0], materials[1], materials[2], materials[4], materials[5]]
+        flip_materials = [materials[0], materials[1], materials[2], materials[4], materials[5], materials[7]]
         assert sorted(books.saved) == sorted(textures + flip_materials), books.saved
         assert sorted(books.reset) == sorted(flip_materials)
         os.environ["VDS_FX_WAVS"] = wavs

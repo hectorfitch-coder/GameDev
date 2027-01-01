@@ -305,6 +305,8 @@ private:
 	void UpdateMechanicalAndFX(float DeltaSeconds);
 	/** Sparks, and the scraping they go with, where the bare metal or a rim meets the ground. */
 	void UpdateScrapeSparks(float DeltaSeconds, class UVDSCrashFXSubsystem& FX);
+	/** The scorch mark that grows under the engine bay of a car burning where it stands. */
+	void UpdateFireScorch(float DeltaSeconds, class UVDSCrashFXSubsystem& FX);
 	/** Pale steam or dark smoke from the engine bay, which calms down in time. */
 	void UpdateWreckSmoke(float DeltaSeconds, class UVDSCrashFXSubsystem& FX);
 	void UpdateCameraEffects(float DeltaSeconds);
@@ -354,6 +356,16 @@ private:
 	int32 PuddlesSpawned = 0;
 	float FluidLeakAccum = 0.0f;
 	float FireAccum = 0.0f;
+	/** The mark now growing, or 0. */
+	uint32 FireScorchId = 0;
+	float FireScorchAge = 0.0f;
+	/** How long the burning car has been at rest. */
+	float FireRestSeconds = 0.0f;
+	/** Marks left by this fire. */
+	int32 FireScorchCount = 0;
+	/** Where the engine bay was when a mark was last tried, if one was. */
+	FVector FireScorchAt = FVector::ZeroVector;
+	bool bFireScorchTried = false;
 	bool bUsingImportedStaticMesh = false;
 	float ImportedUniformScale = 1.0f;
 	TArray<int32> GlassSectionIndices;

@@ -2,7 +2,7 @@
 import_crash_fx.py
 
 UE 5.9 Editor Python: imports the crash sounds and the smoke and fire flipbooks,
-and builds the seven materials that draw them. Touches no other asset and no config.
+and builds the eight materials that draw them. Touches no other asset and no config.
 
     UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=<this file>
 
@@ -508,6 +508,43 @@ def build_skid_mark(mat):
     output(multiply(mat, shaped, streaks, -100, 80), OUT, unreal.MaterialProperty.MP_OPACITY)
 
 
+def build_scorch(mat, smoke_texture):
+    """A scorch mark: as matt as a skid mark and nearer black, round and ragged. Opacity is vertex alpha, a soft
+    circle over the quad (UV0) and the shape of one cell of the smoke sheet (UV1, which the C++ picks)."""
+    setup(mat, unreal.MaterialShadingModel.MSM_DEFAULT_LIT, unreal.BlendMode.BLEND_TRANSLUCENT)
+    colour = node(mat, unreal.MaterialExpressionConstant3Vector, -400, -300,
+                  constant=unreal.LinearColor(0.008, 0.007, 0.006, 1.0))
+    output(colour, OUT, unreal.MaterialProperty.MP_BASE_COLOR)
+    output(constant(mat, 0.95, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+    output(constant(mat, 0.1, -400, -120), OUT, unreal.MaterialProperty.MP_SPECULAR)
+
+    coords = uv(mat, 0, -1400, 100)
+    squares = []
+    for i, name in enumerate("rg"):
+        off = binary(mat, unreal.MaterialExpressionSubtract, channel(mat, coords, name, -1200, 60 + i * 200),
+                     constant(mat, 0.5, -1200, 140 + i * 200), -1050, 60 + i * 200)
+        squares.append(multiply(mat, off, off, -900, 60 + i * 200))
+    # 1 at the middle, 0 at the middle of each side: the square of the distance needs no root.
+    distance = binary(mat, unreal.MaterialExpressionAdd, squares[0], squares[1], -780, 160)
+    inside = binary(mat, unreal.MaterialExpressionSubtract, constant(mat, 1.0, -780, 260),
+                    multiply(mat, distance, constant(mat, 4.0, -780, 320), -660, 160), -540, 160)
+    share = binary(mat, unreal.MaterialExpressionDivide, inside, constant(mat, 0.6, -540, 260), -420, 160)
+    rounded = smooth(mat, share, -300, 160)
+
+    sample = node(mat, unreal.MaterialExpressionTextureSample, -900, 500,
+                  texture=smoke_texture, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    link(uv(mat, 1, -1150, 500), OUT, sample, ("UVs", "Coordinates"))
+    firmed = binary(mat, unreal.MaterialExpressionAdd,
+                    multiply(mat, sample, constant(mat, 1.4, -750, 620), -620, 500, a_out=ALPHA),
+                    constant(mat, 0.3, -620, 620), -500, 500)
+    ragged = node(mat, unreal.MaterialExpressionClamp, -380, 500, min_default=0.0, max_default=1.0)
+    link(firmed, OUT, ragged, ("", "Input"))
+
+    vc = node(mat, unreal.MaterialExpressionVertexColor, -300, -20)
+    strength = multiply(mat, vc, rounded, 100, 100, a_out=ALPHA)
+    output(multiply(mat, strength, ragged, 220, 200), OUT, unreal.MaterialProperty.MP_OPACITY)
+
+
 def build_material(mat_name, builder, *args):
     """Saves only a complete graph, so a failed run leaves the material on disk as it was."""
     try:
@@ -529,6 +566,7 @@ MATERIALS = {
     "M_VDS_SmokeFlameFlip": (build_smoke_flame_flip, ("smoke", "fire")),
     "M_VDS_CrashBits": (build_crash_bits, ()),
     "M_VDS_SkidMark": (build_skid_mark, ()),
+    "M_VDS_Scorch": (build_scorch, ("smoke",)),
     "M_VDS_SparkStreak": (build_spark_streak, ()),
 }
 

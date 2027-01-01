@@ -6,6 +6,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "VDSCrashFXSubsystem.generated.h"
 
+struct FHitResult;
 class UAudioComponent;
 class UMaterialInterface;
 class UPointLightComponent;
@@ -99,6 +100,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
 	TObjectPtr<UProceduralMeshComponent> SkidMesh;
 
+	/** Scorch marks left by explosions and burning cars. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
+	TObjectPtr<UProceduralMeshComponent> ScorchMesh;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
 	TObjectPtr<UProceduralMeshComponent> PuddleMesh;
 
@@ -144,6 +149,16 @@ public:
 	float TraceGroundZ(const FVector& Pos, const FVector& Normal) const;
 	/** The same, saying whether anything was found. */
 	bool FindGroundZ(const FVector& Pos, const FVector& Normal, float& OutZ) const;
+	/** A scorch mark on ground already found. Returns its number, or 0 if none was added. */
+	uint32 AddScorch(const FVector& Point, const FVector& Normal, float HalfCm);
+	/** Widens a mark. False once it is gone. */
+	bool GrowScorch(uint32 Id, float HalfCm);
+	/** What stays after an explosion: a column of smoke, and on the ground a scorch mark and small fires. */
+	void AddAftermath(const FVector& Centre, float RadiusCm, bool bOnGround);
+	/** The static scenery below a point whose surface faces Normal. */
+	bool FindGround(const FVector& Pos, const FVector& Normal, FHitResult& OutHit) const;
+	/** Whether the ground goes on for 60 cm to every side, so that a mark there would not hang over an edge. */
+	bool IsOpenGround(const FHitResult& Ground) const;
 	/** The ground below a burst and at four points round it. Returns how many were filled in, 1 or 5. */
 	int32 TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5], bool bSides);
 	void AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch, bool bDoppler, uint32 Shot);
@@ -201,6 +216,7 @@ private:
 	struct FFluidPuddle
 	{
 		FVector Center = FVector::ZeroVector;
+		FVector Normal = FVector::UpVector;
 		FLinearColor Tint = FLinearColor(0.015f, 0.015f, 0.02f, 0.88f);
 		float CurrentRadiusCm = 28.0f;
 		float MaxRadiusCm = 145.0f;
@@ -227,6 +243,37 @@ private:
 		float Rotation = 0.0f;
 		int32 StartFrame = 0;
 		bool bMirror = false;
+		/** From a small fire on the road, which gets no light and does not count against a burning car. */
+		bool bPatch = false;
+	};
+
+	struct FScorchMark
+	{
+		FVector Center = FVector::ZeroVector;
+		FVector Normal = FVector::UpVector;
+		float HalfCm = 40.0f;
+		float Yaw = 0.0f; // radians
+		float Age = 0.0f; // counts only while it fades in
+		int32 Frame = 0;
+		bool bMirror = false;
+		uint32 Id = 0;
+	};
+
+	/** A small fire left burning on the road. */
+	struct FBurnPatch
+	{
+		FVector Pos = FVector::ZeroVector;
+		float Age = 0.0f;
+		float Lifetime = 5.0f;
+		float NextFlame = 0.0f;
+	};
+
+	/** The smoke that goes on rising where something exploded. */
+	struct FSmokeColumn
+	{
+		FVector Pos = FVector::ZeroVector;
+		float Age = 0.0f;
+		float NextPuff = 0.0f;
 	};
 
 	/** One billboard of an explosion, playing the sheet once. */
@@ -296,6 +343,9 @@ private:
 	void RebuildSparksMesh();
 	void RebuildSmokeMesh();
 	void RebuildSkidsMesh();
+	void RebuildScorchMesh();
+	/** Fades marks in and feeds the small fires and smoke columns. */
+	void UpdateAftermath(float Dt);
 	void RebuildPuddlesMesh();
 	void RebuildFireMesh();
 	void RebuildBloodMesh();
@@ -323,6 +373,9 @@ private:
 	static constexpr int32 MaxSparks = 600;
 	static constexpr int32 MaxSmoke = 200;
 	static constexpr int32 MaxSkids = 500;
+	static constexpr int32 MaxScorches = 24;
+	static constexpr int32 MaxBurnPatches = 12;
+	static constexpr int32 MaxSmokeColumns = 3;
 	static constexpr int32 MaxPuddles = 180;
 	static constexpr int32 MaxFire = 160;
 	static constexpr int32 MaxBits = 700;
@@ -338,6 +391,15 @@ private:
 	TArray<FSparkParticle> Sparks;
 	TArray<FSmokeParticle> Smoke;
 	TArray<FSkidSegment> Skids;
+	TArray<FScorchMark> Scorches;
+	TArray<FBurnPatch> BurnPatches;
+	TArray<FSmokeColumn> SmokeColumns;
+	int32 ScorchWriteIndex = 0;
+	int32 ScorchQuads = 0;
+	/** Never reset, so that a number from before ClearAll matches nothing. */
+	uint32 LastScorchId = 0;
+	bool bScorchDirty = false;
+	bool bScorchFading = false;
 	TArray<FFluidPuddle> Puddles;
 	TArray<FFireParticle> Fire;
 	TArray<FBloodMark> BloodMarks;
@@ -418,6 +480,9 @@ private:
 	TObjectPtr<UMaterialInterface> SkidMat;
 
 	UPROPERTY()
+	TObjectPtr<UMaterialInterface> ScorchMat;
+
+	UPROPERTY()
 	TObjectPtr<UMaterialInterface> PuddleMat;
 
 	UPROPERTY()
@@ -446,6 +511,9 @@ public:
 	/** The colour of broken glass. Fragments of exactly this colour glint. */
 	static const FLinearColor GlassColour;
 
+	/** The first static scenery from Start to End that cars run on. The boxes that only people walk on don't count. */
+	static bool TraceScenery(const UWorld& World, const FVector& Start, const FVector& End, FHitResult& OutHit);
+
 	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
 	void SpawnSparkBurst(
 		const FVector& WorldPos,
@@ -462,6 +530,11 @@ public:
 		float StartSizeCm = 38.0f,
 		float EndSizeCm = 175.0f,
 		float Lifetime = 1.4f);
+
+	/** A scorch mark on static ground no more than 2 m below. Returns its number, or 0 if none was made. */
+	uint32 SpawnScorch(const FVector& Above, float HalfCm);
+	/** Widens a mark. False once it is gone. */
+	bool GrowScorch(uint32 Id, float HalfCm);
 
 	/** A puff from a sliding traffic car. All traffic shares 4 every 0.12 s, and none while smoke is plentiful. */
 	void SpawnTrafficSmoke(const FVector& WorldPos);
