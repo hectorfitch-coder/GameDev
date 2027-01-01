@@ -295,6 +295,11 @@ private:
 	void UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaSeconds);
 	void UpdateSoundSpeed();
 	void StopLoopVoices();
+	/**
+	 * Draws every material a crash can bring in, unseen, for the first frames: a pipeline state made at first
+	 * use would otherwise freeze the first crash.
+	 */
+	void UpdateWarmup();
 
 	static constexpr int32 MaxBloodMarks = 120;
 
@@ -362,6 +367,18 @@ private:
 	bool bPuddlesDirty = false;
 	float GroundFXAccum = 0.0f;
 	bool bMaterialsApplied = false;
+	/** Made once at the start and destroyed when each material has been drawn: see UpdateWarmup. */
+	UPROPERTY()
+	TObjectPtr<UProceduralMeshComponent> WarmupMesh;
+
+	/** The smoke flipbook of its own, where the combined material has taken its place. */
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> SmokeApartMat;
+
+	double WarmupLastSeconds = 0.0;
+	double WarmupLongestSeconds = 0.0;
+	int32 WarmupFrames = 0;
+	bool bWarmedUp = false;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> SparkMat;
@@ -509,6 +526,7 @@ public:
 	UMaterialInterface* GetCrackedGlassMaterial() const { return CrackedGlassMat; }
 	UMaterialInterface* GetAlloyMaterial() const { return AlloyMat; }
 	UMaterialInterface* GetRubberMaterial() const { return RubberMat; }
+	UMaterialInterface* GetVertexColorMaterial() const { return VertexColorPBRMat; }
 	USoundBase* GetEngineLoopSound() const { return GetSound(EVDSSound::EngineLow); }
 	USoundBase* GetTyreScreechSound() const { return GetSound(EVDSSound::TyreScreech); }
 	USoundBase* GetMetalScrapeSound() const { return GetSound(EVDSSound::MetalScrape); }
