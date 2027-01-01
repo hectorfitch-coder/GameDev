@@ -15,20 +15,29 @@ $CoreSrc = Join-Path $RepoRoot "ue5\VehicleDestructionSandbox\Source\VDSDeformat
 $Sources = @(
     "$CoreSrc\DeformationLattice.cpp",
     "$CoreSrc\ChainReactionScorer.cpp",
+    "$CoreSrc\BotAim.cpp",
+    "$CoreSrc\ChallengeRules.cpp",
+    "$CoreSrc\TrafficLayout.cpp",
+    "$CoreSrc\Scenery.cpp",
     "$CoreSrc\ScenarioModel.cpp",
+    "$CoreSrc\FarTraffic.cpp",
+    "$CoreSrc\TrafficFeed.cpp",
     "$CoreSrc\TrafficLODSimulator.cpp",
     "$CoreSrc\VehicleParts.cpp"
     "$CoreSrc\InjuryModel.cpp"
+    "$CoreSrc\CrashFeedback.cpp"
 )
 
 $SrcArgs = ($Sources | ForEach-Object { "`"$_`"" }) -join " "
 $TestSrc = "`"$PSScriptRoot\test_vds_core.cpp`""
 $BenchSrc = "`"$PSScriptRoot\bench_vds_scale.cpp`""
+$FeedbackSrc = "`"$PSScriptRoot\test_crash_feedback.cpp`""
 $TestExe = "`"$OutDir\vds_tests.exe`""
 $BenchExe = "`"$OutDir\vds_benchmark.exe`""
+$FeedbackExe = "`"$OutDir\vds_feedback_tests.exe`""
 
 Write-Host "=== Compiling VDS C++17 Unit Tests & Scale Benchmark (MSVC ARM64 /W4 /O2) ==="
-$Cmd = "`"$VcVars`" arm64 >nul && cd /d `"$OutDir`" && cl /nologo /std:c++17 /O2 /W4 /WX /EHsc /I`"$CoreInc`" $SrcArgs $TestSrc /Fe:$TestExe && cl /nologo /std:c++17 /O2 /W4 /WX /EHsc /I`"$CoreInc`" $SrcArgs $BenchSrc /Fe:$BenchExe"
+$Cmd = "`"$VcVars`" arm64 >nul && cd /d `"$OutDir`" && cl /nologo /std:c++17 /O2 /W4 /WX /EHsc /I`"$CoreInc`" $SrcArgs $TestSrc /Fe:$TestExe && cl /nologo /std:c++17 /O2 /W4 /WX /EHsc /I`"$CoreInc`" $SrcArgs $BenchSrc /Fe:$BenchExe && cl /nologo /std:c++17 /O2 /W4 /WX /EHsc /I`"$CoreInc`" $SrcArgs $FeedbackSrc /Fe:$FeedbackExe"
 cmd /c $Cmd
 if ($LASTEXITCODE -ne 0) {
     throw "Build failed with exit code $LASTEXITCODE"
@@ -38,6 +47,12 @@ Write-Host "`n=== Running Unit Tests ==="
 & (Join-Path $OutDir "vds_tests.exe")
 if ($LASTEXITCODE -ne 0) {
     throw "Unit tests failed with exit code $LASTEXITCODE"
+}
+
+Write-Host "`n=== Running Crash Feedback Tests ==="
+& (Join-Path $OutDir "vds_feedback_tests.exe")
+if ($LASTEXITCODE -ne 0) {
+    throw "Crash feedback tests failed with exit code $LASTEXITCODE"
 }
 
 Write-Host "`n=== Running 10 / 25 / 50 / 100-Vehicle Scale Benchmark ==="

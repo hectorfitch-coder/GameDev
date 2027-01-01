@@ -10,6 +10,7 @@ class UBoxComponent;
 class UProceduralMeshComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnVDSCrashPropDebris, AVDSDebrisPiece*, DebrisPiece);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnVDSDrumsSetOff, const UWorld*, const AActor*);
 
 /**
  * Interactive crash prop for Pileup Lab Staging Time & bigger emergent chain reactions:
@@ -46,6 +47,12 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Prop")
 	void InitialiseBreakablePole();
+
+	/** The drums' blast: effects, and a shove with damage to nearby vehicles and debris. Exclude is left untouched. */
+	static void ApplyShockwave(UWorld* World, const FVector& Origin, const AActor* Exclude = nullptr);
+
+	/** A hit is about to set off drums: which world, and what hit them. */
+	static FOnVDSDrumsSetOff OnDrumsSetOff;
 
 	UPROPERTY(BlueprintReadOnly, Category = "VDS|Prop")
 	bool bIsBreakablePole = false;

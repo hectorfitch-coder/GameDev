@@ -21,6 +21,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "HAL/IConsoleManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/CommandLine.h"
@@ -45,6 +46,8 @@ namespace VDSSoftBody
 	const FVector BodyHalfCm(234.0, 96.0, 70.5);
 
 	/** A cage crash is spread over many frames. Its pushes are added up for this long, because the damage limits are set for whole hits. */
+	static int32 CrashLog = 0;
+	static FAutoConsoleVariableRef CVarCrashLog(TEXT("vds.CrashLog"), CrashLog, TEXT("1 logs SUV contacts and lost parts"));
 	constexpr float ContactWindowSeconds = 0.06f;
 
 	/** A cage crash lasts 0.1 to 0.15 s, longer than one between rigid boxes. */
@@ -415,6 +418,11 @@ void UVDSSoftBodyComponent::PassOnContacts(float DeltaSeconds)
 			{
 				Pending->StruckVelocity = StruckVehicle->LastTickVelocity;
 			}
+			// Crash log (UNTESTED), off unless vds.CrashLog is 1. boost=1 above 65 km/h does not prove a nitro ram: the ram
+			// also needs a human driver and uses the speed when the contact ends.
+			UE_CLOG(VDSSoftBody::CrashLog != 0, LogTemp, Log, TEXT("[SUVCrash] t=%.3f frame=%.3f hit=%s speed=%.0f km/h boost=%d crush=%.3f m"),
+				GetWorld()->GetTimeSeconds(), DeltaSeconds, *GetNameSafe(Report.Component->GetOwner()),
+				Pending->OwnVelocity.Size() * 0.036, Vehicle->bBoost ? 1 : 0, GetCrushNearM(FVector::ZeroVector, 1000.0f));
 		}
 		const double Size = Report.Impulse.Size();
 		Pending->Impulse += Report.Impulse;
@@ -431,6 +439,12 @@ void UVDSSoftBodyComponent::PassOnContacts(float DeltaSeconds)
 		const bool bDone = !Pending.bTouched || Pending.Age >= VDSSoftBody::ContactWindowSeconds;
 		Pending.bTouched = false;
 		const FPendingContact Contact = Pending; // a drum that goes off here destroys actors
+		if (bDone)
+		{
+			UE_CLOG(VDSSoftBody::CrashLog != 0, LogTemp, Log, TEXT("[SUVCrash] t=%.3f contact ended with %s: impulse %.0f N s over %.3f s, speed now %.0f km/h, boost=%d, crush=%.3f m"),
+				GetWorld()->GetTimeSeconds(), *GetNameSafe(Contact.Component.IsValid() ? Contact.Component->GetOwner() : nullptr),
+				Contact.Impulse.Size() * 0.01, Contact.Age, Vehicle->GetSpeedKmh(), Vehicle->bBoost ? 1 : 0, GetCrushNearM(FVector::ZeroVector, 1000.0f));
+		}
 		if (bDone)
 		{
 			PendingContacts.RemoveAtSwap(i, EAllowShrinking::No);
@@ -659,9 +673,11 @@ void UVDSSoftBodyComponent::UpdateAirbags()
 	}
 }
 
-void UVDSSoftBodyComponent::HandlePartDetached(FName /*PartName*/, AActor* DetachedActor)
+void UVDSSoftBodyComponent::HandlePartDetached(FName PartName, AActor* DetachedActor)
 {
 	++NewParts;
+	UE_CLOG(VDSSoftBody::CrashLog != 0, LogTemp, Log, TEXT("[SUVCrash] t=%.3f part off: %s from %s at %.0f km/h"),
+		GetWorld()->GetTimeSeconds(), *PartName.ToString(), *GetNameSafe(Vehicle.Get()), Vehicle->GetSpeedKmh());
 	const ASUVDebris* Part = Cast<ASUVDebris>(DetachedActor);
 	// Wheels are cylinders, which the injury system cannot follow.
 	if (UBoxComponent* Box = Part ? Cast<UBoxComponent>(Part->GetBody()) : nullptr)

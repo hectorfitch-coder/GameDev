@@ -1,9 +1,14 @@
 <#
 .SYNOPSIS
-  Packages the optional DLSS test build into dist\Win64-DLSS. The normal build is unchanged.
+  Packages the optional DLSS test build into a new folder, dist\Win64-DLSS-<date>-<time>, or dist\<OutputName>.
+  It stops if that folder exists, so a build that was tested or released is never overwritten. The normal build is unchanged.
   It overwrites this checkout's editor binaries: rebuild normally before using it for the normal game.
 #>
-param([string]$EngineDir = "$HOME\Epic Games\UE_5.9")
+param(
+    [string]$EngineDir = "$HOME\Epic Games\UE_5.9",
+    [ValidateRange(1, 64)][int]$Jobs = 3, # compile jobs at once: each can need over 1.5 GB of memory
+    [ValidatePattern('^Win64-[\w-]+$')][string]$OutputName = "Win64-DLSS-$(Get-Date -Format 'yyyyMMdd-HHmm')"
+)
 
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -24,23 +29,52 @@ $Logo = Join-Path $Root 'ue5\VehicleDestructionSandbox\Content\NVIDIA\nvidia_log
 if (-not (Test-Path -LiteralPath $Logo)) { throw "NVIDIA logo missing: $Logo (the credits page needs it)." }
 
 $Plugins = 'DLSS', 'StreamlineCore', 'StreamlineDLSSG', 'StreamlineReflex', 'StreamlineNGXCommon', 'VDSNeuralRendering'
-$Archive = Join-Path $Root 'dist\Win64-DLSS'
+$Final = Join-Path $Root "dist\$OutputName"
+$Archive = "$Final.partial" # gets its real name as the last step, so a failed build never looks finished
+foreach ($Path in $Final, $Archive) { if (Test-Path -LiteralPath $Path) { throw "$Path exists. Choose another -OutputName: builds are not overwritten." } }
 
 # The .uproject leaves these plugins off. UnrealBuildTool reads -EnablePlugin, the cooker reads -EnablePlugins.
 # -ubtargs reaches only the game target, so build the editor (the cooker) with the plugins first,
 # then stop BuildCookRun rebuilding it without them (-nocompileeditor).
 # Do not use BuildCookRun's own -EnablePlugins: UE 5.9 drops its closing quote, and the cooker then waits on a hidden
 # "Missing Plugin" window.
+# The SUV damage plugin is not in Git and gets swapped by hand. Swapped files can carry old dates, which the compiler takes for
+# unchanged, and a game built from two versions of it runs but shows no damage. So its contents decide, not the dates.
+$Suv = Join-Path $Root 'ue5\VehicleDestructionSandbox\Plugins\SUVDamage'; $SuvUser = Join-Path $Root 'ue5\VehicleDestructionSandbox\Source\VDSVehicles\Private\VDSSoftBody.cpp'
+$SuvMark = Join-Path $Root 'ue5\VehicleDestructionSandbox\Intermediate\SUVDamage.sha256'; $SuvHash = 'no plugin'; $SuvRebuild = $false
+if (Test-Path -LiteralPath "$Suv\Source") {
+    $SuvFiles = @(Get-ChildItem -LiteralPath "$Suv\Source" -Recurse -File | Sort-Object FullName) + @(Get-Item "$Suv\*.uplugin")
+    $List = ($SuvFiles | ForEach-Object { "$($_.FullName.Substring($Suv.Length)) $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)" }) -join "`n"
+    $SuvHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($List)))
+    $Last = if (Test-Path -LiteralPath $SuvMark) { (Get-Content -LiteralPath $SuvMark -Raw).Trim() }
+    if ($Last -ne $SuvHash) {
+        $SuvRebuild = $true; $Now = Get-Date
+        foreach ($File in $SuvFiles + @(Get-Item -LiteralPath $SuvUser)) { $File.LastWriteTime = $Now }
+        Write-Host 'The SUV damage plugin differs from the last build: compiling it and VDSSoftBody.cpp again.'
+    }
+}
+New-Item -ItemType Directory -Force (Split-Path $SuvMark) | Out-Null
+'unfinished' | Set-Content -LiteralPath $SuvMark # so that a build that stops halfway is not trusted by the next
+function Assert-SuvCompiled([string[]]$Lines, [string]$Which) {
+    if (-not $SuvRebuild) { return }
+    foreach ($Need in 'VDSSoftBody\.cpp', '(SUVDamageComponent|Module\.SUVDamage(\.\d+_of_\d+)?)\.cpp') {
+        if (-not ($Lines -match "Compile \[x64\] $Need")) { throw "The $Which build did not compile $Need again, so it may mix two versions of the SUV damage plugin." }
+    }
+}
+
 Push-Location $EngineDir
-& $DotNet $Ubt VehicleDestructionSandboxEditor Win64 Development "-Project=$Project" -WaitMutex -FromMsBuild -NoUBA "-EnablePlugin=$($Plugins -join '+')"
+& $DotNet $Ubt VehicleDestructionSandboxEditor Win64 Development "-Project=$Project" -WaitMutex -FromMsBuild -NoUBA "-MaxParallelActions=$Jobs" "-EnablePlugin=$($Plugins -join '+')" | Tee-Object -Variable EditorLines
 if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)." }
+Assert-SuvCompiled $EditorLines 'editor'
 
 & $DotNet $Uat BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development `
     -cook -build -nocompileeditor -stage -pak -archive -map=/Engine/Maps/Templates/Template_Default -unattended -utf8output `
     "-stagingdirectory=$(Join-Path $Root 'dist\Staged-DLSS')" "-archivedirectory=$Archive" `
-    "-ubtargs=-NoUBA -EnablePlugin=$($Plugins -join '+')" `
-    "-AdditionalCookerOptions=-EnablePlugins=$($Plugins -join ',')"
+    "-ubtargs=-NoUBA -MaxParallelActions=$Jobs -EnablePlugin=$($Plugins -join '+')" `
+    "-AdditionalCookerOptions=-EnablePlugins=$($Plugins -join ',')" | Tee-Object -Variable GameLines
 if ($LASTEXITCODE -ne 0) { throw "BuildCookRun failed ($LASTEXITCODE)." }
+Assert-SuvCompiled $GameLines 'game'
+$SuvHash | Set-Content -LiteralPath $SuvMark
 Pop-Location
 
 # Licence texts and notices travel with the build (see tools\dlss\LICENSING.md).
@@ -62,9 +96,15 @@ New-Item -ItemType Directory -Force $LogoDir | Out-Null
 Copy-Item -LiteralPath $Logo $LogoDir -Force
 if (-not (Test-Path -LiteralPath (Join-Path $LogoDir 'nvidia_logo.png'))) { throw "NVIDIA logo was not staged into $LogoDir." }
 
-# The launcher goes next to the exe, so a copy of that folder starts on another PC.
-Copy-Item (Join-Path $Root 'Play-Pileup-Lab-DLSS.bat') $Exe.DirectoryName -Force
+# The launchers and the speed test go next to the exe, so a copy of that folder starts on another PC.
+Copy-Item (Join-Path $Root 'Play-Pileup-Lab-DLSS.bat'), (Join-Path $Root 'Play-Pileup-Lab-DLSS-Safe.bat'), (Join-Path $Root 'Speed-Test.bat') $Exe.DirectoryName -Force
 
 $Forbidden = Get-ChildItem -LiteralPath $Archive -Recurse -Filter 'nvngx_dlssnr.dll'
 if ($Forbidden) { throw "nvngx_dlssnr.dll must not be in the build: $($Forbidden.FullName -join ', ')" }
-Write-Host "DLSS build: $Archive. Start it with Play-Pileup-Lab-DLSS.bat (also copied to $($Exe.DirectoryName))."
+$Launcher = $Exe.DirectoryName.Replace($Archive, $Final)
+# Windows can hold new files for a moment (virus scan, indexing), so try for up to two minutes.
+foreach ($Try in 1..24) {
+    try { Rename-Item -LiteralPath $Archive -NewName $OutputName -ErrorAction Stop; break }
+    catch { if ($Try -eq 24) { throw }; Start-Sleep 5 }
+}
+Write-Host "DLSS build: $Final. Start it with the Play-Pileup-Lab-DLSS.bat in $Launcher."
