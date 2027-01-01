@@ -285,7 +285,7 @@ namespace
 				TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
 				TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel"),
 				TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
-				TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
+				TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
 				TEXT("/Game/Materials/M_VDS_LampGlow.M_VDS_LampGlow")
 			};
 			for (int32 i = 0; i < 8; ++i)
@@ -294,7 +294,6 @@ namespace
 				if (S.Verts.Num() == 0) continue;
 				Mesh->CreateMeshSection_LinearColor(i, S.Verts, S.Tris, S.Normals, S.UVs, S.Colors, S.Tangents, false);
 				UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, MatPaths[i]);
-				if (!Mat && i == 6) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"));
 				if (!Mat && i == 7) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Emissive.M_VDS_Emissive"));
 				if (!Mat) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 
@@ -2324,10 +2323,11 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 			if (Side < 0 && GetNearSideGap(ActivePreset, HighwayHalfW, HighwayHalfW + 90.0f, GapMin, GapMax)
 				&& X > GapMin - 300.0f && X < GapMax + TaperCm + 300.0f) continue;
 			if (IsUsed(X, Side * VDS::Road::RoadsideBarrelY, 34.0f)) continue;
-			const FVector Loc(X, Side * VDS::Road::RoadsideBarrelY, 58.0f);
+			// The drum's axis is its own Y, so it is turned to stand on its end, just clear of the road.
+			const FVector Loc(X, Side * VDS::Road::RoadsideBarrelY, 45.0f);
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-			if (AVDSDebrisPiece* Barrel = World->SpawnActor<AVDSDebrisPiece>(Loc, FRotator::ZeroRotator, Params))
+			if (AVDSDebrisPiece* Barrel = World->SpawnActor<AVDSDebrisPiece>(Loc, FRotator(0.0f, 0.0f, 90.0f), Params))
 			{
 				Barrel->InitialiseCylinderDebris(34.0f, 88.0f, FLinearColor(0.95f, 0.42f, 0.06f), 42.0f, FVector::ZeroVector, FVector::ZeroVector);
 				HandleDebrisSpawned(Barrel);
