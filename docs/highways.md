@@ -24,6 +24,9 @@ and layouts that make sense (no ramp facing the wrong way, ramps on the ground).
   at a distance (under about 5 pixels, and the walls at 500 m, whatever the view distance setting), puts a box for each tower beyond that (with
   the wall from `tools/unreal/import_scenery.py`, its windows lit from dusk, or plain without it), turns off most of their shadows and builds three towers a side in each further group;
   0 builds none.
+  `vds.CityTrim` (default 3) saves more in the cheap city, on DirectX 11 only, as Lumen's rays would find what is missing. 1 leaves out the towers' back walls, except on
+  towers that cast a shadow; they show as holes only to a camera flown behind them. 2 draws the second row of towers as boxes: plainer from 300 m, about 4 ms a frame less on a laptop. Boxes casting the near towers' shadows were tried
+  and dropped: they put the whole junction in shade at golden hour and saved next to nothing. In test builds `vds.SceneryReport 1` lists each instanced mesh's triangles, and `vds.HideScenery` hides them by name.
   By day the towers' own windows have more rooms unlit (at least 0.97 at noon, 0.90 at golden hour, 0.60 at dusk) and are less bright (0.02 by day
   and at dusk, and 0.03 at midnight, of what they came with, times `vds.WindowGlow`, set in stops), and the boxes' windows are dimmed too.
 - **Signs:** the gantry boards name invented places, with distances in km to match the gantry's place on the road. The exit is on the board at the
@@ -96,7 +99,7 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
   - **Blocked lanes:** when old wrecks block all four lanes, those 30 m or more off and out of view, or 200 m or more off, are taken out of one lane. Nothing the player placed is ever taken away.
   - What a wreck scored stays; its injuries leave the injury panel. Within 120 m of the road's west end none can come from behind. The rule is in `Core/TrafficFeed`.
 - **Kept for each layout** in the player settings, and used whenever that layout is loaded.
-- **Where:** two rows under "Crash layout" in the pause menu's Game setup, showing and changing the values of the layout selected there, and a third that restores its standard settings.
+- **Where:** two rows below "Crash layout" in the pause menu's Game setup, showing and changing the values of the layout selected there, and a third that restores its standard settings.
   In staging, `[` and `]` change speed, and `,` and `.` change vehicles; the HUD shows both. Objects the player placed stay when the number changes.
 - **While driving**, speed changes take effect at once, as now. A new number of vehicles waits for the next rebuild.
 - Labels lose their numbers: "Highway pile-up", not "Highway pileup (15)".
@@ -138,6 +141,7 @@ Cars passing the other way, so that the far side is not an empty road. They are 
 - **Solid when it matters:** while the player's vehicle, or a damaged or stopped one, is on the far side, six far cars near it get a solid box each,
   the player's nearest first. Otherwise they have no collision.
 - **Lights:** front and rear lamps glow at dusk and midnight.
+- **Cost:** `vds.FarTrafficLooks` (default 4) is how many kinds of car there are; `vds.FarTrafficExtras` adds their glass (1) and motion vectors (2), both off by default.
 - **Time** is game time: slow motion and pause apply, and nothing moves in staging. There, a car that something is put on is hidden until it is clear.
 
 ## 8. Checks

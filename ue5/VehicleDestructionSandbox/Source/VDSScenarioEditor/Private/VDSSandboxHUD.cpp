@@ -18,13 +18,7 @@
 
 namespace
 {
-	/** In whole pounds, with commas between the thousands. */
-	FString Money(double Pounds)
-	{
-		FString Out = FString::Printf(TEXT("%.0f"), FMath::Max(0.0, Pounds));
-		for (int32 At = Out.Len() - 3; At > 0; At -= 3) Out.InsertAt(At, TEXT(','));
-		return TEXT("£") + Out;
-	}
+	const auto Money = &UVDSChallengeSubsystem::GetMoneyText;
 
 	// Appends Text, split on spaces into as many rows as it takes to stay within MaxW.
 	void AddRow(const AHUD& HUD, FVDSHudRows& Rows, const FString& Text, const FLinearColor& Color, UFont* Font, float MaxW)
@@ -254,7 +248,6 @@ void AVDSSandboxHUD::DrawHUD()
 			AddStatus(PC->StatusToast, FLinearColor(0.45f, 0.96f, 0.62f));
 		}
 		const TCHAR* const CustomSettingsText = TEXT("Custom settings: no medal or best score");
-		const TCHAR* const MedalNames[] = { TEXT("No medal"), TEXT("Bronze"), TEXT("Silver"), TEXT("Gold"), TEXT("Platinum") };
 		const bool bRunOver = bMode && Challenge->GetRun().GetState() == VDS::ChallengeState::Finished;
 
 		// --- Top-right fictional property-damage scoreboard, and the injury report under it ---
@@ -332,6 +325,7 @@ void AVDSSandboxHUD::DrawHUD()
 						Budget - Arena->GetPlacedCost(), Budget, VDS::SetPieceCost(static_cast<int32>(PC->SelectedBrush)));
 				}
 				AddBanner(ModeLine, TitleColor);
+				AddBanner(UVDSChallengeSubsystem::GetModeGoal(VDS::GetChallengeSpec(Challenge->GetMode(), UVDSChallengeSubsystem::GetLayoutIndex(Arena->ActivePreset))), FLinearColor::White);
 			}
 		}
 		else if (bMode)
@@ -342,7 +336,9 @@ void AVDSSandboxHUD::DrawHUD()
 			{
 				const VDS::ChallengeSpec& Spec = Run.GetSpec();
 				AddRow(*this, BannerRows, FString(UVDSChallengeSubsystem::GetModeName(Challenge->GetMode())).ToUpper(), TitleColor, TitleFont, BannerMaxText);
-				AddBanner(FString::Printf(TEXT("Score: %s | Wrecks: %d"), *Money(Run.GetScore()), Run.GetWrecks()), FLinearColor::White);
+				// The goal takes the score's place until there is one.
+				if (Run.GetState() == VDS::ChallengeState::Ready && Run.GetScore() <= 0.0) AddBanner(UVDSChallengeSubsystem::GetModeGoal(Spec), FLinearColor::White);
+				else AddBanner(FString::Printf(TEXT("Score: %s | Wrecks: %d"), *Money(Run.GetScore()), Run.GetWrecks()), FLinearColor::White);
 				FString RunLine;
 				if (Run.IsFinalSettle()) RunLine = TEXT("Time is up");
 				else if (Spec.DriveSeconds > 0.0f) RunLine = FString::Printf(TEXT("Time left: %.0f s"), FMath::CeilToFloat(Run.GetTimeLeft()));
@@ -363,7 +359,7 @@ void AVDSSandboxHUD::DrawHUD()
 				}
 				const int32 Medal = static_cast<int32>(Run.GetMedal());
 				AddBanner(!Challenge->IsStandardSettings() ? FString(CustomSettingsText)
-					: Medal < 4 ? FString::Printf(TEXT("Next: %s in %s"), MedalNames[Medal + 1], *Money(Run.GetToNextMedal()))
+					: Medal < 4 ? FString::Printf(TEXT("Next: %s in %s"), UVDSChallengeSubsystem::GetMedalName(Medal + 1), *Money(Run.GetToNextMedal()))
 					: FString(TEXT("Platinum reached")), FLinearColor(0.82f, 0.90f, 1.0f));
 				if (Run.IsTargetWrecked()) AddBanner(TEXT("Marked vehicle wrecked"), FLinearColor(0.45f, 0.96f, 0.62f));
 				else if (Run.GetTarget() != 0)
@@ -399,10 +395,10 @@ void AVDSSandboxHUD::DrawHUD()
 			};
 			AddRow(*this, ResultRows, FString::Printf(TEXT("%s RESULTS"), *FString(UVDSChallengeSubsystem::GetModeName(Challenge->GetMode())).ToUpper()), TitleColor, TitleFont, ResultsMaxText);
 			const bool bCounts = Challenge->IsStandardSettings();
-			if (bCounts) AddRow(*this, ResultRows, MedalNames[Medal], FLinearColor(1.0f, 0.85f, 0.32f), TitleFont, ResultsMaxText);
+			if (bCounts) AddRow(*this, ResultRows, UVDSChallengeSubsystem::GetMedalName(Medal), FLinearColor(1.0f, 0.85f, 0.32f), TitleFont, ResultsMaxText);
 			else AddResult(CustomSettingsText, FLinearColor(1.0f, 0.72f, 0.36f));
 			AddResult(FString::Printf(TEXT("Score: %s"), *Money(Run.GetScore())), FLinearColor::White);
-			if (bCounts && Medal < 4) AddResult(FString::Printf(TEXT("%s needs %s more"), MedalNames[Medal + 1], *Money(Run.GetToNextMedal())), FLinearColor(0.82f, 0.90f, 1.0f));
+			if (bCounts && Medal < 4) AddResult(FString::Printf(TEXT("%s needs %s more"), UVDSChallengeSubsystem::GetMedalName(Medal + 1), *Money(Run.GetToNextMedal())), FLinearColor(0.82f, 0.90f, 1.0f));
 			if (bCounts) AddResult(FString::Printf(TEXT("Best: %s%s"), *Money(Challenge->GetBestScore()), Challenge->IsNewBest() ? TEXT("  NEW BEST") : TEXT("")), FLinearColor(0.45f, 0.96f, 0.62f));
 			AddResult(FString::Printf(TEXT("Vehicles wrecked: %d | Blasts used: %d"), Run.GetWrecks(), Run.GetBlastsUsed()), FLinearColor(0.84f, 0.88f, 0.92f));
 			if (Run.GetFreshCars() > 0) AddResult(FString::Printf(TEXT("Cars used: %d"), Run.GetFreshCars() + 1), FLinearColor(0.84f, 0.88f, 0.92f));
