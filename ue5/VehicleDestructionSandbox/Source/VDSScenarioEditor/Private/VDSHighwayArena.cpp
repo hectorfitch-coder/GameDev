@@ -1323,7 +1323,9 @@ bool AVDSHighwayArena::IsTrafficFlowing()
 		FedCount = 0;
 		for (const auto& Stopped : StoppedAtEnd)
 		{
-			if (Stopped.Key.IsValid()) Stopped.Key->TargetCruiseSpeedMps = Stopped.Value;
+			if (!Stopped.Key.IsValid()) continue;
+			Stopped.Key->TargetCruiseSpeedMps = Stopped.Value;
+			Stopped.Key->ChassisBox->WakeAllRigidBodies();
 		}
 		StoppedAtEnd.Reset();
 		return true;
@@ -1337,7 +1339,11 @@ bool AVDSHighwayArena::IsTrafficFlowing()
 		V->SetDesiredHeading(0.0f, FVector(V->GetActorLocation().X, V->LaneCenterYCm, 0.0));
 		V->ChassisBox->WakeAllRigidBodies();
 	}
-	FlowStates.Reset();
+	// Runaways are remembered, in case it is switched on again.
+	for (auto Flow = FlowStates.CreateIterator(); Flow; ++Flow)
+	{
+		if (Flow.Value().bPlans) Flow.RemoveCurrent();
+	}
 	return false;
 }
 
@@ -1432,6 +1438,14 @@ void AVDSHighwayArena::FlowTraffic()
 		Entry.HalfAcrossCm = static_cast<float>(Sin * Half.X + Cos * Half.Y);
 		Entry.bObstacle = true;
 		Entry.bProp = !Prop->bIsBreakablePole;
+		if (Prop->bIsBreakablePole)
+		{
+			const FBoxSphereBounds Fallen = Prop->CollisionBox->Bounds;
+			Entry.X = static_cast<float>(Fallen.Origin.X);
+			Entry.Y = static_cast<float>(Fallen.Origin.Y);
+			Entry.HalfAlongCm = static_cast<float>(Fallen.BoxExtent.X);
+			Entry.HalfAcrossCm = static_cast<float>(Fallen.BoxExtent.Y);
+		}
 		Vehicles.push_back(Entry);
 	}
 
