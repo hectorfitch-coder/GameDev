@@ -1,6 +1,6 @@
 """Builds M_VDS_Drawn: the edges of the marker, spray paint and chalk crash effects. Run in the Unreal editor:
 
-UnrealEditor-Cmd.exe <project> -run=pythonscript -script="<this file>" -dx11 -AllowCommandletRendering -unattended
+UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_drawn_material.py" -unattended -nosplash -dx11 -AllowCommandletRendering
 
 UVDSDrawnFX sends flat quads. Their corners give: UV0 the place in the shape, UV1 its DrawnShape and seed, UV2.x the
 CrashStyle, UV3 the same place in cm, and the vertex colour its colour and strength. No textures are needed.
