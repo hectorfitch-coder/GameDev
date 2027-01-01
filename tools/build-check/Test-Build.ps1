@@ -21,6 +21,7 @@ param(
     [ValidateRange(1, 20)][int]$Repeat = 3,
     [int]$TimeoutSeconds = 240,
     [string]$ExtraCommand,
+    [string]$ExtraSwitch, # for settings read while the level is made, such as '-dpcvars=vds.FarTraffic=0'
     [ValidateSet('suv_outside', 'suv_seat', 'ordinary')][string[]]$Only = @('suv_outside', 'suv_seat', 'ordinary'),
     [string]$ReadOnly
 )
@@ -29,7 +30,7 @@ $Inv = [Globalization.CultureInfo]::InvariantCulture
 
 # Fixed settings: changing any of these makes older results useless for comparison.
 # VDS.FXAuto 0 stops the game easing effects off when slow, so builds draw the same. Use -ExtraCommand 'VDS.FXAuto 1' to test it as players have it.
-$Settings = '-dx11 -windowed -ResX=1280 -ResY=720 -VDSAutoShowcase -unattended -nosplash'
+$Settings = '-dx11 -windowed -ResX=1280 -ResY=720 -VDSAutoShowcase -unattended -nosplash' + $(if ($ExtraSwitch) { " $ExtraSwitch" })
 $Commands = 'sg.ViewDistanceQuality 1,sg.AntiAliasingQuality 0,sg.ShadowQuality 0,sg.PostProcessQuality 0,sg.TextureQuality 1,' +
     'sg.EffectsQuality 0,sg.GlobalIlluminationQuality 1,sg.ReflectionQuality 1,r.ScreenPercentage 75,r.AntiAliasingMethod 2,VDS.FXAuto 0,r.VolumetricCloud 0,' +
     'r.VolumetricFog 0,r.Streaming.PoolSize 512,csv.CompressionMode 0,csv.ContinuousWrites 1,' +
@@ -177,9 +178,10 @@ function Save-Results {
     $Show = { param($V) if ($null -eq $V) { 'not recorded' } else { "$V" } }
     # The crash log setting changes what is written, not how the game runs, so it does not stop a comparison.
     # The extra command is the thing being tried.
-    $Plain = { param($V) $V = "$V".Replace('vds.CrashLog 1,', ''); if ($ExtraCommand) { $V.Replace("$ExtraCommand,", '') } else { $V } }
+    $Plain = { param($V) $V = "$V".Replace('vds.CrashLog 1,', '') -replace ' -dpcvars=\S+'; if ($ExtraCommand) { $V.Replace("$ExtraCommand,", '') } else { $V } }
     $Text = @("# $Name", '')
     if ($ExtraCommand) { $Text += "With the extra command ``$ExtraCommand``.", '' }
+    if ($Used -match ' (-dpcvars=\S+)') { $Text += "With ``$($Matches[1])``.", '' }
     if ($Stopped) { $Text += "**Stopped early:** $Stopped", '' }
     if (-not $NoNitro) { $Text += 'Without nitro: not tested, because this build has no `-VDSNoNitro` switch.', '' }
     $Text += '## Medians', '', '| Test | Runs | Average ms (range) | Worst ms | FPS | Average ms before (range) | Change |', '|---|---|---|---|---|---|---|'

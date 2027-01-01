@@ -6,7 +6,7 @@
   effects pictures, sound recordings (WAV) and their logs in its for-sounds folder, one folder a test.
   Pictures of each game mode in play are taken from the game's own window. The game plays its sound aloud. Exits with 1 if anything failed.
 #>
-param([Parameter(Mandatory)][string]$BuildDir, [int]$TimeoutSeconds = 420, [string[]]$Only)
+param([Parameter(Mandatory)][string]$BuildDir, [int]$TimeoutSeconds = 420, [string[]]$Only, [string]$ExtraSwitch)
 $ErrorActionPreference = 'Stop'
 $BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path.TrimEnd('\')
 if ($BuildDir -like '*.partial') { throw "$BuildDir is an unfinished build." }
@@ -14,16 +14,15 @@ if (Get-Process | Where-Object ProcessName -match '^(UnrealEditor|UnrealPak|Shad
 $Exe = Join-Path $BuildDir 'VehicleDestructionSandbox.exe'
 $Out = Join-Path $PSScriptRoot "..\..\dist\checks\$(Get-Date -Format 'yyyyMMdd-HHmmss')-extras-$(Split-Path $BuildDir -Leaf)"
 $Out = (New-Item -ItemType Directory -Path $Out).FullName
-$Settings = '-dx11 -windowed -ResX=1280 -ResY=720 -unattended -nosplash'
+$Settings = '-dx11 -windowed -ResX=1280 -ResY=720 -unattended -nosplash' + $(if ($ExtraSwitch) { " $ExtraSwitch" })
 $Low = 'sg.ViewDistanceQuality 1,sg.AntiAliasingQuality 0,sg.ShadowQuality 0,sg.PostProcessQuality 0,sg.TextureQuality 1,sg.EffectsQuality 0,' +
     'sg.GlobalIlluminationQuality 1,sg.ReflectionQuality 1,r.ScreenPercentage 75,r.AntiAliasingMethod 2,r.VolumetricCloud 0,r.VolumetricFog 0,r.Streaming.PoolSize 512'
 $Heard = '-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0' # the test window is often in the background
 $Checks = @(
     @{ Id = 'layouts'; Args = '-VDSLayoutCheck'; Pass = '\[VDSLayoutCheck\] Done: 0 of [1-9]\d* builds failed'; Show = '\[VDSLayoutCheck\] (FAIL|Done)' }
     @{ Id = 'pileup'; Pictures = 6; Args = '-VDSModeBot=pileup,tbone,human,1,1'; Pass = '\[VDSModeBot\] pileup,tbone,'; Show = '\[VDSModeBot\] pileup' }
-    @{ Id = 'rushhour'; Pictures = 6; Args = '-VDSModeBot=rushhour,tbone,human,1,1'; Pass = '\[VDSModeBot\] rushhour,tbone,'; Show = '\[VDSModeBot\] rushhour' }
-    # No blasts, so the wrecked car stays where it stopped. The pictures show whether traffic keeps reaching it.
-    @{ Id = 'rushhour-still'; Pictures = 12; Args = '-VDSModeBot=rushhour,tbone,noblast,1,1'; Pass = '\[VDSModeBot\] rushhour,tbone,'; Show = '\[VDSModeBot\] rushhour' }
+    # One driver keeps driving and takes fresh cars, the next stops at the first wreck. Traffic must keep coming for both.
+    @{ Id = 'rushhour'; Pictures = 30; Args = '-VDSModeBot="rushhour,tbone,human,1,1;rushhour,tbone,stop,1,1"'; Pass = '\[VDSModeBot\] rushhour,tbone,stop,.*time_up'; Show = '\[VDSModeBot\] (rushhour|Fresh)|Rush Hour traffic' }
     @{ Id = 'roadblock'; Pictures = 6; Args = '-VDSModeBot=roadblock,sliproad,human,1,1'; Pass = '\[VDSModeBot\] roadblock,sliproad,'; Show = '\[VDSModeBot\] roadblock' }
     @{ Id = 'setpiece'; Pictures = 6; Args = '-VDSModeBot=setpiece,pileup15,human,1,1'; Pass = '\[VDSModeBot\] setpiece,pileup15,'; Show = '\[VDSModeBot\] setpiece' }
     # The city is built before -ExecCmds runs, so its detail is set on the launch line. The game closes itself after the last frame.
