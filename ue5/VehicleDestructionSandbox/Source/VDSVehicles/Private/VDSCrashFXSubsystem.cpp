@@ -908,6 +908,12 @@ void AVDSCrashFXActor::ApplyMaterials()
 	ScorchMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Scorch.M_VDS_Scorch"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	PuddleMat = LoadFXMat(TEXT("/Game/Materials/M_VDS_FluidPuddle.M_VDS_FluidPuddle"), Fallback);
 	FireMat   = LoadFXMat(TEXT("/Game/Materials/M_VDS_Fire.M_VDS_Fire"), Fallback);
+	WetMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_WetPatch.M_VDS_WetPatch"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	const bool bWetPatch = WetMat != nullptr;
+	if (!WetMat)
+	{
+		WetMat = PuddleMat;
+	}
 	// Flipbook materials read two frames from UV0 and UV1 and the blend from UV2.x. Without them the plain ones are used.
 	if (UMaterialInterface* Flip = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SmokeFlip.M_VDS_SmokeFlip"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
@@ -942,6 +948,7 @@ void AVDSCrashFXActor::ApplyMaterials()
 		if (!bSparkStreak) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_SparkStreak is missing, so the sparks are the thin kind."));
 		if (!bSmokeFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_SmokeFlip is missing, so the smoke is the plain kind."));
 		if (!bFireFlipbook && !bSmokeWithFlames) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_FlameFlip is missing, so the fire is the plain kind."));
+		if (!bWetPatch) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_WetPatch is missing, so puddles are the soft kind."));
 		if (!ScorchMat) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_Scorch is missing, so nothing is scorched."));
 		if (!bBlastFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_ExplosionFlip is missing, so explosions are made of fireballs."));
 	}
@@ -954,7 +961,7 @@ void AVDSCrashFXActor::ApplyMaterials()
 	if (SparksMesh && SparkMat)  SparksMesh->SetMaterial(0, SparkMat);
 	if (SmokeMesh && SmokeMat)   SmokeMesh->SetMaterial(0, SmokeMat);
 	if (SkidMesh && SkidMat)     SkidMesh->SetMaterial(0, SkidMat);
-	if (PuddleMesh && PuddleMat) PuddleMesh->SetMaterial(0, PuddleMat);
+	if (PuddleMesh && WetMat)    PuddleMesh->SetMaterial(0, WetMat);
 	if (ScorchMesh && ScorchMat) ScorchMesh->SetMaterial(0, ScorchMat);
 	if (FireMesh && FireMat)     FireMesh->SetMaterial(0, FireMat);
 	if (BlastMesh && BlastMat)   BlastMesh->SetMaterial(0, BlastMat);
@@ -1321,6 +1328,9 @@ void AVDSCrashFXActor::AddFluidPuddle(const FVector& WorldPos, const FLinearColo
 	P.Tint = Tint;
 	P.CurrentRadiusCm = 28.0f;
 	P.MaxRadiusCm = FMath::Max(45.0f, MaxRadiusCm);
+	P.Yaw = FMath::FRandRange(0.0f, 2.0f * PI);
+	P.Frame = FMath::RandRange(0, VDSSmokeFlipColumns * VDSSmokeFlipRows - 1);
+	P.bMirror = FMath::RandBool();
 
 	if (Puddles.Num() < MaxPuddles)
 	{
@@ -1609,7 +1619,8 @@ bool AVDSCrashFXActor::IsPointOnPuddle(const FVector& WorldPos) const
 	for (const FFluidPuddle& P : Puddles)
 	{
 		// In three dimensions: a road under a bridge is not wet from above.
-		if (FVector::DistSquared(WorldPos, P.Center) <= P.CurrentRadiusCm * P.CurrentRadiusCm)
+		// The ragged patch covers about 0.6 of the quad's half-width.
+		if (FVector::DistSquared(WorldPos, P.Center) <= FMath::Square(P.CurrentRadiusCm * 0.6f))
 		{
 			return true;
 		}
@@ -2441,7 +2452,7 @@ void AVDSCrashFXActor::UpdateWarmup()
 
 		// Blood is drawn with the puddle material. Only what is loaded already is drawn.
 		UMaterialInterface* const Materials[] = { SparkMat.Get(), SmokeMat.Get(), SmokeApartMat.Get(), FireMat.Get(), BlastMat.Get(),
-			BitsMat.Get(), SkidMat.Get(), ScorchMat.Get(), PuddleMat.Get(), FX->GetCrackedGlassMaterial(), FX->GetAlloyMaterial(),
+			BitsMat.Get(), SkidMat.Get(), ScorchMat.Get(), PuddleMat.Get(), WetMat.Get(), FX->GetCrackedGlassMaterial(), FX->GetAlloyMaterial(),
 			FX->GetRubberMaterial(), FX->GetVertexColorMaterial() };
 		int32 Section = 0;
 		for (UMaterialInterface* Material : Materials)
@@ -2526,18 +2537,22 @@ void AVDSCrashFXActor::RebuildPuddlesMesh()
 	}
 
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
+	const FVector2D Plain[4] = { FVector2D(0, 0), FVector2D(1, 0), FVector2D(1, 1), FVector2D(0, 1) };
 	for (const FFluidPuddle& P : Puddles)
 	{
 		const float R = P.CurrentRadiusCm;
-		const FVector Along = FVector::VectorPlaneProject(FVector::ForwardVector, P.Normal).GetSafeNormal();
+		const FVector Along = FVector::VectorPlaneProject(FVector(FMath::Cos(P.Yaw), FMath::Sin(P.Yaw), 0.0f), P.Normal).GetSafeNormal();
 		const FVector X = Along * R;
 		const FVector Y = FVector::CrossProduct(P.Normal, Along) * R;
 		Batch.Add(P.Center - X - Y, P.Center + X - Y, P.Center + X + Y, P.Center - X + Y,
 			P.Normal, FProcMeshTangent(Along, false), P.Tint, P.Tint);
-		Batch.AddPlainUVs();
+		// The whole patch in UV0, and in UV1 one cell of the smoke sheet, which the old material does not read.
+		FVector2D Cell[4];
+		GetVDSFlipUVs(P.Frame, VDSSmokeFlipColumns, VDSSmokeFlipRows, P.bMirror, Cell);
+		Batch.AddUVs(Plain, Cell, 0.0f);
 	}
 
-	SubmitVDSQuads(PuddleMesh, Batch, PuddleQuads, PuddleMat);
+	SubmitVDSQuads(PuddleMesh, Batch, PuddleQuads, WetMat);
 }
 
 void AVDSCrashFXActor::RebuildBloodMesh()

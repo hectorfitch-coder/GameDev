@@ -220,6 +220,10 @@ private:
 		FLinearColor Tint = FLinearColor(0.015f, 0.015f, 0.02f, 0.88f);
 		float CurrentRadiusCm = 28.0f;
 		float MaxRadiusCm = 145.0f;
+		/** Its own turn and cell of the smoke sheet, which ragged its edge. */
+		float Yaw = 0.0f; // radians
+		int32 Frame = 0;
+		bool bMirror = false;
 	};
 
 	struct FBloodMark
@@ -485,6 +489,10 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> PuddleMat;
+
+	/** Oil and coolant. PuddleMat, which blood keeps, while it has not been imported. */
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> WetMat;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> FireMat;

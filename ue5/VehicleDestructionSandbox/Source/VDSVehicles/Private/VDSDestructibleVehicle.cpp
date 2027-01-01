@@ -2487,8 +2487,8 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 			const FVector DripLoc = T.TransformPosition(FVector(RestChassisHalfCm.X * 0.58f, FMath::FRandRange(-25.0f, 25.0f), 0.0f));
 			const FLinearColor FluidCol = (PuddlesSpawned % 2 == 0)
 				? FLinearColor(0.015f, 0.015f, 0.02f, 0.88f)   // Glossy dark motor oil
-				: FLinearColor(0.04f, 0.24f, 0.12f, 0.80f);    // Coolant leak
-			FX->SpawnFluidPuddle(DripLoc, FluidCol, FMath::FRandRange(105.0f, 165.0f));
+				: FLinearColor(0.014f, 0.022f, 0.018f, 0.70f); // Coolant: a dark wet patch with a slight tint
+			FX->SpawnFluidPuddle(DripLoc, FluidCol, FMath::FRandRange(100.0f, 160.0f));
 		}
 	}
 
