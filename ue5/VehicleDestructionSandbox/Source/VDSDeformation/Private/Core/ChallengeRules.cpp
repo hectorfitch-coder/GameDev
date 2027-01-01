@@ -430,8 +430,8 @@ namespace VDS
 	uint32_t PickTarget(const TargetCandidate* Vehicles, size_t Count, float PlayerX, float PlayerY,
 		float PlayerHeadingDeg, int Layout, int Attempt)
 	{
-		constexpr float DegToRad = 3.14159265f / 180.0f;
-		constexpr float CarHalfWidthCm = 100.0f;
+		static constexpr float DegToRad = 3.14159265f / 180.0f;
+		static constexpr float CarHalfWidthCm = 100.0f;
 		const float ForwardX = std::cos(PlayerHeadingDeg * DegToRad);
 		const float ForwardY = std::sin(PlayerHeadingDeg * DegToRad);
 		const bool bJunction = Layout == Layouts::TBone || Layout == Layouts::SlipRoad;
