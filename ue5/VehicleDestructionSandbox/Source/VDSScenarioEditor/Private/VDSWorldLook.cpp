@@ -77,9 +77,10 @@ namespace
 	struct FMirrorLevel
 	{
 		float Scale;      // size of the picture against the window
-		float DistanceCm; // nothing farther off is drawn, apart from the sky
+		float DistanceCm; // nothing farther off is drawn
+		float LodFactor;  // above 1, simpler models nearer by: the cost is mostly in the number and detail of objects
 	};
-	const FMirrorLevel MirrorLevels[] = { { 0.25f, 6000.0f }, { 0.35f, 12000.0f }, { 0.5f, 30000.0f } };
+	const FMirrorLevel MirrorLevels[] = { { 0.25f, 6000.0f, 4.0f }, { 0.35f, 12000.0f, 3.0f }, { 0.5f, 30000.0f, 2.0f } };
 
 	/** Everything that Apply reads from the console, in one number. */
 	uint32 ReadSettings()
@@ -522,7 +523,6 @@ void UVDSWorldLook::UpdateMirror(const FVector& Eye, const FRotator& Turn)
 		Mirror->bAlwaysPersistRenderingState = false;
 		Mirror->TextureTarget = MirrorPicture;
 		Mirror->CaptureSource = ESceneCaptureSource::SCS_SceneColorHDRNoAlpha;
-		Mirror->LODDistanceFactor = 2.0f;
 		Mirror->bUseCustomProjectionMatrix = true;
 		Mirror->SetUsingAbsoluteLocation(true);
 		Mirror->SetUsingAbsoluteRotation(true);
@@ -548,6 +548,7 @@ void UVDSWorldLook::UpdateMirror(const FVector& Eye, const FRotator& Turn)
 		MirrorPicture->ResizeTarget(Size.X, Size.Y);
 	}
 	Mirror->MaxViewDistanceOverride = Detail.DistanceCm;
+	Mirror->LODDistanceFactor = Detail.LodFactor;
 	if (Rain) Mirror->HiddenComponents.AddUnique(Rain.Get());
 
 	// The camera's reflection in the road. Its up is turned over, as a picture can't be left-handed: the road's material
