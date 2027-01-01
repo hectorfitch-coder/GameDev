@@ -81,6 +81,7 @@ namespace VDS
 			Out.WrecksPerBlast = 4;
 			Out.MaxBlastsPerRun = -1;
 			Out.DriveSeconds = 90.0f;
+			Out.ChainSeconds = 6.0f; // a first guess, to be tuned
 			break;
 		case ChallengeMode::Roadblock:
 			Out.MaxBlastsPerRun = 2;
@@ -215,7 +216,7 @@ namespace VDS
 		const float Added = std::max(0.0f, Damage.AddedRatio);
 		const float Before = Hit.Ratio;
 		Hit.Ratio = std::min(1.0f, Hit.Ratio + Added);
-		if (!bInvolved) return;
+		if (!bInvolved || !IsChainLive()) return;
 
 		if (Spec.Mode == ChallengeMode::SetPiece && Damage.bTouchedByPlayer && !Hit.bTouched)
 		{
@@ -258,7 +259,9 @@ namespace VDS
 
 	void ChallengeRun::NoteInput(float Throttle, bool bBoost)
 	{
-		if (IsRunning() && (std::fabs(Throttle) > DrivenInput || bBoost)) bDriven = true;
+		if (!IsRunning() || (std::fabs(Throttle) <= DrivenInput && !bBoost)) return;
+		bDriven = true;
+		LastInputAt = Elapsed;
 	}
 
 	void ChallengeRun::NotePosition(const Vec3& Position)
@@ -278,8 +281,19 @@ namespace VDS
 	void ChallengeRun::SetInvolved()
 	{
 		if (!IsRunning()) return;
-		if (bDriven) bInvolved = true;
-		else bStruck = true;
+		if (!bDriven)
+		{
+			bStruck = true;
+			return;
+		}
+		if (!bInvolved) KeepChain();
+		bInvolved = true;
+	}
+
+	void ChallengeRun::NoteContact(uint32_t VehicleId, float SpeedCmPerSec)
+	{
+		if (!IsRunning() || !Contacts.insert(VehicleId).second) return;
+		if (bDriven && SpeedCmPerSec >= OwnHitCmPerSec && Elapsed - LastInputAt <= OwnHitInputSeconds) KeepChain();
 	}
 
 	void ChallengeRun::TrackRoadVehicle(uint32_t VehicleId, float PastJunctionCm, bool bYielded)
@@ -313,6 +327,7 @@ namespace VDS
 		--BlastsHeld;
 		++BlastsUsed;
 		LastBlastAt = Elapsed;
+		KeepChain();
 		QuietSeconds = 0.0f;
 		return true;
 	}

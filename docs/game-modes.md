@@ -55,6 +55,9 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 | **Set Piece** | Highway Pileup (15), Rush-Hour Gridlock (30) | Build a chain on a budget, then start it with one hit | What to place and where | As Pile-Up |
 
 - **Rush Hour** and **Roadblock** need traffic that keeps coming, which only the two junction layouts have. In Rush Hour more keeps being sent (docs/highways.md section 4).
+- **Rush Hour** scores crashes only within `ChainSeconds` (6 s, a first guess) of the player's last hit or blast, so parking in the traffic wins little.
+  A hit is the first contact with each vehicle, made by driving into it at 3 m/s or more; being run into does not count. Wrecks made while nothing scores earn no blast.
+  The last blast and what follows it always score. `-VDSChainSeconds=` changes the time in test builds.
 - **Roadblock** score adds `EscapeBonus` for each of the eight allowed escapes not used. The line is 60 m past the junction.
   An escape is an undamaged vehicle that was still short of the junction at the first wreck and later passes the line. One that goes round the
   loop counts again as a new vehicle.

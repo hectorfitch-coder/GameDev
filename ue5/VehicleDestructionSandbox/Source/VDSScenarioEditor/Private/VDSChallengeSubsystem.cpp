@@ -8,6 +8,8 @@
 #include "VDSScoringSubsystem.h"
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 namespace
 {
@@ -117,7 +119,12 @@ void UVDSChallengeSubsystem::BeginRun(AVDSHighwayArena* InArena)
 	if (!IsModeActive() || !InArena) return;
 	const int32 Layout = GetLayoutIndex(InArena->ActivePreset);
 	if (!VDS::ModeSupportsLayout(Mode, Layout)) return;
-	Run.Start(VDS::GetChallengeSpec(Mode, Layout));
+	VDS::ChallengeSpec Spec = VDS::GetChallengeSpec(Mode, Layout);
+#if !UE_BUILD_SHIPPING
+	// For tuning: how long crashes go on scoring in Rush Hour after the player's last hit or blast.
+	if (Spec.ChainSeconds > 0.0f) FParse::Value(FCommandLine::Get(), TEXT("VDSChainSeconds="), Spec.ChainSeconds);
+#endif
+	Run.Start(Spec);
 	bStandardSettings = InArena->IsAtStandardSettings();
 	// Set Piece is all about what the player places.
 	bLayoutAsShipped = Mode == VDS::ChallengeMode::SetPiece || !InArena->IsLayoutEdited();
@@ -187,6 +194,7 @@ void UVDSChallengeSubsystem::ClearRun()
 	bResultRecorded = false;
 	CuedBlasts = 0;
 	CuedSecond = 0;
+	PlayerSpeed = 0.0f;
 	bCuedTarget = false;
 }
 
@@ -212,6 +220,8 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 			Run.NotePosition(ToCore(Player->GetActorLocation()));
 		}
 		CheckContact(*Current);
+		const AVDSDestructibleVehicle* Car = Current->GetPlayerVehicle();
+		PlayerSpeed = Car && Car->ChassisBox ? static_cast<float>(Car->ChassisBox->GetPhysicsLinearVelocity().Size()) : 0.0f;
 		// Mark another if it is taken away before it is wrecked, or, before the player is involved, is damaged or, off
 		// the junctions, is left behind.
 		const AVDSDestructibleVehicle* Target = Marked.Get();
@@ -256,6 +266,7 @@ void UVDSChallengeSubsystem::HandleScoreEvent(const VDS::CollisionScoreEvent& Ev
 		Damage.TimeSeconds = Event.TimeSeconds;
 		// The throttle may have been opened only this frame.
 		if (Player) Run.NoteInput(Player->ThrottleInput, Player->bBoost);
+		if (Damage.bTouchedByPlayer) Run.NoteContact(Damage.VehicleId, PlayerSpeed);
 		Run.RecordDamage(Damage);
 		return;
 	}
@@ -269,15 +280,17 @@ void UVDSChallengeSubsystem::HandleDrumsSetOff(const UWorld* World, const AActor
 	{
 		Run.NoteInput(Player->ThrottleInput, Player->bBoost);
 		Run.SetInvolved();
+		if (Run.IsInvolved()) Run.KeepChain();
 	}
 }
 
 void UVDSChallengeSubsystem::CheckContact(const AVDSHighwayArena& InArena)
 {
 	const AVDSDestructibleVehicle* Player = InArena.GetPlayerVehicle();
-	if (!Player || Run.IsInvolved()) return;
+	const bool bChain = Run.GetSpec().ChainSeconds > 0.0f;
+	if (!Player || (Run.IsInvolved() && !bChain)) return;
 	const VDS::OrientedBox PlayerBox = GetBodyBox(*Player);
-	if (InArena.TouchesSetPiece(PlayerBox, ContactGapCm))
+	if (!Run.IsInvolved() && InArena.TouchesSetPiece(PlayerBox, ContactGapCm))
 	{
 		Run.SetInvolved();
 		return;
@@ -287,7 +300,8 @@ void UVDSChallengeSubsystem::CheckContact(const AVDSHighwayArena& InArena)
 		if (IsValid(Vehicle) && Vehicle != Player && BodyWithin(PlayerBox, *Vehicle, ContactGapCm))
 		{
 			Run.SetInvolved();
-			return;
+			if (!bChain) return;
+			Run.NoteContact(Vehicle->GetUniqueID(), PlayerSpeed);
 		}
 	}
 }

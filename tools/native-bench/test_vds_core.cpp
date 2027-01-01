@@ -1129,6 +1129,59 @@ namespace
 			Check(bOpen && Run.GetEndReason() == End::NoCrash && !Run.ConsumeFinalBlast(), "Rush Hour with no wreck ends only when time is up");
 		}
 		{
+			// Parked after the first crash: what runs into the wreck by itself scores for a while, then not at all.
+			VDS::ChallengeRun Run = StartRun(Mode::RushHour, 0);
+			const float Chain = Run.GetSpec().ChainSeconds;
+			Damage(Run, 1);
+			Advance(Run, Chain - 0.5f);
+			Damage(Run, 2);
+			const bool bCounts = Run.GetWrecks() == 2 && Run.IsChainLive();
+			Advance(Run, 1.0f);
+			const double Before = Run.GetScore();
+			for (uint32_t Id = 3; Id <= 12; ++Id)
+			{
+				Damage(Run, Id, 0.4f);
+				Run.NoteContact(Id, 0.0f);
+			}
+			Check(bCounts && !Run.IsChainLive() && Run.GetScore() == Before && Run.GetWrecks() == 2 && Run.GetBlastsHeld() == 0,
+				"In Rush Hour crashes stop scoring, and earning blasts, soon after the player's last hit");
+
+			// Shoved into one without having touched the throttle lately, then into one already met, then a hit of their own.
+			Run.NoteContact(20, 800.0f);
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(3, 800.0f);
+			const bool bStill = !Run.IsChainLive();
+			Run.NoteContact(21, 200.0f);
+			const bool bTooSlow = !Run.IsChainLive();
+			Run.NoteContact(22, 800.0f);
+			Damage(Run, 22);
+			Check(bStill && bTooSlow && Run.IsChainLive() && Run.GetWrecks() == 3, "Only driving into another vehicle starts them scoring again");
+			Run.ForgetVehicle(22);
+			Advance(Run, Chain + 0.5f);
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(22, 800.0f);
+			Check(Run.IsChainLive(), "A vehicle with the id of one taken away can be hit afresh");
+			for (uint32_t Id = 30; Id <= 34; ++Id) Damage(Run, Id);
+			Advance(Run, Chain + 0.5f);
+			const bool bDead = !Run.IsChainLive() && Run.GetBlastsHeld() == 1;
+			const bool bBlast = Run.TryBlast();
+			Check(bDead && bBlast && Run.IsChainLive() && std::fabs(Run.GetChainLeft() - Chain) < 0.01f, "So does a blast");
+			Advance(Run, 90.0f - Run.GetElapsed() + 0.2f);
+			const int Wrecks = Run.GetWrecks();
+			Damage(Run, 40);
+			Check(Run.IsFinalSettle() && Run.GetWrecks() == Wrecks + 1, "What the last blast does always scores");
+		}
+		for (const Mode Each : { Mode::PileUp, Mode::Roadblock })
+		{
+			VDS::ChallengeRun Run = StartRun(Each, 0);
+			Damage(Run, 1);
+			VDS::ChallengeFacts Busy;
+			Busy.bDamagedMoving = Busy.bTrafficInbound = true;
+			Advance(Run, 30.0f, Busy);
+			Damage(Run, 2);
+			Check(Run.GetWrecks() == 2, "Crashes go on scoring in the other modes");
+		}
+		{
 			VDS::ChallengeRun Run = StartRun(Mode::PileUp, 0);
 			const VDS::ChallengeSpec& S = Run.GetSpec();
 			Run.RecordDamage({ 1, false, false, S.Medals[0], 1.0f, 0, 0, 0.0f });

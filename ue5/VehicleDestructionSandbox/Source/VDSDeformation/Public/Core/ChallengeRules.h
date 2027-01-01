@@ -2,9 +2,11 @@
 #pragma once
 
 #include "DeformationMath.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace VDS
 {
@@ -20,6 +22,10 @@ namespace VDS
 	/** The player has driven once this much throttle, brake or reverse is given, or their car has moved this far unstruck. */
 	constexpr float DrivenInput = 0.05f;
 	constexpr float DrivenMoveCm = 300.0f;
+
+	/** A contact is the player's own hit when their car was going at least this fast and had been driven this lately. */
+	constexpr float OwnHitCmPerSec = 300.0f;
+	constexpr float OwnHitInputSeconds = 1.0f;
 
 	struct ChallengeSpec
 	{
@@ -40,6 +46,7 @@ namespace VDS
 		float BlastWindowSeconds = 2.0f;
 		float DriveSeconds = 0.0f;     // above zero: the run is timed
 		float FinalSettleSeconds = 8.0f;
+		float ChainSeconds = 0.0f;     // above zero: crashes score only this long after the player's last hit or blast
 		int Budget = 0;                // credits for placing objects
 		double TargetBonus = 0.0;      // for wrecking the marked vehicle
 		double Medals[4] = {};         // bronze, silver, gold, platinum
@@ -150,6 +157,16 @@ namespace VDS
 		void SetInvolved();
 		bool IsInvolved() const { return bInvolved; }
 		/**
+		 * The player's car is against a vehicle; give the speed it had just before. The first contact with each vehicle
+		 * keeps the crash scoring for ChainSeconds more, if the player drove into it rather than being run into.
+		 */
+		void NoteContact(uint32_t VehicleId, float SpeedCmPerSec);
+		/** Keeps the crash scoring for ChainSeconds more. */
+		void KeepChain() { ChainUntil = Elapsed + Spec.ChainSeconds; }
+		/** Whether crashes score now. Always, unless the mode has a ChainSeconds. */
+		bool IsChainLive() const { return Spec.ChainSeconds <= 0.0f || bFinalSettle || Elapsed <= ChainUntil; }
+		float GetChainLeft() const { return std::max(0.0f, ChainUntil - Elapsed); }
+		/**
 		 * Where an AI vehicle on the highway is now, along the road from the junction. Give every one often, and all of
 		 * them just before the first damage, so that it is known which were still short of the junction at the first wreck.
 		 */
@@ -161,7 +178,11 @@ namespace VDS
 		void SetTarget(uint32_t VehicleId);
 		void Tick(float DeltaSeconds, const ChallengeFacts& Facts);
 		/** A new vehicle has come that may have the id of one taken away. What that one scored stays. */
-		void ForgetVehicle(uint32_t VehicleId) { Vehicles.erase(VehicleId); }
+		void ForgetVehicle(uint32_t VehicleId)
+		{
+			Vehicles.erase(VehicleId);
+			Contacts.erase(VehicleId);
+		}
 		/** True once, when Rush Hour's time is up and the car is to blast by itself. */
 		bool ConsumeFinalBlast();
 
@@ -219,6 +240,9 @@ namespace VDS
 		ChallengeEnd EndReason = ChallengeEnd::None;
 		std::unordered_map<uint32_t, Vehicle> Vehicles; // every vehicle damaged this run
 		std::unordered_map<uint32_t, RoadVehicle> RoadVehicles; // Roadblock only
+		std::unordered_set<uint32_t> Contacts; // every vehicle the player's car has been against
+		float ChainUntil = -1.0f;
+		float LastInputAt = -1000.0f;
 		bool bInvolved = false;
 		bool bDriven = false;
 		bool bStruck = false; // touched or damaged before driving, so any movement since is not the player's

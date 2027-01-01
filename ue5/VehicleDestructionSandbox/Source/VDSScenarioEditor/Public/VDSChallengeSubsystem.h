@@ -81,6 +81,7 @@ private:
 	TOptional<int32> FixedAttempt;
 	int32 CuedBlasts = 0;
 	int32 CuedSecond = 0;
+	float PlayerSpeed = 0.0f; // cm/s at the end of the last frame, so before any hit in this one
 	bool bCuedTarget = false;
 	float RunStartYawDeg = 0.0f;
 	float FactsWait = 0.0f;
