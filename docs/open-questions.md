@@ -2,8 +2,11 @@
 
 ## Active Decisions & Cloud Operations (31 Dec 2026)
 
-- **`dlss-suv-test-3` on an RTX card:** are all cars drawn and painted, what is the frame rate driving and in a crash, and what does the speed test report?
-- **Faults seen in build 2:** Rush Hour runs out of traffic, because only undamaged vehicles come round again and wrecked ones are never replaced; airbags fill the driver's view; the moment of impact still hitches. The white explosion and round smoke of build 1 are fixed.
+- **`dlss-suv-test-4` on an RTX card:** are all cars drawn and painted, what is the frame rate driving and in a crash, and what does the speed test report?
+- **Pause at impact:** single frames of 179 to 392 ms on the laptop in build 3. The cause is not known yet.
+- **Graphics driver hang:** in DX11 with high graphics settings, or none saved, the laptop's driver can hang as the game starts. Build 2 does it too. Is it only this laptop?
+- **Far carriageway traffic:** can it be made cheap enough to switch on again? At least five `HeroSUV` materials are not marked for instanced meshes.
+- **Still seen in build 3:** airbags fill the driver's view, and the destructible SUV breaks up too easily. Rush Hour no longer runs out of traffic.
 - **TSR without DLSS:** should the game switch to TAA by itself at low anti-aliasing quality? It is the default, and very slow on built-in graphics. With the optimisation work.
 - **Crash tests without nitro:** `dlss-suv-test-1` has no switch for it and does not log impact speed. Unfinished destructible SUV work adds both (`-VDSNoNitro` and `vds.CrashLog 1`), and `Test-Build.ps1` uses them when a build has them.
 

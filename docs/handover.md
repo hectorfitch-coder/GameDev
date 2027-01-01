@@ -1,13 +1,15 @@
 # Handover Note — Pileup Lab
 
-**Last updated:** 1 January 2027 (`dlss-suv-test-3`)  
+**Last updated:** 1 January 2027 (`dlss-suv-test-4`)  
 **Local repo:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)  
 **GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (public)  
 **Engine:** Unreal Engine `5.9.0` (`++UE5+Release-5.9`, CL `61469031`)
 
 ## Where Things Stand
 
-- **Latest build:** [`dlss-suv-test-3`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-3), from branch `combo/build2` at `f414b5e`, packaged in `dist\Win64-DLSS-build2-20270101`. Not tried on an RTX card. It was packaged with the re-imported `Content/HeroSUV` files, which are still uncommitted in `vds-dlss`.
+- **Latest build:** [`dlss-suv-test-4`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-4), from branch `combo/build3` at `11f23ef`, packaged in `dist\Win64-DLSS-build3d-20270101`. Not tried on an RTX card. It was packaged with the re-imported `Content/HeroSUV` files, which are still uncommitted in `vds-dlss`.
+- **Do not use** `dist\FAULTY-do-not-use-Win64-DLSS-build3c-20270101`: its SUV shows no damage.
+- **Before DX11 tests on this laptop,** put a low `GameUserSettings.ini` in the package's `Saved\Config\Windows`, or the graphics driver can hang. Compare builds by running them in turn, because the laptop's own speed drifts by about 10%.
 - **Adding the next improvement:** merge one branch, package with `Build-DLSS.ps1`, then run these from `tools/build-check`: `Test-Build.ps1` with `-Baseline dist\checks\20270101-023443-build2\results.json`, `Test-Extras.ps1`, `Test-Scene.ps1` and `Test-Launchers.ps1`. They need the PC to themselves, about 22 minutes in all. Next: the SUV fixes. Keep the DLSS launcher at view distance 1.
 - **On this laptop** `Test-Launchers.ps1` reports the DX12 starts as failed, because DX12 logs pipeline errors here in every build. Compare them with the last build's.
 

@@ -409,3 +409,12 @@
 - Shade by day is less blue.
 - During a run the left panel shows only speed, damage, the engine and DLSS, and the key bar goes after 12 seconds. The menu lists the keys.
 - Rush Hour no longer runs out of traffic: more keeps coming after the player, and old wrecks out of view make room for it.
+
+## 2027-01-01 (Combined build 3, published as `dlss-suv-test-4`)
+
+- Merged the new crash sounds and effects, the game mode work and the speed work into combined build 2, packaged them and published [`dlss-suv-test-4`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-4), tagged at `11f23ef`.
+- Laptop crash tests (DX11, low settings, TAA, DLSS off), in turn with build 2: SUV from outside 44.3 and 41.8 ms (build 2: 45.9 and 44.5), SUV from the seat 32.2 ms (33.3), ordinary car 43.4 ms (42.4). That is about the same speed. The slowest single frames were 179 to 392 ms.
+- Cars on the far carriageway slowed the SUV crash by about 4.5 ms a frame, so `vds.FarTraffic` is off by default.
+- Parked traffic (3 of 3), Rush Hour and both play launchers passed on the published package. Layouts, the other modes, effects, sound, and saving and loading passed on an earlier package of this build only. Not tried on an RTX card.
+- **A faulty package was caught before release:** the destructible SUV showed no damage, because one file had been compiled against another version of the SUV plugin. `Build-DLSS.ps1` now compares the plugin's contents with the last build, compiles it again when they differ, and stops if the log does not show it.
+- `Test-Build.ps1` now fails a crash where the player's car shows no damage, or where the damage value is more than 30% below the baseline's.
