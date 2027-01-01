@@ -6,6 +6,7 @@ if (-not ('VDSWindow' -as [type])) {
         [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
         [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr w, IntPtr dc, uint flags);
         [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+            [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr w);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
         [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key, uint type);
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b); }'
@@ -13,7 +14,8 @@ if (-not ('VDSWindow' -as [type])) {
 
 # Saves a picture of one window only, even when others cover it. Returns $false if it is blank or there is no window.
 function Save-Window([IntPtr]$Window, [string]$Path) {
-    [VDSWindow]::SetThreadDpiAwarenessContext([IntPtr]-4) | Out-Null # real pixels on a scaled screen
+    # Measured the way the window measures itself. Otherwise, on a scaled screen, the picture is mostly blank.
+    [VDSWindow]::SetThreadDpiAwarenessContext([VDSWindow]::GetWindowDpiAwarenessContext($Window)) | Out-Null
     $Rect = [VDSWindow+Rect]::new()
     if (-not [VDSWindow]::GetClientRect($Window, [ref]$Rect) -or $Rect.Right -lt 100 -or $Rect.Bottom -lt 100) { return $false }
     $Picture = [Drawing.Bitmap]::new($Rect.Right, $Rect.Bottom); $Graphics = [Drawing.Graphics]::FromImage($Picture); $Dc = $Graphics.GetHdc()

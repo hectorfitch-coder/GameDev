@@ -29,14 +29,15 @@ try {
     & $Shot '2-highway-pileup'
     Send-Key $Window 0x74; Start-Sleep 3; & $Shot '3-after-saving'
     if (-not (Test-Path -LiteralPath $Saved) -or (Get-Item -LiteralPath $Saved).LastWriteTime -lt $Began) { $Problems += 'F5 saved no file.' }
-    Send-Key $Window 0x47; Start-Sleep 8; & $Shot '4-next-layout'
+    Send-Key $Window 0x47; Start-Sleep 5; Send-Key $Window 0x4C; Start-Sleep 8; & $Shot '4-changed' # another layout and time of day
     Send-Key $Window 0x78; Start-Sleep 8; & $Shot '5-after-loading'
     Send-Key $Window 0x0D; Start-Sleep 2; & $Shot '6-driving'
     $Moved = Compare-Picture "$Out\1-start.png" "$Out\2-highway-pileup.png"; $Save = Compare-Picture "$Out\2-highway-pileup.png" "$Out\3-after-saving.png"
-    $Away = Compare-Picture "$Out\3-after-saving.png" "$Out\4-next-layout.png"; $Load = Compare-Picture "$Out\2-highway-pileup.png" "$Out\5-after-loading.png"
-    $Notes += "Picture change (0 same, 1 opposite): changing layout $Moved, saving $Save, next layout $Away, loading $Load"
+    $Away = Compare-Picture "$Out\3-after-saving.png" "$Out\4-changed.png"; $Load = Compare-Picture "$Out\2-highway-pileup.png" "$Out\5-after-loading.png"
+    $Notes += "Picture change (0 same, 1 opposite): changing layout $Moved, saving $Save, changing layout and time $Away, loading $Load"
     if ($Moved -lt 0.01) { $Problems += 'The G key changed nothing, so the keys may not be reaching the game.' }
     if ($Save -gt 0.06) { $Problems += 'The picture changed when saving.' }
+    if ($Away -lt 0.06) { $Problems += 'Changing the layout and time of day hardly changed the picture, so loading was not really tested.' }
     if ($Load -gt 0.06) { $Problems += 'Loading did not bring the same picture back.' }
 } catch { $Problems += "$_" } finally {
     & $Mine | ForEach-Object { $_.CloseMainWindow() | Out-Null }; $Wait = Get-Date
