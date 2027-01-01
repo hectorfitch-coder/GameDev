@@ -347,6 +347,11 @@ void AVDSSandboxHUD::DrawHUD()
 			AddBanner(!Challenge->IsStandardSettings() ? FString(CustomSettingsText)
 				: Medal < 4 ? FString::Printf(TEXT("Next: %s in £%.0f"), MedalNames[Medal + 1], Run.GetToNextMedal())
 				: FString(TEXT("Platinum reached")), FLinearColor(0.82f, 0.90f, 1.0f));
+			if (Run.IsTargetWrecked()) AddBanner(TEXT("Marked vehicle wrecked"), FLinearColor(0.45f, 0.96f, 0.62f));
+			else if (Run.GetTarget() != 0)
+			{
+				AddBanner(FString::Printf(TEXT("Marked vehicle: +£%s"), *FText::AsNumber(static_cast<int64>(Spec.TargetBonus)).ToString()), TitleColor);
+			}
 		}
 		else if (PC && PC->bInSpectatorMode)
 		{
@@ -390,6 +395,7 @@ void AVDSSandboxHUD::DrawHUD()
 		if (bCounts) AddResult(FString::Printf(TEXT("Best: £%.0f%s"), Challenge->GetBestScore(), Challenge->IsNewBest() ? TEXT("  NEW BEST") : TEXT("")), FLinearColor(0.45f, 0.96f, 0.62f));
 		AddResult(FString::Printf(TEXT("Vehicles wrecked: %d | Blasts used: %d"), Run.GetWrecks(), Run.GetBlastsUsed()), FLinearColor(0.84f, 0.88f, 0.92f));
 		if (Run.GetBlastBonus() > 0.0) AddResult(FString::Printf(TEXT("Blast bonus: £%.0f"), Run.GetBlastBonus()), FLinearColor(0.84f, 0.88f, 0.92f));
+		if (Run.GetTargetBonus() > 0.0) AddResult(FString::Printf(TEXT("Marked vehicle bonus: £%.0f"), Run.GetTargetBonus()), FLinearColor(0.84f, 0.88f, 0.92f));
 		const TCHAR* Reason = TEXT("");
 		switch (Run.GetEndReason())
 		{
@@ -436,6 +442,66 @@ void AVDSSandboxHUD::DrawHUD()
 		BarColor, Font, BarW - 2.0f * Pad);
 	const float BarH = RowsSize(Bar, RowGap).Y + 2.0f * Pad;
 	DrawRows(Bar, Margin, Canvas->ClipY - Margin - BarH, BarW, FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), true);
+
+	// --- The marked vehicle: a pointer over it, or an arrow at the screen's edge ---
+	const AVDSDestructibleVehicle* Marked = bMode ? Challenge->GetMarkedVehicle() : nullptr;
+	if (PC && !bStaging && Marked && Challenge->GetRun().IsRunning() && !Challenge->GetRun().IsTargetWrecked())
+	{
+		FTransform BodyTransform;
+		FVector BodyHalf;
+		Marked->GetStrikeBox(BodyTransform, BodyHalf);
+		const FVector Above = BodyTransform.GetLocation() + FVector(0.0, 0.0, BodyHalf.Z + 60.0);
+
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		const FVector Seen = ViewRotation.UnrotateVector(Above - ViewLocation); // ahead, right, up
+		const AVDSDestructibleVehicle* Car = Arena ? Arena->GetPlayerVehicle() : nullptr;
+		const double Metres = FVector::Dist(Car ? Car->GetActorLocation() : ViewLocation, Marked->GetActorLocation()) / 100.0;
+
+		const float EdgeX = 40.0f * S;
+		const float EdgeTop = 40.0f * S;
+		const float EdgeBottom = Canvas->ClipY - BarH - 2.0f * Margin - 20.0f * S;
+		FVector2f Tip(0.0f, 0.0f);
+		bool bOnScreen = false;
+		if (Seen.X > 1.0)
+		{
+			const FVector Screen = Project(Above);
+			Tip = FVector2f(static_cast<float>(Screen.X), static_cast<float>(Screen.Y));
+			bOnScreen = Tip.X >= EdgeX && Tip.X <= Canvas->ClipX - EdgeX && Tip.Y >= EdgeTop && Tip.Y <= EdgeBottom;
+		}
+		// Which way the pointer points: down at a vehicle on screen, else towards it.
+		FVector2f Way(0.0f, 1.0f);
+		if (!bOnScreen)
+		{
+			const FVector2f Centre(Canvas->ClipX * 0.5f, (EdgeTop + EdgeBottom) * 0.5f);
+			Way = FVector2f(static_cast<float>(Seen.Y), static_cast<float>(-Seen.Z));
+			Way = Way.GetSafeNormal();
+			if (Way.IsZero()) Way = FVector2f(0.0f, 1.0f); // dead ahead or dead behind
+			const float ReachX = (Centre.X - EdgeX) / FMath::Max(FMath::Abs(Way.X), 0.001f);
+			const float ReachY = (Centre.Y - EdgeTop) / FMath::Max(FMath::Abs(Way.Y), 0.001f);
+			Tip = Centre + Way * FMath::Min(ReachX, ReachY);
+		}
+
+		// A filled triangle, drawn as lines from its back to its tip.
+		const FVector2f Across(-Way.Y, Way.X);
+		const float Length = 14.0f * S;
+		const int32 Lines = FMath::CeilToInt(Length);
+		for (int32 i = 0; i <= Lines; ++i)
+		{
+			const float Along = static_cast<float>(i) / Lines;
+			const FVector2f Middle = Tip - Way * (Length * (1.0f - Along));
+			const FVector2f Side = Across * (8.0f * S * (1.0f - Along));
+			DrawLine(Middle.X - Side.X, Middle.Y - Side.Y, Middle.X + Side.X, Middle.Y + Side.Y, TitleColor, 2.0f);
+		}
+
+		const FString Label = FString::Printf(TEXT("%.0f m"), Metres);
+		float LabelW = 0.0f;
+		float LabelH = 0.0f;
+		GetTextSize(Label, LabelW, LabelH, Font);
+		const FVector2f LabelAt = Tip - Way * (Length + 12.0f * S);
+		DrawText(Label, TitleColor, LabelAt.X - LabelW * 0.5f, LabelAt.Y - LabelH * 0.5f, Font);
+	}
 
 	// --- FPS counter, bottom right above the key bar (the left card is left free to grow) ---
 	if (UVDSPlayerSettings::Get()->bShowFps)

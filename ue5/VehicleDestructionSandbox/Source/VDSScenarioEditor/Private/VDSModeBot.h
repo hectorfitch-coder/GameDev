@@ -8,7 +8,7 @@
 /** One <mode>,<layout>,<driver>,<runs>,<seed> of -VDSModeBot. */
 struct FVDSModeBotGroup
 {
-	enum class EDriver : uint8 { Idle, Flat, Human, NoBlast };
+	enum class EDriver : uint8 { Idle, Flat, Human, NoBlast, Aim };
 
 	VDS::ChallengeMode Mode = VDS::ChallengeMode::PileUp;
 	EVDSCrashPreset Preset = EVDSCrashPreset::JunctionTBone;
@@ -37,10 +37,11 @@ struct FVDSModeBot : FVDSModeBotGroup
 	double RestartStarted = 0.0;
 	double RestartSeconds = 0.0;
 
-	// The current run's driver. Blasts have their own stream, so human and noblast drive alike.
+	// The current run's driver. Blasts have their own stream, so human, noblast and aim drive alike.
 	FRandomStream Driving;
 	FRandomStream Blasting;
 	float StartDelay = 0.0f;
+	bool bSetOff = false; // the aim driver, once it has left a junction's start
 	float StartYaw = 0.0f;
 	float SteerError = 0.0f;
 	float SteerTarget = 0.0f;

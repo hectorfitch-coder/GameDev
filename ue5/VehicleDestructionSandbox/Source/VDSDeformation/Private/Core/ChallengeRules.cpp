@@ -1,4 +1,8 @@
 #include "Core/ChallengeRules.h"
+#include "Core/TrafficLayout.h"
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 namespace VDS
 {
@@ -94,6 +98,8 @@ namespace VDS
 			if (Row.Mode != Mode || Row.Layout != Layout) continue;
 			for (int i = 0; i < 4; ++i) Out.Medals[i] = Row.Medals[i];
 		}
+		// 40% of bronze, to the nearest 5,000.
+		if (Mode == ChallengeMode::PileUp) Out.TargetBonus = std::round(Out.Medals[0] * 0.4 / 5000.0) * 5000.0;
 		return Out;
 	}
 
@@ -235,12 +241,18 @@ namespace VDS
 		if (Hit.bTouched) return;
 		Hit.bCounted = true;
 		++Wrecks;
+		if (Damage.VehicleId == TargetId && Spec.TargetBonus > 0.0) bTargetWrecked = true;
 		if (LastBlastAt >= 0.0f && Elapsed - LastBlastAt <= Spec.BlastWindowSeconds) ++BlastCaught;
 		const bool bMoreAllowed = Spec.MaxBlastsPerRun < 0 || BlastsUsed + BlastsHeld < Spec.MaxBlastsPerRun;
 		if (bMoreAllowed && BlastsHeld < Spec.MaxBlastsHeld && Wrecks % Spec.WrecksPerBlast == 0)
 		{
 			++BlastsHeld;
 		}
+	}
+
+	void ChallengeRun::SetTarget(uint32_t VehicleId)
+	{
+		if (!bTargetWrecked) TargetId = VehicleId;
 	}
 
 	void ChallengeRun::NoteInput(float Throttle, bool bBoost)
@@ -376,7 +388,7 @@ namespace VDS
 	double ChallengeRun::GetScore() const
 	{
 		if (EndReason == ChallengeEnd::NoCrash) return 0.0;
-		return DamageValue + static_cast<double>(Wrecks) * Spec.WreckBonus + GetBlastBonus() + EndBonus;
+		return DamageValue + static_cast<double>(Wrecks) * Spec.WreckBonus + GetBlastBonus() + GetTargetBonus() + EndBonus;
 	}
 
 	float ChallengeRun::GetEscapeCountdown() const
@@ -405,5 +417,73 @@ namespace VDS
 	{
 		const int Next = static_cast<int>(GetMedal());
 		return Next < 4 ? std::max(0.0, Spec.Medals[Next] - GetScore()) : 0.0;
+	}
+
+	uint32_t PickTarget(const TargetCandidate* Vehicles, size_t Count, float PlayerX, float PlayerY,
+		float PlayerHeadingDeg, int Layout, int Attempt)
+	{
+		constexpr float DegToRad = 3.14159265f / 180.0f;
+		constexpr float CarHalfWidthCm = 100.0f;
+		const float ForwardX = std::cos(PlayerHeadingDeg * DegToRad);
+		const float ForwardY = std::sin(PlayerHeadingDeg * DegToRad);
+		const bool bJunction = Layout == Layouts::TBone || Layout == Layouts::SlipRoad;
+		// On a slip road or side road the player has no lane among the traffic yet.
+		const bool bHasLane = std::fabs(PlayerY) <= Road::HalfW;
+		const bool bAllParked = std::all_of(Vehicles, Vehicles + Count, [](const TargetCandidate& V) { return V.bParked; });
+
+		std::vector<const TargetCandidate*> Fit;
+		const TargetCandidate* Nearest[2] = {}; // in another lane, in the player's
+		float NearestSquared[2] = {};
+		for (size_t i = 0; i < Count; ++i)
+		{
+			const TargetCandidate& V = Vehicles[i];
+			if (V.Id == 0 || V.bDamaged || (V.bParked && !bAllParked)) continue;
+
+			// A parked vehicle across its lane, between it and the player, puts it out of reach.
+			const bool bBlocked = std::any_of(Vehicles, Vehicles + Count, [&V, PlayerX](const TargetCandidate& Wall)
+			{
+				if (!Wall.bParked || (Wall.X - PlayerX) * (V.X - Wall.X) <= 0.0f) return false;
+				const float HalfY = std::fabs(std::sin(Wall.HeadingDeg * DegToRad)) * Wall.HalfLengthCm
+					+ std::fabs(std::cos(Wall.HeadingDeg * DegToRad)) * Wall.HalfWidthCm;
+				return std::fabs(Wall.Y - V.Y) < HalfY + CarHalfWidthCm;
+			});
+			if (bBlocked) continue;
+
+			const float Dx = V.X - PlayerX;
+			const float Dy = V.Y - PlayerY;
+			const bool bOwnLane = bHasLane && std::fabs(V.Y) <= Road::HalfW && NearLaneIndex(V.Y) == NearLaneIndex(PlayerY);
+			bool bAhead = Dx * ForwardX + Dy * ForwardY > 0.0f;
+			bool bInReach = true;
+			if (bJunction && !V.bParked)
+			{
+				// Ahead means still short of where its way crosses the player's, which is due in about the player's time.
+				const float PlayerCm = ForwardY > 0.01f ? Dy / ForwardY : -1.0f;
+				const float ToCrossCm = (PlayerX + PlayerCm * ForwardX - V.X) * (std::cos(V.HeadingDeg * DegToRad) < 0.0f ? -1.0f : 1.0f);
+				bAhead = PlayerCm > 0.0f && ToCrossCm > 0.0f;
+				const float Share = bAhead && V.SpeedMps > 0.1f ? (ToCrossCm / (V.SpeedMps * 100.0f)) / PlayerSecondsTo(PlayerCm) : 0.0f;
+				bInReach = Share >= 0.6f && Share <= 1.6f;
+			}
+			if (!bAhead) continue;
+
+			const int Own = bOwnLane ? 1 : 0;
+			const float Squared = Dx * Dx + Dy * Dy;
+			if (!Nearest[Own] || Squared < NearestSquared[Own])
+			{
+				Nearest[Own] = &V;
+				NearestSquared[Own] = Squared;
+			}
+			if (bInReach && !bOwnLane) Fit.push_back(&V);
+		}
+
+		if (!Fit.empty())
+		{
+			// By place, which stays the same from one restart to the next, unlike the ids.
+			std::sort(Fit.begin(), Fit.end(), [](const TargetCandidate* A, const TargetCandidate* B)
+			{
+				return A->X != B->X ? A->X < B->X : A->Y != B->Y ? A->Y < B->Y : A->Id < B->Id;
+			});
+			return Fit[static_cast<size_t>(std::max(0, Attempt)) % Fit.size()]->Id;
+		}
+		return Nearest[0] ? Nearest[0]->Id : Nearest[1] ? Nearest[1]->Id : 0;
 	}
 }

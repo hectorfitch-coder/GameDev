@@ -357,3 +357,10 @@
 - They keep their distance, stop short of anything in their lane, turn solid beside a vehicle that has crossed over, and have lamps at dusk and midnight.
 - `vds.FarTraffic` sets how many (default 40, at most 60, 0 for none) from the next layout build.
 - They are drawn with the shared meshes of undamaged traffic. Without those there is no far traffic.
+
+## 2027-01-01 (A marked vehicle in Pile-Up; not compiled in Unreal yet)
+
+- **Marked vehicle:** one vehicle in each Pile-Up run is marked, and wrecking it adds 40% of the layout's bronze score to the nearest £5,000. It is out of the player's own lane where it can be, and each restart marks another.
+- **HUD:** a pointer and distance over the marked vehicle, an arrow at the screen's edge when it is out of view, and lines in the mode panel and results.
+- **Test drives:** new `aim` driver that steers for the marked vehicle, and a `target` field at the end of each result line. `fit_medals.py` fits to `aim` runs where there are any and adds the check "Aiming pays".
+- Medal limits are unchanged.

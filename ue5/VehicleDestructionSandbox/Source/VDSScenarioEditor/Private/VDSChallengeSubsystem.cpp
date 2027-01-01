@@ -121,12 +121,60 @@ void UVDSChallengeSubsystem::BeginRun(AVDSHighwayArena* InArena)
 	// Set Piece is all about what the player places.
 	bLayoutAsShipped = Mode == VDS::ChallengeMode::SetPiece || !InArena->IsLayoutEdited();
 	if (Mode == VDS::ChallengeMode::SetPiece) InArena->HoldTraffic();
+
+	const AVDSDestructibleVehicle* Player = InArena->GetPlayerVehicle();
+	if (Run.GetSpec().TargetBonus > 0.0 && Player)
+	{
+		RunStart = Player->GetActorLocation();
+		RunStartYawDeg = static_cast<float>(Player->GetActorRotation().Yaw);
+		MarkAttempt = FixedAttempt.IsSet() ? FixedAttempt.GetValue() : Attempts[Layout]++;
+		MarkVehicle(*InArena);
+	}
+}
+
+void UVDSChallengeSubsystem::MarkVehicle(const AVDSHighwayArena& InArena)
+{
+	TArray<VDS::TargetCandidate, TInlineAllocator<160>> Candidates;
+	for (const AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
+	{
+		if (!IsValid(Vehicle) || Vehicle == InArena.GetPlayerVehicle()) continue;
+		const FVector Location = Vehicle->GetActorLocation();
+		VDS::TargetCandidate& Entry = Candidates.AddDefaulted_GetRef();
+		Entry.Id = Vehicle->GetUniqueID();
+		Entry.X = static_cast<float>(Location.X);
+		Entry.Y = static_cast<float>(Location.Y);
+		Entry.HeadingDeg = static_cast<float>(Vehicle->GetActorRotation().Yaw);
+		Entry.SpeedMps = Vehicle->TargetCruiseSpeedMps;
+		Entry.bParked = Vehicle->TargetCruiseSpeedMps <= 0.1f;
+		FTransform BodyTransform;
+		FVector BodyHalf;
+		Vehicle->GetStrikeBox(BodyTransform, BodyHalf);
+		Entry.HalfLengthCm = static_cast<float>(BodyHalf.X);
+		Entry.HalfWidthCm = static_cast<float>(BodyHalf.Y);
+		Entry.bDamaged = Vehicle->GetDamagePercent() > 0.0f || Vehicle->bYieldedToPhysics
+			|| Run.IsWreck(Entry.Id, Vehicle->bYieldedToPhysics);
+	}
+	const uint32 Id = VDS::PickTarget(Candidates.GetData(), static_cast<size_t>(Candidates.Num()),
+		static_cast<float>(RunStart.X), static_cast<float>(RunStart.Y), RunStartYawDeg, Run.GetSpec().Layout, MarkAttempt);
+
+	Marked = nullptr;
+	for (AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
+	{
+		if (IsValid(Vehicle) && Vehicle->GetUniqueID() == Id) Marked = Vehicle;
+	}
+	Run.SetTarget(Id);
+}
+
+const AVDSDestructibleVehicle* UVDSChallengeSubsystem::GetMarkedVehicle() const
+{
+	return Marked.Get();
 }
 
 void UVDSChallengeSubsystem::ClearRun()
 {
 	Run.Reset();
 	if (Arena.IsValid()) Arena->ReleaseHeldTraffic();
+	Marked = nullptr;
 	Facts = VDS::ChallengeFacts();
 	FactsWait = 0.0f;
 	bStandardSettings = true;
@@ -157,6 +205,13 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 			Run.NotePosition(ToCore(Player->GetActorLocation()));
 		}
 		CheckContact(*Current);
+		// Mark another if it is taken away before it is wrecked, or damaged before the player is involved.
+		const AVDSDestructibleVehicle* Target = Marked.Get();
+		if (Run.GetTarget() != 0 && !Run.IsTargetWrecked()
+			&& (!Target || (!Run.IsInvolved() && (Target->GetDamagePercent() > 0.0f || Target->bYieldedToPhysics))))
+		{
+			MarkVehicle(*Current);
+		}
 		Run.Tick(DeltaTime, Facts);
 		if (Run.ConsumeFinalBlast()) FireBlast();
 	}

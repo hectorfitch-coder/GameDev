@@ -24,6 +24,11 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 - **Score:** damage value in pounds for traffic vehicles, plus `WreckBonus` for each one wrecked. The player's own car never scores.
   In Pile-Up each vehicle first wrecked within `BlastWindowSeconds` (2 s) of your own blast adds £25,000 more, shown on the results as the blast
   bonus, so that timing a blast counts for more than what piles in by itself. The amount and the window are first guesses, to be tuned.
+- **Marked vehicle:** in Pile-Up one traffic vehicle carries a marker with its distance, and wrecking it in the run adds `TargetBonus`, once. It is never in the
+  player's own lane, so driving straight on at full throttle rarely gets it, and each restart marks another one, so that no one route is always best.
+  It is chosen among vehicles that the player can reach: undamaged, moving unless the layout's traffic is parked, ahead of the player, not behind a parked vehicle that stands across its lane, and in a junction layout due at the
+  crossing between 0.6 and 1.6 times the player's own time to get there (1.5 s to react and pull away, then the distance at 60 km/h). If none fits, the nearest one ahead in another lane is marked.
+  The bonus is 40% of the layout's bronze score, rounded to £5,000. If the marked vehicle is damaged before the player is involved, another is marked. Test drives: the `aim` driver steers for the marked vehicle, and the run's seed chooses which that is.
 - **Involved:** traffic damage counts only once you have touched a vehicle, a drum or something you placed. A touch counts only if you have driven in
   this run (throttle, brake, reverse or nitro) or your car had moved more than 3 m before anything struck it, so a parked car that is run into wins nothing.
   Damage to your own car from a barrier,
@@ -62,7 +67,7 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 
 1. **Rules** live in `Core/ChallengeRules`, plain C++17 without Unreal, tested in `tools/native-bench`.
 2. **Automatic runs in Unreal:** `-VDSModeBot=<mode>,<layout>,<driver>,<runs>,<seed>` plays runs back to back, writes one CSV line for each, then exits.
-   Drivers: `idle` (does nothing), `flat` (full throttle, straight), `human` (random delay, steering error and blast delay), `noblast` (as `human`, never blasts).
+   Drivers: `idle` (does nothing), `aim` (as `human`, but steering for the marked vehicle, with a delay of at most 0.6 s; at a junction it times its start to meet it), `flat` (full throttle, straight), `human` (random delay, steering error and blast delay), `noblast` (as `human`, never blasts).
    One launch can play several groups, separated by semicolons. Without rendering and with a fixed step it runs as fast as the PC allows,
    with the same game time in each frame (PowerShell needs the quotes):
    ```
@@ -70,7 +75,7 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
    ```
    Physics steps at 60 Hz whatever the frame rate, but the cars push on it once a frame, so compare a few runs with a normal launch before
    trusting the scores; `-fps=60` is nearer to play and slower. The lines are in the log under `Saved/Logs`.
-3. **Medals** come from those lines through `tools/playtest/fit_medals.py`: bronze at the median `human` run, silver at the 80th percentile,
+3. **Medals** come from those lines through `tools/playtest/fit_medals.py`: bronze at the median run of the `aim` driver where it has at least 20 runs, otherwise of `human`, silver at the 80th percentile,
    gold at the 95th, platinum 10% above the best run seen.
 
 **Medals now: provisional, not fitted.** They are judged from one to three runs each, some made before the blast bonus, and scaled by the
@@ -99,6 +104,7 @@ A mode passes when all of these hold on each of its layouts, over at least 20 `h
 | Doing nothing wins nothing | `idle` never earns a medal |
 | Skill matters | gold score is at least 1.5 times bronze |
 | No single obvious answer | `flat` earns gold in under 10% of runs |
+| Aiming pays, where a vehicle is marked | median `aim` score at least 15% above `flat` |
 | The blast matters, where there is one | median `human` score at least 15% above `noblast` |
 | Runs are short | median run 15 to 75 s; Rush Hour up to 105 s |
 | Runs end properly | under 5% end at the cap |

@@ -34,6 +34,10 @@ public:
 	void SetMode(VDS::ChallengeMode InMode);
 	bool IsModeActive() const { return Mode != VDS::ChallengeMode::FreePlay; }
 	const VDS::ChallengeRun& GetRun() const { return Run; }
+	/** The vehicle worth a bonus to wreck, if this run has one. */
+	const AVDSDestructibleVehicle* GetMarkedVehicle() const;
+	/** For the test bot: which vehicle the next runs mark, in place of this session's count, so that they can be repeated. */
+	void SetAttempt(int32 Attempt) { FixedAttempt = Attempt; }
 
 	/** The arena calls these: driving has started, or the cars have been rebuilt or frozen. */
 	void BeginRun(AVDSHighwayArena* InArena);
@@ -58,6 +62,7 @@ private:
 	void UpdateRoadblockLine(const AVDSHighwayArena& InArena);
 	void FireBlast();
 	void RecordResult();
+	void MarkVehicle(const AVDSHighwayArena& InArena);
 	/** "mode:layout=", the start of this run's entry in the saved best scores. */
 	FString GetBestKey() const;
 
@@ -65,6 +70,13 @@ private:
 	VDS::ChallengeRun Run;
 	VDS::ChallengeFacts Facts;
 	TWeakObjectPtr<AVDSHighwayArena> Arena;
+	TWeakObjectPtr<AVDSDestructibleVehicle> Marked;
+	/** Runs begun on each layout this session, so that each restart marks another vehicle. */
+	int32 Attempts[VDS::ChallengeLayoutCount] = {};
+	int32 MarkAttempt = 0;
+	TOptional<int32> FixedAttempt;
+	FVector RunStart = FVector::ZeroVector;
+	float RunStartYawDeg = 0.0f;
 	float FactsWait = 0.0f;
 	bool bStandardSettings = true;
 	bool bLayoutAsShipped = true;

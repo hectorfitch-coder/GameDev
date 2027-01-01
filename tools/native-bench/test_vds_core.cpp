@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1680,6 +1681,143 @@ namespace
 		return Shown;
 	}
 
+	void TestMarkedVehicle()
+	{
+		using namespace VDS;
+		const double Expected[Layouts::Count] = { 180000.0, 180000.0, 80000.0, 120000.0, 30000.0, 80000.0, 120000.0 };
+		const char* Names[Layouts::Count] = { "T-Bone", "Slip-Road", "Pile-up", "Gridlock", "Head-On", "Convoy", "Stress" };
+		for (int Layout = 0; Layout < Layouts::Count; ++Layout)
+		{
+			const std::string Name = Names[Layout];
+			Check(GetChallengeSpec(ChallengeMode::PileUp, Layout).TargetBonus == Expected[Layout], (Name + ": the bonus is 40% of bronze").c_str());
+
+			const LayoutSettings Standard = GetStandardSettings(Layout);
+			std::vector<Size2> Sizes;
+			const TrafficPlan Plan = BuildLayout(Layout, Standard.Vehicles, Standard.SpeedKmh, Sizes);
+			const LayoutVehicle& Player = Plan.Vehicles[0];
+			std::vector<TargetCandidate> All;
+			for (size_t i = 1; i < Plan.Vehicles.size(); ++i)
+			{
+				const LayoutVehicle& V = Plan.Vehicles[i];
+				All.push_back({ static_cast<uint32_t>(i), V.X, V.Y, V.YawDeg, V.SpeedShare * Standard.SpeedKmh / 3.6f,
+					false, V.SpeedShare <= 0.0f, Sizes[i].X, Sizes[i].Y });
+			}
+			auto Pick = [&](int Attempt)
+			{
+				return PickTarget(All.data(), All.size(), Player.X, Player.Y, Player.YawDeg, Layout, Attempt);
+			};
+
+			// Every mark over a full cycle of attempts: nothing parked in the way, and at a junction due at the right time.
+			const bool bJunction = Layout == Layouts::TBone || Layout == Layouts::SlipRoad;
+			bool bOpen = true, bTimed = true;
+			for (int Attempt = 0; Attempt <= static_cast<int>(All.size()); ++Attempt)
+			{
+				const uint32_t Id = Pick(Attempt);
+				if (Id == 0) { bOpen = false; continue; }
+				const TargetCandidate& V = All[Id - 1];
+				for (const TargetCandidate& Wall : All)
+				{
+					if (!Wall.bParked || Wall.X >= V.X || Wall.X <= Player.X) continue;
+					const LayoutBox Box{ Wall.X, Wall.Y, Wall.HeadingDeg, { Wall.HalfLengthCm, Wall.HalfWidthCm } };
+					// A car's width of the lane, all the way from the player to the marked vehicle.
+					const LayoutBox Lane{ (Player.X + V.X) * 0.5f, V.Y, 0.0f, { (V.X - Player.X) * 0.5f, 90.0f } };
+					bOpen &= !BoxesTouch(Box, Lane, 0.0f);
+				}
+				if (!bJunction) continue;
+				const float Heading = Player.YawDeg * 3.14159265f / 180.0f;
+				const float PlayerCm = (V.Y - Player.Y) / std::sin(Heading);
+				const float Theirs = (Player.X + PlayerCm * std::cos(Heading) - V.X) / (V.SpeedMps * 100.0f);
+				const float Mine = 1.5f + PlayerCm / (60.0f / 3.6f * 100.0f);
+				bTimed &= Theirs >= 0.6f * Mine - 0.01f && Theirs <= 1.6f * Mine + 0.01f;
+			}
+			Check(bOpen, (Name + ": nothing parked stands before a marked vehicle").c_str());
+			if (bJunction) Check(bTimed, (Name + ": every mark crosses when the player can be there").c_str());
+
+			std::set<uint32_t> Marked;
+			bool bFine = true, bDiffers = true, bSame = true;
+			for (int Attempt = 0; Attempt < 40; ++Attempt)
+			{
+				const uint32_t Id = Pick(Attempt);
+				Marked.insert(Id);
+				bSame &= Pick(Attempt) == Id;
+				bDiffers &= Pick(Attempt + 1) != Id;
+				if (Id == 0) { bFine = false; continue; }
+				const TargetCandidate& V = All[Id - 1];
+				bFine &= !V.bParked;
+				if (std::fabs(Player.Y) <= Road::HalfW) bFine &= NearLaneIndex(V.Y) != NearLaneIndex(Player.Y) && V.X > Player.X;
+			}
+			std::cout << "  " << Name << ": " << Marked.size() << " vehicles take turns\n";
+			Check(bFine, (Name + ": the marked vehicle is moving traffic, ahead and out of the player's lane").c_str());
+			Check(bSame && (Marked.size() < 2 || bDiffers), (Name + ": the same attempt gives the same mark, the next another").c_str());
+
+			// The order the vehicles are listed in makes no difference.
+			std::vector<TargetCandidate> Turned(All.rbegin(), All.rend());
+			Check(PickTarget(Turned.data(), Turned.size(), Player.X, Player.Y, Player.YawDeg, Layout, 3) == Pick(3),
+				(Name + ": picking does not depend on the order").c_str());
+		}
+
+		// A player in lane 1 at the start of the road.
+		auto At = [](uint32_t Id, float X, int Lane, bool bDamaged = false, bool bParked = false)
+		{
+			return TargetCandidate{ Id, X, Road::LaneY[Lane], 0.0f, bParked ? 0.0f : 20.0f, bDamaged, bParked };
+		};
+		auto Pick = [](const std::vector<TargetCandidate>& Vehicles, int Attempt)
+		{
+			return PickTarget(Vehicles.data(), Vehicles.size(), 0.0f, Road::LaneY[1], 0.0f, Layouts::Pileup, Attempt);
+		};
+		Check(Pick({ At(1, 1000.0f, 1), At(2, 5000.0f, 2) }, 0) == 2, "The player's own lane is passed over");
+		Check(Pick({ At(1, 1000.0f, 1), At(2, -5000.0f, 2) }, 0) == 1, "The player's own lane only when nothing else is ahead");
+		Check(Pick({ At(1, -1000.0f, 0) }, 0) == 0 && Pick({}, 0) == 0, "Nothing ahead, nothing marked");
+		Check(Pick({ At(1, 900.0f, 0, true), At(2, 950.0f, 2, false, true), At(3, 5000.0f, 3) }, 0) == 3,
+			"Damaged and parked vehicles are passed over");
+		Check(Pick({ At(1, 900.0f, 0, false, true) }, 0) == 1, "Parked traffic can be marked when all of it is parked");
+
+		TargetCandidate Wall = At(1, 2000.0f, 2, false, true);
+		Wall.HeadingDeg = 90.0f;
+		Wall.HalfLengthCm = 300.0f;
+		Wall.HalfWidthCm = 120.0f;
+		Check(Pick({ Wall, At(2, 5000.0f, 2), At(3, 9000.0f, 0) }, 0) == 3, "One behind a parked vehicle across its lane is not marked");
+		Check(Pick({ Wall, At(2, 1000.0f, 2), At(3, 9000.0f, 0) }, 0) == 2, "One short of the parked vehicle can be");
+
+		// At the T-Bone junction nothing due at the right time: the nearest still coming.
+		const LayoutVehicle Hero = GetHeroStart(Layouts::TBone);
+		const std::vector<TargetCandidate> Far = { At(1, -60000.0f, 0), At(2, -30000.0f, 1), At(3, 9000.0f, 2) };
+		Check(PickTarget(Far.data(), Far.size(), Hero.X, Hero.Y, Hero.YawDeg, Layouts::TBone, 0) == 2,
+			"With none due in time, the nearest one still coming is marked");
+
+		auto Wreck = [](ChallengeRun& Run, uint32_t Id)
+		{
+			ChallengeDamage Damage;
+			Damage.VehicleId = Id;
+			Damage.BaseValue = 10000.0;
+			Damage.AddedRatio = 0.5f;
+			Run.RecordDamage(Damage);
+		};
+		ChallengeRun Run = DrivenRun(ChallengeMode::PileUp, 0);
+		Run.SetTarget(2);
+		Wreck(Run, 2);
+		Check(!Run.IsTargetWrecked() && Run.GetScore() == 0.0, "No bonus before the player is involved");
+		Run.SetInvolved();
+		Wreck(Run, 1);
+		const double Before = Run.GetScore();
+		Check(!Run.IsTargetWrecked() && Run.GetTargetBonus() == 0.0, "Another wreck earns no bonus");
+		Wreck(Run, 2);
+		const double Earned = Run.GetScore() - Before;
+		// Half of 10,000 in damage, 5,000 for the wreck and the bonus.
+		Check(Run.IsTargetWrecked() && Run.GetTargetBonus() == 180000.0 && std::fabs(Earned - 190000.0) < 0.01,
+			"Wrecking the marked vehicle adds the bonus");
+		Wreck(Run, 2);
+		Run.SetTarget(3);
+		Wreck(Run, 3);
+		Check(Run.GetTarget() == 2 && Run.GetTargetBonus() == 180000.0, "The bonus is given once");
+
+		ChallengeRun Other = DrivenRun(ChallengeMode::RushHour, 0);
+		Other.SetTarget(2);
+		Other.SetInvolved();
+		Wreck(Other, 2);
+		Check(Other.GetSpec().TargetBonus == 0.0 && !Other.IsTargetWrecked(), "Only Pile-Up marks a vehicle");
+	}
+
 	void TestFarTraffic()
 	{
 		const std::vector<VDS::FarLook> Lengths = { { 420.0f, 95.0f }, { 480.0f, 100.0f }, { 1650.0f, 135.0f }, { 450.0f, 90.0f }, { 700.0f, 120.0f } };
@@ -2004,6 +2142,7 @@ int main()
 	TestLampColumns();
 	TestTrees();
 	TestFarTraffic();
+	TestMarkedVehicle();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

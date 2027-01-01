@@ -41,6 +41,7 @@ namespace VDS
 		float DriveSeconds = 0.0f;     // above zero: the run is timed
 		float FinalSettleSeconds = 8.0f;
 		int Budget = 0;                // credits for placing objects
+		double TargetBonus = 0.0;      // for wrecking the marked vehicle
 		double Medals[4] = {};         // bronze, silver, gold, platinum
 	};
 
@@ -92,6 +93,33 @@ namespace VDS
 	/** Whether a wreck is still going to hit something, and what undamaged traffic is moving or heading for a wreck. */
 	VDS_CORE_API ChallengeFacts GetChallengeFacts(const ChallengeVehicle* Vehicles, size_t Count);
 
+	/** A vehicle that might be marked. Centimetres and degrees, as for the layouts. */
+	struct TargetCandidate
+	{
+		uint32_t Id = 0;
+		float X = 0.0f;
+		float Y = 0.0f;
+		float HeadingDeg = 0.0f;
+		float SpeedMps = 0.0f; // what it drives at
+		bool bDamaged = false;
+		bool bParked = false;
+		float HalfLengthCm = 0.0f;
+		float HalfWidthCm = 0.0f;
+	};
+
+	/** About what the player takes to get this far from a standing start: time to react and pull away, then 60 km/h. */
+	inline float PlayerSecondsTo(float Cm)
+	{
+		return 1.5f + Cm / (60.0f / 3.6f * 100.0f);
+	}
+
+	/**
+	 * The vehicle to mark, or 0 if there is none ahead of the player's start. Each attempt takes the next of those the
+	 * player can reach, so two attempts running differ whenever two or more fit. One behind a parked vehicle is not marked.
+	 */
+	VDS_CORE_API uint32_t PickTarget(const TargetCandidate* Vehicles, size_t Count, float PlayerX, float PlayerY,
+		float PlayerHeadingDeg, int Layout, int Attempt);
+
 	enum class ChallengeState : uint8_t { Idle, Ready, Live, Finished };
 	enum class ChallengeEnd : uint8_t { None, NoCrash, Settled, Cap, TimeUp, Escapes, NoTraffic };
 	enum class ChallengeMedal : uint8_t { None, Bronze, Silver, Gold, Platinum };
@@ -122,6 +150,8 @@ namespace VDS
 		/** An AI vehicle that could still be stopped at the first wreck has crossed the Roadblock line. */
 		void VehiclePassed(uint32_t VehicleId, bool bYielded = false);
 		bool TryBlast();
+		/** The marked vehicle; 0 for none. It cannot be changed once it has been wrecked. */
+		void SetTarget(uint32_t VehicleId);
 		void Tick(float DeltaSeconds, const ChallengeFacts& Facts);
 		/** True once, when Rush Hour's time is up and the car is to blast by itself. */
 		bool ConsumeFinalBlast();
@@ -138,6 +168,10 @@ namespace VDS
 		int GetBlastsHeld() const { return BlastsHeld; }
 		int GetBlastsUsed() const { return BlastsUsed; }
 		double GetBlastBonus() const { return static_cast<double>(BlastCaught) * Spec.BlastWreckBonus; }
+		uint32_t GetTarget() const { return TargetId; }
+		bool IsTargetWrecked() const { return bTargetWrecked; }
+		/** What has been added to the score for the marked vehicle. */
+		double GetTargetBonus() const { return bTargetWrecked ? Spec.TargetBonus : 0.0; }
 		/** Seconds until escapes start to count; zero once they do, and before the first wreck. */
 		float GetEscapeCountdown() const;
 		/** Seconds from the start of the run. */
@@ -188,6 +222,8 @@ namespace VDS
 		int BlastsHeld = 0;
 		int BlastsUsed = 0;
 		int BlastCaught = 0; // vehicles first wrecked just after a blast
+		uint32_t TargetId = 0;
+		bool bTargetWrecked = false;
 		float LastBlastAt = -1.0f; // below zero: none yet
 		float Elapsed = 0.0f;
 		float LiveElapsed = 0.0f;
