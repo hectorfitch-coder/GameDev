@@ -39,6 +39,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "VDS|Scoring")
 	void ResetScoring();
 
+	/** A new vehicle has come that may have the id of one taken away. */
+	void ForgetVehicle(uint32 VehicleId) { Scorer.ForgetVehicle(VehicleId); }
+
 	UFUNCTION(BlueprintPure, Category = "VDS|Scoring")
 	FVDSDamageTelemetry GetDamageTelemetry() const;
 

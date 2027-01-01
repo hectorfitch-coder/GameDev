@@ -389,7 +389,7 @@
 ## 2027-01-01 (Sounds in the modes, tower fronts and shade; not compiled in Unreal yet)
 
 - The modes have sounds: the last five seconds of a countdown, a blast earned, the marked vehicle wrecked, and the result.
-- The far-off towers' wall repeats every 32 windows, not 8. Lit windows come in runs along a floor, and by day no longer make a chequered pattern.
+- The far-off towers' wall repeats every 32 windows, not 8. Lit windows come in runs along a floor and are about a third dimmer over all, and by day no longer make a chequered pattern.
 - Shade by day is less blue.
 - During a run the left panel shows only speed, damage, the engine and DLSS, and the key bar goes after 12 seconds. The menu lists the keys.
 - Rush Hour no longer runs out of traffic: more keeps coming after the player, and old wrecks out of view make room for it.

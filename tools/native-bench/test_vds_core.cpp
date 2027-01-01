@@ -14,6 +14,7 @@
 #include "Core/VehicleParts.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -2077,6 +2078,29 @@ namespace
 			}
 		}
 
+		// A lorry across the road takes up three lanes, and a prop is in the way but is never moved or counted.
+		VDS::FeedVehicle Lorry;
+		Lorry.X = 8000.0f - VDS::FeedDistanceCm;
+		Lorry.Y = -180.0f;
+		VDS::FeedVehicle Drums;
+		Drums.X = Lorry.X + 500.0f;
+		Drums.Y = 540.0f;
+		Drums.bProp = true;
+		Lorry.HalfAcrossCm = 500.0f;
+		bool bPastBoth = true;
+		for (int Turn = 0; Turn < 4; ++Turn)
+		{
+			bPastBoth &= VDS::PlanTrafficFeed({ Lorry, Drums }, 8000.0f, 0.0f, 19.4f, 30, Turn).What == VDS::FeedStep::Kind::None;
+			const VDS::FeedStep Free = VDS::PlanTrafficFeed({ Lorry }, 8000.0f, 0.0f, 19.4f, 30, Turn);
+			bPastBoth &= Free.What == VDS::FeedStep::Kind::Add && Free.LaneY == 540.0f;
+		}
+		VDS::FeedVehicle FarDrums = Drums;
+		FarDrums.X = 90000.0f;
+		bPastBoth &= VDS::PlanTrafficFeed({ FarDrums }, 8000.0f, 0.0f, 19.4f, 1, 0).What == VDS::FeedStep::Kind::Add;
+		Lorry.X = 90000.0f;
+		bPastBoth &= VDS::PlanTrafficFeed({ FarDrums, Lorry }, 8000.0f, 0.0f, 19.4f, 1, 0).Index == 1;
+		Check(bPastBoth, "Fed traffic keeps clear of a lorry lying across the road and of props");
+
 		// A new vehicle with a used id scores again, and the old one's score stays.
 		VDS::ChallengeRun Run;
 		Run.Start(VDS::GetChallengeSpec(VDS::ChallengeMode::RushHour, 0));
@@ -2388,39 +2412,53 @@ namespace
 	}
 }
 
-int main()
+int main(int argc, char** argv)
 {
 	std::cout << "=== Vehicle Destruction Sandbox — Native C++17 Core Tests ===\n";
-	TestCrumpleZoneAndHardening();
-	TestVertexDisplacementAndReset();
-	TestDetachablePartsGlassAndDebris();
-	TestVehicleParts();
-	TestScenarioJsonRoundTrip();
-	TestSavedScene();
-	TestPlacedSceneLoads();
-	TestOpenings();
-	TestChainReactionScoringAndSimulator();
-	TestStrainStressAndDeformedBounds();
-	TestInjuryModel();
-	TestChallengeRules();
-	TestChallengeFacts();
-	TestChallengeInvolvement();
-	TestBlastBonus();
-	TestEndQueue();
-	TestTrafficLayoutRules();
-	TestTrafficSettingsAndHeadings();
-	TestTrafficValidatorAndPlacing();
-	TestShoulderDrums();
-	TestCityDetail();
-	TestSavedLayoutChoice();
-	TestRandomRebuildsAndPlacements();
-	TestHills();
-	TestLampColumns();
-	TestTrees();
-	TestFarTraffic();
-	TestTrafficFeed();
-	TestMarkedVehicle();
-	TestBotAim();
+	// With two numbers, only that part of the tests: "0 4" to "3 4" together run them all, side by side.
+	const int Part = argc == 3 ? std::atoi(argv[1]) : 0;
+	const int Parts = argc == 3 ? std::max(1, std::atoi(argv[2])) : 1;
+	void (*const Tests[])() = {
+		TestCrumpleZoneAndHardening,
+		TestVertexDisplacementAndReset,
+		TestDetachablePartsGlassAndDebris,
+		TestVehicleParts,
+		TestScenarioJsonRoundTrip,
+		TestSavedScene,
+		TestPlacedSceneLoads,
+		TestOpenings,
+		TestChainReactionScoringAndSimulator,
+		TestStrainStressAndDeformedBounds,
+		TestInjuryModel,
+		TestChallengeRules,
+		TestChallengeFacts,
+		TestChallengeInvolvement,
+		TestBlastBonus,
+		TestEndQueue,
+		TestTrafficLayoutRules,
+		TestTrafficSettingsAndHeadings,
+		TestTrafficValidatorAndPlacing,
+		TestShoulderDrums,
+		TestCityDetail,
+		TestSavedLayoutChoice,
+		TestRandomRebuildsAndPlacements,
+		TestHills,
+		TestLampColumns,
+		TestTrees,
+		TestFarTraffic,
+		TestTrafficFeed,
+		TestMarkedVehicle,
+		TestBotAim,
+	};
+	int Index = 0;
+	for (const auto Test : Tests)
+	{
+		if (Index++ % Parts != Part) continue;
+		const auto Start = std::chrono::steady_clock::now();
+		Test();
+		const double Seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - Start).count();
+		if (Seconds > 2.0) std::cout << "  (test " << Index << " took " << Seconds << " s)\n";
+	}
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

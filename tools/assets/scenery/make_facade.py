@@ -27,7 +27,7 @@ def lit_windows(rng):
     """How brightly each lit window glows, 0 to 1. Offices are lit in runs along a floor, and some floors not at all."""
     lit = {}
     for y in range(WINDOWS):
-        share = rng.choice((0.0, 0.08, 0.15, 0.15, 0.25, 0.4))
+        share = rng.choice((0.0, 0.15, 0.25, 0.35, 0.45, 0.6))
         x = 0
         while x < WINDOWS:
             run = rng.randint(1, 4)

@@ -381,8 +381,7 @@ void UVDSChallengeSubsystem::RecordResult()
 	if (UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>())
 	{
 		// No medal sound for a run that cannot win one, as the results say.
-		const bool bMedal = bStandardSettings && bLayoutAsShipped;
-		const int32 Medal = bMedal ? static_cast<int32>(Run.GetMedal()) : 0;
+		const int32 Medal = bStandardSettings ? static_cast<int32>(Run.GetMedal()) : 0;
 		FX->PlayUICue(static_cast<EVDSUICue>(static_cast<int32>(EVDSUICue::ResultNone) + Medal));
 	}
 	if (!bSaveBestScores || !bStandardSettings || !bLayoutAsShipped || Run.GetScore() <= GetBestScore()) return;

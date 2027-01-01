@@ -17,6 +17,8 @@ namespace VDS
 	constexpr float FeedWreckUnseenCm = 3000.0f; // a wreck out of view goes only when at least this far off
 	constexpr float FeedWreckFarCm = 20000.0f;  // and one in view when this far
 
+	constexpr float FeedHalfWidthCm = 140.0f;   // room for the widest vehicle sent, and a little over
+
 	struct FeedVehicle
 	{
 		float X = 0.0f;
@@ -24,6 +26,8 @@ namespace VDS
 		float SpeedMps = 0.0f;
 		bool bCruising = false; // undamaged traffic under way along the road; anything else is in the way or wrecked
 		bool bInView = false;
+		float HalfAcrossCm = 100.0f; // half of what it covers across the road, as it lies now
+		bool bProp = false; // a ramp, barrier or drums: only in the way
 	};
 
 	struct FeedStep

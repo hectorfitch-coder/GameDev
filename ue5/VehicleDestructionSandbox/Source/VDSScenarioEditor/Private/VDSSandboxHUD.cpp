@@ -133,7 +133,7 @@ void AVDSSandboxHUD::DrawHUD()
 	const bool bMode = Challenge && Challenge->IsModeActive();
 	const bool bStaging = PC && PC->bInStagingMode;
 	// During a run only what the player acts on is shown.
-	const bool bRunOnly = bMode && !bStaging && Challenge->GetRun().IsRunning();
+	const bool bRunOnly = bMode && !bStaging && !(PC && PC->bInSpectatorMode) && Challenge->GetRun().IsRunning();
 	const float BarW = Canvas->ClipX - 2.0f * Margin;
 
 	// Building and measuring the text is the costly part, so the rows are kept: built again ten times a second, and at

@@ -995,13 +995,13 @@ void AVDSHighwayArena::RecycleTraffic()
 bool AVDSHighwayArena::IsFeedingTraffic()
 {
 	const UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>();
-	if (!Challenge || Challenge->GetMode() != VDS::ChallengeMode::RushHour || !PlayerVehicle.IsValid()
-		|| !Challenge->GetRun().IsRunning() || Challenge->GetRun().IsFinalSettle())
+	if (!Challenge || Challenge->GetMode() != VDS::ChallengeMode::RushHour || !PlayerVehicle.IsValid())
 	{
 		bFeeding = false;
 		return false;
 	}
-	if (!bFeeding && (Challenge->GetRun().IsInvolved() || FMath::Abs(PlayerVehicle->GetActorLocation().Y) < HighwayHalfW))
+	// Once begun it holds until the vehicles are set out again: the loop would put traffic down beside a player far from the junction.
+	if (!bFeeding && Challenge->GetRun().IsRunning() && (Challenge->GetRun().IsInvolved() || FMath::Abs(PlayerVehicle->GetActorLocation().Y) < HighwayHalfW))
 	{
 		bFeeding = true;
 		FedAt = GetWorld()->GetTimeSeconds();
@@ -1012,8 +1012,10 @@ bool AVDSHighwayArena::IsFeedingTraffic()
 
 void AVDSHighwayArena::FeedTraffic()
 {
+	// None after time is up.
+	UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>();
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (Now - FedAt < VDS::FeedIntervalSec) return;
+	if (!Challenge || !Challenge->GetRun().IsRunning() || Challenge->GetRun().IsFinalSettle() || Now - FedAt < VDS::FeedIntervalSec) return;
 
 	FVector ViewLocation = PlayerVehicle->GetActorLocation();
 	FRotator ViewRotation = PlayerVehicle->GetActorRotation();
@@ -1038,7 +1040,23 @@ void AVDSHighwayArena::FeedTraffic()
 			&& V->GetDamagePercent() <= 0.0f && FMath::Abs(V->GetActorRotation().Yaw) <= 20.0f;
 		// Within 60 degrees of where the camera looks.
 		Entry.bInView = FVector::DotProduct((Location - ViewLocation).GetSafeNormal(), ViewDirection) > 0.5;
+		FTransform Body;
+		FVector Half;
+		V->GetStrikeBox(Body, Half);
+		const double Yaw = FMath::DegreesToRadians(Body.Rotator().Yaw);
+		Entry.HalfAcrossCm = static_cast<float>(FMath::Abs(FMath::Sin(Yaw)) * Half.X + FMath::Abs(FMath::Cos(Yaw)) * Half.Y);
 		Traffic.Add(V);
+		Vehicles.push_back(Entry);
+	}
+	// After the vehicles, so that the step's index fits Traffic.
+	for (const AVDSCrashProp* Prop : SpawnedProps)
+	{
+		if (!Prop) continue;
+		VDS::FeedVehicle Entry;
+		Entry.X = static_cast<float>(Prop->GetActorLocation().X);
+		Entry.Y = static_cast<float>(Prop->GetActorLocation().Y);
+		Entry.HalfAcrossCm = 250.0f;
+		Entry.bProp = true;
 		Vehicles.push_back(Entry);
 	}
 
@@ -1079,10 +1097,8 @@ void AVDSHighwayArena::FeedTraffic()
 		AVDSDestructibleVehicle* V = SpawnStagedVehicle(Def, FVector(Step.X, Step.LaneY, 0.0), false, SpawnedVehicles.Num() + FedCount);
 		if (!V) return;
 		// The engine uses ids again, so this may have a wreck's.
-		if (UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>())
-		{
-			Challenge->ForgetVehicle(V->GetUniqueID());
-		}
+		Challenge->ForgetVehicle(V->GetUniqueID());
+		if (UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>()) Scoring->ForgetVehicle(V->GetUniqueID());
 		ActiveVehicleCount = SpawnedVehicles.Num();
 		UpdateVehicleHeadlights();
 	}

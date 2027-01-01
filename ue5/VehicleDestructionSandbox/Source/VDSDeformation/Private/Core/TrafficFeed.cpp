@@ -35,7 +35,7 @@ namespace VDS
 			float Room = 2.0f * FeedDistanceCm;
 			for (const FeedVehicle& V : Vehicles)
 			{
-				if (std::fabs(V.Y - LaneY) < 300.0f) Room = std::min(Room, std::fabs(V.X - Step.X));
+				if (std::fabs(V.Y - LaneY) < V.HalfAcrossCm + FeedHalfWidthCm) Room = std::min(Room, std::fabs(V.X - Step.X));
 			}
 			if (Room > BestRoom)
 			{
@@ -61,7 +61,8 @@ namespace VDS
 			}
 		}
 		if (Step.What != FeedStep::Kind::None) return Step;
-		if (static_cast<int>(Vehicles.size()) < MaxVehicles)
+		const auto Props = std::count_if(Vehicles.begin(), Vehicles.end(), [](const FeedVehicle& V) { return V.bProp; });
+		if (static_cast<int>(Vehicles.size() - static_cast<size_t>(Props)) < MaxVehicles)
 		{
 			Step.What = FeedStep::Kind::Add;
 			return Step;
@@ -70,7 +71,7 @@ namespace VDS
 		{
 			const FeedVehicle& V = Vehicles[i];
 			const float Away = std::fabs(V.X - PlayerX);
-			if (!V.bCruising && V.SpeedMps < 0.5f && Away > (V.bInView ? FeedWreckFarCm : FeedWreckUnseenCm) && Away > Furthest)
+			if (!V.bCruising && !V.bProp && V.SpeedMps < 0.5f && Away > (V.bInView ? FeedWreckFarCm : FeedWreckUnseenCm) && Away > Furthest)
 			{
 				Furthest = Away;
 				Step.What = FeedStep::Kind::Replace;
