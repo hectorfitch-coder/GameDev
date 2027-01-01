@@ -459,6 +459,17 @@ int32 UVDSChallengeSubsystem::GetSavedAims(VDS::ChallengeMode InMode, int32 Layo
 	return 0;
 }
 
+void UVDSChallengeSubsystem::SetTotalToBeat(int32 InJob, double Total)
+{
+	BeatJob = InJob;
+	BeatTotal = InJob >= 0 ? Total : 0.0;
+}
+
+double UVDSChallengeSubsystem::GetTotalToBeat(VDS::ChallengeMode InMode, int32 Layout) const
+{
+	return BeatJob >= 0 && BeatJob == VDS::FindJob(InMode, Layout) ? BeatTotal : 0.0;
+}
+
 int32 UVDSChallengeSubsystem::GetAllPoints()
 {
 	int32 Points = 0;

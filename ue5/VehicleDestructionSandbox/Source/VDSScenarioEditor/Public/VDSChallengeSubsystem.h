@@ -64,6 +64,10 @@ public:
 	bool IsNewBest() const { return bNewBest; }
 	/** The aims the finished run met, as VDS::GetAimsMet gives them. Saved only if the run could win them. */
 	int32 GetAimsMet() const { return AimsMet; }
+	/** From a code: another player's total in whole pounds, and the job it is for, as VDS::GetJob numbers them. -1 for none. */
+	void SetTotalToBeat(int32 InJob, double Total);
+	/** Zero unless there is one for this mode and layout. */
+	double GetTotalToBeat(VDS::ChallengeMode InMode, int32 Layout) const;
 	/** False once the run is at any but the standard speed and number: no medal or best score. */
 	bool IsStandardSettings() const { return bStandardSettings; }
 	bool IsLayoutAsShipped() const { return bLayoutAsShipped; }
@@ -101,6 +105,8 @@ private:
 	int32 CuedBlasts = 0;
 	int32 CuedSecond = 0;
 	int32 AimsMet = 0;
+	int32 BeatJob = -1;
+	double BeatTotal = 0.0;
 	bool bDrumsSetOff = false; // in this run
 	TMap<uint32, FVector> LastVelocities; // at the end of the last frame, so before any hit in this one
 	bool bCuedTarget = false;
