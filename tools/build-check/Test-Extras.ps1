@@ -48,26 +48,7 @@ function Get-Peak([string]$Path) {
     [math]::Round($Peak / 32768, 3)
 }
 
-# Saves a picture of one window only, even when others cover it. Returns $false if it is blank or there is no window.
-function Save-Window([IntPtr]$Window, [string]$Path) {
-    Add-Type -AssemblyName System.Drawing
-    if (-not ('VDSWindow' -as [type])) {
-        Add-Type 'using System; using System.Runtime.InteropServices; public static class VDSWindow {
-            public struct Rect { public int Left, Top, Right, Bottom; }
-            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
-            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr w, IntPtr dc, uint flags);
-            [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c); }'
-    }
-    [VDSWindow]::SetThreadDpiAwarenessContext([IntPtr]-4) | Out-Null # real pixels on a scaled screen
-    $Rect = [VDSWindow+Rect]::new()
-    if (-not [VDSWindow]::GetClientRect($Window, [ref]$Rect) -or $Rect.Right -lt 100 -or $Rect.Bottom -lt 100) { return $false }
-    $Picture = [Drawing.Bitmap]::new($Rect.Right, $Rect.Bottom); $Graphics = [Drawing.Graphics]::FromImage($Picture); $Dc = $Graphics.GetHdc()
-    $Ok = [VDSWindow]::PrintWindow($Window, $Dc, 3) # 3: the inside of the window, including what the graphics card drew
-    $Graphics.ReleaseHdc($Dc); $Graphics.Dispose()
-    $Light = 0.0; foreach ($X in 1..19) { foreach ($Y in 1..19) { $Light = [math]::Max($Light, [double]$Picture.GetPixel($Rect.Right * $X / 20, $Rect.Bottom * $Y / 20).GetBrightness()) } }
-    if ($Ok -and $Light -gt 0.05) { $Picture.Save($Path) } else { $Ok = $false }
-    $Picture.Dispose(); $Ok
-}
+. $PSScriptRoot\Window.ps1
 
 # Seconds from the first line matching $From to the first matching $To, or nothing if either is missing.
 function Get-Gap([string[]]$Lines, [string]$From, [string]$To) {
