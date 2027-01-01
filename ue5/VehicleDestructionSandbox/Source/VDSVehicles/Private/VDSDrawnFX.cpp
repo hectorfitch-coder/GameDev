@@ -20,6 +20,9 @@ namespace
 	constexpr float OutlineStillCmS = 30.0f;
 	constexpr double OutlineRangeCm = 12000.0;
 	constexpr double OutlineRoomCm = 35.0;
+	/** Each takes four traces, so a pile-up that comes to rest at once is marked over several checks. */
+	constexpr int32 OutlinesPerCheck = 2;
+	constexpr int32 SmallestMeshQuads = 256;
 
 	VDS::Vec3 VDSDrawnToCore(const FVector& Place)
 	{
@@ -124,6 +127,7 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 	{
 		if (!It.Key().IsValid()) It.RemoveCurrent();
 	}
+	int32 Traced = 0;
 	for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
 	{
 		// The ones that were hit and no longer drive.
@@ -147,6 +151,8 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 		}
 		Wreck->StillSeconds += Waited;
 		if (Wreck->bMarked || Wreck->StillSeconds < OutlineStillSeconds || FVector::DistSquared(Place, Eye) > FMath::Square(OutlineRangeCm)) continue;
+		if (Traced >= OutlinesPerCheck) continue;
+		++Traced;
 		// Marked even without ground, so that it isn't traced again and again.
 		Wreck->bMarked = true;
 		VDS::Vec3 Corners[4];
@@ -191,7 +197,7 @@ void UVDSDrawnFX::Submit()
 		return;
 	}
 	// The mesh keeps its size while the number of shapes changes, as making a section anew is the slow part.
-	const int32 NewCapacity = FMath::Max(Capacity, FMath::DivideAndRoundUp(Used, 128) * 128);
+	const int32 NewCapacity = FMath::Max3(Capacity, SmallestMeshQuads, FMath::DivideAndRoundUp(Used, 128) * 128);
 	Places.Reset(); Normals.Reset(); UV0.Reset(); UV1.Reset(); UV2.Reset(); UV3.Reset(); Colours.Reset(); Tangents.Reset();
 	const float Look = static_cast<float>(static_cast<int32>(GetStyle()));
 	const FVector Spare = VDSDrawnFromCore(Quads[0].Corner[0]);
