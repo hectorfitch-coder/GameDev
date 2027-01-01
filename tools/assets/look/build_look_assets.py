@@ -3,7 +3,8 @@
   1. Get-LookSources.ps1 -OutDir <folder outside the repository>
   2. UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_look_assets.py <that folder>" -unattended -nosplash -dx11 -AllowCommandletRendering
 
-Add --materials after the folder to rebuild the materials only. Surfaces and rain are saved under /Game/Textures
+Add --materials after the folder to rebuild the materials only, or --sky=Afterglow to add that one sky and leave every
+material as it is, the sky's shader included. Surfaces and rain are saved under /Game/Textures
 and /Game/Materials. The skies go in /Game/Skies, which Git ignores because their sources are about 300 MB: run this
 once in each folder the game is built from. Without them the game keeps its computed sky.
 """
@@ -22,7 +23,7 @@ EDITOR_LIB = unreal.EditorAssetLibrary
 TEXTURES = "/Game/Textures"
 MATERIALS = "/Game/Materials"
 SKY_FOLDER = "/Game/Skies"
-SKIES = ("Noon", "GoldenHour", "Dusk", "Midnight", "Overcast")
+SKIES = ("Noon", "GoldenHour", "Dusk", "Afterglow", "Midnight", "Overcast")
 OCCLUSION = {"Asphalt": "asphalt_02", "Concrete": "concrete_wall_008", "Steel": "corrugated_iron", "Grass": "aerial_grass_rock"}
 
 
@@ -104,9 +105,9 @@ return min(Light, Limit) * Scale * Tint;""", inputs, -400, 0)
     return finish(mat)
 
 
-def build_sky_instances(parent, source):
+def build_sky_instances(parent, source, skies=SKIES):
     from measure_sky import measure
-    for sky in SKIES:
+    for sky in skies:
         name = f"MI_VDS_Sky_{sky}"
         path = f"{SKY_FOLDER}/{name}"
         instance = unreal.load_asset(path) if EDITOR_LIB.does_asset_exist(path) else ASSET_TOOLS.create_asset(
@@ -194,18 +195,34 @@ return Ring * (1.0 - Age) * saturate((1100.0 - Depth) / 400.0) * Strength;""",
     return finish(mat)
 
 
+def import_sky(source, sky):
+    import_texture(os.path.join(source, f"T_Sky_{sky}.exr"), f"T_Sky_{sky}", unreal.TextureCompressionSettings.TC_HDR_COMPRESSED,
+                   unreal.TextureGroup.TEXTUREGROUP_SKYBOX, 4096, SKY_FOLDER)
+
+
 def main():
     arguments = [a for a in sys.argv[1:] if not a.startswith("--")]
     if len(arguments) != 1:
         raise RuntimeError("[VDSLook] Give the folder that Get-LookSources.ps1 filled.")
     source = arguments[0]
+    only = [a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--sky=")]
+    if only:
+        if not set(only) <= set(SKIES):
+            raise RuntimeError(f"[VDSLook] No such sky: {only}. Choose from {SKIES}.")
+        parent = unreal.load_asset(f"{SKY_FOLDER}/M_VDS_Sky")
+        if not parent:
+            raise RuntimeError("[VDSLook] The sky material is missing. Run this once without --sky first.")
+        for sky in only:
+            import_sky(source, sky)
+        build_sky_instances(parent, source, only)
+        unreal.log(f"[VDSLook] Done: added {only}.")
+        return
     if "--materials" not in sys.argv:
         compression, group = unreal.TextureCompressionSettings, unreal.TextureGroup
         for kind, asset in OCCLUSION.items():
             import_texture(os.path.join(source, f"{asset}_AO.jpg"), f"T_{kind}_AO", compression.TC_MASKS, group.TEXTUREGROUP_WORLD, 2048)
         for sky in SKIES:
-            import_texture(os.path.join(source, f"T_Sky_{sky}.exr"), f"T_Sky_{sky}", compression.TC_HDR_COMPRESSED,
-                           group.TEXTUREGROUP_SKYBOX, 4096, SKY_FOLDER)
+            import_sky(source, sky)
     build_sky_instances(build_sky(unreal.load_asset(f"{SKY_FOLDER}/T_Sky_Noon")), source)
     build_rain()
     build_splashes()
