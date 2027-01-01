@@ -43,11 +43,14 @@ def read_hdr(path):
     return width, height, rows
 
 
+SUN_CONTRAST = 10000.0  # a real sun is over 90000 times as bright as its sky, the brightest star 210 (UVDSWorldLook uses it too)
+
+
 def measure(path):
     """sun_u (0 to 1 across the picture), sun_elevation in degrees, mean and clamp in the picture's own units.
 
     mean is the light the sky gives a flat surface, divided by pi, with everything brighter than clamp (the sun's
-    disc) held at clamp, because the game's own sun gives that light.
+    disc, or a town's glow) held at clamp, because the game's own sun gives that light.
     """
     width, height, rows = read_hdr(path)
     pixels = []  # luminance, cosine-weighted solid angle, column, row
@@ -60,7 +63,8 @@ def measure(path):
             pixels.append(((0.2126 * red[x] + 0.7152 * green[x] + 0.0722 * blue[x]) * scale, weight, x, y))
     by_light = sorted(p[0] for p in pixels)
     median = by_light[len(by_light) // 2]
-    clamp = 16.0 * median
+    # Without a sun, what stands out is the glow of a town or a star, which would be too bright against a night sky.
+    clamp = (16.0 if by_light[-1] > SUN_CONTRAST * median else 4.0) * median
     total = sum(p[1] for p in pixels)
     mean = sum(min(p[0], clamp) * p[1] for p in pixels) / total
 

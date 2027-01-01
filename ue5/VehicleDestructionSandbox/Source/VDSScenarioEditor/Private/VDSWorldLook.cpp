@@ -210,7 +210,7 @@ void UVDSWorldLook::ApplySky(const FVDSLookInput& Input)
 	{
 		// The sun in the picture goes where the game's sun is. Where their heights are near, the game's follows the picture.
 		FRotator Turn = Input.Sun->GetComponentRotation();
-		const bool bHasSun = Parameter(*Picture, TEXT("SunContrast")) > 100.0f && Weather == EVDSWeatherCondition::Clear;
+		const bool bHasSun = Parameter(*Picture, TEXT("SunContrast")) > 10000.0f && Weather == EVDSWeatherCondition::Clear;
 		if (bHasSun && Turn.Pitch < 0.0 && FMath::Abs(SunElevation + Turn.Pitch) <= 15.0 && SunElevation > 2.0f)
 		{
 			Turn.Pitch = -SunElevation;
