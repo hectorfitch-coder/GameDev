@@ -792,9 +792,9 @@ void AVDSHighwayArena::ReportScenery() const
 	CVarVDSHideScenery.GetValueOnGameThread().ParseIntoArray(Hide, TEXT(","));
 	const bool bReport = CVarVDSSceneryReport.GetValueOnGameThread() != 0;
 	// Once something has been hidden it may have to be shown again.
-	static bool bHidden = false;
-	if (!bReport && !bHidden && Hide.Num() == 0) return;
-	bHidden = Hide.Num() > 0;
+	static bool bHidBefore = false;
+	if (!bReport && !bHidBefore && Hide.Num() == 0) return;
+	bHidBefore = Hide.Num() > 0;
 
 	struct FTotal
 	{
