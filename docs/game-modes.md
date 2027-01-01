@@ -74,7 +74,8 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 
 1. **Rules** live in `Core/ChallengeRules`, plain C++17 without Unreal, tested in `tools/native-bench`.
 2. **Automatic runs in Unreal:** `-VDSModeBot=<mode>,<layout>,<driver>,<runs>,<seed>` plays runs back to back, writes one CSV line for each, then exits.
-   Drivers: `idle` (does nothing), `aim` (as `human`, but steering for the marked vehicle, with a delay of at most 0.6 s; it changes lane through gaps and goes round what is in the way, and at a junction it waits until setting off will meet it; the choosing is in `Core/BotAim`), `flat` (full throttle, straight), `human` (random delay, steering error and blast delay), `noblast` (as `human`, never blasts), `stop` (full throttle, straight, then the handbrake from the first wreck on; `rushhour,tbone,stop,1,1` shows whether traffic keeps coming, with a log line for each vehicle sent).
+   Drivers: `idle` (does nothing), `aim` (as `human`, but steering for the marked vehicle, with a delay of at most 0.6 s; it changes lane through gaps and goes round what is in the way, and at a junction it waits until setting off will meet it, or in Rush Hour any moving vehicle, for 4 s at most; the choosing is in `Core/BotAim`), `flat` (full throttle, straight), `human` (random delay, steering error and blast delay), `noblast` (as `human`, never blasts), `stop` (full throttle, straight, then the handbrake from the first wreck on; `rushhour,tbone,stop,1,1` shows whether traffic keeps coming, with a log line for each vehicle sent).
+   In Rush Hour all but `idle` and `stop` take a fresh car when they can. The log says when scoring goes on and off.
    One launch can play several groups, separated by semicolons. Without rendering and with a fixed step it runs as fast as the PC allows,
    with the same game time in each frame (PowerShell needs the quotes):
    ```

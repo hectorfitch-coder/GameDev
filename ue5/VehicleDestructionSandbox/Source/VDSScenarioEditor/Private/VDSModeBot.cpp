@@ -264,9 +264,29 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 		if ((AimIn.bWaiting || (bDriving && Marked)) && Bot.PlanWait <= 0.0f)
 		{
 			Bot.PlanWait = AimIn.bWaiting ? 0.0f : 0.09f;
-			Bot.Plan = VDS::PlanAim(AimIn, BotObjects(Arena, *Vehicle, Marked), Bot.Plan);
 			// With time running out there is nothing to wait for.
-			if (AimIn.bWaiting && (Bot.Plan.bSetOff || Run.GetElapsed() >= Run.GetSpec().CommitSeconds - 10.0f))
+			bool bEnough = Run.GetElapsed() >= Run.GetSpec().CommitSeconds - 10.0f;
+			if (Run.GetSpec().ChainSeconds > 0.0f)
+			{
+				// Rush Hour marks nothing, so wait for anything on the move that setting off would meet.
+				bEnough = Run.GetElapsed() - FMath::Max(Bot.FreshSince, 0.0f) >= 4.0f;
+				Bot.Plan.bSetOff = false;
+				for (const AVDSDestructibleVehicle* Other : Arena.GetVehicles())
+				{
+					if (!IsValid(Other) || Other == Vehicle || !Other->bAIControlled || Other->bYieldedToPhysics || Other->TargetCruiseSpeedMps <= 0.1f
+						|| FVector::DistSquared2D(Other->GetActorLocation(), Vehicle->GetActorLocation()) > FMath::Square(12000.0)) continue;
+					if (VDS::PlanAim(AimIn, BotObjects(Arena, *Vehicle, Other), Bot.Plan).bSetOff)
+					{
+						Bot.Plan.bSetOff = true;
+						break;
+					}
+				}
+			}
+			else
+			{
+				Bot.Plan = VDS::PlanAim(AimIn, BotObjects(Arena, *Vehicle, Marked), Bot.Plan);
+			}
+			if (AimIn.bWaiting && (Bot.Plan.bSetOff || bEnough))
 			{
 				Bot.SetOffAt = Run.GetElapsed() + Bot.StartDelay;
 				Bot.PlanWait = 0.0f;
@@ -287,6 +307,14 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 			if (TakeFreshCar())
 			{
 				Bot.FreshSince = Run.GetElapsed();
+				Bot.SetOffAt = -1.0f;
+				Bot.PlanWait = 0.0f;
+				Bot.Plan = VDS::BotAimCommand();
+				if (const APawn* Fresh = GetPawn())
+				{
+					Bot.StartX = static_cast<float>(Fresh->GetActorLocation().X);
+					Bot.StartY = static_cast<float>(Fresh->GetActorLocation().Y);
+				}
 				UE_LOG(LogTemp, Display, TEXT("[VDSModeBot] Fresh car %d at %.1f s"), Run.GetFreshCars(), Run.GetElapsed());
 				return;
 			}
