@@ -22,6 +22,8 @@ $Checks = @(
     @{ Id = 'layouts'; Args = '-VDSLayoutCheck'; Pass = '\[VDSLayoutCheck\] Done: 0 of [1-9]\d* builds failed'; Show = '\[VDSLayoutCheck\] (FAIL|Done)' }
     @{ Id = 'pileup'; Pictures = 6; Args = '-VDSModeBot=pileup,tbone,human,1,1'; Pass = '\[VDSModeBot\] pileup,tbone,'; Show = '\[VDSModeBot\] pileup' }
     @{ Id = 'rushhour'; Pictures = 6; Args = '-VDSModeBot=rushhour,tbone,human,1,1'; Pass = '\[VDSModeBot\] rushhour,tbone,'; Show = '\[VDSModeBot\] rushhour' }
+    # No blasts, so the wrecked car stays where it stopped. The pictures show whether traffic keeps reaching it.
+    @{ Id = 'rushhour-still'; Pictures = 12; Args = '-VDSModeBot=rushhour,tbone,noblast,1,1'; Pass = '\[VDSModeBot\] rushhour,tbone,'; Show = '\[VDSModeBot\] rushhour' }
     @{ Id = 'roadblock'; Pictures = 6; Args = '-VDSModeBot=roadblock,sliproad,human,1,1'; Pass = '\[VDSModeBot\] roadblock,sliproad,'; Show = '\[VDSModeBot\] roadblock' }
     @{ Id = 'setpiece'; Pictures = 6; Args = '-VDSModeBot=setpiece,pileup15,human,1,1'; Pass = '\[VDSModeBot\] setpiece,pileup15,'; Show = '\[VDSModeBot\] setpiece' }
     # The city is built before -ExecCmds runs, so its detail is set on the launch line. The game closes itself after the last frame.
@@ -38,6 +40,7 @@ $Checks = @(
     }
     @{ Id = 'effects'; Args = $Heard; Commands = ',t.MaxFPS 60,VDS.RecordAudio 28.5 fx_test,VDS.FXTest quit'; Wav = 'fx_test'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]' }
     @{ Id = 'effects-quarter'; Args = $Heard; Commands = ',VDS.FXScale 0.25,t.MaxFPS 60,VDS.RecordAudio 28.5 fx_quarter,VDS.FXTest quit'; Wav = 'fx_quarter'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]' }
+    @{ Id = 'effects-two-meshes'; Args = "$Heard -dpcvars=VDS.FXOneSmokeMesh=0"; Commands = ',t.MaxFPS 60,VDS.RecordAudio 28.5 fx_two,VDS.FXTest quit'; Wav = 'fx_two'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]' }
     # Longer than the run: the game saves what it has recorded when it closes.
     @{ Id = 'crash-sound'; Args = "$Heard -VDSAutoShowcase -VDSSoftSUVTest"; Commands = ',t.MaxFPS 60,VDS.RecordAudio 20 crash_test'; Wav = 'crash_test'; Hears = 'Shot 3/4'; Pass = 'All 4 shots captured'; Show = 'Final Damage Summary' }
 ) | Where-Object { -not $Only -or $_.Id -in $Only }
