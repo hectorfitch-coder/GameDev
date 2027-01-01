@@ -387,7 +387,7 @@ bool UVDSMusicSubsystem::FindImpactAhead(const AVDSDestructibleVehicle& Car, flo
 	for (int32 Index = 0, Count = Injury ? Injury->GetMoverCount() : 0; Index < Count; ++Index)
 	{
 		AVDSDestructibleVehicle* Vehicle = nullptr;
-		const UBoxComponent* Box = Injury->GetMover(Index, Vehicle);
+		UBoxComponent* Box = Injury->GetMover(Index, Vehicle);
 		if (!Box || Box == Chassis || FVector::DistSquared(Box->GetComponentLocation(), BoxXform.GetLocation()) > FarthestCm * FarthestCm)
 		{
 			continue;

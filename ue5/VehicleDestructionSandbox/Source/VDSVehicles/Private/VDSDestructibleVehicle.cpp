@@ -3204,7 +3204,7 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 			? !Prop->bIsBreakablePole && Prop->PropType == EVDSCrashPropType::ConcreteBlockade
 			: OtherComp && OtherComp->GetCollisionObjectType() == ECC_WorldStatic
 				&& !Cast<AVDSDestructibleVehicle>(OtherActor) && !Cast<AVDSDebrisPiece>(OtherActor);
-		PlayImpactEffects(Hit.ImpactPoint, Hit.ImpactNormal, DeltaVMps, bScenery);
+		PlayImpactEffects(Hit.ImpactPoint, Hit.ImpactNormal, DeltaVMps, OtherActor ? OtherActor->GetVelocity() : FVector::ZeroVector, bScenery);
 		if (!bAIControlled && DeltaVMps > 15.0f)
 		{
 			OnHeavyImpact.Broadcast(DeltaVMps);
@@ -3214,7 +3214,8 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 	TryNitroRam(OtherActor, Hit.ImpactPoint, NormalImpulse);
 }
 
-void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps, bool bScenery)
+void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps,
+	const FVector& OtherVelocity, bool bScenery)
 {
 	UWorld* World = GetWorld();
 	// A crushing contact reports a hit every physics step: only new blows make a show.
@@ -3228,8 +3229,10 @@ void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVec
 		if (DeltaVMps > 2.2f)
 		{
 			const FVector Velocity = ChassisBox->GetPhysicsLinearVelocity();
-			const float AlongMps = static_cast<float>(FVector::VectorPlaneProject(Velocity, Normal.GetSafeNormal()).Size()) * 0.01f;
-			FX->SpawnSparkBurst(Point, Normal, Velocity, VDS::ImpactSparkCount(DeltaVMps, AlongMps), 1.0f);
+			// How the two rub: cars side by side at the same speed hardly do.
+			const FVector Slide = Velocity - OtherVelocity;
+			const float AlongMps = static_cast<float>(FVector::VectorPlaneProject(Slide, Normal.GetSafeNormal()).Size()) * 0.01f;
+			FX->SpawnSparkBurst(Point, Normal, Slide, VDS::ImpactSparkCount(DeltaVMps, AlongMps), 1.0f);
 
 			const int32 Puffs = FMath::Clamp(2 + static_cast<int32>((DeltaVMps - 2.2f) / 3.0f), 2, 6);
 			for (int32 i = 0; i < Puffs; ++i)
@@ -3295,7 +3298,7 @@ void AVDSDestructibleVehicle::HandleSoftContact(AActor* OtherActor, const FVecto
 	const float ImpulseNs = static_cast<float>(Impulse.Size() * 0.01);
 	if (ImpulseNs > FMath::Max(1300.0f, ChassisMassKg * 0.45f))
 	{
-		PlayImpactEffects(Point, -Push, ImpulseNs / FMath::Max(ChassisMassKg, 400.0f));
+		PlayImpactEffects(Point, -Push, ImpulseNs / FMath::Max(ChassisMassKg, 400.0f), OtherActor ? OtherActor->GetVelocity() : FVector::ZeroVector);
 	}
 	TryNitroRam(OtherActor, Point, Impulse);
 }
