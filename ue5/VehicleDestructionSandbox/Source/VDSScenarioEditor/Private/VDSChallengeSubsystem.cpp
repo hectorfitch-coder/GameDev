@@ -1,0 +1,305 @@
+#include "VDSChallengeSubsystem.h"
+#include "VDSCrashProp.h"
+#include "VDSDestructibleVehicle.h"
+#include "VDSHighwayArena.h"
+#include "VDSPlayerSettings.h"
+#include "VDSSandboxPlayerController.h"
+#include "VDSScoringSubsystem.h"
+#include "Components/BoxComponent.h"
+#include "Engine/World.h"
+
+namespace
+{
+	constexpr float FactsIntervalSec = 0.2f;
+	constexpr float TouchGapCm = 40.0f * 2.0f; // each box grows by 40 cm
+	constexpr float ContactGapCm = 10.0f;      // contact too light to damage either car
+	constexpr float BlastUpCmPerSec = 600.0f;
+	constexpr float BlastAlongCmPerSec = 700.0f;
+	constexpr float BlastSteerDeg = 60.0f;
+
+	VDS::Vec3 ToCore(const FVector& V)
+	{
+		return VDS::Vec3(static_cast<float>(V.X), static_cast<float>(V.Y), static_cast<float>(V.Z));
+	}
+
+	VDS::OrientedBox GetBodyBox(const AVDSDestructibleVehicle& Vehicle)
+	{
+		FTransform Transform;
+		FVector Half;
+		Vehicle.GetStrikeBox(Transform, Half);
+		VDS::OrientedBox Box;
+		Box.Centre = ToCore(Transform.GetLocation());
+		Box.Axis[0] = ToCore(Transform.GetUnitAxis(EAxis::X));
+		Box.Axis[1] = ToCore(Transform.GetUnitAxis(EAxis::Y));
+		Box.Axis[2] = ToCore(Transform.GetUnitAxis(EAxis::Z));
+		Box.Half = ToCore(Half);
+		return Box;
+	}
+
+	/** VDS::BoxesWithin, ruling out vehicles too far apart before building the second box. */
+	bool BodyWithin(const VDS::OrientedBox& A, const AVDSDestructibleVehicle& Vehicle, float Gap)
+	{
+		FTransform Transform;
+		FVector Half;
+		Vehicle.GetStrikeBox(Transform, Half);
+		// Spheres round both boxes, with more than enough for the gap.
+		const double Reach = FVector(A.Half.x, A.Half.y, A.Half.z).Size() + Half.Size() + 2.0 * Gap;
+		const FVector Centre(A.Centre.x, A.Centre.y, A.Centre.z);
+		if (FVector::DistSquared(Centre, Transform.GetLocation()) > Reach * Reach) return false;
+		return VDS::BoxesWithin(A, GetBodyBox(Vehicle), Gap);
+	}
+}
+
+void UVDSChallengeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	if (UVDSScoringSubsystem* Scoring = Collection.InitializeDependency<UVDSScoringSubsystem>())
+	{
+		Scoring->OnScoreEvent.AddUObject(this, &UVDSChallengeSubsystem::HandleScoreEvent);
+	}
+	AVDSCrashProp::OnDrumsSetOff.AddUObject(this, &UVDSChallengeSubsystem::HandleDrumsSetOff);
+}
+
+void UVDSChallengeSubsystem::Deinitialize()
+{
+	if (UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>())
+	{
+		Scoring->OnScoreEvent.RemoveAll(this);
+	}
+	AVDSCrashProp::OnDrumsSetOff.RemoveAll(this);
+	Super::Deinitialize();
+}
+
+TStatId UVDSChallengeSubsystem::GetStatId() const
+{
+	RETURN_QUICK_DECLARE_CYCLE_STAT(UVDSChallengeSubsystem, STATGROUP_Tickables);
+}
+
+const TCHAR* UVDSChallengeSubsystem::GetModeName(VDS::ChallengeMode InMode)
+{
+	switch (InMode)
+	{
+	case VDS::ChallengeMode::PileUp: return TEXT("Pile-Up");
+	case VDS::ChallengeMode::RushHour: return TEXT("Rush Hour");
+	case VDS::ChallengeMode::Roadblock: return TEXT("Roadblock");
+	case VDS::ChallengeMode::SetPiece: return TEXT("Set Piece");
+	default: return TEXT("Free play");
+	}
+}
+
+int32 UVDSChallengeSubsystem::GetLayoutIndex(EVDSCrashPreset Preset)
+{
+	return AVDSSandboxPlayerController::PresetOrder().Find(Preset);
+}
+
+EVDSCrashPreset UVDSChallengeSubsystem::GetSupportedPreset(VDS::ChallengeMode InMode, EVDSCrashPreset Preset)
+{
+	if (VDS::ModeSupportsLayout(InMode, GetLayoutIndex(Preset))) return Preset;
+	const TConstArrayView<EVDSCrashPreset> Presets = AVDSSandboxPlayerController::PresetOrder();
+	for (int32 i = 0; i < Presets.Num(); ++i)
+	{
+		if (VDS::ModeSupportsLayout(InMode, i)) return Presets[i];
+	}
+	return Preset;
+}
+
+void UVDSChallengeSubsystem::SetMode(VDS::ChallengeMode InMode)
+{
+	Mode = InMode;
+	ClearRun();
+}
+
+void UVDSChallengeSubsystem::BeginRun(AVDSHighwayArena* InArena)
+{
+	ClearRun();
+	Arena = InArena;
+	if (!IsModeActive() || !InArena) return;
+	const int32 Layout = GetLayoutIndex(InArena->ActivePreset);
+	if (!VDS::ModeSupportsLayout(Mode, Layout)) return;
+	Run.Start(VDS::GetChallengeSpec(Mode, Layout));
+	bStandardSettings = InArena->IsAtStandardSettings();
+	// Set Piece is all about what the player places.
+	bLayoutAsShipped = Mode == VDS::ChallengeMode::SetPiece || !InArena->IsLayoutEdited();
+	if (Mode == VDS::ChallengeMode::SetPiece) InArena->HoldTraffic();
+}
+
+void UVDSChallengeSubsystem::ClearRun()
+{
+	Run.Reset();
+	if (Arena.IsValid()) Arena->ReleaseHeldTraffic();
+	Facts = VDS::ChallengeFacts();
+	FactsWait = 0.0f;
+	bStandardSettings = true;
+	bLayoutAsShipped = true;
+	bNewBest = false;
+	bResultRecorded = false;
+}
+
+void UVDSChallengeSubsystem::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+	const AVDSHighwayArena* Current = Arena.Get();
+	if (!Current || Run.GetState() == VDS::ChallengeState::Idle) return;
+
+	if (Run.IsRunning())
+	{
+		bStandardSettings &= Current->IsAtStandardSettings();
+		FactsWait -= DeltaTime;
+		if (FactsWait <= 0.0f)
+		{
+			FactsWait = FactsIntervalSec;
+			UpdateFacts(*Current);
+			UpdateRoadblockLine(*Current);
+		}
+		if (const AVDSDestructibleVehicle* Player = Current->GetPlayerVehicle())
+		{
+			Run.NoteInput(Player->ThrottleInput, Player->bBoost);
+			Run.NotePosition(ToCore(Player->GetActorLocation()));
+		}
+		CheckContact(*Current);
+		Run.Tick(DeltaTime, Facts);
+		if (Run.ConsumeFinalBlast()) FireBlast();
+	}
+	if (Run.IsInvolved() && Arena.IsValid()) Arena->ReleaseHeldTraffic();
+	if (Run.GetState() == VDS::ChallengeState::Finished && !bResultRecorded) RecordResult();
+}
+
+void UVDSChallengeSubsystem::HandleScoreEvent(const VDS::CollisionScoreEvent& Event)
+{
+	const AVDSHighwayArena* Current = Arena.Get();
+	if (!Current || !Run.IsRunning()) return;
+
+	// This may be the first wreck, so note where everyone is at this moment.
+	if (Run.GetState() == VDS::ChallengeState::Ready) UpdateRoadblockLine(*Current);
+
+	for (const AVDSDestructibleVehicle* Vehicle : Current->GetVehicles())
+	{
+		if (!IsValid(Vehicle) || Vehicle->GetUniqueID() != Event.VehicleId) continue;
+		const AVDSDestructibleVehicle* Player = Current->GetPlayerVehicle();
+		VDS::ChallengeDamage Damage;
+		Damage.VehicleId = Event.VehicleId;
+		Damage.bIsPlayer = Vehicle == Player;
+		Damage.bTouchedByPlayer = !Damage.bIsPlayer && Player
+			&& BodyWithin(GetBodyBox(*Player), *Vehicle, TouchGapCm);
+		Damage.BaseValue = Event.BasePropertyValue;
+		Damage.AddedRatio = Event.AddedDamageRatio;
+		Damage.Parts = Event.DetachedPartsCount;
+		Damage.Glass = Event.ShatteredGlassCount;
+		Damage.TimeSeconds = Event.TimeSeconds;
+		// The throttle may have been opened only this frame.
+		if (Player) Run.NoteInput(Player->ThrottleInput, Player->bBoost);
+		Run.RecordDamage(Damage);
+		return;
+	}
+}
+
+void UVDSChallengeSubsystem::HandleDrumsSetOff(const UWorld* World, const AActor* HitBy)
+{
+	const AVDSHighwayArena* Current = Arena.Get();
+	const AVDSDestructibleVehicle* Player = Current ? Current->GetPlayerVehicle() : nullptr;
+	if (World == GetWorld() && Player && HitBy == Player)
+	{
+		Run.NoteInput(Player->ThrottleInput, Player->bBoost);
+		Run.SetInvolved();
+	}
+}
+
+void UVDSChallengeSubsystem::CheckContact(const AVDSHighwayArena& InArena)
+{
+	const AVDSDestructibleVehicle* Player = InArena.GetPlayerVehicle();
+	if (!Player || Run.IsInvolved()) return;
+	const VDS::OrientedBox PlayerBox = GetBodyBox(*Player);
+	if (InArena.TouchesSetPiece(PlayerBox, ContactGapCm))
+	{
+		Run.SetInvolved();
+		return;
+	}
+	for (const AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
+	{
+		if (IsValid(Vehicle) && Vehicle != Player && BodyWithin(PlayerBox, *Vehicle, ContactGapCm))
+		{
+			Run.SetInvolved();
+			return;
+		}
+	}
+}
+
+void UVDSChallengeSubsystem::UpdateFacts(const AVDSHighwayArena& InArena)
+{
+	const AVDSDestructibleVehicle* Player = InArena.GetPlayerVehicle();
+	TArray<VDS::ChallengeVehicle, TInlineAllocator<128>> Vehicles;
+	for (const AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
+	{
+		if (!IsValid(Vehicle) || !Vehicle->ChassisBox) continue;
+		VDS::ChallengeVehicle& Entry = Vehicles.AddDefaulted_GetRef();
+		Entry.Box = GetBodyBox(*Vehicle);
+		Entry.Velocity = ToCore(Vehicle->ChassisBox->GetPhysicsLinearVelocity());
+		Entry.bPlayer = Vehicle == Player;
+		Entry.bWreck = Entry.bPlayer ? Vehicle->GetDamagePercent() > 0.0f : Run.IsWreck(Vehicle->GetUniqueID(), Vehicle->bYieldedToPhysics);
+	}
+	Facts = VDS::GetChallengeFacts(Vehicles.GetData(), static_cast<size_t>(Vehicles.Num()));
+}
+
+void UVDSChallengeSubsystem::UpdateRoadblockLine(const AVDSHighwayArena& InArena)
+{
+	if (Mode != VDS::ChallengeMode::Roadblock) return;
+	const double JunctionX = InArena.GetRoadblockLineX() - VDS::RoadblockLinePastJunctionCm;
+	for (const AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
+	{
+		if (!IsValid(Vehicle) || Vehicle == InArena.GetPlayerVehicle()) continue;
+		const FVector Location = Vehicle->GetActorLocation();
+		if (FMath::Abs(Location.Y) > 1000.0) continue;
+		Run.TrackRoadVehicle(Vehicle->GetUniqueID(), static_cast<float>(Location.X - JunctionX), Vehicle->bYieldedToPhysics);
+	}
+}
+
+bool UVDSChallengeSubsystem::TryBlast()
+{
+	if (!Run.TryBlast()) return false;
+	FireBlast();
+	return true;
+}
+
+void UVDSChallengeSubsystem::FireBlast()
+{
+	const AVDSHighwayArena* Current = Arena.Get();
+	AVDSDestructibleVehicle* Player = Current ? Current->GetPlayerVehicle() : nullptr;
+	if (!Player || !Player->ChassisBox) return;
+
+	AVDSCrashProp::ApplyShockwave(GetWorld(), Player->GetActorLocation(), Player);
+	if (!Player->ChassisBox->IsSimulatingPhysics()) return;
+
+	const float Steer = FMath::Abs(Player->SteerInput) > 0.1f ? FMath::Clamp(Player->SteerInput, -1.0f, 1.0f) : 0.0f;
+	const FVector Along = Player->GetActorForwardVector().GetSafeNormal2D().RotateAngleAxis(Steer * BlastSteerDeg, FVector::UpVector);
+	const float MassScale = FMath::Clamp(FMath::Sqrt(1450.0f / FMath::Max(Player->ChassisBox->GetMass(), 1.0f)), 0.3f, 1.0f);
+	const FVector Kick = Along * BlastAlongCmPerSec + FVector(0.0f, 0.0f, BlastUpCmPerSec);
+	Player->ChassisBox->AddImpulse(Kick * MassScale, NAME_None, true);
+}
+
+FString UVDSChallengeSubsystem::GetBestKey() const
+{
+	return FString::Printf(TEXT("%d:%d="), static_cast<int32>(Mode), Run.GetSpec().Layout);
+}
+
+double UVDSChallengeSubsystem::GetBestScore() const
+{
+	const FString Key = GetBestKey();
+	for (const FString& Entry : UVDSPlayerSettings::Get()->BestScores)
+	{
+		if (Entry.StartsWith(Key)) return FCString::Atod(*Entry.RightChop(Key.Len()));
+	}
+	return 0.0;
+}
+
+void UVDSChallengeSubsystem::RecordResult()
+{
+	bResultRecorded = true;
+	if (!bSaveBestScores || !bStandardSettings || !bLayoutAsShipped || Run.GetScore() <= GetBestScore()) return;
+
+	const FString Key = GetBestKey();
+	TArray<FString>& Best = UVDSPlayerSettings::Get()->BestScores;
+	Best.RemoveAll([&Key](const FString& Entry) { return Entry.StartsWith(Key); });
+	Best.Add(Key + FString::Printf(TEXT("%.0f"), Run.GetScore()));
+	bNewBest = true;
+	VDSGraphics::Save();
+}

@@ -19,6 +19,7 @@ void UVDSScoringSubsystem::RecordCollisionDamage(
 	Event.TimeSeconds = TimeSeconds;
 
 	Scorer.RecordEvent(Event);
+	OnScoreEvent.Broadcast(Event);
 	OnTelemetryUpdated.Broadcast(GetDamageTelemetry());
 }
 

@@ -1,7 +1,10 @@
 #include "Core/ScenarioModel.h"
+#include "Core/ChallengeRules.h"
+#include "Core/TrafficLayout.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
@@ -14,6 +17,10 @@ namespace VDS
 		const char* const kLayoutNames[] = { "Straightaway", "CurvedInterchange", "TunnelExit", "TollPlazaMerge" };
 		const char* const kWeatherNames[] = { "Clear", "Overcast", "Rain", "Fog" };
 		const char* const kPropNames[] = { "ConcreteBarrier", "WaterBarrel", "OverheadGantry", "TrafficCone" };
+
+		const char* const kModeNames[] = { "FreePlay", "PileUp", "RushHour", "Roadblock", "SetPiece" };
+		const char* const kBrushNames[] = { "Car", "SUV", "Van", "Bus", "Lorry", "LaunchRamp", "ConcreteBlockade", "HazardDrumCluster" };
+		constexpr int MaxSkipDepth = 32;
 
 		std::string EscapeJson(const std::string& Input)
 		{
@@ -100,8 +107,9 @@ namespace VDS
 				return true;
 			}
 
-			bool SkipValue()
+			bool SkipValue(int Depth = 0)
 			{
+				if (Depth > MaxSkipDepth) return false;
 				SkipWs();
 				if (Pos >= Src.size()) return false;
 				const char C = Src[Pos];
@@ -113,7 +121,7 @@ namespace VDS
 					while (true)
 					{
 						std::string K;
-						if (!ParseString(K) || !Consume(':') || !SkipValue()) return false;
+						if (!ParseString(K) || !Consume(':') || !SkipValue(Depth + 1)) return false;
 						if (Consume('}')) return true;
 						if (!Consume(',')) return false;
 					}
@@ -124,7 +132,7 @@ namespace VDS
 					if (Consume(']')) return true;
 					while (true)
 					{
-						if (!SkipValue()) return false;
+						if (!SkipValue(Depth + 1)) return false;
 						if (Consume(']')) return true;
 						if (!Consume(',')) return false;
 					}
@@ -135,6 +143,101 @@ namespace VDS
 				return ParseNumber(Num);
 			}
 		};
+
+		/** A number that is neither infinite nor beyond what a float holds. */
+		bool ParseFinite(JsonParser& P, float& Out)
+		{
+			double N = 0.0;
+			if (!P.ParseNumber(N) || !std::isfinite(N) || std::fabs(N) > 1e9) return false;
+			Out = static_cast<float>(N);
+			return true;
+		}
+
+		bool ParseWhole(JsonParser& P, int& Out)
+		{
+			double N = 0.0;
+			if (!P.ParseNumber(N) || !std::isfinite(N) || std::fabs(N) > 1e9 || N != std::floor(N)) return false;
+			Out = static_cast<int>(N);
+			return true;
+		}
+
+		bool ParseName(JsonParser& P, const char* const* Names, int Count, int& Out)
+		{
+			std::string Name;
+			if (!P.ParseString(Name)) return false;
+			for (int i = 0; i < Count; ++i)
+			{
+				if (Name == Names[i])
+				{
+					Out = i;
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/** Calls Field for each key of an object. False if the object is damaged or Field refuses a value. */
+		template <typename TField>
+		bool ParseObject(JsonParser& P, TField&& Field)
+		{
+			if (!P.Consume('{')) return false;
+			if (P.Consume('}')) return true;
+			while (true)
+			{
+				std::string Key;
+				if (!P.ParseString(Key) || !P.Consume(':') || !Field(Key)) return false;
+				if (P.Consume('}')) return true;
+				if (!P.Consume(',')) return false;
+			}
+		}
+
+		bool ParseSceneObject(JsonParser& P, SceneObject& Out)
+		{
+			unsigned Seen = 0;
+			const bool bRead = ParseObject(P, [&](const std::string& Key)
+			{
+				if (Key == "type") { Seen |= 1u; return ParseName(P, kBrushNames, SceneBrushCount, Out.Brush); }
+				if (Key == "x") { Seen |= 2u; return ParseFinite(P, Out.X); }
+				if (Key == "y") { Seen |= 4u; return ParseFinite(P, Out.Y); }
+				if (Key == "yawDeg") { Seen |= 8u; return ParseFinite(P, Out.YawDeg); }
+				if (Key == "variant") return ParseWhole(P, Out.Variant) && Out.Variant >= 0;
+				return P.SkipValue();
+			});
+			return bRead && Seen == 15u;
+		}
+
+		/** Every value of a scene must be there. */
+		bool ParseScene(JsonParser& P, SavedScene& Out)
+		{
+			unsigned Seen = 0;
+			const bool bRead = ParseObject(P, [&](const std::string& Key)
+			{
+				if (Key == "mode") { Seen |= 1u; return ParseName(P, kModeNames, ChallengeModeCount, Out.Mode); }
+				if (Key == "layout") { Seen |= 2u; return ParseWhole(P, Out.Layout); }
+				if (Key == "speedKmh") { Seen |= 4u; return ParseFinite(P, Out.SpeedKmh); }
+				if (Key == "vehicles") { Seen |= 8u; return ParseWhole(P, Out.Vehicles); }
+				if (Key == "hero") { Seen |= 16u; return ParseWhole(P, Out.Hero); }
+				if (Key == "timeOfDay") { Seen |= 32u; return ParseWhole(P, Out.TimeOfDay); }
+				if (Key == "weather") { Seen |= 64u; return ParseWhole(P, Out.Weather); }
+				if (Key == "objects")
+				{
+					Seen |= 128u;
+					Out.Objects.clear();
+					if (!P.Consume('[')) return false;
+					if (P.Consume(']')) return true;
+					while (true)
+					{
+						SceneObject Object;
+						if (static_cast<int>(Out.Objects.size()) >= MaxSceneObjects || !ParseSceneObject(P, Object)) return false;
+						Out.Objects.push_back(Object);
+						if (P.Consume(']')) return true;
+						if (!P.Consume(',')) return false;
+					}
+				}
+				return P.SkipValue();
+			});
+			return bRead && Seen == 255u;
+		}
 
 		template <typename TEnum>
 		TEnum ParseEnum(const std::string& Name, const char* const* Names, size_t Count, TEnum Fallback)
@@ -170,7 +273,7 @@ namespace VDS
 		std::ostringstream Os;
 		Os << std::fixed << std::setprecision(3);
 		Os << "{\n";
-		Os << "  \"schemaVersion\": 1,\n";
+		Os << "  \"schemaVersion\": " << (S.bHasScene ? 2 : 1) << ",\n";
 		Os << "  \"name\": \"" << EscapeJson(S.Name) << "\",\n";
 		Os << "  \"layout\": \"" << HighwayLayoutName(S.Layout) << "\",\n";
 		Os << "  \"environment\": {\n";
@@ -208,7 +311,32 @@ namespace VDS
 			   << ", \"scale\": [" << P.Scale.x << ", " << P.Scale.y << ", " << P.Scale.z << "]"
 			   << "}" << (i + 1 < S.Props.size() ? "," : "") << "\n";
 		}
-		Os << "  ]\n";
+		Os << "  ]" << (S.bHasScene ? "," : "") << "\n";
+		if (S.bHasScene)
+		{
+			const SavedScene& Scene = S.Scene;
+			const bool bKnownMode = Scene.Mode >= 0 && Scene.Mode < ChallengeModeCount;
+			Os << "  \"scene\": {\n";
+			Os << "    \"mode\": \"" << kModeNames[bKnownMode ? Scene.Mode : 0] << "\",\n";
+			Os << "    \"layout\": " << Scene.Layout << ",\n";
+			Os << "    \"speedKmh\": " << Scene.SpeedKmh << ",\n";
+			Os << "    \"vehicles\": " << Scene.Vehicles << ",\n";
+			Os << "    \"hero\": " << Scene.Hero << ",\n";
+			Os << "    \"timeOfDay\": " << Scene.TimeOfDay << ",\n";
+			Os << "    \"weather\": " << Scene.Weather << ",\n";
+			Os << "    \"objects\": [\n";
+			for (size_t i = 0; i < Scene.Objects.size(); ++i)
+			{
+				const SceneObject& O = Scene.Objects[i];
+				const bool bKnown = O.Brush >= 0 && O.Brush < SceneBrushCount;
+				Os << "      {\"type\": \"" << kBrushNames[bKnown ? O.Brush : 0] << "\", \"x\": " << O.X << ", \"y\": " << O.Y
+				   << ", \"yawDeg\": " << O.YawDeg;
+				if (O.Variant >= 0) Os << ", \"variant\": " << O.Variant;
+				Os << "}" << (i + 1 < Scene.Objects.size() ? "," : "") << "\n";
+			}
+			Os << "    ]\n";
+			Os << "  }\n";
+		}
 		Os << "}\n";
 		return Os.str();
 	}
@@ -223,7 +351,11 @@ namespace VDS
 			return false;
 		};
 
+		if (Json.size() > static_cast<size_t>(MaxScenarioFileBytes)) return Fail("File too large");
 		if (!P.Consume('{')) return Fail("Expected root '{'");
+		// What tells a scenario file from any other JSON.
+		int Version = 1;
+		bool bHasWeather = false;
 		if (!P.Consume('}'))
 		{
 			while (true)
@@ -254,6 +386,7 @@ namespace VDS
 								std::string W;
 								if (!P.ParseString(W)) return Fail("Invalid weather string");
 								Result.Environment.Weather = ParseEnum(W, kWeatherNames, 4, WeatherCondition::Clear);
+								bHasWeather = W == WeatherConditionName(Result.Environment.Weather);
 							}
 							else if (EKey == "timeOfDayHours")
 							{
@@ -343,6 +476,15 @@ namespace VDS
 						}
 					}
 				}
+				else if (Key == "schemaVersion")
+				{
+					if (!ParseWhole(P, Version) || Version < 1 || Version > 2) return Fail("Unknown file version");
+				}
+				else if (Key == "scene")
+				{
+					if (!ParseScene(P, Result.Scene)) return Fail("Invalid scene");
+					Result.bHasScene = true;
+				}
 				else
 				{
 					if (!P.SkipValue()) return Fail("Failed skipping unknown root field");
@@ -352,8 +494,50 @@ namespace VDS
 			}
 		}
 
+		P.SkipWs();
+		if (P.Pos != Json.size()) return Fail("Text after the end");
+		if (Version == 2 && !Result.bHasScene) return Fail("The scene is missing");
+		if (!Result.bHasScene && !bHasWeather) return Fail("Not a scenario file");
+
 		OutScenario = std::move(Result);
 		return true;
+	}
+
+	std::string CheckScene(const SavedScene& Scene)
+	{
+		// Written so that a value that is not a number fails too.
+		auto Within = [](float Value, float Min, float Max) { return Value >= Min && Value <= Max; };
+		if (Scene.Mode < 0 || Scene.Mode >= ChallengeModeCount) return "Unknown mode";
+		if (Scene.Layout < 0 || Scene.Layout >= Layouts::Count) return "Unknown layout";
+		const ChallengeMode Mode = static_cast<ChallengeMode>(Scene.Mode);
+		if (!ModeSupportsLayout(Mode, Scene.Layout)) return "The mode does not play on this layout";
+		if (!Within(Scene.SpeedKmh, MinTrafficSpeedKmh, MaxTrafficSpeedKmh)) return "Traffic speed out of range";
+		if (Scene.Vehicles < MinTrafficVehicles || Scene.Vehicles > MaxTrafficVehicles) return "Number of vehicles out of range";
+		if (Scene.Hero < 0 || Scene.Hero >= SceneHeroCount) return "Unknown player vehicle";
+		if (Scene.TimeOfDay < 0 || Scene.TimeOfDay > 3) return "Unknown time of day";
+		if (Scene.Weather < 0 || Scene.Weather > 3) return "Unknown weather";
+		if (static_cast<int>(Scene.Objects.size()) > MaxSceneObjects) return "Too many objects";
+		int Cost = 0;
+		for (const SceneObject& Object : Scene.Objects)
+		{
+			if (Object.Brush < 0 || Object.Brush >= SceneBrushCount) return "Unknown object";
+			// On the road means where placing would leave it. Sizes are not saved, so its middle is what is checked.
+			// The first test also keeps out what is not a number.
+			if (!Within(Object.X, Road::MinX, Road::MaxX) || !Within(Object.Y, 2.0f * Road::SideRoadEndY, Road::FarMaxY))
+			{
+				return "An object is off the road";
+			}
+			LayoutBox Middle;
+			Middle.X = Object.X;
+			Middle.Y = Object.Y;
+			MoveOntoRoad(Scene.Layout, Middle);
+			if (std::fabs(Middle.X - Object.X) > 5.0f || std::fabs(Middle.Y - Object.Y) > 5.0f) return "An object is off the road";
+			if (Object.Variant > MaxSceneVariant) return "Unknown vehicle model";
+			if (!Within(Object.YawDeg, -360.0f, 360.0f)) return "A heading is out of range";
+			Cost += SetPieceCost(Object.Brush);
+		}
+		if (Mode == ChallengeMode::SetPiece && Cost > GetChallengeSpec(Mode, Scene.Layout).Budget) return "Over the Set Piece budget";
+		return std::string();
 	}
 
 	ScenarioData CreateDefaultHighwayScenario(uint32_t VehicleCount)

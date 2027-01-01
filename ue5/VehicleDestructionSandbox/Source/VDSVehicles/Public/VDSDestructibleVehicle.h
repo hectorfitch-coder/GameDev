@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/CrashFeedback.h"
 #include "GameFramework/Pawn.h"
 #include "Math/RandomStream.h"
 #include "VDSTypes.h"
@@ -99,6 +100,20 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
 	TObjectPtr<UAudioComponent> FireAudioComp;
+
+	/** The player's engine is idle, low (EngineAudioComp) and high loops mixed by revs. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> EngineIdleAudioComp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> EngineHighAudioComp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> RoadAudioComp;
+
+	/** Wind past the player's car at speed, not placed in the world. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> WindAudioComp;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Deformation")
 	TObjectPtr<UVDSDeformationComponent> DeformationComponent;
@@ -248,6 +263,9 @@ public:
 	/** Crumples the body in a blast. The caller pushes the car. */
 	void ApplyBlastDamage(const FVector& Origin, float RadiusCm, const FVector& Impulse);
 
+	/** Camera shake and gamepad rumble for the player's car, as strong as a hit of this change of speed. */
+	void AddCameraShake(float DeltaVMps);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -269,7 +287,7 @@ private:
 	void HandleGlassShattered(FName PaneName, FVector LocalCentre);
 
 	/** Sparks, dust, sound and camera shake of one hit. */
-	void PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps);
+	void PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps, bool bScenery = false);
 
 	/** Nitro Ram shove of another vehicle. */
 	void TryNitroRam(AActor* OtherActor, const FVector& Point, const FVector& Impulse);
@@ -424,8 +442,20 @@ private:
 	float SmokeAccum = 0.0f;
 	float TyreSmokeAccum = 0.0f;
 	float ScrapeSparkAccum = 0.0f;
+	/** Seconds the scrape loop is still held after the last contact. */
+	float ScrapeHold = 0.0f;
 	float LastColliderShrinkRatio = 0.0f;
-	float CameraShakeIntensity = 0.0f;
+	VDS::ImpactGate ImpactFXGate;
+	/** Since the last heavy blow to the player's car, which dips the engine and road loops. */
+	float LoopDipAge = 100.0f;
+	VDS::ShakeState Shake;
+	VDS::EngineModel EngineSound{ 900.0f, 2600.0f, 5000.0f };
+	bool bEngineLayered = false;
+	bool bHeavyEngine = false;
+	/** Where the first-person camera belongs, kept while it is being shaken. */
+	FVector FirstPersonRestLocation = FVector::ZeroVector;
+	FRotator FirstPersonRestRotation = FRotator::ZeroRotator;
+	bool bFirstPersonShaken = false;
 	float CameraFovKick = 0.0f;
 	float CurrentMaxSlip = 0.0f;
 	bool bCurrentlyScraping = false;

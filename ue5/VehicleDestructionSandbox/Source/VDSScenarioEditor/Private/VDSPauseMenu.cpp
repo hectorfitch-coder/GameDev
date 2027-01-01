@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
 #include "VDSPauseMenu.h"
+#include "VDSChallengeSubsystem.h"
 #include "VDSDLSSStatus.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxPlayerController.h"
@@ -49,11 +50,11 @@ namespace
 		{
 		case EVDSCrashPreset::JunctionTBone: return TEXT("Junction T-Bone");
 		case EVDSCrashPreset::SlipRoadMerge: return TEXT("Slip-road merge");
-		case EVDSCrashPreset::HighwayPileup15: return TEXT("Highway pileup (15)");
-		case EVDSCrashPreset::RushHourGridlock30: return TEXT("Rush-hour gridlock (30)");
-		case EVDSCrashPreset::OncomingHeadOn40: return TEXT("Oncoming head-on (40)");
-		case EVDSCrashPreset::MegaConvoyRamps55: return TEXT("Mega convoy and ramps (55)");
-		case EVDSCrashPreset::StressPileup100: return TEXT("Stress pileup (100)");
+		case EVDSCrashPreset::HighwayPileup15: return TEXT("Highway pile-up");
+		case EVDSCrashPreset::RushHourGridlock30: return TEXT("Rush-hour gridlock");
+		case EVDSCrashPreset::OncomingHeadOn40: return TEXT("Head-on contraflow");
+		case EVDSCrashPreset::MegaConvoyRamps55: return TEXT("Mega convoy and ramps");
+		case EVDSCrashPreset::StressPileup100: return TEXT("Stress pile-up");
 		default: return TEXT("Custom");
 		}
 	}
@@ -355,20 +356,66 @@ void SVDSPauseMenu::BuildSetupRows()
 	}
 	const TWeakObjectPtr<AVDSHighwayArena> WeakArena(Arena);
 
-	// Layout, vehicle and people need a rebuild, so they are held until the menu closes.
-	const auto ShownPreset = [this, WeakArena]()
+	// Mode, layout, vehicle and people need a rebuild, so they are held until the menu closes.
+	const auto ShownMode = [this]()
 	{
-		return Owner->PendingSetup.Preset.Get(WeakArena->ActivePreset);
+		return Owner->PendingSetup.Mode.Get(Owner->GetChallengeMode());
 	};
+	const auto ShownPreset = [this, WeakArena, ShownMode]()
+	{
+		return UVDSChallengeSubsystem::GetSupportedPreset(ShownMode(), Owner->PendingSetup.Preset.Get(WeakArena->ActivePreset));
+	};
+	AddSelector(TEXT("Mode"), TEXT("Changing the mode discards the objects you placed"),
+		[ShownMode]() { return FString(UVDSChallengeSubsystem::GetModeName(ShownMode())); },
+		[this, ShownMode](int32 Direction)
+		{
+			const VDS::ChallengeMode Next = static_cast<VDS::ChallengeMode>(Wrap(static_cast<int32>(ShownMode()) + Direction, VDS::ChallengeModeCount));
+			Owner->PendingSetup.Mode.Reset();
+			if (Next != Owner->GetChallengeMode()) Owner->PendingSetup.Mode = Next;
+		});
 	AddSelector(TEXT("Crash layout"), TEXT("Changing the layout discards the objects you placed"),
 		[ShownPreset]() { return FString(PresetLabel(ShownPreset())); },
-		[this, WeakArena, ShownPreset](int32 Direction)
+		[this, WeakArena, ShownMode, ShownPreset](int32 Direction)
 		{
 			const TConstArrayView<EVDSCrashPreset> Presets = AVDSSandboxPlayerController::PresetOrder();
-			const EVDSCrashPreset Next = Presets[Wrap(Presets.Find(ShownPreset()) + Direction, Presets.Num())];
+			int32 Index = Presets.Find(ShownPreset());
+			do
+			{
+				Index = Wrap(Index + Direction, Presets.Num());
+			}
+			while (!VDS::ModeSupportsLayout(ShownMode(), Index));
+			const EVDSCrashPreset Next = Presets[Index];
 			Owner->PendingSetup.Preset.Reset();
 			if (Next != WeakArena->ActivePreset) Owner->PendingSetup.Preset = Next;
 		});
+
+	// The traffic settings of the layout shown above. Speed applies at once; a new number needs a rebuild.
+	const auto ShownTraffic = [WeakArena, ShownPreset]() { return WeakArena->GetLayoutSettings(ShownPreset()); };
+	const auto SetTraffic = [this, WeakArena, ShownPreset](const VDS::LayoutSettings& Settings, bool bSaveBoth)
+	{
+		WeakArena->SetLayoutSettings(ShownPreset(), Settings, true, bSaveBoth);
+		Owner->PendingSetup.bRelayout = Owner->bInStagingMode ? WeakArena->NeedsRelayout() : WeakArena->IsVehicleCountPending();
+	};
+	AddSelector(TEXT("Traffic speed"), TEXT("Speed of this layout's fastest traffic"),
+		[ShownTraffic]() { return FString::Printf(TEXT("%.0f km/h"), ShownTraffic().SpeedKmh); },
+		[ShownTraffic, SetTraffic](int32 Direction)
+		{
+			VDS::LayoutSettings Settings = ShownTraffic();
+			Settings.SpeedKmh = VDS::StepTrafficSpeed(Settings.SpeedKmh, Direction);
+			SetTraffic(Settings, false);
+		});
+	AddSelector(TEXT("Vehicles"), TEXT("Other vehicles in this layout; takes effect when the crash is rebuilt"),
+		[ShownTraffic]() { return FString::Printf(TEXT("%d"), ShownTraffic().Vehicles); },
+		[ShownTraffic, SetTraffic, ShownPreset](int32 Direction)
+		{
+			VDS::LayoutSettings Settings = ShownTraffic();
+			Settings.Vehicles = VDS::StepVehicleCount(UVDSChallengeSubsystem::GetLayoutIndex(ShownPreset()), Settings.Vehicles, Direction);
+			SetTraffic(Settings, false);
+		});
+	AddAction(TEXT("Standard traffic"), TEXT("Restores this layout's standard speed and number"), [SetTraffic, ShownPreset]()
+	{
+		SetTraffic(VDS::GetStandardSettings(UVDSChallengeSubsystem::GetLayoutIndex(ShownPreset())), true);
+	});
 
 	const auto ShownHero = [this, WeakArena]()
 	{
@@ -396,10 +443,6 @@ void SVDSPauseMenu::BuildSetupRows()
 		{
 			WeakArena->ApplyTimeOfDay(static_cast<EVDSTimeOfDay>(Wrap(static_cast<int32>(WeakArena->ActiveTimeOfDay) + Direction, 4)));
 		});
-
-	AddSelector(TEXT("Traffic speed"), TEXT("Cruising speed of the other vehicles"),
-		[WeakArena]() { return FString::Printf(TEXT("%.0f km/h"), WeakArena->StagedTrafficSpeedMps * 3.6f); },
-		[WeakArena](int32 Direction) { WeakArena->AdjustTrafficSpeedMps(3.0f * Direction); });
 
 	AddSelector(TEXT("Automatic slow motion"), TEXT("Slows time on a heavy impact"),
 		[this]() { return FString(Owner->bAutoImpactSlowMo ? TEXT("On") : TEXT("Off")); },
@@ -645,7 +688,9 @@ void SVDSPauseMenu::BuildCreditsRows()
 	}
 	AddText(EKind::Header, TEXT("Game"));
 	AddText(EKind::Info, TEXT("Pileup Lab"), TEXT("(c) 2026 Hector Fitch"));
-	AddText(EKind::Info, TEXT("Sound effects"), TEXT("Original, made for this game"));
+	AddText(EKind::Info, TEXT("Sound effects"),
+		TEXT("Made for this game, partly from Freesound recordings (CC0) by squareal, magnuswaker, SamsterBirdies, felix.blume, unfa, mgamabile, RutgerMuller, BehanSean, audible-edge and romanholtwick"));
+	AddText(EKind::Info, TEXT("Smoke and fire pictures"), TEXT("Unity Labs Paris, VFX image sequences (CC0)"));
 	AddText(EKind::Header, TEXT("Epic Games and Fab"));
 	AddText(EKind::Info, TEXT("Unreal Engine"),
 		TEXT("Pileup Lab uses Unreal(R) Engine. Unreal(R) is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere. Unreal(R) Engine, Copyright 1998 - 2026, Epic Games, Inc. All rights reserved."));
@@ -678,14 +723,17 @@ void SVDSPauseMenu::BuildControlsRows()
 		{ TEXT("N"), TEXT("Runaway convoy wave") },
 		{ TEXT("T"), TEXT("Slow motion") },
 		{ TEXT("K"), TEXT("Automatic slow motion on or off") },
-		{ TEXT("R"), TEXT("Reset the crash") },
+		{ TEXT("R"), TEXT("Reset the crash, or retry the run") },
+		{ TEXT("B"), TEXT("Blast (game modes)") },
 		{ TEXT("Setup"), nullptr },
 		{ TEXT("Enter / F1 / Tab"), TEXT("Switch between staging and driving") },
+		{ TEXT("M"), TEXT("Next game mode") },
 		{ TEXT("G"), TEXT("Next crash layout") },
 		{ TEXT("H"), TEXT("Next vehicle for you") },
 		{ TEXT("E"), TEXT("Next weather") },
 		{ TEXT("L"), TEXT("Next time of day") },
 		{ TEXT("[ and ]"), TEXT("Traffic speed") },
+		{ TEXT(", and ."), TEXT("Fewer or more vehicles (staging)") },
 		{ TEXT("Staging and spectator"), nullptr },
 		{ TEXT("W A S D, mouse"), TEXT("Fly and look") },
 		{ TEXT("Space / Left Ctrl"), TEXT("Up / down") },
@@ -694,7 +742,7 @@ void SVDSPauseMenu::BuildControlsRows()
 		{ TEXT("Left / right mouse"), TEXT("Place / delete (staging)") },
 		{ TEXT("Wheel, Q, Z"), TEXT("Rotate (staging)") },
 		{ TEXT("Files and menu"), nullptr },
-		{ TEXT("F5 / F9"), TEXT("Save / load the layout") },
+		{ TEXT("F5 / F9"), TEXT("Save (staging) / load the scene") },
 		{ TEXT("F6 / F7"), TEXT("Record / play a replay") },
 		{ TEXT("Esc / P"), TEXT("Pause menu") },
 		{ TEXT("Gamepad"), nullptr },
@@ -702,6 +750,7 @@ void SVDSPauseMenu::BuildControlsRows()
 		{ TEXT("Left stick"), TEXT("Steer; press for nitro") },
 		{ TEXT("A"), TEXT("Handbrake") },
 		{ TEXT("B"), TEXT("Spectator camera") },
+		{ TEXT("X"), TEXT("Blast (game modes)") },
 		{ TEXT("Y"), TEXT("Change camera") },
 		{ TEXT("View / Back"), TEXT("Switch between staging and driving") },
 		{ TEXT("Start / Menu"), TEXT("Pause menu") },

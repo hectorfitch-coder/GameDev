@@ -17,6 +17,32 @@
 #include "UnrealClient.h"
 #include "UnrealEngine.h"
 
+void UVDSPlayerSettings::GetLayoutChoice(int32 Layout, VDS::LayoutSettings& InOut) const
+{
+	const FString Key = FString::Printf(TEXT("%d="), Layout);
+	for (const FString& Entry : LayoutChoices)
+	{
+		FString Speed, Vehicles;
+		if (Entry.StartsWith(Key) && Entry.RightChop(Key.Len()).Split(TEXT(","), &Speed, &Vehicles))
+		{
+			InOut.SpeedKmh = FCString::Atof(*Speed);
+			InOut.Vehicles = FCString::Atoi(*Vehicles);
+			return;
+		}
+	}
+}
+
+void UVDSPlayerSettings::SetLayoutChoice(int32 Layout, const VDS::LayoutSettings& Choice)
+{
+	const FString Key = FString::Printf(TEXT("%d="), Layout);
+	LayoutChoices.RemoveAll([&Key](const FString& Entry) { return Entry.StartsWith(Key); });
+	const VDS::LayoutSettings Standard = VDS::GetStandardSettings(Layout);
+	if (Choice.SpeedKmh != Standard.SpeedKmh || Choice.Vehicles != Standard.Vehicles)
+	{
+		LayoutChoices.Add(Key + FString::Printf(TEXT("%.0f,%d"), Choice.SpeedKmh, Choice.Vehicles));
+	}
+}
+
 UVDSPlayerSettings* UVDSPlayerSettings::Get()
 {
 	static bool bLoaded = false;

@@ -1,13 +1,37 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/CrashFeedback.h"
 #include "GameFramework/Actor.h"
+#include "Subsystems/WorldSubsystem.h"
 #include "VDSDebrisPiece.generated.h"
 
 class UBoxComponent;
 class UPhysicalMaterial;
 class UProceduralMeshComponent;
 struct FVDSCutSection;
+class AVDSDebrisPiece;
+
+/** Keeps the number of loose pieces being simulated down, without searching the world for them. */
+UCLASS()
+class VDSVEHICLES_API UVDSDebrisSubsystem : public UWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	void Register(AVDSDebrisPiece* Piece);
+	void Unregister(AVDSDebrisPiece* Piece);
+
+private:
+	static constexpr int32 MaxSimulating = 150;
+
+	/** Notes which pieces are moving and stops the ones over the limit. */
+	void Sweep();
+
+	TArray<TWeakObjectPtr<AVDSDebrisPiece>> Pieces;
+	FTimerHandle SweepTimer;
+	uint32 NextSequence = 0;
+};
 
 /**
  * Lightweight physics-simulated debris: a part broken off a vehicle (made from that vehicle's
@@ -74,11 +98,40 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	friend class UVDSDebrisSubsystem;
+
+	bool IsTouchingVehicle() const;
+	/** Stops simulating: left lying if it is near the ground, removed if it is in the air. */
+	void RetireFromPhysics();
+
 	void SetUpBody(const FVector& HalfExtentsCm, float MassKg, const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec);
 	void CollideOnceClear();
 	void BuildShardMesh(float RadiusCm, float HalfThicknessCm, const FLinearColor& Colour);
 	void BuildCylinderMesh(float RadiusCm, float WidthCm, const FLinearColor& Colour, int32 Segments = 12);
 	void ApplyDefaultMaterial();
+	/** Reports hits for a while, so that a loose part can be heard landing. */
+	void ListenForLanding(bool bInWheel, bool bInSheetMetal, bool bAtRest = false);
+	void StartListenTimer();
+	void StopListeningForLanding();
+
+	UFUNCTION()
+	void HandleLandingHit(
+		UPrimitiveComponent* HitComponent,
+		AActor* OtherActor,
+		UPrimitiveComponent* OtherComp,
+		FVector NormalImpulse,
+		const FHitResult& Hit);
+
+	VDS::ImpactGate LandingGate{ 0.8f };
+	FTimerHandle ListenTimer;
+	bool bLandsAsWheel = false;
+	bool bSparksOnLanding = false;
+	/** Set for a drum standing still, which may wait a long time to be hit. */
+	bool bTimeFromFirstHit = false;
+	bool bIsShard = false;
+	/** Order of making, and when it last moved faster than 1 m/s, for UVDSDebrisSubsystem. */
+	uint32 Sequence = 0;
+	double LastFastSeconds = -1000.0;
 
 	FTimerHandle ClearanceTimer;
 	int32 ClearanceChecksLeft = 0;
