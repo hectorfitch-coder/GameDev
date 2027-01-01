@@ -132,6 +132,8 @@ void AVDSSandboxHUD::DrawHUD()
 	const UVDSChallengeSubsystem* Challenge = World ? World->GetSubsystem<UVDSChallengeSubsystem>() : nullptr;
 	const bool bMode = Challenge && Challenge->IsModeActive();
 	const bool bStaging = PC && PC->bInStagingMode;
+	// During a run only what the player acts on is shown.
+	const bool bRunOnly = bMode && !bStaging && Challenge->GetRun().IsRunning();
 	const float BarW = Canvas->ClipX - 2.0f * Margin;
 
 	// Building and measuring the text is the costly part, so the rows are kept: built again ten times a second, and at
@@ -165,7 +167,7 @@ void AVDSSandboxHUD::DrawHUD()
 			else if (PC->bInSpectatorMode) PhaseStr = TEXT("SPECTATOR / PHYSICS");
 			else if (UGameplayStatics::IsGamePaused(World)) PhaseStr = TEXT("PAUSED");
 		}
-		AddStatus(FString::Printf(TEXT("Phase: %s"), *PhaseStr), FLinearColor::White);
+		if (!bRunOnly) AddStatus(FString::Printf(TEXT("Phase: %s"), *PhaseStr), FLinearColor::White);
 
 		float SpeedKmh = 0.0f;
 		float DamagePct = 0.0f;
@@ -218,11 +220,14 @@ void AVDSSandboxHUD::DrawHUD()
 			default: WeatherStr = TEXT("Clear"); break;
 			}
 		}
-		AddStatus(FString::Printf(TEXT("Preset: %s"), *PresetStr), FLinearColor(0.95f, 0.86f, 0.56f));
-		AddStatus(FString::Printf(TEXT("Veh: %d | Props: %d | %s"), VehCount, PropCount, *CamStr), FLinearColor(0.82f, 0.85f, 0.90f));
-		AddStatus(FString::Printf(TEXT("%s / %s (%.2f) | %.2fx"), *ToDStr, *WeatherStr, Friction, UGameplayStatics::GetGlobalTimeDilation(World)), FLinearColor(0.82f, 0.85f, 0.90f));
+		if (!bRunOnly)
+		{
+			AddStatus(FString::Printf(TEXT("Preset: %s"), *PresetStr), FLinearColor(0.95f, 0.86f, 0.56f));
+			AddStatus(FString::Printf(TEXT("Veh: %d | Props: %d | %s"), VehCount, PropCount, *CamStr), FLinearColor(0.82f, 0.85f, 0.90f));
+			AddStatus(FString::Printf(TEXT("%s / %s (%.2f) | %.2fx"), *ToDStr, *WeatherStr, Friction, UGameplayStatics::GetGlobalTimeDilation(World)), FLinearColor(0.82f, 0.85f, 0.90f));
+		}
 		AddStatus(MechStr, MechCol);
-		AddStatus(FString::Printf(TEXT("Auto Slow-Mo [K]: %s"), (PC && PC->bAutoImpactSlowMo) ? TEXT("ON") : TEXT("OFF")), MechCol);
+		if (!bRunOnly) AddStatus(FString::Printf(TEXT("Auto Slow-Mo [K]: %s"), (PC && PC->bAutoImpactSlowMo) ? TEXT("ON") : TEXT("OFF")), MechCol);
 		// Shown only in the DLSS build: the normal build has no plugin to report on.
 		const VDSDLSS::FStatus& DLSS = VDSDLSS::GetStatus();
 		const FLinearColor ActiveCol(0.46f, 0.73f, 0.0f);
@@ -404,20 +409,23 @@ void AVDSSandboxHUD::DrawHUD()
 			AddResult(TEXT("R Retry  |  M Mode  |  Tab Staging"), FLinearColor(0.48f, 1.0f, 0.58f));
 		}
 
-		// --- Context-aware bottom key bar: two lines, Esc Menu first ---
+		// --- Context-aware bottom key bar: two lines, Esc Menu first. It goes 12 seconds into a run; the menu lists the keys too. ---
 		const FLinearColor BarColor(0.88f, 0.90f, 0.94f);
 		BarRows.Reset();
-		AddRow(*this, BarRows, bStaging
-			? TEXT("Esc Menu  |  Enter/Tab Start Driving  |  WASD/Space/Ctrl Fly  |  1-5 Vehicles  |  6 Ramp  |  7 Blockade  |  8 Drums")
-			: TEXT("Esc Menu  |  WASD Drive  |  Shift Nitro  |  Space Handbrake  |  C Camera  |  V Spectator  |  Tab Staging"),
-			BarColor, Font, BarW - 2.0f * Pad);
-		AddRow(*this, BarRows, bStaging
-			? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] Speed  |  , . Vehicles  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F5/F9 Save/Load")
-			: bMode && (Challenge->GetMode() == VDS::ChallengeMode::SetPiece || Challenge->GetRun().IsFinalSettle())
-				? TEXT("R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
-			: bMode ? TEXT("B Blast  |  R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
-			: TEXT("N Wave  |  T Slow-Mo  |  R Reset  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F9 Load  |  F6/F7 Replay"),
-			BarColor, Font, BarW - 2.0f * Pad);
+		if (!bRunOnly || Challenge->GetRun().GetElapsed() < 12.0f)
+		{
+			AddRow(*this, BarRows, bStaging
+				? TEXT("Esc Menu  |  Enter/Tab Start Driving  |  WASD/Space/Ctrl Fly  |  1-5 Vehicles  |  6 Ramp  |  7 Blockade  |  8 Drums")
+				: TEXT("Esc Menu  |  WASD Drive  |  Shift Nitro  |  Space Handbrake  |  C Camera  |  V Spectator  |  Tab Staging"),
+				BarColor, Font, BarW - 2.0f * Pad);
+			AddRow(*this, BarRows, bStaging
+				? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] Speed  |  , . Vehicles  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F5/F9 Save/Load")
+				: bMode && (Challenge->GetMode() == VDS::ChallengeMode::SetPiece || Challenge->GetRun().IsFinalSettle())
+					? TEXT("R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
+				: bMode ? TEXT("B Blast  |  R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
+				: TEXT("N Wave  |  T Slow-Mo  |  R Reset  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F9 Load  |  F6/F7 Replay"),
+				BarColor, Font, BarW - 2.0f * Pad);
+		}
 
 		// --- FPS counter, over the last half second ---
 		FpsRows.Reset();
@@ -465,7 +473,9 @@ void AVDSSandboxHUD::DrawHUD()
 	}
 
 	const float BarH = RowsSize(BarRows, RowGap).Y + 2.0f * Pad;
-	DrawRows(BarRows, Margin, Canvas->ClipY - Margin - BarH, BarW, FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), true);
+	const bool bBar = BarRows.Num() > 0;
+	if (bBar) DrawRows(BarRows, Margin, Canvas->ClipY - Margin - BarH, BarW, FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), true);
+	const float Bottom = Canvas->ClipY - Margin - (bBar ? BarH + Margin : 0.0f);
 
 	// --- The marked vehicle: a pointer over it, or an arrow at the screen's edge ---
 	const AVDSDestructibleVehicle* Marked = bMode ? Challenge->GetMarkedVehicle() : nullptr;
@@ -485,7 +495,7 @@ void AVDSSandboxHUD::DrawHUD()
 
 		const float EdgeX = 40.0f * S;
 		const float EdgeTop = 40.0f * S;
-		const float EdgeBottom = Canvas->ClipY - BarH - 2.0f * Margin - 20.0f * S;
+		const float EdgeBottom = Bottom - 20.0f * S;
 		FVector2f Tip(0.0f, 0.0f);
 		bool bOnScreen = false;
 		if (Seen.X > 1.0)
@@ -545,6 +555,6 @@ void AVDSSandboxHUD::DrawHUD()
 	if (FpsRows.Num() > 0)
 	{
 		const FVector2f FpsSize = RowsSize(FpsRows, RowGap) + FVector2f(2.0f * Pad, 2.0f * Pad);
-		DrawRows(FpsRows, Canvas->ClipX - Margin - FpsSize.X, Canvas->ClipY - 2.0f * Margin - BarH - FpsSize.Y, FpsSize.X, FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), true);
+		DrawRows(FpsRows, Canvas->ClipX - Margin - FpsSize.X, Bottom - FpsSize.Y, FpsSize.X, FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), true);
 	}
 }
