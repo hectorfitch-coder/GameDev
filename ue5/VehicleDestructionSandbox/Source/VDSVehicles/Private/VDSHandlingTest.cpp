@@ -159,7 +159,10 @@ bool UVDSHandlingTestSubsystem::Drive(const FRun& Run, float DeltaTime)
 		StartAt = Car->GetActorLocation();
 		StartYaw = static_cast<float>(Car->GetActorRotation().Yaw);
 		const float Kmh = Run.Test == ETest::Launch ? 0.0f : (Run.Test == ETest::Turn || Run.Test == ETest::Handbrake ? 80.0f : 100.0f);
-		Box->SetPhysicsLinearVelocity(Car->GetActorForwardVector() * (Kmh / 0.036f));
+		// ResetVehicle tells the destructible SUV about the sudden speed, or it would take it for a crash.
+		const float Road = Car->RoadFrictionMultiplier;
+		Car->ResetVehicle(Car->GetActorTransform(), Kmh / 3.6f, Run.Category, false);
+		Car->RoadFrictionMultiplier = Road;
 		LastCourse = StartYaw;
 		return false;
 	}

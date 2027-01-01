@@ -265,6 +265,16 @@ int main()
 		std::printf("Knocked %2.0f d sideways at 80 km/h, hands off: straight after %.1f s\n", Spun, Last);
 		Check(Last < 2.5f, "recovers from a knock");
 	}
+	// Damaged or oily wheels: it runs wide, and only loses its back end if the back has lost its grip.
+	for (int Case = 0; Case < 3; ++Case)
+	{
+		static const char* What[] = { "every tyre blown", "one front tyre blown", "one back tyre blown" };
+		Sim S;
+		for (int i = 0; i < 4; ++i) if (Case == 0 || i == (Case == 1 ? 0 : 2)) S.Wheels[i].SurfaceScale = 0.45f;
+		const Turn T = HoldTurn(S, 80);
+		std::printf("80 km/h turn, %s: %.2f g, drift %.0f d\n", What[Case], T.SteadyG, T.PeakDrift);
+		Check(T.PeakDrift < (Case == 2 ? 20.0f : 8.0f), "stability control allows for lost grip");
+	}
 	{
 		// Parked, and crawling back and forth.
 		Sim S;

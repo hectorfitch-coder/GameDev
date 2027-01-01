@@ -349,6 +349,9 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 	Vehicle->ThrottleInput = Throttle;
 	Vehicle->SteerInput = bStop ? 0.0f : Steer;
 	Vehicle->bHandbrake = bStop;
+	// The handbrake alone takes a long way to stop a fast car.
+	const FVector Going = Vehicle->GetVelocity();
+	if (bStop && FVector::DotProduct(Going, Vehicle->GetActorForwardVector()) > 300.0) Vehicle->ThrottleInput = -1.0f;
 	Vehicle->bBoost = false;
 
 	if ((Bot.Driver == FVDSModeBot::EDriver::Human || Bot.Driver == FVDSModeBot::EDriver::Aim) && Run.GetBlastsHeld() > 0)

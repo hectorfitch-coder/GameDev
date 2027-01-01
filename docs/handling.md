@@ -5,11 +5,11 @@ Code: `Core/CarHandling` (plain C++), called from `AVDSDestructibleVehicle::Driv
 - **Steering** turns the front wheels. Full steering is limited by speed, so a held key asks for about 95% of the grip and no more. Keys are smoothed inside the car.
 - **Tyres** grip in proportion to slip up to 6 degrees, then lose 17% in a full slide. Dry-road peak: car 1.0 g, SUV 0.9, van 0.8, bus and lorry 0.6. Rain and oil scale it. Grip rises 20% between 80 and 200 km/h.
 - **Stability control** nudges the car towards the turn the front wheels ask for. It works within the grip there is.
-- **Brakes:** S brakes, then reverses, up to about 60 km/h. Space locks the back wheels, for a slide that is caught again after you let go.
+- **Brakes:** S brakes, then reverses, up to about 45 km/h. Space locks the back wheels, for a slide that is caught again after you let go.
 - **Acceleration and nitro** are the same as before.
 - **Frame rate:** the forces are worked out in 4 ms steps within each frame, so the car drives the same from 20 to 120 fps.
 
-Before this, steering was a twist of up to about 180 degrees a second on the whole body, and the front wheels only looked as if they turned. `vds.Handling 0` brings that back for comparison.
+Before this, steering was a twist of up to about 180 degrees a second on the whole body, and the front wheels only looked as if they turned. `vds.Handling 0` brings that back for comparison. The `aim` test bot always reckons with the new handling, so do not compare its scores with it off.
 
 ## Tests
 

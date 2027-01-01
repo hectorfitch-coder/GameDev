@@ -17,6 +17,7 @@ $Sources = @(
     "$CoreSrc\DeformationLattice.cpp",
     "$CoreSrc\ChainReactionScorer.cpp",
     "$CoreSrc\BotAim.cpp",
+    "$CoreSrc\CarHandling.cpp",
     "$CoreSrc\ChallengeRules.cpp",
     "$CoreSrc\TrafficLayout.cpp",
     "$CoreSrc\Scenery.cpp",

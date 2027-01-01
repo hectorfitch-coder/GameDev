@@ -77,7 +77,14 @@ namespace VDS
 		float Vy = Motion.Right;
 		float Yaw = Motion.YawRate;
 		int Grounded = 0;
-		for (const CarWheel& W : Wheels) Grounded += W.bGrounded ? 1 : 0;
+		float Hold = 0.0f; // share of full grip left, with wheels in the air, on oil or without a tyre
+		for (const CarWheel& W : Wheels)
+		{
+			if (!W.bGrounded) continue;
+			++Grounded;
+			Hold += std::clamp(W.LoadShare, 0.0f, 0.4f) * W.SurfaceScale;
+		}
+		Hold = std::min(1.0f, Hold);
 
 		for (int Step = 0; Step < Steps; ++Step)
 		{
@@ -167,12 +174,12 @@ namespace VDS
 			if (Grounded >= 3 && Speed > 300.0f)
 			{
 				const float Ask = Vx * std::tan(State.SteerRad) / Spec.WheelBaseCm;
-				const float Most = Corner / std::max(Speed, 300.0f);
+				const float Most = Hold * Corner / std::max(Speed, 300.0f);
 				float Error = std::clamp(Ask, -Most, Most) - Yaw;
 				// In a handbrake turn it only stops the car from going right round.
 				const float Angle = std::fabs(std::atan2(Vy, std::fabs(Vx)));
 				const float Help = 1.0f - State.HandbrakeSlide * (1.0f - std::clamp((Angle - 25.0f * Rad) / (20.0f * Rad), 0.0f, 1.0f));
-				const float Limit = 0.35f * Spec.MassKg * Corner * Spec.WheelBaseCm * 0.5f;
+				const float Limit = Hold * 0.35f * Spec.MassKg * Corner * Spec.WheelBaseCm * 0.5f;
 				const float Torque = std::clamp(Error * 7.0f * Spec.YawInertia, -Limit, Limit) * Help;
 				Out.YawTorque += Torque / static_cast<float>(Steps);
 				SumTurn += Torque;
