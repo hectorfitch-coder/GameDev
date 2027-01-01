@@ -1214,9 +1214,15 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 	static TSet<int32> KnownBodies;
 	bool bKnown = false;
 	KnownBodies.Add(GetBodyPatternKey(), &bKnown);
-	if (!bKnown && bIntactBodyShown)
+	if (bIntactBodyShown)
 	{
-		PreparePipelines({ BodyAsset, GlassAsset, WheelFLAsset, WheelRLAsset });
+		static TSet<int32> Prepared;
+		bool bPrepared = false;
+		Prepared.Add(GetBodyPatternKey(), &bPrepared);
+		if (!bPrepared)
+		{
+			PreparePipelines({ BodyAsset, GlassAsset, WheelFLAsset, WheelRLAsset });
+		}
 	}
 	if ((!bIntactBodyShown || !bKnown || !bAIControlled) && !BuildDeformableBody())
 	{
