@@ -26,6 +26,8 @@ public:
 	virtual TStatId GetStatId() const override;
 
 	static const TCHAR* GetModeName(VDS::ChallengeMode InMode);
+	/** What the player is there to do, in one line. Empty in free play. */
+	static FString GetModeGoal(const VDS::ChallengeSpec& Spec);
 	static int32 GetLayoutIndex(EVDSCrashPreset Preset);
 	/** Preset if the mode supports it, else the first layout that does. */
 	static EVDSCrashPreset GetSupportedPreset(VDS::ChallengeMode InMode, EVDSCrashPreset Preset);

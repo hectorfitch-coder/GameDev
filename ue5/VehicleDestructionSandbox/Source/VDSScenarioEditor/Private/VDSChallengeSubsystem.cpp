@@ -91,6 +91,18 @@ const TCHAR* UVDSChallengeSubsystem::GetModeName(VDS::ChallengeMode InMode)
 	}
 }
 
+FString UVDSChallengeSubsystem::GetModeGoal(const VDS::ChallengeSpec& Spec)
+{
+	switch (Spec.Mode)
+	{
+	case VDS::ChallengeMode::PileUp: return TEXT("Goal: the most damage from one crash");
+	case VDS::ChallengeMode::RushHour: return FString::Printf(TEXT("Goal: the most damage in %.0f s"), Spec.DriveSeconds);
+	case VDS::ChallengeMode::Roadblock: return FString::Printf(TEXT("Goal: block the road before %d vehicles get past"), Spec.EscapesAllowed);
+	case VDS::ChallengeMode::SetPiece: return TEXT("Goal: the most damage from a chain you start. Vehicles you touch don't score");
+	default: return FString();
+	}
+}
+
 int32 UVDSChallengeSubsystem::GetLayoutIndex(EVDSCrashPreset Preset)
 {
 	return AVDSSandboxPlayerController::PresetOrder().Find(Preset);

@@ -332,6 +332,7 @@ void AVDSSandboxHUD::DrawHUD()
 						Budget - Arena->GetPlacedCost(), Budget, VDS::SetPieceCost(static_cast<int32>(PC->SelectedBrush)));
 				}
 				AddBanner(ModeLine, TitleColor);
+				AddBanner(UVDSChallengeSubsystem::GetModeGoal(VDS::GetChallengeSpec(Challenge->GetMode(), UVDSChallengeSubsystem::GetLayoutIndex(Arena->ActivePreset))), FLinearColor::White);
 			}
 		}
 		else if (bMode)
@@ -342,7 +343,9 @@ void AVDSSandboxHUD::DrawHUD()
 			{
 				const VDS::ChallengeSpec& Spec = Run.GetSpec();
 				AddRow(*this, BannerRows, FString(UVDSChallengeSubsystem::GetModeName(Challenge->GetMode())).ToUpper(), TitleColor, TitleFont, BannerMaxText);
-				AddBanner(FString::Printf(TEXT("Score: %s | Wrecks: %d"), *Money(Run.GetScore()), Run.GetWrecks()), FLinearColor::White);
+				// Nothing has scored before the first crash, so the goal goes there.
+				if (Run.GetState() == VDS::ChallengeState::Ready) AddBanner(UVDSChallengeSubsystem::GetModeGoal(Spec), FLinearColor::White);
+				else AddBanner(FString::Printf(TEXT("Score: %s | Wrecks: %d"), *Money(Run.GetScore()), Run.GetWrecks()), FLinearColor::White);
 				FString RunLine;
 				if (Run.IsFinalSettle()) RunLine = TEXT("Time is up");
 				else if (Spec.DriveSeconds > 0.0f) RunLine = FString::Printf(TEXT("Time left: %.0f s"), FMath::CeilToFloat(Run.GetTimeLeft()));
