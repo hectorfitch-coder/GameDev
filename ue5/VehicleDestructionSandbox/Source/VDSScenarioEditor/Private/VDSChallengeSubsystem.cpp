@@ -1,4 +1,5 @@
 #include "VDSChallengeSubsystem.h"
+#include "VDSCrashFXSubsystem.h"
 #include "VDSCrashProp.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
@@ -184,6 +185,9 @@ void UVDSChallengeSubsystem::ClearRun()
 	bLayoutAsShipped = true;
 	bNewBest = false;
 	bResultRecorded = false;
+	CuedBlasts = 0;
+	CuedSecond = 0;
+	bCuedTarget = false;
 }
 
 void UVDSChallengeSubsystem::Tick(float DeltaTime)
@@ -222,6 +226,7 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 		}
 		Run.Tick(DeltaTime, Facts);
 		if (Run.ConsumeFinalBlast()) FireBlast();
+		PlayCues();
 	}
 	if (Run.IsInvolved() && Arena.IsValid()) Arena->ReleaseHeldTraffic();
 	if (Run.GetState() == VDS::ChallengeState::Finished && !bResultRecorded) RecordResult();
@@ -354,9 +359,32 @@ double UVDSChallengeSubsystem::GetBestScore() const
 	return 0.0;
 }
 
+void UVDSChallengeSubsystem::PlayCues()
+{
+	UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>();
+	if (!FX) return;
+	if (Run.IsTargetWrecked() && !bCuedTarget) FX->PlayUICue(EVDSUICue::TargetHit);
+	bCuedTarget = Run.IsTargetWrecked();
+	if (Run.GetBlastsHeld() > CuedBlasts) FX->PlayUICue(EVDSUICue::BlastReady);
+	CuedBlasts = Run.GetBlastsHeld();
+
+	// The last five seconds to drive, or to crash at all.
+	const int32 Second = Run.IsFinalSettle() ? 0 : FMath::CeilToInt32(Run.GetTimeLeft());
+	const bool bCounts = Run.GetState() == VDS::ChallengeState::Ready || Run.GetSpec().DriveSeconds > 0.0f;
+	if (bCounts && Second >= 1 && Second <= 5 && Second != CuedSecond) FX->PlayUICue(EVDSUICue::CountdownTick);
+	CuedSecond = Second;
+}
+
 void UVDSChallengeSubsystem::RecordResult()
 {
 	bResultRecorded = true;
+	if (UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>())
+	{
+		// No medal sound for a run that cannot win one, as the results say.
+		const bool bMedal = bStandardSettings && bLayoutAsShipped;
+		const int32 Medal = bMedal ? static_cast<int32>(Run.GetMedal()) : 0;
+		FX->PlayUICue(static_cast<EVDSUICue>(static_cast<int32>(EVDSUICue::ResultNone) + Medal));
+	}
 	if (!bSaveBestScores || !bStandardSettings || !bLayoutAsShipped || Run.GetScore() <= GetBestScore()) return;
 
 	const FString Key = GetBestKey();

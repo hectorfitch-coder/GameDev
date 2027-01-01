@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Writes facade.png, the tileable wall of the far-off towers: 8 by 8 windows of concrete and dark glass.
+"""Writes facade.png, the tileable wall of the far-off towers: 32 by 32 windows of concrete and dark glass.
 
-Alpha marks the lit windows. About a third are lit, spread so that the small mipmaps average to an even tone.
+Alpha is how brightly a window is lit. The colours hardly show which are, so that by day the wall looks even.
 Run: python make_facade.py   (writes beside this script)
 """
 
@@ -10,27 +10,32 @@ import random
 import struct
 import zlib
 
-WINDOWS = 8
-CELL = 64
+WINDOWS = 32
+CELL = 32
 SIZE = WINDOWS * CELL
-MULLION = 6    # concrete at each side of a window
-SLAB = 11      # and above and below it
+MULLION = 3    # concrete at each side of a window
+SLAB = 6      # and above and below it
 # Unreal's import replaces the colour of fully clear pixels, so unlit pixels keep a little alpha.
 UNLIT = 4
 
 CONCRETE = (128, 123, 114)
 GLASS = (34, 46, 60)
-WARM = (132, 108, 74)
+LIT_GLASS = (44, 52, 60)
 
 
 def lit_windows(rng):
-    """One lit window in every block of two by two, and a second in five of the sixteen blocks."""
-    blocks = [(x, y) for y in range(0, WINDOWS, 2) for x in range(0, WINDOWS, 2)]
-    doubled = set(rng.sample(blocks, 5))
-    lit = set()
-    for x, y in blocks:
-        cells = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)]
-        lit.update(rng.sample(cells, 2 if (x, y) in doubled else 1))
+    """How brightly each lit window glows, 0 to 1. Offices are lit in runs along a floor, and some floors not at all."""
+    lit = {}
+    for y in range(WINDOWS):
+        share = rng.choice((0.0, 0.08, 0.15, 0.15, 0.25, 0.4))
+        x = 0
+        while x < WINDOWS:
+            run = rng.randint(1, 4)
+            if rng.random() < share:
+                glow = rng.uniform(0.35, 1.0)
+                for along in range(x, min(x + run, WINDOWS)):
+                    lit[(along, y)] = min(1.0, glow * rng.uniform(0.85, 1.1))
+            x += run
     return lit
 
 
@@ -50,12 +55,12 @@ def picture():
             wx, cx = divmod(px, CELL)
             glass = MULLION <= cx < CELL - MULLION and SLAB <= cy < CELL - SLAB
             # A thin frame down the middle of each window.
-            frame = glass and abs(cx - CELL // 2) < 2
+            frame = glass and abs(cx - CELL // 2) < 1
             alpha = UNLIT
             if glass and not frame:
                 if (wx, wy) in lit:
-                    colour = shade(WARM, tone[(wx, wy)] * 2)
-                    alpha = 255
+                    colour = shade(LIT_GLASS, tone[(wx, wy)])
+                    alpha = max(UNLIT, round(255 * lit[(wx, wy)]))
                 else:
                     colour = shade(GLASS, tone[(wx, wy)])
             else:

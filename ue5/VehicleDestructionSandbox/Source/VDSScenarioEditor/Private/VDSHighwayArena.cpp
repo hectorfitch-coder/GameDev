@@ -1576,7 +1576,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			// Each tower has its own shade of the wall and starts it at its own window.
 			UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Facade, this);
 			Material->SetVectorParameterValue(TEXT("Tint"), FacadeTints[Index % static_cast<int32>(UE_ARRAY_COUNT(FacadeTints))]);
-			Material->SetVectorParameterValue(TEXT("Offset"), FLinearColor((Index * 3 % 8) / 8.0f, ((Index * 5 + Index / 8) % 8) / 8.0f, 0.0f));
+			Material->SetVectorParameterValue(TEXT("Offset"), FLinearColor((Index * 11 % 32) / 32.0f, ((Index * 13 + Index / 32) % 32) / 32.0f, 0.0f));
 			Material->SetScalarParameterValue(TEXT("Glow"), FacadeGlow);
 			Box->SetMaterial(0, Material);
 			FacadeMaterials.Add(Material);
@@ -3180,18 +3180,23 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 	}
 	// More sky light by day, so that shaded cars and barriers keep their colour. Dusk and night stay as dark as they are.
 	SkyFillApplied = CVarVDSSkyFill.GetValueOnGameThread();
+	// The extra light comes from a blue sky, so it is warmed, or what is in shade turns blue.
+	FLinearColor SkyColour = FLinearColor::White;
 	if (ActiveTimeOfDay == EVDSTimeOfDay::Noon)
 	{
+		SkyColour = FLinearColor(1.0f, 0.88f, 0.74f);
 		SkyIntensity *= 2.0f * FMath::Max(0.0f, SkyFillApplied);
 	}
 	else if (ActiveTimeOfDay == EVDSTimeOfDay::GoldenHour)
 	{
+		SkyColour = FLinearColor(1.0f, 0.94f, 0.86f);
 		SkyIntensity *= 3.0f * FMath::Max(0.0f, SkyFillApplied);
 	}
 	if (SkyLight.IsValid())
 	{
 		SkyLight->GetLightComponent()->SetRealTimeCapture(CVarVDSRealTimeSky.GetValueOnGameThread() != 0);
 		SkyLight->GetLightComponent()->SetIntensity(SkyIntensity);
+		SkyLight->GetLightComponent()->SetLightColor(SkyColour);
 		SkyLight->GetLightComponent()->RecaptureSky();
 	}
 	if (HeightFog.IsValid() && HeightFog->GetComponent())

@@ -62,6 +62,8 @@ private:
 	void UpdateRoadblockLine(const AVDSHighwayArena& InArena);
 	void FireBlast();
 	void RecordResult();
+	/** Sounds for what has changed in the run since the last frame. */
+	void PlayCues();
 	void MarkVehicle(const AVDSHighwayArena& InArena);
 	/** "mode:layout=", the start of this run's entry in the saved best scores. */
 	FString GetBestKey() const;
@@ -75,6 +77,9 @@ private:
 	int32 Attempts[VDS::ChallengeLayoutCount] = {};
 	int32 MarkAttempt = 0;
 	TOptional<int32> FixedAttempt;
+	int32 CuedBlasts = 0;
+	int32 CuedSecond = 0;
+	bool bCuedTarget = false;
 	float RunStartYawDeg = 0.0f;
 	float FactsWait = 0.0f;
 	bool bStandardSettings = true;

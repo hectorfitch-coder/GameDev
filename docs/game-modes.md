@@ -39,6 +39,7 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
   heading for a wreck in its path. `LiveCapSeconds` ends a run that never settles.
 - **Blast:** every `WrecksPerBlast` wrecks earns one, up to `MaxBlastsHeld`. `B`, or X on a gamepad, sets it off at the player's car, wrecked or not.
   It throws the car up and towards where the player is steering, or forwards if not steering.
+- **Sounds:** a tick for each of the last five seconds to drive or to crash at all, and one each for a blast earned, the marked vehicle wrecked, and the result.
 - **Results:** medal, score, gap to the next medal, best score, vehicles wrecked, blasts used and why the run ended. The wreck stays visible and the
   camera keeps working. `R` retries, `M` changes mode, `Tab` goes to staging.
 - **Medals:** none, bronze, silver, gold, platinum. Best scores are kept per mode and layout.

@@ -39,7 +39,7 @@ CLIP = 0.33
 MAX_WIDTH_M = 14.4
 FACADE_NAME = "M_VDS_Facade"
 LAMP_NAME = "M_VDS_FarLamp"
-FACADE_TILE_CM = 2800.0  # eight windows each way
+FACADE_TILE_CM = 11200.0  # 32 windows each way
 
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 MAT_LIB = unreal.MaterialEditingLibrary
