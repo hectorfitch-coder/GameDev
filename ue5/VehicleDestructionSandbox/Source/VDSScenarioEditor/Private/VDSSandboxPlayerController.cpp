@@ -1235,7 +1235,7 @@ void AVDSSandboxPlayerController::Blast()
 	UVDSChallengeSubsystem* Challenge = GetChallenge();
 	if (bInStagingMode || !Challenge || !Challenge->IsModeActive()) return;
 	const VDS::ChallengeRun& Run = Challenge->GetRun();
-	if (Run.CanTakeFreshCar())
+	if (Run.GetBlastsHeld() == 0 && Run.CanTakeFreshCar())
 	{
 		if (bInSpectatorMode) SetToast(TEXT("V: back to the car first"));
 		else if (!TakeFreshCar()) SetToast(TEXT("The start is blocked: try again"));

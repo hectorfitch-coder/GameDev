@@ -177,13 +177,13 @@ namespace VDS
 		bool IsChainLive() const { return Spec.ChainSeconds <= 0.0f || (bFinalSettle ? bFinalChain : Elapsed <= ChainUntil); }
 		float GetChainLeft() const { return std::max(0.0f, ChainUntil - Elapsed); }
 		/**
-		 * Whether the player may change to a fresh car: the crash has stopped scoring, there is no blast to start it again,
-		 * and the car they have has met traffic or had FreshCarSeconds to do so.
+		 * Whether the player may change to a fresh car: nothing scores, and the car they have has met traffic or had
+		 * FreshCarSeconds to do so.
 		 */
 		bool CanTakeFreshCar() const
 		{
-			return Spec.ChainSeconds > 0.0f && IsRunning() && bInvolved && !bFinalSettle && !IsChainLive() && BlastsHeld == 0
-				&& (!Contacts.empty() || Elapsed - FreshAt >= FreshCarSeconds);
+			return Spec.ChainSeconds > 0.0f && IsRunning() && bDriven && !bFinalSettle && !IsChainLive()
+				&& ((bInvolved && !Contacts.empty()) || Elapsed - FreshAt >= FreshCarSeconds);
 		}
 		/** The player has a fresh car, which has touched nothing yet. */
 		void NoteFreshCar();
@@ -270,7 +270,7 @@ namespace VDS
 		std::unordered_map<uint32_t, Contact> Contacts;
 		float ShovedAt = -1000.0f;
 		int FreshCars = 0;
-		float FreshAt = -1000.0f;
+		float FreshAt = 0.0f;
 		bool bFinalChain = false; // crashes were scoring when time ran out, and so go on to
 		float LastSpeed = -1.0f; // below zero: not known yet
 		float ChainUntil = -1.0f;

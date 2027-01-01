@@ -2794,8 +2794,8 @@ bool AVDSHighwayArena::FindFreshCarPlace(FVector& OutLocation) const
 	for (int32 Try = 0; Try < 4; ++Try)
 	{
 		VDS::LayoutBox Box = Start;
-		Box.X += static_cast<float>(Back.X) * 600.0f * Try;
-		Box.Y += static_cast<float>(Back.Y) * 600.0f * Try;
+		Box.X += static_cast<float>(Back.X) * 300.0f * Try; // T-Bone's side road ends 12 m behind the start
+		Box.Y += static_cast<float>(Back.Y) * 300.0f * Try;
 		const bool bTaken = SpawnedVehicles.ContainsByPredicate([&](const AVDSDestructibleVehicle* V)
 		{
 			if (!IsValid(V) || V == PlayerVehicle.Get()) return false;
@@ -2804,7 +2804,10 @@ bool AVDSHighwayArena::FindFreshCarPlace(FVector& OutLocation) const
 			V->GetStrikeBox(Body, Half);
 			const VDS::LayoutBox Other{ static_cast<float>(Body.GetLocation().X), static_cast<float>(Body.GetLocation().Y),
 				static_cast<float>(Body.Rotator().Yaw), { static_cast<float>(Half.X), static_cast<float>(Half.Y) } };
-			return VDS::BoxesTouch(Box, Other, 100.0f);
+			return VDS::BoxesTouch(Box, Other, 50.0f);
+		}) || SpawnedProps.ContainsByPredicate([&Box](const AVDSCrashProp* Prop)
+		{
+			return IsValid(Prop) && FVector::Dist2D(Prop->GetActorLocation(), FVector(Box.X, Box.Y, 0.0)) < 450.0;
 		});
 		if (bTaken) continue;
 		OutLocation = FVector(Box.X, Box.Y, 0.0);
@@ -2820,6 +2823,11 @@ AVDSDestructibleVehicle* AVDSHighwayArena::ReplacePlayerVehicle(const FVector& L
 	// The old one first: the destructible SUV changes how physics runs when it is made and when it goes.
 	if (AVDSDestructibleVehicle* Old = PlayerVehicle.Get())
 	{
+		if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+		{
+			TInlineComponentArray<UVDSDriverMeshComponent*> Drivers(Old);
+			for (UVDSDriverMeshComponent* Driver : Drivers) Injury->ForgetDriver(Driver);
+		}
 		SpawnedVehicles.Remove(Old);
 		StoppedAtEnd.Remove(Old);
 		Old->Destroy();

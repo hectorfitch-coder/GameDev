@@ -1212,7 +1212,6 @@ namespace
 			for (uint32_t Id = 1; Id <= 4; ++Id) Damage(Run, Id);
 			const bool bLive = !Run.CanTakeFreshCar();
 			Advance(Run, Chain + 0.5f);
-			const bool bHolding = !Run.CanTakeFreshCar();
 			Run.TryBlast();
 			Advance(Run, Chain + 0.5f);
 			const bool bCan = Run.CanTakeFreshCar();
@@ -1223,8 +1222,13 @@ namespace
 			Run.NoteFreshCar();
 			Run.NoteInput(1.0f, false);
 			Run.NoteContact(1, Driving, {}, Ahead);
-			Check(bLive && bHolding && bCan && bOnce && bMissed && Run.IsChainLive() && Run.GetFreshCars() == 2,
+			Check(bLive && bCan && bOnce && bMissed && Run.IsChainLive() && Run.GetFreshCars() == 2,
 				"A fresh car can be had once nothing scores, and any vehicle it hits counts afresh");
+			VDS::ChallengeRun Wall = DrivenRun(Mode::RushHour, 0);
+			Advance(Wall, 9.0f);
+			const bool bEarly = Wall.CanTakeFreshCar();
+			Advance(Wall, 2.0f);
+			Check(!bEarly && Wall.CanTakeFreshCar() && !StartRun(Mode::PileUp, 0).CanTakeFreshCar(), "So can one in place of a car stuck before it met any traffic");
 			Advance(Run, 90.0f - Run.GetElapsed() - 1.0f);
 			Run.NoteInput(1.0f, false);
 			Run.NoteContact(2, Driving, {}, Ahead);
