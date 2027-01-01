@@ -443,3 +443,4 @@
 - `Play-Pileup-Lab-DLSS.bat` now checks the version first. If it is missing or older, it says what is needed, what it found and where to get it, then waits for a key. The Safe launcher and `Speed-Test.bat` use the same check. If the version can't be read, it warns and starts the game.
 - `Test-VcCheck.ps1` tries the check on made-up versions. Microsoft's installer is not in the package, because its licence isn't settled.
 - `tools/dlss/RELEASE-NOTES-TEMPLATE.md` holds the lasting parts of the release notes.
+- The `dlss-suv-test-5` release page now gives the requirement and Microsoft's link. Its files are unchanged.
