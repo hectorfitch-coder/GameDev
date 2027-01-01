@@ -1277,7 +1277,10 @@ void AVDSHighwayArena::BuildHills(int32 Stretch)
 	const int32 Columns = FMath::RoundToInt32((X1 - X0) / VDS::HillCellCm);
 	const int32 Rows = FMath::RoundToInt32((VDS::HillOuterY - VDS::HillInnerY) / VDS::HillCellCm);
 	const FLinearColor GrassCol(0.22f, 0.25f, 0.22f);
-	constexpr float UVScale = 0.0012f;
+	// Hills are seen from far off, where the verge's texture repeats as a grid: it is laid four times as large, and turned.
+	constexpr float UVScale = 0.0003f;
+	const FVector AlongU = FVector(1.0f, 0.0f, 0.0f).RotateAngleAxis(37.0f, FVector::UpVector);
+	const FVector AlongV = FVector(0.0f, 1.0f, 0.0f).RotateAngleAxis(37.0f, FVector::UpVector);
 	constexpr float Probe = 200.0f;
 
 	FRoadMeshBuilder::FSection Section;
@@ -1294,9 +1297,10 @@ void AVDSHighwayArena::BuildHills(int32 Stretch)
 				Section.Verts.Add(Local);
 				Section.Normals.Add(FVector(VDS::HillHeightCm(X - Probe, Y) - VDS::HillHeightCm(X + Probe, Y),
 					VDS::HillHeightCm(X, Y - Probe) - VDS::HillHeightCm(X, Y + Probe), 2.0f * Probe).GetSafeNormal());
-				Section.UVs.Add(FVector2D(Local.X * UVScale, Local.Y * UVScale));
+				const FVector Flat(Local.X, Local.Y, 0.0f);
+				Section.UVs.Add(FVector2D(FVector::DotProduct(Flat, AlongU) * UVScale, FVector::DotProduct(Flat, AlongV) * UVScale));
 				Section.Colors.Add(GrassCol);
-				Section.Tangents.Add(FProcMeshTangent(FVector::ForwardVector, false));
+				Section.Tangents.Add(FProcMeshTangent(AlongU, false));
 			}
 		}
 		for (int32 Row = 0; Row < Rows; ++Row)

@@ -77,6 +77,7 @@
 - Head-On: lane 0 comes up from behind the player, so that a crash has traffic running into it.
 - City detail 1 builds no tower of over 6,000 pieces.
 - Sky light is three times as strong at golden hour and twice at noon; `vds.SkyFill` multiplies that.
+- The grass on the hills is four times as large and turned, so that it no longer shows a grid.
 - Tower walls are dropped as whole components that reach past where the box takes over, so tall towers keep their upper floors.
 - A touch involves the player only once they have driven, or their car had moved 3 m before anything struck it: a parked car wins nothing.
 - A scene save that cannot be moved into place is kept and `F9` loads it. A traffic key saves only the value it changes.
