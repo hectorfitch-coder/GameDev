@@ -171,6 +171,7 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 	if (Row >= UE_ARRAY_COUNT(TestRows))
 	{
 		SetCVars(NoFrameGeneration);
+		SetCVars(TEXT("VDS.FXAuto 0")); // or a slow PC would draw fewer effects, and two crashes could not be compared
 		BuildScene(Player);
 		Step = EStep::CrashSettle;
 		return;
