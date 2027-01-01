@@ -20,9 +20,12 @@ and layouts that make sense (no ramp facing the wrong way, ramps on the ground).
   44 m on both outer sides, marker posts every 100 m, dashes, kerbs and railings as now. The ten gantry spotlights become a pool that follows
   the camera and sits at the nearest lamp columns.
 - **City:** the present buildings stay near the start. Buildings that would stand on the longer road move beyond its ends. Two smaller groups stand further along.
-  `vds.CityDetail` sets what the towers cost, from the next layout build or restart: 2 draws them in full; 1, the default, stops drawing small parts
-  at a distance, puts a plain box for each tower beyond that, turns off most of their shadows and builds three towers a side in each further group;
+  `vds.CityDetail` sets what the towers cost, from the next layout build or restart: 2 draws them in full; 1, the default, builds no tower of over 6,000 pieces, stops drawing small parts
+  at a distance (under about 5 pixels, and the walls at 500 m, whatever the view distance setting), puts a box for each tower beyond that (with
+  the wall from `tools/unreal/import_scenery.py`, its windows lit from dusk, or plain without it), turns off most of their shadows and builds three towers a side in each further group;
   0 builds none.
+  By day the towers' own windows have more rooms unlit (at least 0.97 at noon, 0.90 at golden hour, 0.60 at dusk) and are less bright (0.02 by day
+  and at dusk, and 0.03 at midnight, of what they came with, times `vds.WindowGlow`, set in stops), and the boxes' windows are dimmed too.
 - **Signs:** the gantry boards name invented places, with distances in km to match the gantry's place on the road. The exit is on the board at the
   driver's left.
 - **Roadside:** the breakable lamp posts and barrels stand next to the barriers, clear of the edge lines and the hard shoulder's traffic.
@@ -45,6 +48,7 @@ One rule in `Core/TrafficLayout`, used by traffic, ramps, props, placing and the
 
 The three layouts with oncoming lanes are a **contraflow**: the far carriageway is closed for works, so its traffic uses this one, as happens on real
 motorways. They get a solid yellow line between the two directions and a works barrier across the far carriageway in view of the start.
+In Head-On, lane 0 comes up from behind the player, so that it runs into a crash instead of driving away from it.
 
 ## 3. Rules every layout must meet
 

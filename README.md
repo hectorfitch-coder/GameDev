@@ -48,7 +48,7 @@ One packaged `Win64 Development` build (`dist\Win64\Windows\`, zipped as `dist\P
 | **Slow Motion** | `T` (`1.0x` → `0.5x` → `0.25x` → `0.1x`) |
 | **Pause / Resume** | `P` |
 | **Instant Scenario Reset** | `R` or Gamepad Start/Menu |
-| **Save / Load Scenario JSON** | `F5` / `F9` (`Saved/Scenarios/quick.json`) |
+| **Save / Load Scene** | `F5` (staging only) / `F9` (`Saved/Scenarios/quick.json`) |
 | **Record / Play Replay** | `F6` (start/stop) · `F7` (play last) |
 
 ## Repository Layout

@@ -1,11 +1,14 @@
 """
 import_scenery.py
 
-Unreal Engine 5.9 Editor Python script: makes the trees that stand beside the road from pictures with alpha.
+Unreal Engine 5.9 Editor Python script: makes the trees that stand beside the road from pictures with alpha, and the
+wall of the far-off towers.
 
 The folder given holds the PNGs and trees.json, which lists up to three of them in the order A, B, C:
 
     {"trees": [{"file": "oak.png", "height_m": 14.0, "width_m": 9.0}]}
+
+If the folder also holds facade.png (from make_facade.py, alpha marking the lit windows), it makes the towers' wall.
 
 The trunk is taken to meet the ground at the middle of the picture's bottom edge, so crop the pictures closely.
 
@@ -14,6 +17,8 @@ It makes, under /Game/Scenery only:
   - M_VDS_Foliage            one masked, two-sided foliage material, lit mostly from above
   - MI_VDS_Tree_A, _B, _C    the material with each picture
   - SM_VDS_Tree_A, _B, _C    two crossed cards of the given size, with the base at the origin
+  - T_VDS_Facade             the wall picture
+  - M_VDS_Facade             the wall, laid on by position so that it does not stretch, with Tint, Offset and Glow
 
 Run headless via:
   UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/import_scenery.py <folder>" -unattended -nop4 -nosplash -dx11 -AllowCommandletRendering
@@ -31,6 +36,8 @@ NAMES = ["A", "B", "C"]
 CLIP = 0.33
 # The arena keeps trees clear of the road on the assumption that none reaches further than 9 m at 1.25 size.
 MAX_WIDTH_M = 14.4
+FACADE_NAME = "M_VDS_Facade"
+FACADE_TILE_CM = 2800.0  # eight windows each way
 
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 MAT_LIB = unreal.MaterialEditingLibrary
@@ -68,7 +75,8 @@ def save(asset_path):
     unreal.log(f"[VDSScenery] Saved {asset_path}")
 
 
-def import_texture(disk_path, asset_name):
+def import_texture_asset(disk_path, asset_name):
+    """An sRGB colour picture under DEST. The caller sets the rest and saves it."""
     task = unreal.AssetImportTask()
     task.filename = disk_path
     task.destination_path = DEST
@@ -84,6 +92,12 @@ def import_texture(disk_path, asset_name):
         raise RuntimeError(f"[VDSScenery] Could not import {disk_path}")
     texture.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT)
     texture.set_editor_property("srgb", True)
+    return texture
+
+
+def import_texture(disk_path, asset_name):
+    """A tree's picture."""
+    texture = import_texture_asset(disk_path, asset_name)
     # So that leaves at one edge do not show along the other.
     texture.set_editor_property("address_x", unreal.TextureAddress.TA_CLAMP)
     texture.set_editor_property("address_y", unreal.TextureAddress.TA_CLAMP)
@@ -93,7 +107,7 @@ def import_texture(disk_path, asset_name):
         texture.set_editor_property("alpha_coverage_thresholds", unreal.Vector4(0.0, 0.0, 0.0, CLIP))
     except Exception as error:
         unreal.log_warning(f"[VDSScenery] Alpha coverage not set on {asset_name}: {error}")
-    save(asset_path)
+    save(f"{DEST}/{asset_name}")
     return texture
 
 
@@ -197,6 +211,107 @@ def build_cards(name, material, height, width):
     save(asset_path)
 
 
+def import_facade_texture(disk_path):
+    texture = import_texture_asset(disk_path, "T_VDS_Facade")
+    texture.set_editor_property("address_x", unreal.TextureAddress.TA_WRAP)
+    texture.set_editor_property("address_y", unreal.TextureAddress.TA_WRAP)
+    # A plain average, with no sharpening, so that the far mipmaps stay calm.
+    texture.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_SIMPLE_AVERAGE)
+    save(f"{DEST}/T_VDS_Facade")
+    return texture
+
+
+def build_facade_material(picture_texture):
+    """Lit, opaque. The picture is laid on the walls by world position; roofs are plain concrete."""
+    asset_path = f"{DEST}/{FACADE_NAME}"
+    material = unreal.load_asset(asset_path) if EDITOR_LIB.does_asset_exist(asset_path) else None
+    if material:
+        MAT_LIB.delete_all_material_expressions(material)
+    else:
+        material = ASSET_TOOLS.create_asset(FACADE_NAME, DEST, unreal.Material, unreal.MaterialFactoryNew())
+
+    def make(kind, x, y):
+        return MAT_LIB.create_material_expression(material, kind, x, y)
+
+    def constant(value, x, y):
+        node = make(unreal.MaterialExpressionConstant, x, y)
+        node.set_editor_property("r", value)
+        return node
+
+    def colour(r, g, b, x, y):
+        node = make(unreal.MaterialExpressionConstant3Vector, x, y)
+        node.set_editor_property("constant", unreal.LinearColor(r, g, b, 1.0))
+        return node
+
+    def mask(source, channels, x, y):
+        node = make(unreal.MaterialExpressionComponentMask, x, y)
+        for channel in "rgba":
+            node.set_editor_property(channel, channel in channels)
+        MAT_LIB.connect_material_expressions(source, "", node, "")
+        return node
+
+    def join(kind, a, b, x, y, a_out="", b_out=""):
+        node = make(kind, x, y)
+        MAT_LIB.connect_material_expressions(a, a_out, node, "A")
+        MAT_LIB.connect_material_expressions(b, b_out, node, "B")
+        return node
+
+    def parameter(name, value, x, y):
+        kind = unreal.MaterialExpressionScalarParameter if isinstance(value, float) else unreal.MaterialExpressionVectorParameter
+        node = make(kind, x, y)
+        node.set_editor_property("parameter_name", name)
+        node.set_editor_property("default_value", value)
+        return node
+
+    position = make(unreal.MaterialExpressionWorldPosition, -1500, -300)
+    normal = make(unreal.MaterialExpressionVertexNormalWS, -1500, 100)
+    # Along the wall: X on the walls that face along Y, and Y on those that face along X.
+    facing = make(unreal.MaterialExpressionAbs, -1300, 100)
+    MAT_LIB.connect_material_expressions(mask(normal, "rg", -1400, 160), "", facing, "")
+    swapped = join(unreal.MaterialExpressionAppendVector, mask(facing, "g", -1200, 80), mask(facing, "r", -1200, 150), -1050, 100)
+    along = join(unreal.MaterialExpressionDotProduct, mask(position, "rg", -1300, -300), swapped, -900, -200)
+    down = join(unreal.MaterialExpressionMultiply, mask(position, "b", -1300, -120), constant(-1.0, -1300, -40), -1100, -100)
+    place = join(unreal.MaterialExpressionAppendVector, along, down, -750, -160)
+    tiled = join(unreal.MaterialExpressionDivide, place, constant(FACADE_TILE_CM, -750, -60), -600, -140)
+    offset = parameter("Offset", unreal.LinearColor(0.0, 0.0, 0.0, 0.0), -750, 20)
+    uv = join(unreal.MaterialExpressionAdd, tiled, mask(offset, "rg", -600, 20), -450, -100)
+
+    picture = make(unreal.MaterialExpressionTextureSampleParameter2D, -300, -160)
+    picture.set_editor_property("parameter_name", "Picture")
+    picture.set_editor_property("texture", picture_texture)
+    MAT_LIB.connect_material_expressions(uv, "", picture, "UVs")
+
+    # 1 on a roof, 0 on a wall.
+    roof = make(unreal.MaterialExpressionSaturate, -600, 260)
+    steep = join(unreal.MaterialExpressionSubtract, mask(normal, "b", -900, 260), constant(0.5, -900, 340), -750, 280)
+    sharp = join(unreal.MaterialExpressionMultiply, steep, constant(4.0, -750, 380), -680, 300)
+    MAT_LIB.connect_material_expressions(sharp, "", roof, "")
+
+    tint = parameter("Tint", unreal.LinearColor(1.0, 1.0, 1.0, 1.0), -100, -360)
+    walls = make(unreal.MaterialExpressionLinearInterpolate, 100, -180)
+    MAT_LIB.connect_material_expressions(picture, "RGB", walls, "A")
+    MAT_LIB.connect_material_expressions(colour(0.16, 0.15, 0.14, -100, 40), "", walls, "B")
+    MAT_LIB.connect_material_expressions(roof, "", walls, "Alpha")
+    base = join(unreal.MaterialExpressionMultiply, walls, tint, 300, -200)
+    MAT_LIB.connect_material_property(base, "", unreal.MaterialProperty.MP_BASE_COLOR)
+
+    # The lit windows.
+    lit = join(unreal.MaterialExpressionMultiply, picture, colour(1.0, 0.66, 0.32, -100, 140), 100, 40, a_out="A")
+    glowing = join(unreal.MaterialExpressionMultiply, lit, parameter("Glow", 0.0, 100, 160), 250, 60)
+    off_roof = make(unreal.MaterialExpressionOneMinus, 250, 240)
+    MAT_LIB.connect_material_expressions(roof, "", off_roof, "")
+    emissive = join(unreal.MaterialExpressionMultiply, glowing, off_roof, 420, 100)
+    MAT_LIB.connect_material_property(emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+
+    # Dull, so that nothing sparkles from far off.
+    MAT_LIB.connect_material_property(constant(0.75, 300, 280), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    MAT_LIB.connect_material_property(constant(0.25, 300, 360), "", unreal.MaterialProperty.MP_SPECULAR)
+
+    MAT_LIB.layout_material_expressions(material)
+    MAT_LIB.recompile_material(material)
+    save(asset_path)
+
+
 def main(folder):
     trees = read_trees(folder)
     if not EDITOR_LIB.does_directory_exist(DEST):
@@ -208,6 +323,11 @@ def main(folder):
         instance = build_instance(f"MI_VDS_Tree_{NAMES[i]}", parent, textures[i])
         build_cards(f"SM_VDS_Tree_{NAMES[i]}", instance, height, width)
     unreal.log(f"[VDSScenery] Made {len(trees)} trees under {DEST}")
+
+    facade = os.path.join(folder, "facade.png")
+    if os.path.isfile(facade):
+        build_facade_material(import_facade_texture(facade))
+        unreal.log(f"[VDSScenery] Made the tower wall {DEST}/{FACADE_NAME}")
 
 
 if __name__ == "__main__":

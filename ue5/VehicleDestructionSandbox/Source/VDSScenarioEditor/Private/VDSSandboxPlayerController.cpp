@@ -4,6 +4,7 @@
 #include "VDSDLSSStatus.h"
 #include "VDSDriverHelper.h"
 #include "VDSHighwayArena.h"
+#include "VDSScenarioSubsystem.h"
 #include "VDSPauseMenu.h"
 #include "VDSPlayerSettings.h"
 #include "VDSReplaySubsystem.h"
@@ -860,33 +861,70 @@ void AVDSSandboxPlayerController::ResetScenario()
 
 void AVDSSandboxPlayerController::SaveScenario()
 {
-	if (UWorld* World = GetWorld())
+	AVDSHighwayArena* Arena = GetArena();
+	UVDSScenarioSubsystem* Scenario = GetWorld() ? GetWorld()->GetSubsystem<UVDSScenarioSubsystem>() : nullptr;
+	if (!Arena || !Scenario) return;
+	if (!bInStagingMode)
 	{
-		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
-		{
-			const bool bOk = GM->GetArena() && GM->GetArena()->SaveQuickScenario();
-			SetToast(bOk ? TEXT("Saved Saved/Scenarios/quick.json") : TEXT("Save failed"));
-		}
+		SetToast(TEXT("Save a scene in staging (Tab)"));
+		return;
 	}
+	if (AVDSHighwayArena::IsTestRun())
+	{
+		SetToast(TEXT("Test run: the scene is not saved"));
+		return;
+	}
+	const VDS::SavedScene Scene = Arena->CaptureScene(static_cast<int32>(GetChallengeMode()));
+	const int32 Count = static_cast<int32>(Scene.Objects.size());
+	FString Error;
+	SetToast(Scenario->SaveSceneToFile(TEXT("quick"), Scene, Error)
+		? FString::Printf(TEXT("Scene saved: %d object%s"), Count, Count == 1 ? TEXT("") : TEXT("s"))
+		: Error);
 }
 
 void AVDSSandboxPlayerController::LoadScenario()
 {
-	if (UWorld* World = GetWorld())
+	AVDSHighwayArena* Arena = GetArena();
+	UVDSChallengeSubsystem* Challenge = GetChallenge();
+	UVDSScenarioSubsystem* Scenario = GetWorld() ? GetWorld()->GetSubsystem<UVDSScenarioSubsystem>() : nullptr;
+	if (!Arena || !Challenge || !Scenario) return;
+
+	// Read and checked in full first, so that a bad file changes nothing.
+	VDS::ScenarioData Data;
+	FString Error;
+	if (!Scenario->ReadSceneFile(TEXT("quick"), Data, Error))
 	{
-		if (AVDSSandboxGameMode* GM = Cast<AVDSSandboxGameMode>(World->GetAuthGameMode()))
-		{
-			const bool bOk = GM->GetArena() && GM->GetArena()->LoadQuickScenario();
-			if (bOk)
-			{
-				FinishRebuild(GM->GetArena()->GetPlayerVehicle(), TEXT("Loaded Saved/Scenarios/quick.json"));
-			}
-			else
-			{
-				SetToast(TEXT("No quick.json found"));
-			}
-		}
+		SetToast(Error);
+		return;
 	}
+	if (!Data.bHasScene)
+	{
+		// Older files hold no layout or objects, and no true time of day.
+		Arena->ApplyWeather(static_cast<EVDSWeatherCondition>(Data.Environment.Weather));
+		SetToast(TEXT("Old scene file: weather restored"));
+		return;
+	}
+
+	const VDS::SavedScene& Scene = Data.Scene;
+	const EVDSCrashPreset Preset = PresetOrder()[Scene.Layout];
+	Challenge->SetMode(static_cast<VDS::ChallengeMode>(Scene.Mode));
+	PresetIndex = Scene.Layout;
+	Arena->SetHeroChoice(Scene.Hero);
+	VDS::LayoutSettings Settings;
+	Settings.SpeedKmh = Scene.SpeedKmh;
+	Settings.Vehicles = Scene.Vehicles;
+	// For this session only: loading a scene does not change the player's saved choices.
+	Arena->SetLayoutSettings(Preset, Settings, false);
+	Arena->BuildPreset(Preset, true);
+	const int32 Placed = Arena->PlaceSavedObjects(Scene.Objects);
+	Arena->ApplyTimeOfDay(static_cast<EVDSTimeOfDay>(Scene.TimeOfDay));
+	Arena->ApplyWeather(static_cast<EVDSWeatherCondition>(Scene.Weather));
+	EnterStagingMode(false);
+
+	const int32 Count = static_cast<int32>(Scene.Objects.size());
+	SetToast(Placed == Count
+		? FString::Printf(TEXT("Scene loaded: %d object%s"), Count, Count == 1 ? TEXT("") : TEXT("s"))
+		: FString::Printf(TEXT("Scene loaded: %d of %d objects (no room for the rest)"), Placed, Count));
 }
 
 void AVDSSandboxPlayerController::ToggleReplayRecord()

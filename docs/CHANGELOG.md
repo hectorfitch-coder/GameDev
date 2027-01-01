@@ -68,6 +68,20 @@
 - Started background **`BuildCookRun Win64 Development`** packaging with **`-ubtargs="-NoUBA"`** to bypass an ARM64 Prism `rc.exe` hook crash under UBA.
 - Updated `docs/dependencies-and-licenses.md` with optional unbundled entries for **NVIDIA DLSS 5 / Streamline UE 5.9 plugin** (proprietary Developer Portal licence, gated behind login + EULA) and free **Tailscale** for private Pixel Streaming.
 
+## 2026-12-31 (Cheaper towers, windowed boxes, batch bot runs and first medals; not compiled in Unreal yet)
+
+- City detail 1 draws tower parts down to about 5 pixels (at least 120 m) and walls to 500 m, the same at every view distance setting.
+- `tools/unreal/import_scenery.py` also makes `M_VDS_Facade` from a picture by `tools/assets/scenery/make_facade.py`; the far-off tower boxes use it, their windows lit from dusk.
+- `-VDSModeBot` takes several groups separated by semicolons, for headless fixed-step runs; the command is in `docs/game-modes.md`.
+- Medals are provisional figures from one to three runs each.
+- Head-On: lane 0 comes up from behind the player, so that a crash has traffic running into it.
+- City detail 1 builds no tower of over 6,000 pieces.
+- Sky light is three times as strong at golden hour and twice at noon; `vds.SkyFill` multiplies that.
+- The grass on the hills is four times as large and turned, so that it no longer shows a grid.
+- Tower walls are dropped as whole components that reach past where the box takes over, so tall towers keep their upper floors.
+- A touch involves the player only once they have driven, or their car had moved 3 m before anything struck it: a parked car wins nothing.
+- A scene save that cannot be moved into place is kept and `F9` loads it. A traffic key saves only the value it changes.
+
 ## 2026-12-31 — CDO Cook Fix, Verified Standalone Win64 Build & Brother Distribution Zip
 
 - Fixed the single cook error (`FBodyInstance::GetSimplePhysicalMaterial : GEngine not initialized!`) by removing the redundant `ChassisBox->SetMassOverrideInKg(NAME_None, 1450.0f, true);` call from `AVDSDestructibleVehicle`'s constructor in `Source/VDSVehicles/Private/VDSDestructibleVehicle.cpp` (`ConfigureVehicle()` already applies the real category mass safely inside `BeginPlay()`).
@@ -318,10 +332,10 @@
 - `vds.CityDetail` (default 1) stops drawing small tower parts at a distance, puts plain boxes beyond, drops most tower shadows and never spawns the further groups or the end towers, which are plain boxes even close to; 2 is the city as before.
 - The gantry boards name invented places, with distances in km and the exit on the driver's left.
 
-## 2026-12-31 (Scenery; not compiled or measured in Unreal yet)
+## 2026-12-31 (Scenery)
 
 - Low rolling hills, 15 to 60 m, run along both sides of the whole road from 240 m out, hiding the sea horizon.
-- The ornate city lamps stand only along the original stretch. Elsewhere plain columns, instanced, with no shadows or collision, drawn to 500 m.
+- The ornate city lamps stand only along the original stretch. Elsewhere plain columns, drawn with the road's small parts, with no shadows or collision, to 300 m.
 - `vds.SkyFill` (default 1) multiplies the sky light at noon and golden hour, applied as soon as it is changed.
 - Up to 1,200 trees in clumps on the bank tops and lower hill slopes, once `tools/unreal/import_scenery.py` has made their meshes from pictures with alpha. Without them there are none.
 
@@ -333,3 +347,20 @@
 - The DLSS launcher starts at view distance 1. Looking at the city took 429, 258 and 185 ms at 3, 2 and 1 (with TSR).
 - `Test-Extras.ps1` runs the layout, game mode, far road, city view, effects and sound checks. Both check scripts now use TAA, as the laptop launcher does: TSR alone took 148 of 153 ms a frame on the laptop.
 - `Build-DLSS.ps1` retries its last rename, which Windows refused once.
+
+## 2026-12-31 (Saved scenes, one score and clear junction mouths)
+
+- `F5` in staging saves the mode, layout, traffic speed and number, player vehicle, time of day, weather and every placed object; `F9` restores them under the usual placement rules and Set Piece budget. A missing or damaged file changes nothing. Test runs do not save.
+- In the modes the top-right panel is titled DAMAGE and no longer shows a second score.
+- People keep 3 m clear of the mouths of the side road and slip road.
+
+## 2027-01-01 (Dimmer building windows)
+
+- The lit windows of the towers and far-off boxes are much dimmer at every time of day. The towers' brightness is now set in stops, so `vds.WindowGlow` changes them too.
+
+## 2027-01-01 (Towers in their places)
+
+- Each tower is measured once its meshes are ready. The first of each kind was not, so its stand-in box could reach over the road.
+- Stand-in boxes start to show 475 m from their middle at every view distance setting. Before, some covered the real towers close to.
+- The layout check fails if a tower or its box reaches over the road.
+- Unreal's own test keys are off: `F5` and `F9` only save and load the scene.

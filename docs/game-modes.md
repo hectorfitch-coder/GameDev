@@ -24,7 +24,9 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 - **Score:** damage value in pounds for traffic vehicles, plus `WreckBonus` for each one wrecked. The player's own car never scores.
   In Pile-Up each vehicle first wrecked within `BlastWindowSeconds` (2 s) of your own blast adds £25,000 more, shown on the results as the blast
   bonus, so that timing a blast counts for more than what piles in by itself. The amount and the window are first guesses, to be tuned.
-- **Involved:** traffic damage counts only once you have touched a vehicle, a drum or something you placed. Damage to your own car from a barrier,
+- **Involved:** traffic damage counts only once you have touched a vehicle, a drum or something you placed. A touch counts only if you have driven in
+  this run (throttle, brake, reverse or nitro) or your car had moved more than 3 m before anything struck it, so a parked car that is run into wins nothing.
+  Damage to your own car from a barrier,
   a pole or a hard landing does not count as touching, so a run in which you only wreck yourself ends as "No crash".
 - **Clock:** game time, so slow motion never costs the player time and pausing stops it.
 - **Run states:** Ready (driving, no crash yet), Live (after the first wreck), Finished. If nothing is wrecked within `CommitSeconds`, the run ends as "No crash".
@@ -61,8 +63,34 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 1. **Rules** live in `Core/ChallengeRules`, plain C++17 without Unreal, tested in `tools/native-bench`.
 2. **Automatic runs in Unreal:** `-VDSModeBot=<mode>,<layout>,<driver>,<runs>,<seed>` plays runs back to back, writes one CSV line for each, then exits.
    Drivers: `idle` (does nothing), `flat` (full throttle, straight), `human` (random delay, steering error and blast delay), `noblast` (as `human`, never blasts).
+   One launch can play several groups, separated by semicolons. Without rendering and with a fixed step it runs as fast as the PC allows,
+   with the same game time in each frame (PowerShell needs the quotes):
+   ```
+   UnrealEditor-Cmd.exe <uproject> -game -nullrhi -nosound -unattended -nosplash -benchmark -fps=30 "-VDSModeBot=pileup,tbone,human,20,1;pileup,headon40,human,20,1"
+   ```
+   Physics steps at 60 Hz whatever the frame rate, but the cars push on it once a frame, so compare a few runs with a normal launch before
+   trusting the scores; `-fps=60` is nearer to play and slower. The lines are in the log under `Saved/Logs`.
 3. **Medals** come from those lines through `tools/playtest/fit_medals.py`: bronze at the median `human` run, silver at the 80th percentile,
    gold at the 95th, platinum 10% above the best run seen.
+
+**Medals now: provisional, not fitted.** They are judged from one to three runs each, some made before the blast bonus, and scaled by the
+number of vehicles where there were none. They stand until there are 20 runs per driver.
+
+| Mode | Layout | Bronze | Silver | Gold | Platinum |
+|---|---|---|---|---|---|
+| Pile-Up | Junction T-Bone | £450k | £620k | £800k | £1.0m |
+| Pile-Up | Slip-Road Merge | £450k | £620k | £800k | £1.0m |
+| Pile-Up | Highway Pileup (15) | £200k | £300k | £400k | £550k |
+| Pile-Up | Rush-Hour Gridlock (30) | £300k | £450k | £600k | £800k |
+| Pile-Up | Head-On (40) | £80k | £130k | £190k | £280k |
+| Pile-Up | Convoy (55) | £200k | £350k | £550k | £850k |
+| Pile-Up | Stress (100) | £300k | £600k | £1.0m | £1.6m |
+| Rush Hour | Junction T-Bone | £450k | £650k | £850k | £1.1m |
+| Rush Hour | Slip-Road Merge | £450k | £650k | £850k | £1.1m |
+| Roadblock | Junction T-Bone | £300k | £500k | £750k | £1.0m |
+| Roadblock | Slip-Road Merge | £300k | £500k | £750k | £1.0m |
+| Set Piece | Highway Pileup (15) | £100k | £150k | £220k | £300k |
+| Set Piece | Rush-Hour Gridlock (30) | £350k | £500k | £650k | £850k |
 
 A mode passes when all of these hold on each of its layouts, over at least 20 `human` runs:
 

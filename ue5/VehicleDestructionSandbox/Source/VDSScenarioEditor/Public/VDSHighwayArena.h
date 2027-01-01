@@ -4,6 +4,8 @@
 #include "GameFramework/Actor.h"
 #include "VDSTypes.h"
 #include "Core/TrafficLayout.h"
+#include "Core/ScenarioModel.h"
+#include "MaterialTypes.h"
 #include "VDSHighwayArena.generated.h"
 
 class ADirectionalLight;
@@ -19,6 +21,7 @@ class AVDSUrbanPedestrian;
 class UBoxComponent;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
+class UMaterialInterface;
 class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class USpotLightComponent;
@@ -149,8 +152,8 @@ public:
 
 	/** Speed and number of vehicles chosen for a layout. */
 	VDS::LayoutSettings GetLayoutSettings(EVDSCrashPreset Preset);
-	/** A new speed takes effect at once; a new number at the next rebuild. Saved unless this is a test run. */
-	void SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings);
+	/** A new speed takes effect at once; a new number at the next rebuild. bSave is ignored in a test run, which saves nothing. */
+	void SetLayoutSettings(EVDSCrashPreset Preset, const VDS::LayoutSettings& Settings, bool bSave = true, bool bSaveBoth = false);
 
 	/** Rebuilds once the traffic keys have been quiet for a moment. */
 	void RebuildSoon();
@@ -177,7 +180,7 @@ public:
 	bool PlaceStagedObject(EVDSStagingBrush Brush, const FVector& ViewLocation, const FVector& ViewDirection, float TurnDeg, FString& OutMessage);
 
 	/** Puts an object of a staging brush's kind at this place on the road, unless the place is taken. */
-	bool PlaceAt(EVDSStagingBrush Brush, float X, float Y, float YawDeg);
+	bool PlaceAt(EVDSStagingBrush Brush, float X, float Y, float YawDeg, int32 Variant = -1);
 	/** The furthest any traffic reaches along the road, as staged. */
 	float GetTrafficFrontX() const;
 	/** True when the box comes within Gap of a drum, or of a prop the player placed. */
@@ -223,7 +226,7 @@ public:
 	void ResetAllVehiclesAndDebris();
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
-	AVDSDestructibleVehicle* SpawnEditorVehicleAt(const FVector& WorldLoc, float YawDeg, EVDSVehicleCategory Category);
+	AVDSDestructibleVehicle* SpawnEditorVehicleAt(const FVector& WorldLoc, float YawDeg, EVDSVehicleCategory Category, int32 Variant = -1);
 
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
 	AVDSCrashProp* SpawnEditorPropAt(const FVector& WorldLoc, float YawDeg, EVDSCrashPropType PropType);
@@ -246,17 +249,19 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PileupLab|Environment")
 	void ApplyTimeOfDay(EVDSTimeOfDay TimeOfDay);
 
-	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
-	bool SaveQuickScenario();
-
-	UFUNCTION(BlueprintCallable, Category = "PileupLab|Scenario")
-	bool LoadQuickScenario();
+	/** The staged layout's settings and the objects the player has placed, for the mode given. */
+	VDS::SavedScene CaptureScene(int32 Mode);
+	/** Places a saved scene's objects on a freshly built layout, under the usual rules. Returns how many went in. */
+	int32 PlaceSavedObjects(const std::vector<VDS::SceneObject>& Objects);
 
 	UFUNCTION(BlueprintPure, Category = "PileupLab|Scenario")
 	AVDSDestructibleVehicle* GetPlayerVehicle() const { return PlayerVehicle.Get(); }
 
 	const TArray<TObjectPtr<AVDSDestructibleVehicle>>& GetVehicles() const { return SpawnedVehicles; }
 	const TArray<TObjectPtr<AVDSCrashProp>>& GetProps() const { return SpawnedProps; }
+
+	/** Names a tower or stand-in box that reaches over the road or its banks; empty if there is none. */
+	FString FindTowerOnRoad() const;
 
 	/** True once the player has placed or deleted anything in this layout. */
 	bool IsLayoutEdited() const { return bLayoutEdited; }
@@ -277,6 +282,7 @@ private:
 	UFUNCTION()
 	void HandleDebrisSpawned(AVDSDebrisPiece* Piece);
 
+	bool PlaceSavedObject(const VDS::SceneObject& Object);
 	/** Rebuilds the road, barriers and street furniture if the preset needs a different junction. */
 	void ApplyRoadLayout();
 
@@ -287,8 +293,34 @@ private:
 	void WrapTrafficAtRoadEnds();
 	/** Moves the spotlights to the lamp columns nearest the camera, with shadows from the two closest. */
 	void UpdateRoadLights();
-	/** Brings in the city boxes when the view distance setting changes. */
-	void UpdateSkylineBoxStarts();
+	/** A listed parameter of a window material, with the value it came with. */
+	struct FWindowGlowValue
+	{
+		TWeakObjectPtr<UMaterialInstanceDynamic> Material;
+		FMaterialParameterInfo Info;
+		int32 Setting = 0; // which of the listed ones
+		float Original = 0.0f;
+	};
+
+	/** Swaps the window materials on a tower's part for shared ones that can be dimmed. */
+	void DimWindows(UStaticMeshComponent& Mesh);
+	/** The shared instance for a window material, or none if it has no listed parameter. Logs what it has. */
+	UMaterialInstanceDynamic* MakeWindowMaterial(UMaterialInterface& Source);
+	/** Sets the windows' and boxes' glow for the time of day and vds.WindowGlow. */
+	void ApplyWindowGlow();
+
+	/** A part of a city tower, and how far off it and its component are drawn. */
+	struct FTowerPart
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Mesh;
+		float PartCm = 0.0f;
+		float ComponentCm = 0.0f;
+	};
+
+	/** Sets the towers' draw distances again when the view distance setting changes. */
+	void UpdateSkylineDrawDistances();
+	void ApplyTowerDrawDistance(const FTowerPart& Part) const;
+	void ApplyBoxDrawDistance(int32 Index) const;
 
 	/** The first call builds the whole road; later ones only what a layout changes. */
 	void BuildHighwayGeometry();
@@ -400,8 +432,21 @@ private:
 	/** One plain box for each tower in the cheap city, drawn only from far off. */
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> SkylineBoxes;
-	/** Where each box takes over at full view distance, and the scale applied to it. */
-	TArray<float> SkylineBoxStartCm;
+	/** How far off each of those starts to be drawn; 0 for always. */
+	TArray<float> SkylineBoxStarts;
+	/** One wall material for each box, when /Game/Scenery has the wall. */
+	UPROPERTY()
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> FacadeMaterials;
+	/** How brightly the boxes' windows are lit at the present time of day. */
+	float FacadeGlow = 0.0f;
+	/** The dimmable instance of each window material; none where there is nothing to dim. */
+	UPROPERTY()
+	TMap<TObjectPtr<UMaterialInterface>, TObjectPtr<UMaterialInstanceDynamic>> WindowMaterials;
+	TArray<FWindowGlowValue> WindowGlowValues;
+	/** The vds.WindowGlow last applied. */
+	float WindowGlowApplied = 1.0f;
+	TArray<FTowerPart> SkylineParts;
+	/** The r.ViewDistanceScale that the parts' draw distances were last divided by. */
 	float SkylineViewScale = 1.0f;
 	/** The vds.CityDetail the city was built with. */
 	int32 CityDetailBuilt = -1;

@@ -66,6 +66,14 @@ namespace VDS
 		}
 	}
 
+	LayoutSettings MergeChangedSettings(const LayoutSettings& Saved, const LayoutSettings& Before, const LayoutSettings& After)
+	{
+		LayoutSettings Out = Saved;
+		if (After.SpeedKmh != Before.SpeedKmh) Out.SpeedKmh = After.SpeedKmh;
+		if (After.Vehicles != Before.Vehicles) Out.Vehicles = After.Vehicles;
+		return Out;
+	}
+
 	int ClampVehicleCount(int Count)
 	{
 		return std::clamp(Count, MinTrafficVehicles, MaxTrafficVehicles);
@@ -189,6 +197,33 @@ namespace VDS
 			Clear = std::max(Clear, V.ToEndCm - StoppingCm(V.SpeedMps) + V.HalfLengthCm + QueueGapCm);
 		}
 		return Hold;
+	}
+
+	bool IsClearOfOpenings(int Layout, float X0, float X1, float Y)
+	{
+		if (Y > 0.0f) return true;
+		float Min = 0.0f;
+		float Max = 0.0f;
+		float Spare = Road::PersonOpeningSpareCm; // along the road
+		if (Layout == Layouts::TBone)
+		{
+			Min = Road::SideRoadCentreX - Road::SideRoadGapHalfW;
+			Max = Road::SideRoadCentreX + Road::SideRoadGapHalfW;
+		}
+		else if (Layout == Layouts::SlipRoad)
+		{
+			// The slip road comes in at a slant, so where it crosses depends on how far out this is.
+			const float Angle = Road::SlipYawDeg * 3.14159265f / 180.0f;
+			const float Centre = Road::MergeX - std::max(0.0f, -Y - Road::HalfW) / std::tan(Angle);
+			Min = Centre - Road::SlipHalfW / std::sin(Angle);
+			Max = Centre + Road::SlipHalfW / std::sin(Angle);
+			Spare /= std::sin(Angle); // so that it is the full distance at right angles to the slip road
+		}
+		else
+		{
+			return true;
+		}
+		return std::max(X0, X1) < Min - Spare || std::min(X0, X1) > Max + Spare;
 	}
 
 	Size2 GetPropHalfSize(LayoutPropType Type)
@@ -458,7 +493,9 @@ namespace VDS
 				const int Lane = i % 4;
 				const int Row = (i - 1) / 4;
 				const bool bOncoming = Lane >= 2;
-				const float X = bOncoming ? 6400.0f + Row * 1300.0f * Stretch : 2600.0f + Row * 1250.0f * Stretch;
+				// The outer lane of the player's side comes up from behind, to run into a crash instead of driving away from it.
+				const float X = bOncoming ? 6400.0f + Row * 1300.0f * Stretch
+					: Lane == 0 ? -900.0f - Row * 1250.0f * Stretch : 2600.0f + Row * 1250.0f * Stretch;
 				AddVeh(X, Lane, StandardCycle[i % 8], bOncoming ? 1.0f : 0.55f);
 			}
 			AddRamp(1900.0f, Road::LaneY[2]);

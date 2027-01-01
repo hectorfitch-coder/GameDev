@@ -182,6 +182,158 @@ namespace
 		Check(std::count(Parts.begin() + static_cast<std::ptrdiff_t>(Seat), Parts.end(), VDS::NoPart) == 32, "Seats are never cut");
 	}
 
+	VDS::ScenarioData SceneScenario()
+	{
+		VDS::ScenarioData Data;
+		Data.bHasScene = true;
+		Data.Scene.Mode = static_cast<int>(VDS::ChallengeMode::SetPiece);
+		Data.Scene.Layout = VDS::Layouts::Pileup;
+		Data.Scene.SpeedKmh = 95.0f;
+		Data.Scene.Vehicles = 40;
+		Data.Scene.Hero = 3;
+		Data.Scene.TimeOfDay = 2;
+		Data.Scene.Weather = 1;
+		Data.Scene.Objects = { { 2, 12000.0f, -180.0f, 90.0f, 3 }, { 7, 12600.0f, 180.0f, 0.0f }, { 5, 3000.0f, -540.0f, -180.0f } };
+		return Data;
+	}
+
+	void TestSavedScene()
+	{
+		const VDS::ScenarioData Original = SceneScenario();
+		const std::string Json = VDS::SerializeScenarioToJson(Original);
+		VDS::ScenarioData Read;
+		const bool bRead = VDS::DeserializeScenarioFromJson(Json, Read);
+		bool bSame = bRead && Read.bHasScene && Read.Scene.Objects.size() == 3 && Read.Scene.Mode == Original.Scene.Mode
+			&& Read.Scene.Layout == 2 && Read.Scene.SpeedKmh == 95.0f && Read.Scene.Vehicles == 40 && Read.Scene.Hero == 3
+			&& Read.Scene.TimeOfDay == 2 && Read.Scene.Weather == 1;
+		for (size_t i = 0; bSame && i < 3; ++i)
+		{
+			const VDS::SceneObject& A = Original.Scene.Objects[i];
+			const VDS::SceneObject& B = Read.Scene.Objects[i];
+			bSame = A.Brush == B.Brush && A.X == B.X && A.Y == B.Y && A.YawDeg == B.YawDeg && A.Variant == B.Variant;
+		}
+		Check(bSame && VDS::CheckScene(Read.Scene).empty(), "A saved scene reads back as it was");
+
+		VDS::ScenarioData Old;
+		Check(VDS::DeserializeScenarioFromJson(VDS::SerializeScenarioToJson(VDS::CreateDefaultHighwayScenario(10)), Old) && !Old.bHasScene,
+			"A file from before scenes still loads");
+
+		bool bAllRefused = true;
+		for (size_t Length = 0; Length < Json.rfind('}'); ++Length)
+		{
+			VDS::ScenarioData Untouched;
+			Untouched.Name = "untouched";
+			bAllRefused &= !VDS::DeserializeScenarioFromJson(Json.substr(0, Length), Untouched) && Untouched.Name == "untouched";
+		}
+		Check(bAllRefused, "A file cut short anywhere is refused and changes nothing");
+
+		auto Refused = [&Json](const std::string& From, const std::string& To)
+		{
+			std::string Damaged = Json;
+			const size_t At = Damaged.find(From);
+			if (At == std::string::npos) return false;
+			Damaged.replace(At, From.size(), To);
+			VDS::ScenarioData Out;
+			return !VDS::DeserializeScenarioFromJson(Damaged, Out);
+		};
+		Check(Refused("\"Van\"", "\"Tank\"") && Refused("\"SetPiece\"", "\"Chess\"") && Refused("\"x\": 12000.000", "\"x\": nan")
+			&& Refused("\"x\": 12000.000", "\"x\": inf") && Refused("\"vehicles\": 40", "\"vehicles\": 40.5")
+			&& Refused("\"hero\": 3,", "") && Refused(", \"yawDeg\": 90.000", "") && Refused("\"layout\": 2", "\"layout\": \"2\""),
+			"Damaged and missing values are refused");
+		VDS::ScenarioData Out;
+		Check(!VDS::DeserializeScenarioFromJson(Json + "x", Out) && !VDS::DeserializeScenarioFromJson("not a scene", Out)
+			&& !VDS::DeserializeScenarioFromJson("{\"a\": " + std::string(100000, '['), Out)
+			&& !VDS::DeserializeScenarioFromJson(std::string(2000000, ' ') + Json, Out), "Junk, deep nesting and huge files are refused");
+
+		Check(Refused("\"variant\": 3", "\"variant\": -1") && Refused("\"variant\": 3", "\"variant\": 1.5")
+			&& Refused("\"schemaVersion\": 2", "\"schemaVersion\": 3"), "A model or version that is not one is refused");
+		auto Loads = [](const std::string& Text)
+		{
+			VDS::ScenarioData Data;
+			return VDS::DeserializeScenarioFromJson(Text, Data);
+		};
+		Check(!Loads("{}") && !Loads("{\"foo\":1}") && !Loads("{\"schemaVersion\":2}")
+			&& !Loads("{\"schemaVersion\":2,\"environment\":{\"weather\":\"Rain\"}}") && !Loads("{\"environment\":{\"weather\":\"Snow\"}}")
+			&& Loads("{\"environment\":{\"weather\":\"Rain\"}}"), "Only a file with a known weather or a scene is one of ours");
+
+		auto Bad = [](auto Change)
+		{
+			VDS::SavedScene Scene = SceneScenario().Scene;
+			Change(Scene);
+			return !VDS::CheckScene(Scene).empty();
+		};
+		using Scene = VDS::SavedScene;
+		Check(Bad([](Scene& S) { S.Mode = 5; }) && Bad([](Scene& S) { S.Layout = -1; }) && Bad([](Scene& S) { S.Layout = 7; })
+			&& Bad([](Scene& S) { S.SpeedKmh = 19.0f; }) && Bad([](Scene& S) { S.SpeedKmh = 161.0f; })
+			&& Bad([](Scene& S) { S.Vehicles = 4; }) && Bad([](Scene& S) { S.Vehicles = 151; })
+			&& Bad([](Scene& S) { S.Hero = 6; }) && Bad([](Scene& S) { S.TimeOfDay = 4; }) && Bad([](Scene& S) { S.Weather = -1; }),
+			"Settings outside their limits are refused");
+		Check(Bad([](Scene& S) { S.Objects[0].Brush = 8; }) && Bad([](Scene& S) { S.Objects[0].Variant = 64; }) && Bad([](Scene& S) { S.Objects[0].X = 500000.0f; })
+			&& Bad([](Scene& S) { S.Objects[0].Y = -5000.0f; }) && Bad([](Scene& S) { S.Objects[0].Y = 4000.0f; })
+			&& Bad([](Scene& S) { S.Objects[0].YawDeg = 720.0f; }) && Bad([](Scene& S) { S.Objects[0].X = std::nanf(""); })
+			&& Bad([](Scene& S) { S.Objects.assign(301, S.Objects[0]); S.Mode = 0; }), "Objects outside their limits are refused");
+		Check(Bad([](Scene& S) { S.Objects.assign(40, { 4, 12000.0f, 0.0f, 0.0f }); })
+			&& !Bad([](Scene& S) { S.Objects.assign(40, { 4, 12000.0f, 0.0f, 0.0f }); S.Mode = 0; }),
+			"The Set Piece budget holds for a loaded scene, and only in Set Piece");
+	}
+
+	// Whatever placing can produce must be saved and loaded again.
+	void TestPlacedSceneLoads()
+	{
+		using namespace VDS;
+		const Size2 Halves[8] = { { 225.0f, 95.0f }, { 240.0f, 105.0f }, { 270.0f, 110.0f }, { 600.0f, 130.0f }, { 850.0f, 135.0f },
+			{ 370.0f, 220.0f }, { 60.0f, 210.0f }, { 95.0f, 95.0f } };
+		std::mt19937 Random(99);
+		auto Between = [&Random](float Min, float Max) { return std::uniform_real_distribution<float>(Min, Max)(Random); };
+		int Refused = 0;
+		for (int Layout = 0; Layout < Layouts::Count; ++Layout)
+		{
+			for (int i = 0; i < 40000; ++i)
+			{
+				const int Brush = static_cast<int>(Between(0.0f, 7.99f));
+				LayoutBox Box;
+				Box.Half = Halves[Brush];
+				// Half the aims are about the joining roads.
+				Box.X = i % 2 == 0 ? Between(-200000.0f, 420000.0f) : Between(-10000.0f, 12000.0f);
+				Box.Y = Between(-8000.0f, 5000.0f);
+				FitPlacement(Layout, Between(-180.0f, 180.0f), Box);
+				SavedScene Scene;
+				Scene.Layout = Layout;
+				Scene.Objects = { { Brush, Box.X, Box.Y, Box.YawDeg } };
+				ScenarioData Data;
+				Data.bHasScene = true;
+				Data.Scene = Scene;
+				ScenarioData Read;
+				if (!CheckScene(Scene).empty() || (i % 100 == 0
+					&& (!DeserializeScenarioFromJson(SerializeScenarioToJson(Data), Read) || !CheckScene(Read.Scene).empty()))) ++Refused;
+			}
+		}
+		Check(Refused == 0, "Every place that placing allows can be saved and loaded", std::to_string(Refused).c_str());
+	}
+
+	void TestOpenings()
+	{
+		using namespace VDS;
+		auto Shoulder = [](int Layout, int i)
+		{
+			const float X = Road::ShoulderPeopleX[i];
+			return IsClearOfOpenings(Layout, X, X, (i % 2 == 0 ? -1.0f : 1.0f) * Road::ShoulderPeopleY);
+		};
+		Check(!Shoulder(Layouts::TBone, 2) && !Shoulder(Layouts::SlipRoad, 2), "Nobody stands on the shoulder in a side or slip road's mouth");
+		Check(Shoulder(Layouts::TBone, 0) && Shoulder(Layouts::TBone, 1) && Shoulder(Layouts::TBone, 3) && Shoulder(Layouts::Pileup, 2),
+			"Everyone else on the shoulders stays");
+		const float Left = Road::SideRoadCentreX - Road::SideRoadGapHalfW;
+		Check(!IsClearOfOpenings(Layouts::TBone, Left - 299.0f, Left - 299.0f, -740.0f)
+			&& IsClearOfOpenings(Layouts::TBone, Left - 301.0f, Left - 301.0f, -740.0f)
+			&& !IsClearOfOpenings(Layouts::TBone, Left - 1000.0f, Left + 100.0f, -1300.0f), "People keep 3 m from an opening, walkers too");
+		// 3 m at right angles to the slip road, which is more along the road.
+		const float Angle = Road::SlipYawDeg * 3.14159265f / 180.0f;
+		const float Edge = Road::MergeX + Road::SlipHalfW / std::sin(Angle);
+		const float Spare = Road::PersonOpeningSpareCm / std::sin(Angle);
+		Check(!IsClearOfOpenings(Layouts::SlipRoad, Edge + Spare - 2.0f, Edge + Spare - 2.0f, -Road::HalfW)
+			&& IsClearOfOpenings(Layouts::SlipRoad, Edge + Spare + 2.0f, Edge + Spare + 2.0f, -Road::HalfW), "3 m from the slip road itself");
+	}
+
 	void TestScenarioJsonRoundTrip()
 	{
 		VDS::ScenarioData Original;
@@ -429,10 +581,18 @@ namespace
 		LimbCut Cut = LimbCut::Count;
 		Check(M.MaxAis() == 0 && M.InjurySeverityScore() == 0 && M.Status() == Consciousness::Unhurt && !M.ConsumeSever(Cut), "Reset clears every injury");
 	}
-	VDS::ChallengeRun StartRun(VDS::ChallengeMode Mode, int Layout)
+	/** A run in which the player has driven but touched nothing. */
+	VDS::ChallengeRun DrivenRun(VDS::ChallengeMode Mode, int Layout)
 	{
 		VDS::ChallengeRun Run;
 		Run.Start(VDS::GetChallengeSpec(Mode, Layout));
+		Run.NoteInput(1.0f, false);
+		return Run;
+	}
+
+	VDS::ChallengeRun StartRun(VDS::ChallengeMode Mode, int Layout)
+	{
+		VDS::ChallengeRun Run = DrivenRun(Mode, Layout);
 		Run.SetInvolved();
 		return Run;
 	}
@@ -653,8 +813,7 @@ namespace
 		using Mode = VDS::ChallengeMode;
 		using State = VDS::ChallengeState;
 		{
-			VDS::ChallengeRun Run;
-			Run.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			VDS::ChallengeRun Run = DrivenRun(Mode::PileUp, 0);
 			Damage(Run, 1, 0.5f);
 			Damage(Run, 2, 0.5f);
 			Check(Run.GetState() == State::Ready && Run.GetScore() == 0.0 && !Run.IsInvolved(), "Traffic crashing by itself scores nothing");
@@ -666,22 +825,59 @@ namespace
 			Check(Run.GetWrecks() == 1 && std::fabs(Run.GetScore() - 6000.0) < 0.01, "Only damage after involvement scores");
 		}
 		{
-			VDS::ChallengeRun Run;
-			Run.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			VDS::ChallengeRun Run = DrivenRun(Mode::PileUp, 0);
 			Damage(Run, 1, 0.1f, false, true);
 			Check(Run.IsInvolved() && Run.GetWrecks() == 1, "Touching a vehicle involves the player");
-			VDS::ChallengeRun Alone;
-			Alone.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			VDS::ChallengeRun Alone = DrivenRun(Mode::PileUp, 0);
 			Damage(Alone, 9, 0.8f, true);
 			Advance(Alone, 31.0f);
 			Check(Alone.GetState() == State::Finished && Alone.GetEndReason() == VDS::ChallengeEnd::NoCrash && Alone.GetScore() == 0.0,
 				"Wrecking alone against a barrier ends by itself as no crash");
 			Advance(Run, 1.0f);
-			VDS::ChallengeRun Drums;
-			Drums.Start(VDS::GetChallengeSpec(Mode::PileUp, 0));
+			VDS::ChallengeRun Drums = DrivenRun(Mode::PileUp, 0);
 			Drums.SetInvolved();
 			Damage(Drums, 1);
 			Check(Drums.GetWrecks() == 1, "Setting off drums involves the player");
+		}
+		for (const Mode Each : { Mode::PileUp, Mode::RushHour, Mode::Roadblock, Mode::SetPiece })
+		{
+			const int Layout = Each == Mode::SetPiece ? 2 : 0;
+			auto Parked = [Each, Layout]()
+			{
+				VDS::ChallengeRun Run;
+				Run.Start(VDS::GetChallengeSpec(Each, Layout));
+				Run.NotePosition(VDS::Vec3(100.0f, 200.0f, 50.0f));
+				return Run;
+			};
+			VDS::ChallengeRun Idle = Parked();
+			Damage(Idle, 1, 0.5f, false, true);
+			Idle.SetInvolved();
+			// Shoved well away by what ran into it.
+			Idle.NotePosition(VDS::Vec3(1500.0f, 200.0f, 50.0f));
+			Damage(Idle, 2, 0.5f, false, true);
+			Idle.SetInvolved();
+			Advance(Idle, 100.0f);
+			Check(!Idle.IsInvolved() && !Idle.HasDriven() && Idle.GetScore() == 0.0 && Idle.GetMedal() == VDS::ChallengeMedal::None,
+				"A parked car that is run into scores nothing and wins nothing");
+			for (const float Input : { 1.0f, -1.0f, 0.0f })
+			{
+				VDS::ChallengeRun Run = Parked();
+				Run.NoteInput(Input, Input == 0.0f); // throttle, brake or reverse, and nitro
+				Damage(Run, 1, 0.5f, false, true);
+				// In Set Piece what the player touches does not score.
+				Check(Run.IsInvolved() && (Each == Mode::SetPiece || Run.GetScore() > 0.0), "Contact counts once the player has driven");
+			}
+			VDS::ChallengeRun Rolled = Parked();
+			Rolled.NotePosition(VDS::Vec3(100.0f, 450.0f, 50.0f));
+			Check(!Rolled.HasDriven(), "Moving under 3 m is not driving");
+			Rolled.NotePosition(VDS::Vec3(100.0f, 550.0f, 50.0f));
+			Rolled.SetInvolved();
+			Check(Rolled.IsInvolved(), "A car that has moved over 3 m before the contact counts");
+			VDS::ChallengeRun Late = Parked();
+			Late.SetInvolved();
+			Late.NoteInput(1.0f, false);
+			Late.SetInvolved();
+			Check(Late.IsInvolved(), "Driving after being run into still counts");
 		}
 		{
 			VDS::ChallengeRun Run = StartRun(Mode::Roadblock, 0);
@@ -862,6 +1058,7 @@ namespace
 			VDS::ChallengeRun Again = StartRun(Mode::Roadblock, 1);
 			Again.TrackRoadVehicle(100, 500.0f);
 			Again.Start(VDS::GetChallengeSpec(Mode::Roadblock, 1));
+			Again.NoteInput(1.0f, false);
 			Again.SetInvolved();
 			Damage(Again, 1);
 			Advance(Again, 6.1f);
@@ -1025,6 +1222,12 @@ namespace
 			TrafficPlan Plan = BuildLayout(Layouts::HeadOn, 39, 95.0f, Sizes);
 			Plan.Props[0].YawDeg = 0.0f;
 			Check(ValidateLayout(Plan, Sizes, 39).find("wrong way") != std::string::npos, "A wrong-way ramp is reported");
+			bool bBehind = true;
+			for (const LayoutVehicle& V : Plan.Vehicles)
+			{
+				if (!V.bPlayer && NearLaneIndex(V.Y) < 2) bBehind &= (NearLaneIndex(V.Y) == 0) == (V.X < 0.0f);
+			}
+			Check(bBehind, "In Head-On only the outer lane of the player's side comes up from behind");
 		}
 		{
 			TrafficPlan Plan = BuildLayout(Layouts::Pileup, 14, 70.0f, Sizes);
@@ -1133,19 +1336,107 @@ namespace
 		Check(OnPeople == 0, "Contraflow drums are clear of the people on the shoulders", std::to_string(OnPeople).c_str());
 	}
 
+	void TestSavedLayoutChoice()
+	{
+		using namespace VDS;
+		// Loaded from a scene: 120 km/h and 60 vehicles, over a saved 70 and 24.
+		const LayoutSettings Saved{ 70.0f, 24 };
+		const LayoutSettings Loaded{ 120.0f, 60 };
+		const LayoutSettings Faster = MergeChangedSettings(Saved, Loaded, { 125.0f, 60 });
+		const LayoutSettings More = MergeChangedSettings(Saved, Loaded, { 120.0f, 65 });
+		Check(Faster.SpeedKmh == 125.0f && Faster.Vehicles == 24, "A speed step after a load saves the speed only");
+		Check(More.SpeedKmh == 70.0f && More.Vehicles == 65, "A vehicle step after a load saves the number only");
+	}
+
+	void TestCityWallsMeetBoxes()
+	{
+		using namespace VDS;
+		const float BoxStart = CityBoxStartCm(CityMaxDrawDistanceCm);
+		int Holes = 0;
+		for (const float Height : { 5000.0f, 10000.0f, 18000.0f, 25000.0f, 40000.0f })
+		{
+			for (const float Width : { 2000.0f, 5000.0f, 10000.0f })
+			{
+				const Vec3 BoxCentre(0.0f, 0.0f, Height * 0.5f);
+				const float Half = Width * 0.5f;
+				// Wall components: the whole shell, the top tenth, the ground floor and one face.
+				struct FWall { Vec3 Centre; Vec3 Extent; };
+				const FWall Walls[] = {
+					{ BoxCentre, Vec3(Half, Half, Height * 0.5f) },
+					{ Vec3(0.0f, 0.0f, Height * 0.95f), Vec3(Half, Half, Height * 0.05f) },
+					{ Vec3(0.0f, 0.0f, 250.0f), Vec3(Half, Half, 250.0f) },
+					{ Vec3(-Half, 0.0f, Height * 0.5f), Vec3(0.0f, Half, Height * 0.5f) },
+				};
+				for (const FWall& Wall : Walls)
+				{
+					const float Offset = std::sqrt(LengthSq(Wall.Centre - BoxCentre));
+					const float Radius = std::sqrt(LengthSq(Wall.Extent));
+					for (float Away = 0.0f; Away <= 120000.0f; Away += 250.0f)
+					{
+						for (const float EyeZ : { 200.0f, 5000.0f, Height })
+						{
+							for (const float Side : { -1.0f, 1.0f })
+							{
+								const Vec3 Eye(Side * Away, Away * 0.3f, EyeZ);
+								const bool bBox = std::sqrt(LengthSq(Eye - BoxCentre)) >= BoxStart;
+								const bool bComponent = std::sqrt(LengthSq(Eye - Wall.Centre)) - Radius <= CityWallComponentLimitCm(Offset, Radius);
+								bool bPieces = true;
+								// The corners of its bounds are the furthest that a piece can be.
+								for (int Corner = 0; Corner < 8; ++Corner)
+								{
+									const Vec3 At(Wall.Centre.x + (Corner & 1 ? Wall.Extent.x : -Wall.Extent.x),
+										Wall.Centre.y + (Corner & 2 ? Wall.Extent.y : -Wall.Extent.y),
+										Wall.Centre.z + (Corner & 4 ? Wall.Extent.z : -Wall.Extent.z));
+									bPieces &= std::sqrt(LengthSq(Eye - At)) <= CityWallPieceDrawDistanceCm(Offset, Radius);
+								}
+								if (!bBox && !(bComponent && bPieces)) ++Holes;
+							}
+						}
+					}
+				}
+			}
+		}
+		Check(Holes == 0, "From every distance a tower of 50 to 400 m has its walls or its box", std::to_string(Holes).c_str());
+	}
+
 	void TestCityDetail()
 	{
 		using namespace VDS;
-		Check(std::fabs(CityDrawDistanceCm(100.0f) - 42500.0f) < 0.1f, "A tower part is drawn to 425 times its radius");
+		Check(std::fabs(CityDrawDistanceCm(100.0f) - 25500.0f) < 0.1f, "A tower part is drawn to 255 times its radius");
 		const float PixelsAcross = 2.0f * 100.0f / CityDrawDistanceCm(100.0f) * 640.0f;
-		Check(PixelsAcross > 2.8f && PixelsAcross < 3.2f, "It is about 3 pixels across there at 1280 wide and 90 degrees");
+		Check(PixelsAcross > 4.8f && PixelsAcross < 5.2f, "It is about 5 pixels across there at 1280 wide and 90 degrees");
 		Check(CityDrawDistanceCm(0.0f) == CityMinDrawDistanceCm && CityDrawDistanceCm(20.0f) == CityMinDrawDistanceCm,
-			"Small parts are drawn to 150 m");
-		Check(CityDrawDistanceCm(5000.0f) == CityMaxDrawDistanceCm, "Large parts stop at 900 m");
-		Check(CityBoxStartCm(90000.0f) < 90000.0f && CityBoxStartCm(90000.0f) > 80000.0f, "The box starts a little before the walls stop");
+			"Small parts are drawn to 120 m");
+		Check(CityDrawDistanceCm(5000.0f) == CityMaxDrawDistanceCm, "Large parts stop at 500 m");
+		const float BoxStart = CityBoxStartCm(CityMaxDrawDistanceCm);
+		Check(BoxStart < CityMaxDrawDistanceCm && BoxStart > 45000.0f, "The box starts a little before the walls stop");
+		bool bSame = true;
+		for (const float Scale : { 0.4f, 1.0f, 3.0f, 10.0f })
+		{
+			bSame &= std::fabs(CityUnscaledCm(25500.0f, Scale) * Scale - 25500.0f) < 0.1f;
+		}
+		Check(bSame, "The view distance setting does not move where a tower part stops");
+		Check(std::isfinite(CityUnscaledCm(25500.0f, 0.0f)), "A view distance scale of nothing does not divide by nothing");
+		// The engine draws a box once its far edge is past the limit times the view distance scale.
+		const float BoxRadius = 12000.0f;
+		bool bStarts = CityBoxMinDrawCm(0.0f, BoxRadius, 0.6f) == 0.0f;
+		for (const float Scale : { 0.4f, 0.6f, 1.0f, 3.0f })
+		{
+			const float Limit = CityBoxMinDrawCm(BoxStart, BoxRadius, Scale) * Scale;
+			bStarts &= BoxStart - 10.0f + BoxRadius < Limit && BoxStart + 10.0f + BoxRadius > Limit;
+		}
+		Check(bStarts, "A box starts the same distance from its middle at every view distance setting");
+		Check(std::fabs(CityWindowExposure(3.0f, 1.0f) - 3.0f) < 0.001f && std::fabs(CityWindowExposure(3.0f, 0.25f) - 1.0f) < 0.001f
+			&& std::isfinite(CityWindowExposure(3.0f, 0.0f)) && CityWindowExposure(3.0f, 0.0f) < -8.0f,
+			"Window brightness is set in stops, and no light at all is still a number");
 		// A tower 50 m square and 400 m tall, wider of bounds than any expected, is not looked at from 1.3 km.
 		const float Radius = std::sqrt(2500.0f * 2500.0f * 2.0f + 20000.0f * 20000.0f);
-		Check(CityComponentDrawDistanceCm(CityMaxDrawDistanceCm, Radius) < 130000.0f, "The walls of a very tall tower are off at 1.3 km");
+		Check(CityMaxDrawDistanceCm + Radius < 75000.0f, "A large part of a very tall tower is off at 750 m");
+		Check(CityIsWall(9.0f, 50.0f, 100.0f) && !CityIsWall(8.0f, 50.0f, 100.0f) && CityIsWall(5.0f, 5.0f, 100.0f)
+			&& !CityIsWall(0.0f, 0.0f, 0.0f), "Walls are the components with much of the surface, and always the largest");
+		Check(CityUsesTower(5342) && CityUsesTower(CityMaxTowerInstances) && !CityUsesTower(23669),
+			"The cheap city leaves out towers of very many pieces");
+		TestCityWallsMeetBoxes();
 	}
 
 	void TestHills()
@@ -1363,6 +1654,9 @@ int main()
 	TestDetachablePartsGlassAndDebris();
 	TestVehicleParts();
 	TestScenarioJsonRoundTrip();
+	TestSavedScene();
+	TestPlacedSceneLoads();
+	TestOpenings();
 	TestChainReactionScoringAndSimulator();
 	TestStrainStressAndDeformedBounds();
 	TestInjuryModel();
@@ -1376,6 +1670,7 @@ int main()
 	TestTrafficValidatorAndPlacing();
 	TestShoulderDrums();
 	TestCityDetail();
+	TestSavedLayoutChoice();
 	TestRandomRebuildsAndPlacements();
 	TestHills();
 	TestLampColumns();

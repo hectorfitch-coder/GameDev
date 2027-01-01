@@ -231,8 +231,11 @@ void AVDSSandboxHUD::DrawHUD()
 	DrawRows(Status, Margin, Margin, LeftW, PanelColor);
 
 	// --- Top-right fictional property-damage scoreboard, and the injury report under it ---
+	const UVDSChallengeSubsystem* Challenge = World ? World->GetSubsystem<UVDSChallengeSubsystem>() : nullptr;
+	const bool bMode = Challenge && Challenge->IsModeActive();
+	// A mode has its own score, so no second one is shown.
 	FVDSHudRows Damage;
-	AddRow(*this, Damage, TEXT("PROPERTY DAMAGE"), TitleColor, TitleFont, SideMaxText);
+	AddRow(*this, Damage, bMode ? TEXT("DAMAGE") : TEXT("PROPERTY DAMAGE"), TitleColor, TitleFont, SideMaxText);
 	auto AddDamage = [&](const FString& Text, const FLinearColor& Color)
 	{
 		AddRow(*this, Damage, Text, Color, Font, SideMaxText);
@@ -242,8 +245,11 @@ void AVDSSandboxHUD::DrawHUD()
 		if (UVDSScoringSubsystem* Scoring = World->GetSubsystem<UVDSScoringSubsystem>())
 		{
 			const FVDSDamageTelemetry T = Scoring->GetDamageTelemetry();
-			AddDamage(FString::Printf(TEXT("Damage Value: £%.0f"), T.TotalPropertyDamage), FLinearColor::White);
-			AddDamage(FString::Printf(TEXT("Chain Bonus:  £%.0f (Peak x%d)"), T.ChainBonusScore, T.PeakCombo), FLinearColor(0.45f, 0.96f, 0.62f));
+			if (!bMode)
+			{
+				AddDamage(FString::Printf(TEXT("Damage Value: £%.0f"), T.TotalPropertyDamage), FLinearColor::White);
+				AddDamage(FString::Printf(TEXT("Chain Bonus:  £%.0f (Peak x%d)"), T.ChainBonusScore, T.PeakCombo), FLinearColor(0.45f, 0.96f, 0.62f));
+			}
 			AddDamage(FString::Printf(TEXT("Vehicles Hit: %d | Parts: %d"), T.VehiclesDamaged, T.DetachedParts), FLinearColor(0.84f, 0.88f, 0.92f));
 			AddDamage(FString::Printf(TEXT("Glass: %d | Combo: x%d"), T.ShatteredGlassPanes, T.CurrentCombo), FLinearColor(0.75f, 0.88f, 1.0f));
 		}
@@ -279,8 +285,6 @@ void AVDSSandboxHUD::DrawHUD()
 		DrawRows(Injuries, RightX, Margin + DamageH + Pad, RightW, PanelColor);
 	}
 
-	const UVDSChallengeSubsystem* Challenge = World ? World->GetSubsystem<UVDSChallengeSubsystem>() : nullptr;
-	const bool bMode = Challenge && Challenge->IsModeActive();
 	const TCHAR* const CustomSettingsText = TEXT("Custom settings: no medal or best score");
 	const TCHAR* const MedalNames[] = { TEXT("No medal"), TEXT("Bronze"), TEXT("Silver"), TEXT("Gold"), TEXT("Platinum") };
 	const bool bRunOver = bMode && Challenge->GetRun().GetState() == VDS::ChallengeState::Finished;
@@ -424,11 +428,11 @@ void AVDSSandboxHUD::DrawHUD()
 		: TEXT("Esc Menu  |  WASD Drive  |  Shift Nitro  |  Space Handbrake  |  C Camera  |  V Spectator  |  Tab Staging"),
 		BarColor, Font, BarW - 2.0f * Pad);
 	AddRow(*this, Bar, bStaging
-		? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] Speed  |  , . Vehicles  |  M Mode  |  G Preset  |  L Time  |  E Weather")
+		? TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] Speed  |  , . Vehicles  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F5/F9 Save/Load")
 		: bMode && (Challenge->GetMode() == VDS::ChallengeMode::SetPiece || Challenge->GetRun().IsFinalSettle())
 			? TEXT("R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
 		: bMode ? TEXT("B Blast  |  R Retry  |  M Mode  |  T Slow-Mo  |  G Preset  |  L Time  |  E Weather  |  F6/F7 Replay")
-		: TEXT("N Wave  |  T Slow-Mo  |  R Reset  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F5/F9 Save/Load  |  F6/F7 Replay"),
+		: TEXT("N Wave  |  T Slow-Mo  |  R Reset  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F9 Load  |  F6/F7 Replay"),
 		BarColor, Font, BarW - 2.0f * Pad);
 	const float BarH = RowsSize(Bar, RowGap).Y + 2.0f * Pad;
 	DrawRows(Bar, Margin, Canvas->ClipY - Margin - BarH, BarW, FLinearColor(0.04f, 0.05f, 0.08f, 0.82f), true);

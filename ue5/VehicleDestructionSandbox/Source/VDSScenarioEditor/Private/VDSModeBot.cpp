@@ -41,31 +41,48 @@ void AVDSSandboxPlayerController::InitModeBot()
 		return static_cast<int32>(INDEX_NONE);
 	};
 
-	TArray<FString> Parts;
-	Args.ParseIntoArray(Parts, TEXT(","), false);
-	const bool bCount = Parts.Num() == 5;
-	const int32 Mode = bCount ? IndexOf(MakeArrayView(Modes), Parts[0]) : INDEX_NONE;
-	const int32 Layout = bCount ? IndexOf(MakeArrayView(Layouts), Parts[1]) : INDEX_NONE;
-	const int32 Driver = bCount ? IndexOf(MakeArrayView(Drivers), Parts[2]) : INDEX_NONE;
-	const int32 Runs = bCount ? FCString::Atoi(*Parts[3]) : 0;
-	const VDS::ChallengeMode ChosenMode = static_cast<VDS::ChallengeMode>(Mode + 1);
-	if (Mode == INDEX_NONE || Layout == INDEX_NONE || Driver == INDEX_NONE || Runs <= 0 || !Parts[4].IsNumeric()
-		|| !VDS::ModeSupportsLayout(ChosenMode, Layout))
+	// Every group is checked before anything is played.
+	TArray<FString> Specs;
+	Args.ParseIntoArray(Specs, TEXT(";"), true);
+	TArray<FVDSModeBotGroup> Groups;
+	for (const FString& Spec : Specs)
 	{
-		UE_LOG(LogTemp, Error, TEXT("[VDSModeBot] Bad arguments '%s'. Expected <mode>,<layout>,<driver>,<runs>,<seed> with a layout the mode supports."), *Args);
+		TArray<FString> Parts;
+		Spec.ParseIntoArray(Parts, TEXT(","), false);
+		const bool bCount = Parts.Num() == 5;
+		const int32 Mode = bCount ? IndexOf(MakeArrayView(Modes), Parts[0]) : INDEX_NONE;
+		const int32 Layout = bCount ? IndexOf(MakeArrayView(Layouts), Parts[1]) : INDEX_NONE;
+		const int32 Driver = bCount ? IndexOf(MakeArrayView(Drivers), Parts[2]) : INDEX_NONE;
+		const int32 Runs = bCount ? FCString::Atoi(*Parts[3]) : 0;
+		const VDS::ChallengeMode ChosenMode = static_cast<VDS::ChallengeMode>(Mode + 1);
+		if (Mode == INDEX_NONE || Layout == INDEX_NONE || Driver == INDEX_NONE || Runs <= 0 || !Parts[4].IsNumeric()
+			|| !VDS::ModeSupportsLayout(ChosenMode, Layout))
+		{
+			Groups.Reset();
+			break;
+		}
+
+		FVDSModeBotGroup& Group = Groups.AddDefaulted_GetRef();
+		Group.Mode = ChosenMode;
+		Group.Preset = PresetOrder()[Layout];
+		Group.Driver = static_cast<FVDSModeBotGroup::EDriver>(Driver);
+		Group.ModeName = Modes[Mode];
+		Group.LayoutName = Layouts[Layout];
+		Group.DriverName = Drivers[Driver];
+		Group.Runs = Runs;
+		Group.Seed = FCString::Atoi(*Parts[4]);
+	}
+	if (Groups.Num() == 0)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[VDSModeBot] Bad arguments '%s'. Expected <mode>,<layout>,<driver>,<runs>,<seed>, several separated by ';', each with a layout its mode supports."), *Args);
 		FPlatformMisc::RequestExitWithStatus(false, 1);
 		return;
 	}
 
 	ModeBot = MakeShared<FVDSModeBot>();
-	ModeBot->Mode = ChosenMode;
-	ModeBot->Preset = PresetOrder()[Layout];
-	ModeBot->Driver = static_cast<FVDSModeBot::EDriver>(Driver);
-	ModeBot->ModeName = Modes[Mode];
-	ModeBot->LayoutName = Layouts[Layout];
-	ModeBot->DriverName = Drivers[Driver];
-	ModeBot->Runs = Runs;
-	ModeBot->Seed = FCString::Atoi(*Parts[4]);
+	static_cast<FVDSModeBotGroup&>(*ModeBot) = Groups[0];
+	Groups.RemoveAt(0);
+	ModeBot->Waiting = MoveTemp(Groups);
 }
 
 void AVDSSandboxPlayerController::StartModeBotRun()
@@ -109,8 +126,9 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 	if (StartupTicks < 2 || !GetArena() || !Challenge || ModeBot->bDone) return;
 	FVDSModeBot& Bot = *ModeBot;
 
-	if (Bot.Run == 0)
+	if (!Bot.bStarted)
 	{
+		Bot.bStarted = true;
 		Challenge->bSaveBestScores = false;
 		UE_LOG(LogTemp, Display, TEXT("[VDSModeBot] mode,layout,driver,run,seed,score,medal,wrecks,escapes,blasts,duration,end_reason,restart_seconds"));
 		StartModeBotRun();
@@ -139,7 +157,15 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 			*Bot.ModeName, *Bot.LayoutName, *Bot.DriverName, Bot.Run, Bot.Seed + Bot.Run - 1, Run.GetScore(),
 			BotMedalNames[Challenge->IsStandardSettings() ? static_cast<int32>(Run.GetMedal()) : 0], Run.GetWrecks(), Run.GetEscapes(), Run.GetBlastsUsed(),
 			Run.GetElapsed(), BotEndNames[static_cast<int32>(Run.GetEndReason())], Bot.RestartSeconds);
-		if (Bot.Run >= Bot.Runs)
+		if (Bot.Run >= Bot.Runs && Bot.Waiting.Num() > 0)
+		{
+			// The first run of a group builds its mode and layout afresh.
+			static_cast<FVDSModeBotGroup&>(Bot) = Bot.Waiting[0];
+			Bot.Waiting.RemoveAt(0);
+			Bot.Run = 0;
+			StartModeBotRun();
+		}
+		else if (Bot.Run >= Bot.Runs)
 		{
 			Bot.bDone = true;
 			FPlatformMisc::RequestExit(false);
