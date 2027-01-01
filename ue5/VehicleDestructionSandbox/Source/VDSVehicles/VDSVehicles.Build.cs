@@ -14,6 +14,7 @@ public class VDSVehicles : ModuleRules
 			"EnhancedInput", "ChaosVehicles", "ProceduralMeshComponent",
 			"VDSCore", "VDSDeformation"
 		});
+		PrivateDependencyModuleNames.Add("AudioMixer"); // VDS.RecordAudio
 
 		// The destructible SUV is optional: without its plugin the game builds and plays as it does without the car.
 		string SUVPlugin = Path.GetFullPath(Path.Combine(ModuleDirectory, "..", "..", "Plugins", "SUVDamage", "SUVDamage.uplugin"));

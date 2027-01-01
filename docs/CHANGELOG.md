@@ -263,6 +263,13 @@
   RTX card, a controller and changing graphics settings were not tested.
 - **DLSS packaging script** calls the engine's x64 .NET directly, because the batch files pick the ARM one on this laptop.
 
+## 2026-12-31 — Frame rate: shared car meshes, speed test, lighter DLSS launch settings
+
+- Undamaged cars are drawn from one shared mesh per model and get their own copy only when first hit (`vds.IntactMeshes 0` switches it off to compare). `tools/assets/build_pbr_materials.py car-paint` rebuilds the paint material they need.
+- `Speed-Test.bat` (`-VDSSpeedTest`) measures the cost of each graphics setting on the PC it runs on and writes `Saved/SpeedTest`.
+- The DLSS launcher starts global illumination, reflections, shadows, fog and view distance at High. Epic's Lumen guide gives High for 60 frames a second and Epic for 30: https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-performance-guide-for-unreal-engine
+- Removed `r.MegaLights.Enable`: UE 5.9 has no such setting, so MegaLights was never on. The real ones are `r.MegaLights.Allowed` and `r.MegaLights.EnableForProject`; the speed test measures it switched on.
+
 ## 2026-12-31 — Combined DLSS and destructible SUV build
 
 - Packaged commit `bbfab7d` into `dist\Win64-DLSS` with `Build-DLSS.ps1`. An earlier run was cut off while writing the package; the rerun succeeded.
@@ -271,6 +278,11 @@
 - The package holds no `SecurityToken` from `DefaultEngine.ini`, no plugin source and no SUV source models.
 - Published as the pre-release [`dlss-suv-test-1`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-1). GitHub's size and SHA-256 for every part match the originals, and the files download without signing in.
 - DLSS and frame generation have been seen working on an RTX 5070 Ti in the previous DLSS build. This combined build has not been tried on an RTX card yet.
+
+## 2026-12-31 — Repeatable build check
+
+- `tools/build-check/Test-Build.ps1` runs the same three crashes in a packaged build and saves frame times, speed, loose parts, errors and screenshots to one results file. It makes three runs of each and compares medians. Use `-Baseline` to compare with an earlier build. Tested on saved logs, made-up profiles and a stand-in program; not yet run against the game.
+- `tools/dlss/Build-DLSS.ps1` now packages into a new dated folder and stops if the folder exists. The folder ends in `.partial` until the build is complete.
 
 ## 2026-12-31 (Layout Rules and Per-Layout Traffic Settings; not compiled in Unreal yet)
 
@@ -333,6 +345,15 @@
 - The ornate city lamps stand only along the original stretch. Elsewhere plain columns, drawn with the road's small parts, with no shadows or collision, to 300 m.
 - `vds.SkyFill` (default 1) multiplies the sky light at noon and golden hour, applied as soon as it is changed.
 - Up to 1,200 trees in clumps on the bank tops and lower hill slopes, once `tools/unreal/import_scenery.py` has made their meshes from pictures with alpha. Without them there are none.
+
+## 2027-01-01 (Combined build 1, published as `dlss-suv-test-2`)
+
+- Merged the crash sounds and effects (`ee6426c`) and the game modes, longer road and cheaper city (`fc812d8`), packaged them and published [`dlss-suv-test-2`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-2), tagged at `000d89d`.
+- Laptop crash tests (DX11, low settings, TAA, DLSS off, middle of 3 runs), SUV test 1 then this build: SUV from outside 58.1 and 54.7 ms, SUV from the seat 48.6 and 44.7 ms, ordinary car 53.5 and 56.2 ms. Mostly within the variation between runs, and the scenery changed.
+- All 21 layouts, one run of each game mode, and the effects and sound tests passed. Not tried on an RTX card.
+- The DLSS launcher starts at view distance 1. Looking at the city took 429, 258 and 185 ms at 3, 2 and 1 (with TSR).
+- `Test-Extras.ps1` runs the layout, game mode, far road, city view, effects and sound checks. Both check scripts now use TAA, as the laptop launcher does: TSR alone took 148 of 153 ms a frame on the laptop.
+- `Build-DLSS.ps1` retries its last rename, which Windows refused once.
 
 ## 2026-12-31 (Saved scenes, one score and clear junction mouths)
 

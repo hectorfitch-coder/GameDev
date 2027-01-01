@@ -2,6 +2,11 @@
 
 ## Active Decisions & Cloud Operations (31 Dec 2026)
 
+- **`dlss-suv-test-2` on an RTX card:** frame rate driving and in a crash, with and without frame generation and nitro, and any faults.
+- **Faults seen in build 1:** the explosion is almost white and the picture then goes dark; airbags fill the driver's view; smoke looks like round balls; T-bone Pile-Up always gives platinum and head-on none. How the game modes look has not been checked.
+- **TSR without DLSS:** should the game switch to TAA by itself at low anti-aliasing quality? It is the default, and very slow on built-in graphics. With the optimisation work.
+- **Crash tests without nitro:** `dlss-suv-test-1` has no switch for it and does not log impact speed. Unfinished destructible SUV work adds both (`-VDSNoNitro` and `vds.CrashLog 1`), and `Test-Build.ps1` uses them when a build has them.
+
 1. **Play the GTA 6 / RAGE 9 Crash Pack right now (`ADR-016`):** Double-click `Play-Pileup-Lab-Standalone.bat` (`-dx11`, `1280×720`, **sound ON!**) and test tyre blowouts to sparking rims, oil/coolant puddles causing spin-outs, engine-bay fire, flickering headlights, swinging front doors, glossy debris, and 10 procedural crash sounds. Say yes if you want us to re-bake the live CloudFront Wasm build (`https://d1vqyslcwi8mm5.cloudfront.net/`) once you approve the feel.
 2. **City Sample assets (resolved 31 Dec 2026, `ADR-017`):** added and wired. **Still open:** the wreckage screenshot and final damage summary were not reached in the last showcase run; true DX12 max graphics is untested (needs AirGPU or the RTX 50-series PC); the zip is now 3.8 GB, so choose how to send it.
 3. **Playtest live browser build (currently pre-overhaul visuals):** `https://d1vqyslcwi8mm5.cloudfront.net/` (`E38R4EQ6C3T51C`, S3 `pileup-lab-web-821421640982` `eu-west-2`, Brotli `64.73 MB` wire size, `COOP`/`COEP`/`CORP` verified `200 OK`). Note: Chrome/Edge blocklists WebGPU on Qualcomm Adreno X1-45 by default (`chrome://flags/#enable-unsafe-webgpu` & `#ignore-gpu-blocklist`).

@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "VDSSpeedTest.generated.h"
+
+class AVDSDestructibleVehicle;
+class AVDSSandboxPlayerController;
+
+/**
+ * -VDSSpeedTest: measures the game on this PC with nobody at the controls, writes Saved/SpeedTest/*.txt and exits.
+ * First the parked 30 car layout, once for each graphics change on its own, so that the cost of each is known.
+ * Then the player's car is sent into that traffic, to measure a crash.
+ * -VDSSpeedTestRows=1,2,9 runs only those rows of the table.
+ * -VDSSpeedTestShot also saves a picture of each row and of the crash.
+ * -VDSSpeedTestKeepSettings starts every row from the launcher's settings, for PCs too slow for Maximum.
+ */
+UCLASS()
+class UVDSSpeedTestSubsystem : public UTickableWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	static bool IsRequested();
+
+	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
+	virtual void Tick(float DeltaTime) override;
+	virtual TStatId GetStatId() const override;
+
+protected:
+	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+
+private:
+	struct FSample
+	{
+		float FrameMs = 0.0f;
+		float GameMs = 0.0f;
+		float RenderMs = 0.0f;
+		float RhiMs = 0.0f;
+		float GpuMs = 0.0f;
+		int32 DrawCalls = 0;
+	};
+
+	enum class EStep : uint8 { Load, Settle, Measure, CrashSettle, Crash, Exit, Done };
+
+	void BeginRow(AVDSSandboxPlayerController& Player);
+	void EndRow();
+	bool TakeShot(const FString& Name);
+	void BuildScene(AVDSSandboxPlayerController& Player);
+	void SetCVars(const TCHAR* Commands);
+	void RestoreCVars();
+	bool IsRowWanted(int32 Row) const;
+	void AddResult(const TCHAR* Name);
+	void WriteReport();
+
+	EStep Step = EStep::Load;
+	int32 Row = -1;
+	double StepStarted = 0.0;
+	int32 StepFrames = 0;
+	double LastFrame = 0.0;
+	bool bSceneIsCurrent = false;
+	bool bFirstRow = true;
+	bool bShotTaken = false;
+	TArray<FSample> Samples;
+	TArray<int32> WantedRows;
+	TArray<FString> Lines;
+	TArray<TPair<FString, FString>> Changed; // cvar and the value to put back
+};

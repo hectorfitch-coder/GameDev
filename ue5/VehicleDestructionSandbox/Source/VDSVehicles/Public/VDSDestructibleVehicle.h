@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/CrashFeedback.h"
 #include "GameFramework/Pawn.h"
 #include "Math/RandomStream.h"
 #include "VDSTypes.h"
@@ -13,6 +14,8 @@ class UProceduralMeshComponent;
 class USoundBase;
 class USpotLightComponent;
 class USpringArmComponent;
+class UStaticMesh;
+class UStaticMeshComponent;
 class UVDSDeformationComponent;
 class UVDSSoftBodyComponent;
 class AVDSDebrisPiece;
@@ -97,6 +100,20 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
 	TObjectPtr<UAudioComponent> FireAudioComp;
+
+	/** The player's engine is idle, low (EngineAudioComp) and high loops mixed by revs. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> EngineIdleAudioComp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> EngineHighAudioComp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> RoadAudioComp;
+
+	/** Wind past the player's car at speed, not placed in the world. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Audio")
+	TObjectPtr<UAudioComponent> WindAudioComp;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|Deformation")
 	TObjectPtr<UVDSDeformationComponent> DeformationComponent;
@@ -246,6 +263,9 @@ public:
 	/** Crumples the body in a blast. The caller pushes the car. */
 	void ApplyBlastDamage(const FVector& Origin, float RadiusCm, const FVector& Impulse);
 
+	/** Camera shake and gamepad rumble for the player's car, as strong as a hit of this change of speed. */
+	void AddCameraShake(float DeltaVMps);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -267,7 +287,7 @@ private:
 	void HandleGlassShattered(FName PaneName, FVector LocalCentre);
 
 	/** Sparks, dust, sound and camera shake of one hit. */
-	void PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps);
+	void PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps, bool bScenery = false);
 
 	/** Nitro Ram shove of another vehicle. */
 	void TryNitroRam(AActor* OtherActor, const FVector& Point, const FVector& Impulse);
@@ -279,6 +299,34 @@ private:
 	void SpawnLoosePart(const TArray<FVDSCutSection>& Sections, const FTransform& MeshTransform, bool bSheetMetal, float MassKg, const FVector& LocalVelCm);
 	void RebuildBodyAndWheelMeshes();
 	bool TryBuildBodyFromStaticMesh();
+
+	/** Fills BodyMesh with this car's own copy of the shared body, which can then crumple and lose parts. */
+	bool BuildDeformableBody();
+	/** The same for every car of one model. */
+	int32 GetBodyPatternKey() const;
+	void BindBodyToDeformation();
+
+	/** Shows the shared body and glass on an undamaged car. The car has no copy of its own until ShowDeformableBody. */
+	void ShowIntactBody();
+
+	/** Swaps the shared body for the car's own copy. Called before the first damage is drawn. */
+	void ShowDeformableBody();
+	bool BuildAndBindDeformableBody();
+
+	/** Builds the car's own copy, still hidden, when the player is about to reach it. */
+	void PrepareForCrash();
+
+	/** Shows the shared wheel. Wheels do not bend, so only one that loses its tyre or comes off needs its own copy. */
+	bool ShowIntactWheel(int32 WheelIndex);
+	void ShowDeformableWheel(int32 WheelIndex);
+	void HideIntactMeshes();
+
+	/** Nobody looks through a traffic car's cameras or hears its own sounds, so these leave the scene. */
+	void SetPlayerPartsActive(bool bActive);
+
+	/** The separate bonnet, bumpers and doors of the built-in body, which an imported body does without. */
+	void SetOverlayPanelsActive(bool bActive);
+
 	bool TryBuildWheelFromStaticMesh(int32 WheelIndex, UProceduralMeshComponent* WheelComp);
 	void BuildSubdividedBoxSections(const FVector& DimensionsCm);
 	void BuildHingedBonnetAndBumpers(const FVector& DimensionsCm);
@@ -301,6 +349,33 @@ private:
 	/** Set only while this is the soft-body SUV. */
 	UPROPERTY()
 	TObjectPtr<UVDSSoftBodyComponent> SoftBody;
+
+	/**
+	 * The undamaged car: meshes shared by every car of this kind, which Unreal draws with Nanite and with one
+	 * ray tracing structure between them. The deformable meshes above are a full copy for each car.
+	 */
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> IntactBody;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> IntactGlass;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> IntactWheels;
+
+	bool bIntactBodyShown = false;
+	bool bIntactWheelShown[4] = { false, false, false, false };
+	bool bDeformableBodyBuilt = false;
+
+	/** How the imported body is placed in the chassis box. */
+	struct FBodyFit
+	{
+		FVector RawCentre = FVector::ZeroVector;
+		float RawGroundZ = 0.0f;
+		float GroundRestZ = 0.0f;
+		bool bRotateYToX = false;
+	};
+	FBodyFit BodyFit;
 
 	bool bHeavyImpactSent = false;
 	bool bPersonHullActive = false;
@@ -367,8 +442,20 @@ private:
 	float SmokeAccum = 0.0f;
 	float TyreSmokeAccum = 0.0f;
 	float ScrapeSparkAccum = 0.0f;
+	/** Seconds the scrape loop is still held after the last contact. */
+	float ScrapeHold = 0.0f;
 	float LastColliderShrinkRatio = 0.0f;
-	float CameraShakeIntensity = 0.0f;
+	VDS::ImpactGate ImpactFXGate;
+	/** Since the last heavy blow to the player's car, which dips the engine and road loops. */
+	float LoopDipAge = 100.0f;
+	VDS::ShakeState Shake;
+	VDS::EngineModel EngineSound{ 900.0f, 2600.0f, 5000.0f };
+	bool bEngineLayered = false;
+	bool bHeavyEngine = false;
+	/** Where the first-person camera belongs, kept while it is being shaken. */
+	FVector FirstPersonRestLocation = FVector::ZeroVector;
+	FRotator FirstPersonRestRotation = FRotator::ZeroRotator;
+	bool bFirstPersonShaken = false;
 	float CameraFovKick = 0.0f;
 	float CurrentMaxSlip = 0.0f;
 	bool bCurrentlyScraping = false;
