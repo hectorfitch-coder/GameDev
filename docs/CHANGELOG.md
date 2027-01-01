@@ -386,7 +386,7 @@
 - **Sound:** 70 new sounds from CC0 Freesound recordings and synthesis, built by `tools/assets/crash_fx`. Crashes are layered, fall off with distance and share a limited number of voices. Concrete, bending metal, wind, traffic and far crashes have their own sounds. Passing cars shift in pitch as they go by and are heard on their tyres. After a crash, steam hisses, hot metal ticks and now and then a horn sticks. The engine, road and wind come up over 0.4 s instead of starting with a click. A limiter keeps the whole mix from distorting.
 - **Effects:** smoke, flames and explosions use CC0 Unity Labs flipbooks. Sparks, fragments and marks use fixed buffers, and at most 150 loose pieces move at once. Far effects are thinned.
 - **Feel:** hits shake every camera and rumble the gamepad by their force.
-- **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit]` shows, pictures and times every effect, and `VDS.RecordAudio <seconds> <name>` records the sound.
+- **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit] [record]` shows, pictures and times every effect and can record its sound, and `VDS.RecordAudio <seconds> <name>` records the sound.
 
 ## 2027-01-01 (Traffic on the far carriageway; not compiled in Unreal yet)
 
@@ -409,5 +409,3 @@
 - Shade by day is less blue.
 - During a run the left panel shows only speed, damage, the engine and DLSS, and the key bar goes after 12 seconds. The menu lists the keys.
 - Rush Hour no longer runs out of traffic: more keeps coming after the player, and old wrecks out of view make room for it.
-
-- **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit] [record]` shows, pictures and times every effect and can record its sound, and `VDS.RecordAudio <seconds> <name>` records the sound.

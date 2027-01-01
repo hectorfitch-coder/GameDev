@@ -37,9 +37,11 @@ $Checks = @(
             Commands = ",r.VSync 0,t.MaxFPS 0,sg.ViewDistanceQuality $Far,BugItGo 70000 900 900 -5 180 0,csv.CompressionMode 0,csvprofile exitoncompletion,csvprofile frames=$(if ($Far -eq 3) { 160 } else { 600 })"
             Pass = 'City detail 1:'; Show = 'City detail|BugItGo to' }
     }
-    @{ Id = 'effects'; Args = $Heard; Commands = ',t.MaxFPS 60,VDS.RecordAudio 28.5 fx_test,VDS.FXTest quit'; Wav = 'fx_test'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]' }
-    @{ Id = 'effects-quarter'; Args = $Heard; Commands = ',VDS.FXScale 0.25,t.MaxFPS 60,VDS.RecordAudio 28.5 fx_quarter,VDS.FXTest quit'; Wav = 'fx_quarter'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]' }
-    @{ Id = 'effects-two-meshes'; Args = "$Heard -dpcvars=VDS.FXOneSmokeMesh=0"; Commands = ',t.MaxFPS 60,VDS.RecordAudio 28.5 fx_two,VDS.FXTest quit'; Wav = 'fx_two'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]' }
+    @{ Id = 'effects'; Args = $Heard; Commands = ',t.MaxFPS 60,VDS.FXTest quit record'; Wav = 'FXTest'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]|drew the crash materials' }
+    @{ Id = 'effects-quarter'; Args = $Heard; Commands = ',VDS.FXScale 0.25,t.MaxFPS 60,VDS.FXTest quit record'; Wav = 'FXTest'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]|drew the crash materials' }
+    @{ Id = 'effects-two-meshes'; Args = "$Heard -dpcvars=VDS.FXOneSmokeMesh=0"; Commands = ',t.MaxFPS 60,VDS.FXTest quit record'; Wav = 'FXTest'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]|drew the crash materials' }
+    # Names the textures that load during the crash. No pictures, which would load them early, and not for timings.
+    @{ Id = 'textures'; Args = '-VDSSpeedTest -VDSSpeedTestTextures -VDSSpeedTestKeepSettings -VDSSpeedTestRows=1'; Pass = '\[VDSSpeedTest\]'; Show = '\[VDSSpeedTest\]' }
     # Longer than the run: the game saves what it has recorded when it closes.
     @{ Id = 'crash-sound'; Args = "$Heard -VDSAutoShowcase -VDSSoftSUVTest"; Commands = ',t.MaxFPS 60,VDS.RecordAudio 20 crash_test'; Wav = 'crash_test'; Hears = 'Shot 3/4'; Pass = 'All 4 shots captured'; Show = 'Final Damage Summary' }
 ) | Where-Object { -not $Only -or $_.Id -in $Only }
