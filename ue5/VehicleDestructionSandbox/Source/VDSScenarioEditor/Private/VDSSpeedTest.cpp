@@ -86,6 +86,9 @@ namespace
 		{ TEXT("Cinematic shadows"),                  TEXT("sg.ShadowQuality 4") },
 		{ TEXT("Cinematic effects"),                  TEXT("sg.EffectsQuality 4") },
 		{ TEXT("Cinematic post-processing"),          TEXT("sg.PostProcessQuality 4") },
+		// Unreal's own Cinematic in the two settings that cost most, as in test 5. DefaultScalability.ini has our values. Keep
+		// it after the other Cinematic rows: once set by name, these no longer follow the quality level.
+		{ TEXT("Cinematic for films, view and light"), TEXT("r.ViewDistanceScale 10; r.Lumen.ScreenProbeGather.DownsampleFactor 8; r.Lumen.ScreenProbeGather.TracingOctahedronResolution 16") },
 		{ TEXT("Epic to compare with Cinematic"),     TEXT("") },
 		{ TEXT("No DLSS (TSR instead)"),              TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 4") },
 		{ TEXT("No DLSS, and TAA instead of TSR"),    TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 2") },
