@@ -66,15 +66,18 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
   Nothing counts as an escape in the first 6 s after the first wreck; the HUD counts them down. A vehicle over the line in that time never counts.
   The 6 s and the limit of eight are first guesses, to be tuned.
 - **Set Piece** starts in staging with 10 credits: car 1, SUV 1, van 2, bus 4, lorry 5, ramp 2, blockade 1, drums 3. Deleting something you placed
-- In Set Piece the layout's traffic and any you placed stand still until you are involved, then drive off at their usual speed, so that nothing but you starts the chain.
   refunds it; the layout's own vehicles cannot be deleted. Vehicles the player's car touches do not score, only the ones the chain reaches. No blast.
+- In Set Piece the layout's traffic and any you placed stand still until you are involved, then drive off at their usual speed, so that nothing but you starts the chain.
+- The goal is shown in one line while staging, and during a run until the first crash. The menu's Game setup shows it too, with the best score,
+  the next medal and a count of the medals won.
 - In the other modes staging is skipped: choosing the mode, or `R`, puts the player straight in the car.
 
 ## How it is tested
 
 1. **Rules** live in `Core/ChallengeRules`, plain C++17 without Unreal, tested in `tools/native-bench`.
 2. **Automatic runs in Unreal:** `-VDSModeBot=<mode>,<layout>,<driver>,<runs>,<seed>` plays runs back to back, writes one CSV line for each, then exits.
-   Drivers: `idle` (does nothing), `aim` (as `human`, but steering for the marked vehicle, with a delay of at most 0.6 s; it changes lane through gaps and goes round what is in the way, and at a junction it waits until setting off will meet it; the choosing is in `Core/BotAim`), `flat` (full throttle, straight), `human` (random delay, steering error and blast delay), `noblast` (as `human`, never blasts), `stop` (full throttle, straight, then the handbrake from the first wreck on; `rushhour,tbone,stop,1,1` shows whether traffic keeps coming, with a log line for each vehicle sent).
+   Drivers: `idle` (does nothing), `aim` (as `human`, but steering for the marked vehicle, with a delay of at most 0.6 s; it changes lane through gaps and goes round what is in the way, and at a junction it waits until setting off will meet it, or in Rush Hour any moving vehicle, for 4 s at most; the choosing is in `Core/BotAim`), `flat` (full throttle, straight), `human` (random delay, steering error and blast delay), `noblast` (as `human`, never blasts), `stop` (full throttle, straight, then the handbrake from the first wreck on; `rushhour,tbone,stop,1,1` shows whether traffic keeps coming, with a log line for each vehicle sent).
+   In Rush Hour all but `idle` and `stop` take a fresh car when they can. The log says when scoring goes on and off.
    One launch can play several groups, separated by semicolons. Without rendering and with a fixed step it runs as fast as the PC allows,
    with the same game time in each frame (PowerShell needs the quotes):
    ```

@@ -78,6 +78,7 @@ private:
 	TSet<FString> Refused; // materials already warned about
 	float SinceLook = 0.0f;
 	float CullScale = 1.0f; // the r.ViewDistanceScale the cull distances were divided by
+	bool bMotionVectors = false;
 	bool bDrawnMoving = false;
 	bool bWarnedNoLampMaterial = false;
 	bool bTryAgain = false;

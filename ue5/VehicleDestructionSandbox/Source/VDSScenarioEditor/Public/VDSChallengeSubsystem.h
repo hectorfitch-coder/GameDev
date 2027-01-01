@@ -26,6 +26,14 @@ public:
 	virtual TStatId GetStatId() const override;
 
 	static const TCHAR* GetModeName(VDS::ChallengeMode InMode);
+	/** What the player is there to do, in one line. Empty in free play. */
+	static FString GetModeGoal(const VDS::ChallengeSpec& Spec);
+	/** In whole pounds, with commas between the thousands. */
+	static FString GetMoneyText(double Pounds);
+	/** Medal as VDS::MedalForScore gives it. */
+	static const TCHAR* GetMedalName(int32 Medal);
+	/** The saved best score, 0 if there is none. */
+	static double GetBestScore(VDS::ChallengeMode InMode, int32 Layout);
 	static int32 GetLayoutIndex(EVDSCrashPreset Preset);
 	/** Preset if the mode supports it, else the first layout that does. */
 	static EVDSCrashPreset GetSupportedPreset(VDS::ChallengeMode InMode, EVDSCrashPreset Preset);
@@ -48,7 +56,7 @@ public:
 
 	bool TryBlast();
 
-	double GetBestScore() const;
+	double GetBestScore() const { return GetBestScore(Mode, Run.GetSpec().Layout); }
 	bool IsNewBest() const { return bNewBest; }
 	/** False once the run is at any but the standard speed and number: no medal or best score. */
 	bool IsStandardSettings() const { return bStandardSettings; }
@@ -70,8 +78,6 @@ private:
 	/** Sounds for what has changed in the run since the last frame. */
 	void PlayCues();
 	void MarkVehicle(const AVDSHighwayArena& InArena);
-	/** "mode:layout=", the start of this run's entry in the saved best scores. */
-	FString GetBestKey() const;
 
 	VDS::ChallengeMode Mode = VDS::ChallengeMode::FreePlay;
 	VDS::ChallengeRun Run;

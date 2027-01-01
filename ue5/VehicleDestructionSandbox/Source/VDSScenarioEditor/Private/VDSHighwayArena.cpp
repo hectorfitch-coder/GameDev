@@ -116,6 +116,40 @@ namespace
 	constexpr float WaveSpeedMps = 36.0f; // ~130 km/h runaway convoy
 	constexpr int32 WaveFrameGap = 3;
 
+	/** The space each piece of a tower takes up: every instance, mesh by mesh. */
+	std::vector<VDS::CityPiece> MeasureTower(const AActor& Tower, int32 SideSign)
+	{
+		std::vector<VDS::CityPiece> Pieces;
+		const auto Add = [&Pieces, SideSign](const FBox& Box, bool bSquare)
+		{
+			VDS::CityPiece Piece; // without a size if there is no box
+			if (Box.IsValid)
+			{
+				const double Near = SideSign > 0 ? Box.Min.Y : -Box.Max.Y;
+				const double Far = SideSign > 0 ? Box.Max.Y : -Box.Min.Y;
+				Piece = { static_cast<float>(Box.Min.X), static_cast<float>(Box.Max.X), static_cast<float>(Near), static_cast<float>(Far),
+					static_cast<float>(Box.Min.Z), static_cast<float>(Box.Max.Z), bSquare };
+			}
+			Pieces.push_back(Piece);
+		};
+		TArray<UInstancedStaticMeshComponent*> Instanced;
+		Tower.GetComponents<UInstancedStaticMeshComponent>(Instanced);
+		for (const UInstancedStaticMeshComponent* Mesh : Instanced)
+		{
+			const FBox Shape = Mesh->GetStaticMesh() ? Mesh->GetStaticMesh()->GetBoundingBox() : FBox(ForceInit);
+			for (int32 i = 0; i < Mesh->GetInstanceCount(); ++i)
+			{
+				FTransform Instance;
+				const bool bPlaced = Shape.IsValid && Mesh->GetInstanceTransform(i, Instance, true);
+				// How far its own X axis is from lying along or across the road.
+				const FVector Along = Instance.GetUnitAxis(EAxis::X);
+				const double Turn = FMath::Min(FMath::Abs(Along.X), FMath::Abs(Along.Y));
+				Add(bPlaced ? Shape.TransformBy(Instance) : FBox(ForceInit), Turn < 0.05);
+			}
+		}
+		return Pieces;
+	}
+
 	/** For meshes too small or flat to be missed from shadows, ray tracing and indirect light. */
 	void MakeCheapToDraw(UPrimitiveComponent& Mesh)
 	{
@@ -285,7 +319,7 @@ namespace
 				TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
 				TEXT("/Game/Materials/M_VDS_Steel.M_VDS_Steel"),
 				TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
-				TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"),
+				TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"),
 				TEXT("/Game/Materials/M_VDS_LampGlow.M_VDS_LampGlow")
 			};
 			for (int32 i = 0; i < 8; ++i)
@@ -294,7 +328,6 @@ namespace
 				if (S.Verts.Num() == 0) continue;
 				Mesh->CreateMeshSection_LinearColor(i, S.Verts, S.Tris, S.Normals, S.UVs, S.Colors, S.Tangents, false);
 				UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, MatPaths[i]);
-				if (!Mat && i == 6) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Concrete.M_VDS_Concrete"));
 				if (!Mat && i == 7) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Emissive.M_VDS_Emissive"));
 				if (!Mat) Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 
@@ -405,6 +438,35 @@ static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 	TEXT("vds.CityDetail"), 1,
 	TEXT("City towers. 2: in full. 1: small parts stop drawing at a distance, plain boxes stand in beyond, and the further groups are boxes only. ")
 	TEXT("0: none. Applies on the next layout build or restart."));
+static TAutoConsoleVariable<int32> CVarVDSCityTrim(
+	TEXT("vds.CityTrim"), 3,
+	TEXT("Savings in the cheap city, added together. 1: leave out the towers' back walls, which the road never sees. 2: the second row is boxes only. ")
+	TEXT("Only on DirectX 11. Applies on the next layout build or restart."));
+namespace
+{
+	/**
+	 * Shader model 6 (DirectX 12) can have Nanite, which draws the towers' pieces cheaply, and Lumen, whose rays would
+	 * find a missing back wall. So the towers stay whole there.
+	 */
+	int32 WantedCityTrim(const UWorld& World)
+	{
+		return World.GetFeatureLevel() < ERHIFeatureLevel::SM6 ? CVarVDSCityTrim.GetValueOnGameThread() : 0;
+	}
+
+	bool HasShadows()
+	{
+		const IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ShadowQuality"));
+		return !Variable || Variable->GetInt() > 0;
+	}
+}
+#if !UE_BUILD_SHIPPING
+static TAutoConsoleVariable<int32> CVarVDSSceneryReport(
+	TEXT("vds.SceneryReport"), 0,
+	TEXT("1: list the instanced meshes and their triangles in the log at each layout build or restart."));
+static TAutoConsoleVariable<FString> CVarVDSHideScenery(
+	TEXT("vds.HideScenery"), TEXT(""),
+	TEXT("Hides instanced meshes with any of these in their name, separated by commas, from the next layout build. For finding what costs most."));
+#endif
 
 AVDSHighwayArena::AVDSHighwayArena()
 {
@@ -697,6 +759,94 @@ void AVDSHighwayArena::ApplyTowerDrawDistance(const FTowerPart& Part) const
 	}
 	Mesh->SetCullDistance(VDS::CityUnscaledCm(Part.ComponentCm, SkylineViewScale));
 }
+
+void AVDSHighwayArena::RemoveBackWall(AActor& Tower, const std::vector<VDS::CityPiece>& Pieces)
+{
+	TArray<UInstancedStaticMeshComponent*> Meshes;
+	Tower.GetComponents<UInstancedStaticMeshComponent>(Meshes);
+	const std::vector<bool> Back = VDS::FindCityBackWall(Pieces);
+	size_t Next = 0;
+	int32 Removed = 0;
+	for (UInstancedStaticMeshComponent* Mesh : Meshes)
+	{
+		TArray<int32> Gone;
+		const int32 Count = Mesh->GetInstanceCount();
+		for (int32 i = 0; i < Count; ++i)
+		{
+			if (Back[Next++]) Gone.Add(i);
+		}
+		if (Gone.Num() > 0)
+		{
+			Mesh->RemoveInstances(Gone);
+			Mesh->UpdateBounds();
+		}
+		Removed += Gone.Num();
+	}
+	TrimmedPieces += Removed;
+}
+
+#if !UE_BUILD_SHIPPING
+void AVDSHighwayArena::ReportScenery() const
+{
+	TArray<FString> Hide;
+	CVarVDSHideScenery.GetValueOnGameThread().ParseIntoArray(Hide, TEXT(","));
+	const bool bReport = CVarVDSSceneryReport.GetValueOnGameThread() != 0;
+	// Once something has been hidden it may have to be shown again.
+	static bool bHidBefore = false;
+	if (!bReport && !bHidBefore && Hide.Num() == 0) return;
+	bHidBefore = Hide.Num() > 0;
+
+	struct FTotal
+	{
+		int64 Instances = 0;
+		int64 Triangles = 0;
+		int64 ShadowTriangles = 0;
+		int32 Components = 0;
+	};
+	TMap<FString, FTotal> Totals;
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		TArray<UInstancedStaticMeshComponent*> Meshes;
+		It->GetComponents<UInstancedStaticMeshComponent>(Meshes);
+		for (UInstancedStaticMeshComponent* Mesh : Meshes)
+		{
+			const UStaticMesh* Shape = Mesh->GetStaticMesh();
+			if (!Shape) continue;
+			const FString Name = Shape->GetName();
+			static const FName HiddenTag(TEXT("VDSHideScenery")); // so that only what this hid is shown again
+			const bool bHide = Hide.ContainsByPredicate([&Name](const FString& Part) { return Name.Contains(Part); });
+			if (bHide && Mesh->IsVisible())
+			{
+				Mesh->SetVisibility(false);
+				Mesh->ComponentTags.Add(HiddenTag);
+			}
+			else if (!bHide && Mesh->ComponentTags.Remove(HiddenTag) > 0) Mesh->SetVisibility(true);
+			FTotal& Total = Totals.FindOrAdd(Name);
+			const int64 Triangles = static_cast<int64>(Shape->GetNumTriangles(0)) * Mesh->GetInstanceCount();
+			Total.Instances += Mesh->GetInstanceCount();
+			Total.Triangles += Triangles;
+			Total.ShadowTriangles += Mesh->CastShadow ? Triangles : 0;
+			++Total.Components;
+		}
+	}
+	if (!bReport) return;
+	Totals.ValueSort([](const FTotal& A, const FTotal& B) { return A.Triangles > B.Triangles; });
+	FTotal Sum;
+	int32 Line = 0;
+	for (const TPair<FString, FTotal>& Entry : Totals)
+	{
+		Sum.Instances += Entry.Value.Instances;
+		Sum.Triangles += Entry.Value.Triangles;
+		Sum.ShadowTriangles += Entry.Value.ShadowTriangles;
+		Sum.Components += Entry.Value.Components;
+		if (Line++ >= 30) continue;
+		UE_LOG(LogTemp, Display, TEXT("[VDSScenery] %s: %lld triangles in %lld instances, %d components; %lld cast shadows"),
+			*Entry.Key, Entry.Value.Triangles, Entry.Value.Instances, Entry.Value.Components, Entry.Value.ShadowTriangles);
+	}
+	UE_LOG(LogTemp, Display, TEXT("[VDSScenery] All %d meshes: %lld triangles in %lld instances, %d components; %lld cast shadows"),
+		Totals.Num(), Sum.Triangles, Sum.Instances, Sum.Components, Sum.ShadowTriangles);
+}
+#endif
 
 void AVDSHighwayArena::DimWindows(UStaticMeshComponent& Mesh)
 {
@@ -1405,7 +1555,7 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 	Paint.Apply(RoadPaint[Stretch], this, AsphaltMID);
 
 	// Small parts: footway seams, railing posts and marker posts.
-	const FLinearColor KerbStripCol(0.20f, 0.22f, 0.25f);
+	const FLinearColor KerbStripCol(0.05f, 0.05f, 0.05f);
 	auto InNearGap = [&](float X, float InnerY, float OuterY)
 	{
 		float GapMin = 0.0f, GapMax = 0.0f;
@@ -1423,9 +1573,9 @@ void AVDSHighwayArena::BuildRoadStretch(int32 Stretch)
 		{
 			if (!InNearGap(X, HalfW + 90.0f, HalfW + 420.0f))
 			{
-				Small.AddBox(6, FVector(X, -HalfW - 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
+				Small.AddBox(2, FVector(X, -HalfW - 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
 			}
-			Small.AddBox(6, FVector(X, FarHalfW + 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
+			Small.AddBox(2, FVector(X, FarHalfW + 255.0f, 16.4f), FVector(6.0f, 165.0f, 0.5f), KerbStripCol, 0.004f);
 		}
 		for (const float X : RoadPositions(VDS::Road::CentreMinX + 400.0f, 600.0f, ChunkX0, ChunkX1 - 1.0f))
 		{
@@ -1585,6 +1735,8 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 	SkylineViewScale = ViewDistanceScale();
 
 	CityDetailBuilt = CVarVDSCityDetail.GetValueOnGameThread();
+	CityTrimBuilt = WantedCityTrim(*World);
+	TrimmedPieces = 0;
 	const bool bCheap = CityDetailBuilt == 1;
 	if (CityDetailBuilt <= 0) return;
 
@@ -1732,12 +1884,14 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 	};
 
 	// Counts a tower's parts, and in the cheap city sets how far off each is drawn and stands a box in for it beyond that.
-	auto FinishTower = [&](AActor& Bldg, UClass* BldgClass, bool bKeepShadow)
+	auto FinishTower = [&](AActor& Bldg, UClass* BldgClass, int32 SideSign, bool bKeepShadow)
 	{
 		TArray<UStaticMeshComponent*> Meshes;
 		Bldg.GetComponents<UStaticMeshComponent>(Meshes);
 		int32 Instances = 0;
 		const FBox Bounds = TowerBounds(Bldg);
+		// A tower that casts a shadow needs its back wall for that.
+		if (bCheap && (CityTrimBuilt & 1) != 0 && (!bKeepShadow || !HasShadows())) RemoveBackWall(Bldg, MeasureTower(Bldg, SideSign));
 		// Each part's surface, to tell the walls from the rest.
 		const int32 FirstPart = SkylineParts.Num();
 		TArray<float> Surfaces;
@@ -1870,7 +2024,7 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			}
 		}
 		SkylineBuildings.Add(Bldg);
-		FinishTower(*Bldg, BldgClass, bKeepShadow);
+		FinishTower(*Bldg, BldgClass, SideSign, bKeepShadow);
 	};
 
 	// Front row of the distant skyline on both sides (-8500cm to +25500cm).
@@ -1887,19 +2041,6 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 			SpawnAlignedBuilding(Cls, CurX, NearEdgeY, Side, Yaw, false, Side > 0);
 			CurX += 3450.0f;
 			++PickIdx;
-		}
-	}
-
-	// Second-row tall skyscraper backdrop (gives authentic dense metropolitan skyline depth).
-	for (int32 Side = -1; Side <= 1; Side += 2)
-	{
-		for (int32 k = 0; k < 6; ++k)
-		{
-			UClass* TallClass = TallClasses[(k + (Side > 0 ? 2 : 0)) % TallClasses.Num()];
-			const float X = -5500.0f + k * 5400.0f + ((Side > 0) ? 1800.0f : 0.0f);
-			const float NearEdgeY = Side * (SidewalkOuterY + 4600.0f + (k % 2) * 1200.0f);
-			const float Yaw = ((k & 1) ? 90.0f : 0.0f) + ((Side > 0) ? 180.0f : 0.0f);
-			SpawnAlignedBuilding(TallClass, X, NearEdgeY, Side, Yaw, false, Side > 0);
 		}
 	}
 
@@ -1922,6 +2063,21 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 		const double Y = bCenterOnY ? TargetNearY : TargetNearY + SideSign * Size.Y * 0.5;
 		AddBox(FVector(X, Y, Size.Z * 0.5), Size, 0.0f);
 	};
+
+	// Second-row tall skyscraper backdrop (gives authentic dense metropolitan skyline depth).
+	for (int32 Side = -1; Side <= 1; Side += 2)
+	{
+		for (int32 k = 0; k < 6; ++k)
+		{
+			UClass* TallClass = TallClasses[(k + (Side > 0 ? 2 : 0)) % TallClasses.Num()];
+			const float X = -5500.0f + k * 5400.0f + ((Side > 0) ? 1800.0f : 0.0f);
+			const float NearEdgeY = Side * (SidewalkOuterY + 4600.0f + (k % 2) * 1200.0f);
+			const float Yaw = ((k & 1) ? 90.0f : 0.0f) + ((Side > 0) ? 180.0f : 0.0f);
+			// Mostly behind the front row, so a box will do where triangles cost most.
+			if (bCheap && (CityTrimBuilt & 2) != 0) AddDistantTower(TallClass, X, NearEdgeY, Side, Yaw);
+			else SpawnAlignedBuilding(TallClass, X, NearEdgeY, Side, Yaw, false, Side > 0);
+		}
+	}
 
 	// Two smaller groups further along the road.
 	for (const float GroupX : { 140000.0f, 280000.0f })
@@ -1952,8 +2108,8 @@ void AVDSHighwayArena::BuildUrbanSkyline()
 
 	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Spawned %d CitySampleBuildings BPP_* skyline actors (%d unique lightweight classes)."),
 		SkylineBuildings.Num(), LoadedClasses.Num());
-	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] City detail %d: %d mesh components, %d instances, %d boxes."),
-		CityDetailBuilt, TotalComponents, TotalInstances, SkylineBoxes.Num());
+	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] City detail %d, trim %d: %d mesh components, %d instances after %d back wall pieces were left out, %d boxes."),
+		CityDetailBuilt, CityTrimBuilt, TotalComponents, TotalInstances, TrimmedPieces, SkylineBoxes.Num());
 	ApplyWindowGlow();
 }
 
@@ -2324,10 +2480,11 @@ void AVDSHighwayArena::BuildRoadsideBarrels()
 			if (Side < 0 && GetNearSideGap(ActivePreset, HighwayHalfW, HighwayHalfW + 90.0f, GapMin, GapMax)
 				&& X > GapMin - 300.0f && X < GapMax + TaperCm + 300.0f) continue;
 			if (IsUsed(X, Side * VDS::Road::RoadsideBarrelY, 34.0f)) continue;
-			const FVector Loc(X, Side * VDS::Road::RoadsideBarrelY, 58.0f);
+			// The drum's axis is its own Y, so it is turned to stand on its end, just clear of the road.
+			const FVector Loc(X, Side * VDS::Road::RoadsideBarrelY, 45.0f);
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-			if (AVDSDebrisPiece* Barrel = World->SpawnActor<AVDSDebrisPiece>(Loc, FRotator::ZeroRotator, Params))
+			if (AVDSDebrisPiece* Barrel = World->SpawnActor<AVDSDebrisPiece>(Loc, FRotator(0.0f, 0.0f, 90.0f), Params))
 			{
 				Barrel->InitialiseCylinderDebris(34.0f, 88.0f, FLinearColor(0.95f, 0.42f, 0.06f), 42.0f, FVector::ZeroVector, FVector::ZeroVector);
 				HandleDebrisSpawned(Barrel);
@@ -2650,7 +2807,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::BuildScenario(int32 VehicleCount)
 AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeForStaging)
 {
 	bIsStagingFrozen = bFreezeForStaging;
-	if (CityDetailBuilt >= 0 && CityDetailBuilt != CVarVDSCityDetail.GetValueOnGameThread())
+	if (CityDetailBuilt >= 0 && (CityDetailBuilt != CVarVDSCityDetail.GetValueOnGameThread() || CityTrimBuilt != WantedCityTrim(*GetWorld())))
 	{
 		BuildUrbanSkyline();
 	}
@@ -2722,6 +2879,9 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 	ActivePropCount = SpawnedProps.Num();
 	BuildRoadsideBarrels();
 	FarTraffic->RebuildForLayout();
+#if !UE_BUILD_SHIPPING
+	ReportScenery();
+#endif
 	UpdateVehicleHeadlights();
 	if (UVDSChallengeSubsystem* Challenge = World->GetSubsystem<UVDSChallengeSubsystem>())
 	{
