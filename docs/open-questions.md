@@ -43,6 +43,6 @@
 ## After the AWS test of test 5 (1 January 2027)
 
 - **Resolved:** the London GPU limits are 8 vCPUs for Spot and 8 for on-demand, which is one `g7e.2xlarge`. Cars draw correctly on an RTX card.
-- **C++ runtime:** does adding `-prereqs` to `BuildCookRun` in `tools/dlss/Build-DLSS.ps1` fix starting on a fresh PC? What is the lowest version that works?
+- **C++ runtime:** the game needs version 14.50.35719 or later. Branch `claude/project-thread-bdg3ae` makes the launchers check for it (not packaged yet). Shipping the installer waits on Microsoft's licence terms.
 - **Streaming:** would the owner like a one-hour GameLift Streams trial (about $2)? Whether Unreal 5.9 runs there is unknown.
 - **Destructible SUV:** it still breaks up too easily, side airbags block part of the view, and sparks close to the camera look like flat shards.

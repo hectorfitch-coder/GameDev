@@ -255,5 +255,5 @@
 - In the pictures, parked cars appear and are painted with both launchers. DLSS and frame generation (x2) switched on.
 - At maximum settings, 1080p, no frame generation: parked traffic 132 fps with shared meshes, 85 with the Safe launcher. Crash into traffic: 114 and 87.
 - The first rows of the speed test are low while shaders compile: "Maximum" read 75 fps, and 132 when repeated. Don't compare early rows with late ones.
-- **Fault:** on a fresh PC the game won't start without a C++ runtime newer than 14.44. Version 14.52 works. The package has no prerequisite installer.
+- **Fault:** on a fresh PC the game won't start without a C++ runtime of 14.50.35719 or later. 14.44 failed and 14.52 works. The package has no prerequisite installer.
 - Added `tools/aws-test`, the scripts for the run. A warmed-up repeat of the test was lost because the server was deleted too early.
