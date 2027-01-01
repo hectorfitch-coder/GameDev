@@ -83,6 +83,13 @@ namespace
 		Values.Sort();
 		return Values[FMath::Clamp(FMath::CeilToInt32(Values.Num() * Share) - 1, 0, Values.Num() - 1)];
 	}
+
+	// One name for the report and the pictures of a run, so that older files in the folder can't be mixed up with it.
+	FString RunFile(const FString& Suffix)
+	{
+		static const FString Stamp = FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S"));
+		return FPaths::ProjectSavedDir() / TEXT("SpeedTest") / (TEXT("SpeedTest-") + Stamp + Suffix);
+	}
 }
 
 bool UVDSSpeedTestSubsystem::IsRequested()
@@ -181,7 +188,7 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 bool UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
 {
 	if (!FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestShot"))) return false;
-	FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("SpeedTest") / (Name + TEXT(".png")), false, false);
+	FScreenshotRequest::RequestScreenshot(RunFile(TEXT("-") + Name + TEXT(".png")), false, false);
 	return true;
 }
 
@@ -267,7 +274,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			StepFrames = 0;
 			// In a full run, only the rows where the picture can show a fault.
 			const bool bWorthAShot = WantedRows.Num() > 0 || Row == FirstMaximumRow || TestRows[Row].bRebuild;
-			if (bWorthAShot && !bShotTaken && TakeShot(FString::Printf(TEXT("Row%02d"), Row)))
+			if (bWorthAShot && !bShotTaken && TakeShot(FString::Printf(TEXT("Row%02d-%s"), Row, *FString(TestRows[Row].Name).Replace(TEXT(" "), TEXT("-")))))
 			{
 				bShotTaken = true; // settle once more: saving a picture takes time
 				break;
@@ -366,7 +373,7 @@ void UVDSSpeedTestSubsystem::WriteReport()
 		TEXT("Test"), TEXT("FPS"), TEXT("Average"), TEXT("Worst 1%"), TEXT("Worst"), TEXT("Game"), TEXT("Render"), TEXT("RHI"), TEXT("GPU"), TEXT("Draws"), TEXT("Frames")));
 	Report.Append(Lines);
 
-	const FString Path = FPaths::ProjectSavedDir() / TEXT("SpeedTest") / FString::Printf(TEXT("SpeedTest-%s.txt"), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
+	const FString Path = RunFile(TEXT(".txt"));
 	const bool bSaved = FFileHelper::SaveStringArrayToFile(Report, *Path);
 	UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] %s %s"), bSaved ? TEXT("Report:") : TEXT("Could not write"), *Path);
 	if (bSaved && !FApp::IsUnattended())

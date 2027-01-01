@@ -38,6 +38,13 @@ static TAutoConsoleVariable<int32> CVarVDSTrimTraffic(
 	TEXT("vds.TrimTraffic"), 1,
 	TEXT("1: cameras and sounds of traffic leave the scene. Read when a car is configured."));
 
+// -VDSOldCars, from Play-Pileup-Lab-DLSS-Safe.bat: both settings above count as 0 for the whole run.
+static bool UseOldCars()
+{
+	static const bool bOldCars = FParse::Param(FCommandLine::Get(), TEXT("VDSOldCars"));
+	return bOldCars;
+}
+
 AVDSDestructibleVehicle::AVDSDestructibleVehicle()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -459,7 +466,7 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 			Arm->SetComponentTickEnabled(!bInAIControlled);
 		}
 	}
-	SetPlayerPartsActive(!bInAIControlled || CVarVDSTrimTraffic.GetValueOnGameThread() == 0);
+	SetPlayerPartsActive(!bInAIControlled || UseOldCars() || CVarVDSTrimTraffic.GetValueOnGameThread() == 0);
 	RestTimer = 0.0f;
 
 	if (SoftBody)
@@ -1196,7 +1203,7 @@ bool AVDSDestructibleVehicle::TryBuildBodyFromStaticMesh()
 	BodyMesh->ClearAllMeshSections();
 	GlassSectionIndices.Reset();
 	bDeformableBodyBuilt = false;
-	if (CVarVDSIntactMeshes.GetValueOnGameThread() != 0)
+	if (!UseOldCars() && CVarVDSIntactMeshes.GetValueOnGameThread() != 0)
 	{
 		ShowIntactBody();
 	}
