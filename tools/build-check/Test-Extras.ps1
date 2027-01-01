@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-  Runs the game's own checks in a packaged build: the layout check, one short run of each game mode, frame times 1.5 km along the road and looking back at the city, the crash effects test and a crash for its sound.
+  Runs the game's own checks in a packaged build: the layout check, one short run of each game mode, frame times 1.5 km along the road and looking back at the city, the crash effects test at normal and quarter effects, and a crash for its sound.
 .DESCRIPTION
   Needs exclusive use of the PC. Saves the logs and summary.md in a new folder under dist\checks, with the
-  effects pictures, sound recordings (WAV) and their logs in its for-sounds folder. The game plays its sound aloud. Exits with 1 if anything failed.
+  effects pictures, sound recordings (WAV) and their logs in its for-sounds folder, one folder a test. The game plays its sound aloud. Exits with 1 if anything failed.
 #>
 param([Parameter(Mandatory)][string]$BuildDir, [int]$TimeoutSeconds = 420, [string[]]$Only)
 $ErrorActionPreference = 'Stop'
@@ -36,14 +36,24 @@ $Checks = @(
             Pass = 'City detail 1:'; Show = 'City detail|BugItGo to' }
     }
     @{ Id = 'effects'; Args = $Heard; Commands = ',t.MaxFPS 60,VDS.RecordAudio 28.5 fx_test,VDS.FXTest quit'; Wav = 'fx_test'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]' }
-    # Recording starts at launch. On the laptop the wreck settles about 14 s later, and the game closes at about 18 s.
-    @{ Id = 'crash-sound'; Args = "$Heard -VDSAutoShowcase -VDSSoftSUVTest"; Commands = ',t.MaxFPS 60,VDS.RecordAudio 14 crash_test'; Wav = 'crash_test'; Pass = 'All 4 shots captured'; Show = 'Final Damage Summary' }
+    @{ Id = 'effects-quarter'; Args = $Heard; Commands = ',VDS.FXScale 0.25,t.MaxFPS 60,VDS.RecordAudio 28.5 fx_quarter,VDS.FXTest quit'; Wav = 'fx_quarter'; Pass = '\[VDSFXTest\] Finished'; Show = '\[VDSFXTest\]' }
+    # Longer than the run: the game saves what it has recorded when it closes.
+    @{ Id = 'crash-sound'; Args = "$Heard -VDSAutoShowcase -VDSSoftSUVTest"; Commands = ',t.MaxFPS 60,VDS.RecordAudio 20 crash_test'; Wav = 'crash_test'; Hears = 'Shot 3/4'; Pass = 'All 4 shots captured'; Show = 'Final Damage Summary' }
 ) | Where-Object { -not $Only -or $_.Id -in $Only }
 # The loudest of a spread of 16-bit samples, from 0 to 1.
 function Get-Peak([string]$Path) {
     $Bytes = [IO.File]::ReadAllBytes($Path); $Peak = 0
     for ($i = 44; $i -lt $Bytes.Length - 1; $i += 34) { $Peak = [math]::Max($Peak, [math]::Abs([int][BitConverter]::ToInt16($Bytes, $i))) }
     [math]::Round($Peak / 32768, 3)
+}
+
+# Seconds from the first line matching $From to the first matching $To, or nothing if either is missing.
+function Get-Gap([string[]]$Lines, [string]$From, [string]$To) {
+    $Times = foreach ($Pattern in $From, $To) {
+        $Line = $Lines | Where-Object { $_ -match '^\[\d{4}\.' -and $_ -match $Pattern } | Select-Object -First 1
+        if ($Line) { [datetime]::ParseExact($Line.Substring(1, 23), 'yyyy.MM.dd-HH.mm.ss:fff', [Globalization.CultureInfo]::InvariantCulture) }
+    }
+    if (@($Times).Count -eq 2) { ($Times[1] - $Times[0]).TotalSeconds }
 }
 
 $Text = @("# Extra checks: $(Split-Path $BuildDir -Leaf)", ''); $Failed = 0
@@ -60,12 +70,18 @@ foreach ($Check in $Checks) {
     $Errors = @($Lines | Where-Object { $_ -match ': (Error|Fatal|Critical): |Ensure condition failed|=== Critical error' -and $_ -notmatch 'Failed to initialize Streamline' } | ForEach-Object { $_ -replace '^\[.*?\]\[.*?\]' } | Select-Object -Unique -First 10)
     $Sound = $null
     if ($Check.Wav) {
-        $Folder = (New-Item -ItemType Directory -Force "$Out\for-sounds").FullName
+        $Folder = (New-Item -ItemType Directory -Force "$Out\for-sounds\$($Check.Id)").FullName
         if (Test-Path -LiteralPath $Log) { Copy-Item -LiteralPath $Log $Folder }
         $New = @(Get-ChildItem (Join-Path $BuildDir 'VehicleDestructionSandbox\Saved') -Recurse -File -Include 'VDS_FX_*.png', '*.wav' -ErrorAction SilentlyContinue | Where-Object LastWriteTime -ge $Began)
         $New | ForEach-Object { Copy-Item -LiteralPath $_.FullName $Folder }
         $Wav = $New | Where-Object Name -like "$($Check.Wav)*.wav" | Select-Object -First 1
         $Sound = if ($Wav) { $Peak = Get-Peak $Wav.FullName; "$($Wav.Name): $([math]::Round($Wav.Length / 1MB, 1)) MB, loudest sample $Peak$(if (-not $Peak) { ', SILENT' })" } else { 'NO RECORDING' }
+        if ($Check.Hears) {
+            $Gap = Get-Gap $Lines $Check.Hears 'VDS audio: recorded'
+            $Sound += if ($null -eq $Gap) { ', CRASH NOT HEARD: no impact or end of recording in the log' }
+                elseif ($Gap -lt 1) { ", CRASH NOT HEARD: recording ended $([math]::Round($Gap, 1)) s after the impact picture" }
+                else { ", runs $([math]::Round($Gap, 1)) s past the impact picture" }
+        }
     }
     $Frames = $null
     if ($Check.Csv) {
@@ -85,7 +101,7 @@ foreach ($Check in $Checks) {
             }
         }
     }
-    $Passed = $Frames -ne 'NO FRAME TIMES' -and $Sound -notmatch 'SILENT|NO RECORDING' -and [bool]($Lines -match $Check.Pass) -and -not $Late -and -not $Errors.Count -and [bool]($Lines -match 'LogExit: Exiting')
+    $Passed = $Frames -ne 'NO FRAME TIMES' -and $Sound -notmatch 'SILENT|NO RECORDING|NOT HEARD' -and [bool]($Lines -match $Check.Pass) -and -not $Late -and -not $Errors.Count -and [bool]($Lines -match 'LogExit: Exiting')
     if (-not $Passed) { $Failed++ }
     $Text += "## $($Check.Id): $(if ($Passed) { 'passed' } else { 'FAILED' }) in $([int]$Age) s$(if ($Late) { ', closed at the time limit' })", ''
     if ($Sound) { $Text += "- Sound: $Sound" }
