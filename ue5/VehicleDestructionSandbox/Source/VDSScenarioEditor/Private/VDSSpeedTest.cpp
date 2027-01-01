@@ -342,7 +342,7 @@ bool UVDSSpeedTestSubsystem::StopCsv()
 		bCsvStopping = true;
 		return true;
 	}
-	if (FCsvProfiler::Get()->IsCapturing()) return true;
+	if (FCsvProfiler::Get()->IsCapturing() || FCsvProfiler::Get()->IsWritingFile()) return true;
 	bCsvOn = false;
 #endif
 	return false;
