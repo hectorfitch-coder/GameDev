@@ -32,6 +32,7 @@ namespace VDS
 		// furthest with room, or one further still. Of several lanes there, the emptiest, starting from a different one each time.
 		bool bPlace = false;
 		bool bOpenPlace = false;
+		bool bOnRoad = false; // somewhere at all, whether or not there is room
 		float PlaceX = 0.0f;
 		float PlaceY = 0.0f;
 		constexpr int Nearer = static_cast<int>((FeedDistanceCm - FeedMinDistanceCm) / FeedStepCm);
@@ -42,6 +43,7 @@ namespace VDS
 			const float Off = FeedDistanceCm + FeedStepCm * static_cast<float>(Try <= Nearer ? -Try : Try - Nearer);
 			const float X = PlayerX + Side * Off;
 			if (X < Road::MinX + 2000.0f || X > Road::MaxX - EndZoneCm - 2000.0f || std::fabs(X - CameraX) < FeedCameraCm) continue;
+			bOnRoad = true;
 			float BestRoom = FeedClearCm;
 			const bool bHadPlace = bPlace;
 			for (int i = 0; i < 4; ++i)
@@ -68,7 +70,7 @@ namespace VDS
 		}
 
 		// No way through: take old wrecks out of the lane with the fewest, if all those in it can go unnoticed.
-		if (!bOpenPlace)
+		if (!bOpenPlace && bOnRoad)
 		{
 			int Fewest = static_cast<int>(Vehicles.size()) + 1;
 			for (const float LaneY : Road::LaneY)
@@ -87,6 +89,12 @@ namespace VDS
 						break;
 					}
 					Index = static_cast<int>(i);
+				}
+				// A lane that is only full of traffic needs no clearing: there will be room in a moment.
+				if (Blocking == 0)
+				{
+					Step = { FeedStep::Kind::None, -1, 0.0f, 0.0f, Step.SpeedMps };
+					break;
 				}
 				if (Index >= 0 && Blocking < Fewest)
 				{

@@ -2157,6 +2157,28 @@ namespace
 		for (int Turn = 0; Turn < 4; ++Turn) bOpenLane &= VDS::PlanTrafficFeed(Old, 8000.0f, 0.0f, 19.4f, 30, Turn, 8000.0f).LaneY == VDS::Road::LaneY[3];
 		Check(bOpenLane, "Fed traffic takes the lane with no old wreck in it");
 
+		// With a lane open but full, or no place on the road for traffic to come from, no wreck is cleared.
+		bool bLeft = true;
+		std::vector<VDS::FeedVehicle> Some;
+		for (int i = 0; i < 9; ++i)
+		{
+			VDS::FeedVehicle V;
+			V.X = 8000.0f - 5000.0f - 700.0f * static_cast<float>(i / 3);
+			V.Y = VDS::Road::LaneY[i % 3];
+			Some.push_back(V);
+		}
+		std::vector<VDS::FeedVehicle> Full = Some;
+		for (float Off = 10000.0f; Off < 42000.0f; Off += 3000.0f) Full.push_back({ 8000.0f - Off, VDS::Road::LaneY[3], 19.4f, true });
+		for (int Turn = 0; Turn < 4; ++Turn) bLeft &= VDS::PlanTrafficFeed(Full, 8000.0f, 0.0f, 19.4f, 60, Turn, 8000.0f, false).What == VDS::FeedStep::Kind::None;
+		const float NearEnd = VDS::Road::MinX + 12500.0f;
+		for (VDS::FeedVehicle& V : Some) V.X += NearEnd - 8000.0f;
+		Some.push_back(Some[0]);
+		Some.back().Y = VDS::Road::LaneY[3];
+		bLeft &= VDS::PlanTrafficFeed(Some, NearEnd, 0.0f, 19.4f, 30, 0, NearEnd).What == VDS::FeedStep::Kind::None;
+		for (VDS::FeedVehicle& V : Some) V.X += 8000.0f - NearEnd;
+		bLeft &= VDS::PlanTrafficFeed(Some, 8000.0f, 0.0f, 19.4f, 30, 0, 8000.0f).What == VDS::FeedStep::Kind::Clear;
+		Check(bLeft, "Old wrecks are cleared only when they block every lane that traffic could come along");
+
 		// At an end of the road there may be nothing that fits, but nothing is put off the road either.
 		for (const float X : { VDS::Road::MinX + 600.0f, VDS::Road::MaxX - 600.0f })
 		{

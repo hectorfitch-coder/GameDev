@@ -1041,11 +1041,17 @@ void AVDSHighwayArena::FeedTraffic()
 			&& V->GetDamagePercent() <= 0.0f && FMath::Abs(V->GetActorRotation().Yaw) <= 20.0f;
 		if (Entry.bCruising) Entry.SpeedMps = V->TargetCruiseSpeedMps;
 		Entry.bFixed = StagedVehicles.ContainsByPredicate([V](const FVDSStagedVehicleDef& Def) { return Def.bPlaced && Def.Actor.Get() == V; });
-		// Within 60 degrees of where the camera looks.
-		Entry.bInView = FVector::DotProduct((Location - ViewLocation).GetSafeNormal(), ViewDirection) > 0.5;
 		FTransform Body;
 		FVector Half;
 		V->GetStrikeBox(Body, Half);
+		// Near the camera, or with its middle or a corner within 60 degrees of where that looks.
+		Entry.bInView = FVector::DistSquared(Location, ViewLocation) < FMath::Square(1200.0)
+			|| FVector::DotProduct((Location - ViewLocation).GetSafeNormal(), ViewDirection) > 0.5;
+		for (int32 Corner = 0; Corner < 8 && !Entry.bInView; ++Corner)
+		{
+			const FVector Point = Body.TransformPositionNoScale(FVector((Corner & 1) ? Half.X : -Half.X, (Corner & 2) ? Half.Y : -Half.Y, (Corner & 4) ? Half.Z : -Half.Z));
+			Entry.bInView = FVector::DotProduct((Point - ViewLocation).GetSafeNormal(), ViewDirection) > 0.5;
+		}
 		const double Yaw = FMath::DegreesToRadians(Body.Rotator().Yaw);
 		Entry.HalfAcrossCm = static_cast<float>(FMath::Abs(FMath::Sin(Yaw)) * Half.X + FMath::Abs(FMath::Cos(Yaw)) * Half.Y);
 		Traffic.Add(V);
