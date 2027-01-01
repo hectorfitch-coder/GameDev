@@ -95,6 +95,9 @@ class VDSSCENARIOEDITOR_API AVDSHighwayArena : public AActor
 	GENERATED_BODY()
 
 public:
+	/** Shows a changed setting of the look while the game is paused, when the arena's own check doesn't run. */
+	void RefreshLook() { ApplyEnvironmentLighting(); }
+
 	AVDSHighwayArena();
 
 	/** The original 600 m stretch of road. Pavement colliders and the spotlights hang from it. */

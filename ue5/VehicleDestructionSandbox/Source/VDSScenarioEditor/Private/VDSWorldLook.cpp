@@ -416,6 +416,11 @@ void UVDSWorldLook::ApplyRain()
 void UVDSWorldLook::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	// The arena looks for changes on a timer, which stands still behind the pause menu.
+	if (GetWorld()->IsPaused() && SettingsChanged())
+	{
+		if (AVDSHighwayArena* Arena = Cast<AVDSHighwayArena>(GetOwner())) Arena->RefreshLook();
+	}
 	const APlayerController* Viewer = GetWorld()->GetFirstPlayerController();
 	if (!Viewer || !Viewer->PlayerCameraManager) return;
 	const FVector Eye = Viewer->PlayerCameraManager->GetCameraLocation();

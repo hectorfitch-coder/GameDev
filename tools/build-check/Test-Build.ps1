@@ -31,10 +31,11 @@ $ErrorActionPreference = 'Stop'
 $Inv = [Globalization.CultureInfo]::InvariantCulture
 
 # Fixed settings: changing any of these makes older results useless for comparison.
-# VDS.FXAuto 0 stops the game easing effects off when slow, so builds draw the same. Use -ExtraCommand 'VDS.FXAuto 1' to test it as players have it.
+# VDS.FXAuto 0 stops the game easing effects off when slow, so builds draw the same.
+# VDS.FXScale 2 does the same for builds that halve effects at Low: the game never draws more than all of them. Use -ExtraCommand 'VDS.FXAuto 1' to test it as players have it.
 $Settings = '-dx11 -windowed -ResX=1280 -ResY=720 -VDSAutoShowcase -unattended -nosplash' + $(if ($ReleaseAfterHit) { ' -VDSReleaseAfterHit' }) + $(if ($ExtraSwitch) { " $ExtraSwitch" })
 $Commands = 'sg.ViewDistanceQuality 1,sg.AntiAliasingQuality 0,sg.ShadowQuality 0,sg.PostProcessQuality 0,sg.TextureQuality 1,' +
-    'sg.EffectsQuality 0,sg.GlobalIlluminationQuality 1,sg.ReflectionQuality 1,r.ScreenPercentage 75,r.AntiAliasingMethod 2,VDS.FXAuto 0,r.VolumetricCloud 0,' +
+    'sg.EffectsQuality 0,sg.GlobalIlluminationQuality 1,sg.ReflectionQuality 1,r.ScreenPercentage 75,r.AntiAliasingMethod 2,VDS.FXAuto 0,VDS.FXScale 2,r.VolumetricCloud 0,' +
     'r.VolumetricFog 0,r.Streaming.PoolSize 512,csv.CompressionMode 0,csv.ContinuousWrites 1,' +
     'csv.FramesToBuffer 2,csv.WriteBufferSize 0,csvprofile start' # small buffers: the game closes without finishing the file
 $Tests = [ordered]@{

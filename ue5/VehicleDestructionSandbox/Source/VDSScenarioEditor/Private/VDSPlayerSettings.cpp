@@ -291,6 +291,16 @@ namespace
 		RestorePreviousWindow(false);
 	}
 
+	/** The player's own choices were loaded before the launch values could be noted, so these go back to the game's defaults. */
+	void ResetLook(UVDSPlayerSettings& Settings)
+	{
+		for (const TCHAR* Name : { TEXT("vds.MotionBlur"), TEXT("vds.ColourGrade"), TEXT("vds.HDRISky"), TEXT("vds.PlanarReflections") })
+		{
+			if (IConsoleVariable* CVar = FindCVar(Name)) CVar->Set(*CVar->GetDefaultValue(), ECVF_SetByConsole);
+		}
+		Settings.bLookChosen = false; // the saved values are ignored from here on
+	}
+
 	void CaptureBaseline()
 	{
 		if (Baseline.IsSet()) return;
@@ -492,6 +502,7 @@ namespace VDSGraphics
 		UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
 		Settings->bGraphicsChosen = false;
 		Settings->bShowFps = false;
+		ResetLook(*Settings);
 		if (bNeedsConfirm)
 		{
 			bPendingIsReset = true; // The saved window is forgotten only if the new one is kept.

@@ -8,6 +8,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/PackageName.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/Paths.h"
 #include "Brushes/SlateDynamicImageBrush.h"
@@ -692,7 +693,13 @@ void SVDSPauseMenu::BuildGraphicsRows()
 	AddStrength(TEXT("Motion blur"), TEXT("Changes at once; needs Post-processing at Medium or higher"), TEXT("vds.MotionBlur"), 0.2f, 0.35f, 0.6f);
 	AddStrength(TEXT("Colour grade"), TEXT("Changes at once; a tint for each time of day and weather"), TEXT("vds.ColourGrade"), 0.35f, 0.7f, 1.0f);
 	AddSelector(TEXT("Sky"), TEXT("Changes at once; a computed sky has clouds from Effects at Medium"),
-		[]() { return FString(CVarInt(TEXT("vds.HDRISky"), 1) != 0 ? TEXT("Photographed") : TEXT("Computed")); },
+		[]()
+		{
+			// The photographs aren't in Git, so a build can lack them.
+			static const bool bHasPhotographs = FPackageName::DoesPackageExist(TEXT("/Game/Skies/MI_VDS_Sky_Noon"));
+			if (!bHasPhotographs) return FString(TEXT("Computed (no photographs in this version)"));
+			return FString(CVarInt(TEXT("vds.HDRISky"), 1) != 0 ? TEXT("Photographed") : TEXT("Computed"));
+		},
 		[SaveLook](int32)
 		{
 			SetCVarInt(TEXT("vds.HDRISky"), CVarInt(TEXT("vds.HDRISky"), 1) != 0 ? 0 : 1);
