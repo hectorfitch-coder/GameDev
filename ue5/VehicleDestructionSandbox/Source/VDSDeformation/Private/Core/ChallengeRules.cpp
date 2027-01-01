@@ -189,6 +189,29 @@ namespace VDS
 		return Facts;
 	}
 
+	Vec3 ContactDirection(const OrientedBox& A, const OrientedBox& B)
+	{
+		const Vec3 Between = B.Centre - A.Centre;
+		Vec3 Best(1.0f, 0.0f, 0.0f);
+		float Widest = -1e9f;
+		for (const OrientedBox* Box : { &A, &B })
+		{
+			for (int i = 0; i < 3; ++i)
+			{
+				Vec3 Axis(Box->Axis[i].x, Box->Axis[i].y, 0.0f);
+				const float Length = std::sqrt(Dot(Axis, Axis));
+				if (Length < 0.5f) continue; // up or down
+				Axis = Axis * (1.0f / Length);
+				const float Along = Dot(Between, Axis);
+				const float Gap = std::fabs(Along) - Reach(A, Axis) - Reach(B, Axis);
+				if (Gap <= Widest) continue;
+				Widest = Gap;
+				Best = Along < 0.0f ? Axis * -1.0f : Axis;
+			}
+		}
+		return Best;
+	}
+
 	void ChallengeRun::Start(const ChallengeSpec& InSpec)
 	{
 		Reset();
@@ -216,7 +239,16 @@ namespace VDS
 		const float Added = std::max(0.0f, Damage.AddedRatio);
 		const float Before = Hit.Ratio;
 		Hit.Ratio = std::min(1.0f, Hit.Ratio + Added);
-		if (!bInvolved || !IsChainLive()) return;
+		if (!bInvolved) return;
+		if (!IsChainLive())
+		{
+			// Wrecked for nothing: it shows that there is a crash, but can't be counted later.
+			Hit.InvolvedRatio += Added;
+			if (Hit.InvolvedRatio < Spec.WreckRatio && Damage.Parts == 0) return;
+			Hit.bWrecked = true;
+			State = ChallengeState::Live;
+			return;
+		}
 
 		if (Spec.Mode == ChallengeMode::SetPiece && Damage.bTouchedByPlayer && !Hit.bTouched)
 		{
@@ -290,10 +322,26 @@ namespace VDS
 		bInvolved = true;
 	}
 
-	void ChallengeRun::NoteContact(uint32_t VehicleId, float SpeedCmPerSec)
+	void ChallengeRun::NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards)
 	{
-		if (!IsRunning() || !Contacts.insert(VehicleId).second) return;
-		if (bDriven && SpeedCmPerSec >= OwnHitCmPerSec && Elapsed - LastInputAt <= OwnHitInputSeconds) KeepChain();
+		if (!IsRunning()) return;
+		const auto Added = Contacts.try_emplace(VehicleId);
+		Contact& Met = Added.first->second;
+		const bool bNew = Added.second || Elapsed - Met.TouchedAt > ContactGapSeconds;
+		Met.TouchedAt = Elapsed;
+		if (!bNew) return;
+
+		const float Own = Dot(PlayerVelocity, Towards);
+		const float Theirs = -Dot(VehicleVelocity, Towards);
+		if (Theirs >= OwnHitCmPerSec && Theirs > Own)
+		{
+			ShovedAt = Elapsed;
+			return;
+		}
+		if (Met.bHit || !bDriven || Own < OwnHitCmPerSec
+			|| Elapsed - LastInputAt > OwnHitInputSeconds || Elapsed - ShovedAt <= ShovedSeconds) return;
+		Met.bHit = true;
+		KeepChain();
 	}
 
 	void ChallengeRun::TrackRoadVehicle(uint32_t VehicleId, float PastJunctionCm, bool bYielded)

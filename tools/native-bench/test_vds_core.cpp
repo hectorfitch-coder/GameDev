@@ -1132,6 +1132,8 @@ namespace
 			// Parked after the first crash: what runs into the wreck by itself scores for a while, then not at all.
 			VDS::ChallengeRun Run = StartRun(Mode::RushHour, 0);
 			const float Chain = Run.GetSpec().ChainSeconds;
+			const VDS::Vec3 Ahead(1.0f, 0.0f, 0.0f);
+			const VDS::Vec3 Still, Driving(800.0f, 0.0f, 0.0f);
 			Damage(Run, 1);
 			Advance(Run, Chain - 0.5f);
 			Damage(Run, 2);
@@ -1141,25 +1143,39 @@ namespace
 			for (uint32_t Id = 3; Id <= 12; ++Id)
 			{
 				Damage(Run, Id, 0.4f);
-				Run.NoteContact(Id, 0.0f);
+				Run.NoteContact(Id, {}, { -1900.0f, 0.0f, 0.0f }, Ahead);
 			}
 			Check(bCounts && !Run.IsChainLive() && Run.GetScore() == Before && Run.GetWrecks() == 2 && Run.GetBlastsHeld() == 0,
 				"In Rush Hour crashes stop scoring, and earning blasts, soon after the player's last hit");
 
-			// Shoved into one without having touched the throttle lately, then into one already met, then a hit of their own.
-			Run.NoteContact(20, 800.0f);
+			// Creeping with the throttle held: run into from behind and the side, and shoved into the next one.
 			Run.NoteInput(1.0f, false);
-			Run.NoteContact(3, 800.0f);
-			const bool bStill = !Run.IsChainLive();
-			Run.NoteContact(21, 200.0f);
-			const bool bTooSlow = !Run.IsChainLive();
-			Run.NoteContact(22, 800.0f);
+			Run.NoteContact(20, { 310.0f, 0.0f, 0.0f }, { 1900.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f });
+			Run.NoteContact(21, { 310.0f, 0.0f, 0.0f }, { 0.0f, 1900.0f, 0.0f }, { 0.0f, -1.0f, 0.0f });
+			Run.NoteContact(22, { 1100.0f, 0.0f, 0.0f }, Still, Ahead);
+			const bool bShoved = !Run.IsChainLive();
+			Advance(Run, 2.0f);
+			Run.NoteContact(23, { 200.0f, 0.0f, 0.0f }, Still, Ahead);
+			Run.NoteContact(24, { 0.0f, 1500.0f, 0.0f }, Still, Ahead);
+			const bool bPassing = !Run.IsChainLive();
+			// Number 3 once ran into the player; driving into it later is a hit, once.
+			Run.NoteContact(3, Driving, Still, Ahead);
+			const bool bHit = Run.IsChainLive();
+			for (uint32_t Id = 3; Id <= 12; ++Id) Run.RecordDamage({ Id, false, false, 10000.0, 0.1f, 3, 0, 0.0f });
+			const bool bNoCashIn = Run.GetWrecks() == 2 && Run.GetBlastsHeld() == 0 && Run.GetScore() > Before;
+			Advance(Run, Chain + 0.5f);
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(3, Driving, Still, Ahead);
+			const bool bOnce = !Run.IsChainLive();
+			Run.NoteContact(22, Driving, { -700.0f, 0.0f, 0.0f }, Ahead);
 			Damage(Run, 22);
-			Check(bStill && bTooSlow && Run.IsChainLive() && Run.GetWrecks() == 3, "Only driving into another vehicle starts them scoring again");
+			Check(bShoved && bPassing && bHit && bOnce && Run.IsChainLive() && Run.GetWrecks() == 3,
+				"Only driving into another vehicle starts them scoring again, not being run into, shoved or passing by");
+			Check(bNoCashIn, "What was wrecked while nothing scored earns no wreck bonus or blast later");
 			Run.ForgetVehicle(22);
 			Advance(Run, Chain + 0.5f);
 			Run.NoteInput(1.0f, false);
-			Run.NoteContact(22, 800.0f);
+			Run.NoteContact(22, Driving, Still, Ahead);
 			Check(Run.IsChainLive(), "A vehicle with the id of one taken away can be hit afresh");
 			for (uint32_t Id = 30; Id <= 34; ++Id) Damage(Run, Id);
 			Advance(Run, Chain + 0.5f);
@@ -1170,6 +1186,32 @@ namespace
 			const int Wrecks = Run.GetWrecks();
 			Damage(Run, 40);
 			Check(Run.IsFinalSettle() && Run.GetWrecks() == Wrecks + 1, "What the last blast does always scores");
+		}
+		{
+			// A touch too light to wreck anything, and only later a crash.
+			VDS::ChallengeRun Run = StartRun(Mode::RushHour, 0);
+			Advance(Run, 10.0f);
+			Damage(Run, 1);
+			const bool bLive = Run.GetState() == State::Live && Run.GetWrecks() == 0;
+			Advance(Run, 90.0f);
+			Check(bLive && Run.GetEndReason() == End::TimeUp, "A crash that does not score still makes it a run");
+		}
+		{
+			const auto BoxAt = [](float X, float Y, float HalfLength, bool bAcross)
+			{
+				VDS::OrientedBox Box{ { X, Y, 0.0f }, { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } }, { HalfLength, 100.0f, 80.0f } };
+				if (bAcross)
+				{
+					Box.Axis[0] = { 0.0f, 1.0f, 0.0f };
+					Box.Axis[1] = { -1.0f, 0.0f, 0.0f };
+				}
+				return Box;
+			};
+			// Into the side of a lorry near its nose, then the nose of a car straight ahead and behind.
+			const VDS::Vec3 Side = VDS::ContactDirection(BoxAt(700.0f, -320.0f, 225.0f, true), BoxAt(0.0f, 0.0f, 825.0f, false));
+			const VDS::Vec3 Front = VDS::ContactDirection(BoxAt(0.0f, 0.0f, 225.0f, false), BoxAt(455.0f, 60.0f, 225.0f, false));
+			const VDS::Vec3 Back = VDS::ContactDirection(BoxAt(0.0f, 0.0f, 225.0f, false), BoxAt(-455.0f, 60.0f, 225.0f, false));
+			Check(Side.y > 0.99f && Front.x > 0.99f && Back.x < -0.99f, "The direction of a contact is across the faces that meet");
 		}
 		for (const Mode Each : { Mode::PileUp, Mode::Roadblock })
 		{
@@ -2223,6 +2265,9 @@ namespace
 		std::vector<VDS::FeedVehicle> Full = Some;
 		for (float Off = 10000.0f; Off < 42000.0f; Off += 3000.0f) Full.push_back({ 8000.0f - Off, VDS::Road::LaneY[3], 19.4f, true });
 		for (int Turn = 0; Turn < 4; ++Turn) bLeft &= VDS::PlanTrafficFeed(Full, 8000.0f, 0.0f, 19.4f, 60, Turn, 8000.0f, false).What == VDS::FeedStep::Kind::None;
+		std::vector<VDS::FeedVehicle> Spaced = Some; // no room between them for one more, though fewer than may come at once
+		for (int i = 0; i < 5; ++i) Spaced.push_back({ 8000.0f - 13000.0f - 6500.0f * static_cast<float>(i), VDS::Road::LaneY[3], 19.4f, true });
+		for (int Turn = 0; Turn < 4; ++Turn) bLeft &= VDS::PlanTrafficFeed(Spaced, 8000.0f, 0.0f, 19.4f, 60, Turn, 8000.0f).What == VDS::FeedStep::Kind::None;
 		const float NearEnd = VDS::Road::MinX + 12500.0f;
 		for (VDS::FeedVehicle& V : Some) V.X += NearEnd - 8000.0f;
 		Some.push_back(Some[0]);

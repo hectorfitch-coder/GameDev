@@ -91,9 +91,9 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
   - **Where from:** 220 m behind the player, or ahead when the player is about as fast or faster, in a lane with no wreck in the way. If there is none, nearer (down to 120 m), and past a long pile further (up to 400 m).
   - **Speed:** it nears the player at 8 m/s or more, from behind at its usual speed or faster, from ahead at half its usual speed or more.
   - **How often:** every 2 s at most, while fewer than six are on the way.
-  - **Which:** one already on that side that only keeps its distance changes speed. Else one the player has left behind is moved, or a new one is made: up to 12 more than the layout has, then in place of old wrecks out of view.
+  - **Which:** one already on that side that only keeps its distance changes speed. Else one the player has left behind is moved, or a new one is made: up to 12 more than the layout has, then in place of old wrecks out of view or 200 m off.
     With all wrecks in view, 12 more are made, and after that the furthest wreck goes.
-  - **Blocked lanes:** when old wrecks block all four lanes, those out of view and 30 m or more off are taken out of one lane. Nothing the player placed is ever taken away.
+  - **Blocked lanes:** when old wrecks block all four lanes, those 30 m or more off and out of view, or 200 m or more off, are taken out of one lane. Nothing the player placed is ever taken away.
   - What a wreck scored stays; its injuries leave the injury panel. Within 120 m of the road's west end none can come from behind. The rule is in `Core/TrafficFeed`.
 - **Kept for each layout** in the player settings, and used whenever that layout is loaded.
 - **Where:** two rows under "Crash layout" in the pause menu's Game setup, showing and changing the values of the layout selected there, and a third that restores its standard settings.

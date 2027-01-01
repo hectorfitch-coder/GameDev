@@ -90,9 +90,10 @@ namespace VDS
 					}
 					Index = static_cast<int>(i);
 				}
-				// A lane that is only full of traffic needs no clearing: there will be room in a moment.
+				// A lane that is only full of traffic needs no clearing: there will be room in a moment, so wait for it.
 				if (Blocking == 0)
 				{
+					bPlace = false;
 					Step = { FeedStep::Kind::None, -1, 0.0f, 0.0f, Step.SpeedMps };
 					break;
 				}

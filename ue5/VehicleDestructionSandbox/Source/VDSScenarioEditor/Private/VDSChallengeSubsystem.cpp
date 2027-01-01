@@ -16,6 +16,7 @@ namespace
 	constexpr float FactsIntervalSec = 0.2f;
 	constexpr float TouchGapCm = 40.0f * 2.0f; // each box grows by 40 cm
 	constexpr float ContactGapCm = 10.0f;      // contact too light to damage either car
+	constexpr float HitGapCm = 40.0f;          // they may have sprung apart already when damage is reported
 	constexpr float BlastUpCmPerSec = 600.0f;
 	constexpr float BlastAlongCmPerSec = 700.0f;
 	constexpr float BlastSteerDeg = 60.0f;
@@ -194,7 +195,7 @@ void UVDSChallengeSubsystem::ClearRun()
 	bResultRecorded = false;
 	CuedBlasts = 0;
 	CuedSecond = 0;
-	PlayerSpeed = 0.0f;
+	LastVelocities.Reset();
 	bCuedTarget = false;
 }
 
@@ -220,8 +221,14 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 			Run.NotePosition(ToCore(Player->GetActorLocation()));
 		}
 		CheckContact(*Current);
-		const AVDSDestructibleVehicle* Car = Current->GetPlayerVehicle();
-		PlayerSpeed = Car && Car->ChassisBox ? static_cast<float>(Car->ChassisBox->GetPhysicsLinearVelocity().Size()) : 0.0f;
+		if (Run.GetSpec().ChainSeconds > 0.0f)
+		{
+			LastVelocities.Reset();
+			for (const AVDSDestructibleVehicle* Vehicle : Current->GetVehicles())
+			{
+				if (IsValid(Vehicle) && Vehicle->ChassisBox) LastVelocities.Add(Vehicle->GetUniqueID(), Vehicle->ChassisBox->GetPhysicsLinearVelocity());
+			}
+		}
 		// Mark another if it is taken away before it is wrecked, or, before the player is involved, is damaged or, off
 		// the junctions, is left behind.
 		const AVDSDestructibleVehicle* Target = Marked.Get();
@@ -266,7 +273,11 @@ void UVDSChallengeSubsystem::HandleScoreEvent(const VDS::CollisionScoreEvent& Ev
 		Damage.TimeSeconds = Event.TimeSeconds;
 		// The throttle may have been opened only this frame.
 		if (Player) Run.NoteInput(Player->ThrottleInput, Player->bBoost);
-		if (Damage.bTouchedByPlayer) Run.NoteContact(Damage.VehicleId, PlayerSpeed);
+		if (Damage.bTouchedByPlayer && Run.GetSpec().ChainSeconds > 0.0f)
+		{
+			const VDS::OrientedBox PlayerBox = GetBodyBox(*Player);
+			if (BodyWithin(PlayerBox, *Vehicle, HitGapCm)) NoteContact(PlayerBox, *Player, *Vehicle);
+		}
 		Run.RecordDamage(Damage);
 		return;
 	}
@@ -301,9 +312,19 @@ void UVDSChallengeSubsystem::CheckContact(const AVDSHighwayArena& InArena)
 		{
 			Run.SetInvolved();
 			if (!bChain) return;
-			Run.NoteContact(Vehicle->GetUniqueID(), PlayerSpeed);
+			NoteContact(PlayerBox, *Player, *Vehicle);
 		}
 	}
+}
+
+void UVDSChallengeSubsystem::NoteContact(const VDS::OrientedBox& PlayerBox, const AVDSDestructibleVehicle& Player, const AVDSDestructibleVehicle& Vehicle)
+{
+	const auto Before = [this](const AVDSDestructibleVehicle& Of)
+	{
+		const FVector* Last = LastVelocities.Find(Of.GetUniqueID());
+		return ToCore(Last ? *Last : Of.ChassisBox ? Of.ChassisBox->GetPhysicsLinearVelocity() : FVector::ZeroVector);
+	};
+	Run.NoteContact(Vehicle.GetUniqueID(), Before(Player), Before(Vehicle), VDS::ContactDirection(PlayerBox, GetBodyBox(Vehicle)));
 }
 
 void UVDSChallengeSubsystem::UpdateFacts(const AVDSHighwayArena& InArena)

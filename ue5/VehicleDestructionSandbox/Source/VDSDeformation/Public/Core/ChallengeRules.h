@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace VDS
 {
@@ -23,9 +22,11 @@ namespace VDS
 	constexpr float DrivenInput = 0.05f;
 	constexpr float DrivenMoveCm = 300.0f;
 
-	/** A contact is the player's own hit when their car was going at least this fast and had been driven this lately. */
+	/** A contact is the player's own hit when their car was closing at least this fast and had been driven this lately. */
 	constexpr float OwnHitCmPerSec = 300.0f;
-	constexpr float OwnHitInputSeconds = 1.0f;
+	constexpr float OwnHitInputSeconds = 3.0f;
+	constexpr float ShovedSeconds = 1.5f;  // once run into, where the player's car goes is not their doing for this long
+	constexpr float ContactGapSeconds = 0.3f; // apart for this long, and touching again is a new contact
 
 	struct ChallengeSpec
 	{
@@ -66,6 +67,9 @@ namespace VDS
 
 	/** True when the two boxes overlap after each is grown by half of Gap on every side. */
 	VDS_CORE_API bool BoxesWithin(const OrientedBox& A, const OrientedBox& B, float Gap);
+
+	/** The level direction from A to B across the faces that meet, or would first. */
+	VDS_CORE_API Vec3 ContactDirection(const OrientedBox& A, const OrientedBox& B);
 
 	struct ChallengeDamage
 	{
@@ -157,10 +161,11 @@ namespace VDS
 		void SetInvolved();
 		bool IsInvolved() const { return bInvolved; }
 		/**
-		 * The player's car is against a vehicle; give the speed it had just before. The first contact with each vehicle
-		 * keeps the crash scoring for ChainSeconds more, if the player drove into it rather than being run into.
+		 * The player's car is against a vehicle. Give it for as long as they touch, with the velocities from just before
+		 * and the direction from the player to the vehicle. The first time the player drives into each vehicle, rather
+		 * than being run into or shoved, the crash goes on scoring for ChainSeconds more.
 		 */
-		void NoteContact(uint32_t VehicleId, float SpeedCmPerSec);
+		void NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards);
 		/** Keeps the crash scoring for ChainSeconds more. */
 		void KeepChain() { ChainUntil = Elapsed + Spec.ChainSeconds; }
 		/** Whether crashes score now. Always, unless the mode has a ChainSeconds. */
@@ -240,7 +245,13 @@ namespace VDS
 		ChallengeEnd EndReason = ChallengeEnd::None;
 		std::unordered_map<uint32_t, Vehicle> Vehicles; // every vehicle damaged this run
 		std::unordered_map<uint32_t, RoadVehicle> RoadVehicles; // Roadblock only
-		std::unordered_set<uint32_t> Contacts; // every vehicle the player's car has been against
+		struct Contact
+		{
+			float TouchedAt = 0.0f;
+			bool bHit = false; // by the player, so it gives no more time
+		};
+		std::unordered_map<uint32_t, Contact> Contacts;
+		float ShovedAt = -1000.0f;
 		float ChainUntil = -1.0f;
 		float LastInputAt = -1000.0f;
 		bool bInvolved = false;

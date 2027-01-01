@@ -1106,6 +1106,7 @@ void AVDSHighwayArena::FeedTraffic()
 		V->SetDesiredHeading(0.0f, Location);
 		V->ChassisBox->SetPhysicsLinearVelocity(FVector(V->TargetCruiseSpeedMps * 100.0f, 0.0f, 0.0f));
 		StoppedAtEnd.Remove(V);
+		Challenge->ForgetVehicle(V->GetUniqueID()); // as new to the player as one just made
 	}
 	else
 	{

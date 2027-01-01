@@ -347,7 +347,7 @@ void AVDSSandboxHUD::DrawHUD()
 					RunLine += Run.GetBlastsHeld() > 0 ? FString(TEXT(" | Blast ready [B]")) : FString::Printf(TEXT(" | Blasts used: %d"), Run.GetBlastsUsed());
 				}
 				AddBanner(RunLine, FLinearColor(1.0f, 0.85f, 0.32f));
-				if (Spec.ChainSeconds > 0.0f && Run.GetState() == VDS::ChallengeState::Live && !Run.IsFinalSettle())
+				if (Spec.ChainSeconds > 0.0f && Run.IsInvolved() && !Run.IsFinalSettle())
 				{
 					if (Run.IsChainLive()) AddBanner(FString::Printf(TEXT("Crashes score for %.0f s"), FMath::CeilToFloat(Run.GetChainLeft())), FLinearColor(0.45f, 0.96f, 0.62f));
 					else AddBanner(TEXT("NOT SCORING: hit another or blast"), FLinearColor(1.0f, 0.45f, 0.36f));

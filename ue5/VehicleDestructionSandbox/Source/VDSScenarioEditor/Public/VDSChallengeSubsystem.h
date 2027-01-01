@@ -60,6 +60,8 @@ private:
 	void HandleScoreEvent(const VDS::CollisionScoreEvent& Event);
 	void HandleDrumsSetOff(const UWorld* World, const AActor* HitBy);
 	void CheckContact(const AVDSHighwayArena& InArena);
+	/** Tells the run that the player's car is against this one, and how each was moving before. */
+	void NoteContact(const VDS::OrientedBox& PlayerBox, const AVDSDestructibleVehicle& Player, const AVDSDestructibleVehicle& Vehicle);
 	void UpdateFacts(const AVDSHighwayArena& InArena);
 	void UpdateRoadblockLine(const AVDSHighwayArena& InArena);
 	void FireBlast();
@@ -81,7 +83,7 @@ private:
 	TOptional<int32> FixedAttempt;
 	int32 CuedBlasts = 0;
 	int32 CuedSecond = 0;
-	float PlayerSpeed = 0.0f; // cm/s at the end of the last frame, so before any hit in this one
+	TMap<uint32, FVector> LastVelocities; // at the end of the last frame, so before any hit in this one
 	bool bCuedTarget = false;
 	float RunStartYawDeg = 0.0f;
 	float FactsWait = 0.0f;
