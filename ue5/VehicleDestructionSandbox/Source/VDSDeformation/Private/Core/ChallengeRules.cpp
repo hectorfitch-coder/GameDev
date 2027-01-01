@@ -1,4 +1,9 @@
 #include "Core/ChallengeRules.h"
+#include "Core/BotAim.h"
+#include "Core/TrafficLayout.h"
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 namespace VDS
 {
@@ -76,6 +81,7 @@ namespace VDS
 			Out.WrecksPerBlast = 4;
 			Out.MaxBlastsPerRun = -1;
 			Out.DriveSeconds = 90.0f;
+			Out.ChainSeconds = 6.0f; // a first guess, to be tuned
 			break;
 		case ChallengeMode::Roadblock:
 			Out.MaxBlastsPerRun = 2;
@@ -94,6 +100,8 @@ namespace VDS
 			if (Row.Mode != Mode || Row.Layout != Layout) continue;
 			for (int i = 0; i < 4; ++i) Out.Medals[i] = Row.Medals[i];
 		}
+		// 40% of bronze, to the nearest 5,000.
+		if (Mode == ChallengeMode::PileUp) Out.TargetBonus = std::round(Out.Medals[0] * 0.4 / 5000.0) * 5000.0;
 		return Out;
 	}
 
@@ -181,6 +189,29 @@ namespace VDS
 		return Facts;
 	}
 
+	Vec3 ContactDirection(const OrientedBox& A, const OrientedBox& B)
+	{
+		const Vec3 Between = B.Centre - A.Centre;
+		Vec3 Best(1.0f, 0.0f, 0.0f);
+		float Widest = -1e9f;
+		for (const OrientedBox* Box : { &A, &B })
+		{
+			for (int i = 0; i < 3; ++i)
+			{
+				Vec3 Axis(Box->Axis[i].x, Box->Axis[i].y, 0.0f);
+				const float Length = std::sqrt(Dot(Axis, Axis));
+				if (Length < 0.5f) continue; // up or down
+				Axis = Axis * (1.0f / Length);
+				const float Along = Dot(Between, Axis);
+				const float Gap = std::fabs(Along) - Reach(A, Axis) - Reach(B, Axis);
+				if (Gap <= Widest) continue;
+				Widest = Gap;
+				Best = Along < 0.0f ? Axis * -1.0f : Axis;
+			}
+		}
+		return Best;
+	}
+
 	void ChallengeRun::Start(const ChallengeSpec& InSpec)
 	{
 		Reset();
@@ -209,6 +240,15 @@ namespace VDS
 		const float Before = Hit.Ratio;
 		Hit.Ratio = std::min(1.0f, Hit.Ratio + Added);
 		if (!bInvolved) return;
+		if (!IsChainLive())
+		{
+			// Wrecked for nothing: it shows that there is a crash, but can't be counted later.
+			Hit.InvolvedRatio += Added;
+			if (Hit.InvolvedRatio < Spec.WreckRatio && Damage.Parts == 0) return;
+			Hit.bWrecked = true;
+			State = ChallengeState::Live;
+			return;
+		}
 
 		if (Spec.Mode == ChallengeMode::SetPiece && Damage.bTouchedByPlayer && !Hit.bTouched)
 		{
@@ -235,6 +275,7 @@ namespace VDS
 		if (Hit.bTouched) return;
 		Hit.bCounted = true;
 		++Wrecks;
+		if (Damage.VehicleId == TargetId && Spec.TargetBonus > 0.0) bTargetWrecked = true;
 		if (LastBlastAt >= 0.0f && Elapsed - LastBlastAt <= Spec.BlastWindowSeconds) ++BlastCaught;
 		const bool bMoreAllowed = Spec.MaxBlastsPerRun < 0 || BlastsUsed + BlastsHeld < Spec.MaxBlastsPerRun;
 		if (bMoreAllowed && BlastsHeld < Spec.MaxBlastsHeld && Wrecks % Spec.WrecksPerBlast == 0)
@@ -243,9 +284,16 @@ namespace VDS
 		}
 	}
 
+	void ChallengeRun::SetTarget(uint32_t VehicleId)
+	{
+		if (!bTargetWrecked) TargetId = VehicleId;
+	}
+
 	void ChallengeRun::NoteInput(float Throttle, bool bBoost)
 	{
-		if (IsRunning() && (std::fabs(Throttle) > DrivenInput || bBoost)) bDriven = true;
+		if (!IsRunning() || (std::fabs(Throttle) <= DrivenInput && !bBoost)) return;
+		bDriven = true;
+		LastInputAt = Elapsed;
 	}
 
 	void ChallengeRun::NotePosition(const Vec3& Position)
@@ -262,11 +310,60 @@ namespace VDS
 		if (!bStruck && X * X + Y * Y > DrivenMoveCm * DrivenMoveCm) bDriven = true;
 	}
 
+	void ChallengeRun::NoteVelocity(const Vec3& Velocity, float DeltaSeconds)
+	{
+		if (!IsRunning()) return;
+		const float Speed = std::sqrt(Velocity.x * Velocity.x + Velocity.y * Velocity.y);
+		const bool bOwnBlast = LastBlastAt >= 0.0f && Elapsed - LastBlastAt < 0.5f;
+		if (LastSpeed >= 0.0f && !bOwnBlast && Speed - LastSpeed > ShoveCmPerSec + EngineCmPerSec2 * DeltaSeconds) ShovedAt = Elapsed;
+		LastSpeed = Speed;
+	}
+
+	void ChallengeRun::NoteFreshCar()
+	{
+		Contacts.clear();
+		LastSpeed = -1.0f;
+		ShovedAt = -1000.0f;
+		FreshAt = Elapsed;
+		++FreshCars;
+	}
+
 	void ChallengeRun::SetInvolved()
 	{
 		if (!IsRunning()) return;
-		if (bDriven) bInvolved = true;
-		else bStruck = true;
+		if (!bDriven)
+		{
+			bStruck = true;
+			return;
+		}
+		if (!bInvolved) KeepChain();
+		bInvolved = true;
+	}
+
+	void ChallengeRun::NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards)
+	{
+		if (!IsRunning()) return;
+		const auto Added = Contacts.try_emplace(VehicleId);
+		Contact& Met = Added.first->second;
+		const bool bNew = Added.second || Elapsed - Met.TouchedAt > ContactGapSeconds;
+		Met.TouchedAt = Elapsed;
+		if (!bNew)
+		{
+			if (Elapsed <= Met.ShovingUntil) ShovedAt = Elapsed;
+			return;
+		}
+
+		const float Own = Dot(PlayerVelocity, Towards);
+		const float Theirs = -Dot(VehicleVelocity, Towards);
+		const bool bTheirs = Theirs >= OwnHitCmPerSec && Theirs > Own;
+		const bool bDriving = bDriven && Elapsed - LastInputAt <= OwnHitInputSeconds && Elapsed - ShovedAt > ShovedSeconds;
+		if (bTheirs) ShovedAt = Elapsed;
+		Met.ShovingUntil = bTheirs ? Elapsed + PushSeconds : -1.0f;
+		const float Speed = std::sqrt(PlayerVelocity.x * PlayerVelocity.x + PlayerVelocity.y * PlayerVelocity.y);
+		const bool bOwn = bTheirs ? Speed >= OwnPathCmPerSec : Own >= OwnHitCmPerSec && Own + Theirs >= OwnHitCmPerSec;
+		if (Met.bHit || !bDriving || !bOwn) return;
+		Met.bHit = true;
+		KeepChain();
 	}
 
 	void ChallengeRun::TrackRoadVehicle(uint32_t VehicleId, float PastJunctionCm, bool bYielded)
@@ -300,6 +397,7 @@ namespace VDS
 		--BlastsHeld;
 		++BlastsUsed;
 		LastBlastAt = Elapsed;
+		KeepChain();
 		QuietSeconds = 0.0f;
 		return true;
 	}
@@ -325,6 +423,7 @@ namespace VDS
 					Finish(ChallengeEnd::NoCrash);
 					return;
 				}
+				bFinalChain = IsChainLive();
 				bFinalSettle = true;
 				bFinalBlastPending = true;
 				QuietSeconds = 0.0f;
@@ -376,7 +475,7 @@ namespace VDS
 	double ChallengeRun::GetScore() const
 	{
 		if (EndReason == ChallengeEnd::NoCrash) return 0.0;
-		return DamageValue + static_cast<double>(Wrecks) * Spec.WreckBonus + GetBlastBonus() + EndBonus;
+		return DamageValue + static_cast<double>(Wrecks) * Spec.WreckBonus + GetBlastBonus() + GetTargetBonus() + EndBonus;
 	}
 
 	float ChallengeRun::GetEscapeCountdown() const
@@ -405,5 +504,91 @@ namespace VDS
 	{
 		const int Next = static_cast<int>(GetMedal());
 		return Next < 4 ? std::max(0.0, Spec.Medals[Next] - GetScore()) : 0.0;
+	}
+
+	bool IsMarkLeftBehind(float PlayerX, float PlayerY, float PlayerHeadingDeg, float MarkX, float MarkY, int Layout)
+	{
+		if (Layout == Layouts::TBone || Layout == Layouts::SlipRoad) return false;
+		const float Heading = PlayerHeadingDeg * 3.14159265f / 180.0f;
+		return (MarkX - PlayerX) * std::cos(Heading) + (MarkY - PlayerY) * std::sin(Heading) < -1000.0f;
+	}
+
+	uint32_t PickTarget(const TargetCandidate* Vehicles, size_t Count, float PlayerX, float PlayerY,
+		float PlayerHeadingDeg, int Layout, int Attempt)
+	{
+		static constexpr float DegToRad = 3.14159265f / 180.0f;
+		static constexpr float CarHalfWidthCm = 100.0f;
+		const float ForwardX = std::cos(PlayerHeadingDeg * DegToRad);
+		const float ForwardY = std::sin(PlayerHeadingDeg * DegToRad);
+		const bool bJunction = Layout == Layouts::TBone || Layout == Layouts::SlipRoad;
+		// On a slip road or side road the player has no lane among the traffic yet.
+		const bool bHasLane = std::fabs(PlayerY) <= Road::HalfW;
+		const bool bAllParked = std::all_of(Vehicles, Vehicles + Count, [](const TargetCandidate& V) { return V.bParked; });
+
+		std::vector<const TargetCandidate*> Fit;
+		std::vector<const TargetCandidate*> Brief; // fit, but here and gone
+		const TargetCandidate* Nearest[2] = {}; // in another lane, in the player's
+		float NearestSquared[2] = {};
+		for (size_t i = 0; i < Count; ++i)
+		{
+			const TargetCandidate& V = Vehicles[i];
+			if (V.Id == 0 || V.bDamaged || (V.bParked && !bAllParked)) continue;
+
+			// A parked vehicle across its lane, between it and the player, puts it out of reach.
+			const bool bBlocked = std::any_of(Vehicles, Vehicles + Count, [&V, PlayerX](const TargetCandidate& Wall)
+			{
+				if (!Wall.bParked || (Wall.X - PlayerX) * (V.X - Wall.X) <= 0.0f) return false;
+				const float HalfY = std::fabs(std::sin(Wall.HeadingDeg * DegToRad)) * Wall.HalfLengthCm
+					+ std::fabs(std::cos(Wall.HeadingDeg * DegToRad)) * Wall.HalfWidthCm;
+				return std::fabs(Wall.Y - V.Y) < HalfY + CarHalfWidthCm;
+			});
+			if (bBlocked) continue;
+
+			const float Dx = V.X - PlayerX;
+			const float Dy = V.Y - PlayerY;
+			const bool bOwnLane = bHasLane && std::fabs(V.Y) <= Road::HalfW && NearLaneIndex(V.Y) == NearLaneIndex(PlayerY);
+			bool bAhead = Dx * ForwardX + Dy * ForwardY > 0.0f;
+			bool bInReach = true;
+			bool bBrief = false;
+			if (bJunction && !V.bParked)
+			{
+				// Ahead means still short of where its way crosses the player's, which is due in about the player's time.
+				const float PlayerCm = ForwardY > 0.01f ? Dy / ForwardY : -1.0f;
+				const float ToCrossCm = (PlayerX + PlayerCm * ForwardX - V.X) * (std::cos(V.HeadingDeg * DegToRad) < 0.0f ? -1.0f : 1.0f);
+				bAhead = PlayerCm > 0.0f && ToCrossCm > 0.0f;
+				const float Share = bAhead && V.SpeedMps > 0.1f ? (ToCrossCm / (V.SpeedMps * 100.0f)) / PlayerSecondsTo(PlayerCm) : 0.0f;
+				bInReach = Share >= 0.6f && Share <= 1.6f;
+			}
+			else if (!bJunction)
+			{
+				// Along the road: one that takes over 10 s to catch is marked only when none is nearer.
+				const float Along = std::cos((V.HeadingDeg - PlayerHeadingDeg) * DegToRad);
+				bInReach = SecondsToCatch(Dx * ForwardX + Dy * ForwardY, V.SpeedMps * 100.0f * Along, 0.92f) <= 10.0f;
+				// Oncoming: it must not be past the player before there is time to get going and reach it.
+				bBrief = !V.bParked && Along < -0.5f && Dx * ForwardX + Dy * ForwardY < V.SpeedMps * 100.0f * 5.0f;
+			}
+			if (!bAhead) continue;
+
+			const int Own = bOwnLane ? 1 : 0;
+			const float Squared = Dx * Dx + Dy * Dy;
+			if (!Nearest[Own] || Squared < NearestSquared[Own])
+			{
+				Nearest[Own] = &V;
+				NearestSquared[Own] = Squared;
+			}
+			if (bInReach && !bOwnLane) (bBrief ? Brief : Fit).push_back(&V);
+		}
+
+		if (Fit.empty()) Fit = Brief;
+		if (!Fit.empty())
+		{
+			// By place, which stays the same from one restart to the next, unlike the ids.
+			std::sort(Fit.begin(), Fit.end(), [](const TargetCandidate* A, const TargetCandidate* B)
+			{
+				return A->X != B->X ? A->X < B->X : A->Y != B->Y ? A->Y < B->Y : A->Id < B->Id;
+			});
+			return Fit[static_cast<size_t>(std::max(0, Attempt)) % Fit.size()]->Id;
+		}
+		return Nearest[0] ? Nearest[0]->Id : Nearest[1] ? Nearest[1]->Id : 0;
 	}
 }

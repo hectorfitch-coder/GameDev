@@ -34,6 +34,13 @@ public:
 	void SetMode(VDS::ChallengeMode InMode);
 	bool IsModeActive() const { return Mode != VDS::ChallengeMode::FreePlay; }
 	const VDS::ChallengeRun& GetRun() const { return Run; }
+	/** A new vehicle has come that may have the id of one taken away. */
+	void ForgetVehicle(uint32 VehicleId) { Run.ForgetVehicle(VehicleId); }
+	void NoteFreshCar() { Run.NoteFreshCar(); }
+	/** The vehicle worth a bonus to wreck, if this run has one. */
+	const AVDSDestructibleVehicle* GetMarkedVehicle() const;
+	/** For the test bot: which vehicle the next runs mark, in place of this session's count, so that they can be repeated. */
+	void SetAttempt(int32 Attempt) { FixedAttempt = Attempt; }
 
 	/** The arena calls these: driving has started, or the cars have been rebuilt or frozen. */
 	void BeginRun(AVDSHighwayArena* InArena);
@@ -54,10 +61,15 @@ private:
 	void HandleScoreEvent(const VDS::CollisionScoreEvent& Event);
 	void HandleDrumsSetOff(const UWorld* World, const AActor* HitBy);
 	void CheckContact(const AVDSHighwayArena& InArena);
+	/** Tells the run that the player's car is against this one, and how each was moving before. */
+	void NoteContact(const VDS::OrientedBox& PlayerBox, const AVDSDestructibleVehicle& Player, const AVDSDestructibleVehicle& Vehicle);
 	void UpdateFacts(const AVDSHighwayArena& InArena);
 	void UpdateRoadblockLine(const AVDSHighwayArena& InArena);
 	void FireBlast();
 	void RecordResult();
+	/** Sounds for what has changed in the run since the last frame. */
+	void PlayCues();
+	void MarkVehicle(const AVDSHighwayArena& InArena);
 	/** "mode:layout=", the start of this run's entry in the saved best scores. */
 	FString GetBestKey() const;
 
@@ -65,6 +77,16 @@ private:
 	VDS::ChallengeRun Run;
 	VDS::ChallengeFacts Facts;
 	TWeakObjectPtr<AVDSHighwayArena> Arena;
+	TWeakObjectPtr<AVDSDestructibleVehicle> Marked;
+	/** Runs begun on each layout this session, so that each restart marks another vehicle. */
+	int32 Attempts[VDS::ChallengeLayoutCount] = {};
+	int32 MarkAttempt = 0;
+	TOptional<int32> FixedAttempt;
+	int32 CuedBlasts = 0;
+	int32 CuedSecond = 0;
+	TMap<uint32, FVector> LastVelocities; // at the end of the last frame, so before any hit in this one
+	bool bCuedTarget = false;
+	float RunStartYawDeg = 0.0f;
 	float FactsWait = 0.0f;
 	bool bStandardSettings = true;
 	bool bLayoutAsShipped = true;

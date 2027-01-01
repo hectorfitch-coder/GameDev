@@ -387,3 +387,25 @@
 - **Effects:** smoke, flames and explosions use CC0 Unity Labs flipbooks. Sparks, fragments and marks use fixed buffers, and at most 150 loose pieces move at once. Far effects are thinned.
 - **Feel:** hits shake every camera and rumble the gamepad by their force.
 - **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit]` shows, pictures and times every effect, and `VDS.RecordAudio <seconds> <name>` records the sound.
+
+## 2027-01-01 (Traffic on the far carriageway; not compiled in Unreal yet)
+
+- In the four layouts without a contraflow, cars now pass the other way on the far carriageway. They are scenery: they never count as vehicles, score or start a crash.
+- They keep their distance, stop short of anything in their lane, turn solid beside a vehicle that has crossed over, and have lamps at dusk and midnight.
+- `vds.FarTraffic` sets how many (default 40, at most 60, 0 for none) from the next layout build.
+- They are drawn with the shared meshes of undamaged traffic. Without those there is no far traffic.
+
+## 2027-01-01 (A marked vehicle in Pile-Up; not compiled in Unreal yet)
+
+- **Marked vehicle:** one vehicle in each Pile-Up run is marked, and wrecking it adds 40% of the layout's bronze score to the nearest £5,000. It is out of the player's own lane where it can be, and each restart marks another.
+- **HUD:** a pointer and distance over the marked vehicle, an arrow at the screen's edge when it is out of view, and lines in the mode panel and results.
+- **Test drives:** new `aim` driver that goes after the marked vehicle, through gaps and round what is in the way (`Core/BotAim`), and a `target` field at the end of each result line. `fit_medals.py` fits to `aim` runs where there are any and adds the check "Aiming pays".
+- Medal limits are unchanged.
+
+## 2027-01-01 (Sounds in the modes, tower fronts and shade; not compiled in Unreal yet)
+
+- The modes have sounds: the last five seconds of a countdown, a blast earned, the marked vehicle wrecked, and the result.
+- The far-off towers' wall repeats every 32 windows, not 8. Lit windows come in runs along a floor and are about a third dimmer over all, and by day no longer make a chequered pattern.
+- Shade by day is less blue.
+- During a run the left panel shows only speed, damage, the engine and DLSS, and the key bar goes after 12 seconds. The menu lists the keys.
+- Rush Hour no longer runs out of traffic: more keeps coming after the player, and old wrecks out of view make room for it.

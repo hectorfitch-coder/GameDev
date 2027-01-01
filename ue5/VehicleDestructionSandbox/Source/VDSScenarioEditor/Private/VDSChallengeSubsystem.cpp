@@ -1,4 +1,5 @@
 #include "VDSChallengeSubsystem.h"
+#include "VDSCrashFXSubsystem.h"
 #include "VDSCrashProp.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
@@ -7,12 +8,15 @@
 #include "VDSScoringSubsystem.h"
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 namespace
 {
 	constexpr float FactsIntervalSec = 0.2f;
 	constexpr float TouchGapCm = 40.0f * 2.0f; // each box grows by 40 cm
 	constexpr float ContactGapCm = 10.0f;      // contact too light to damage either car
+	constexpr float HitGapCm = 40.0f;          // they may have sprung apart already when damage is reported
 	constexpr float BlastUpCmPerSec = 600.0f;
 	constexpr float BlastAlongCmPerSec = 700.0f;
 	constexpr float BlastSteerDeg = 60.0f;
@@ -116,23 +120,83 @@ void UVDSChallengeSubsystem::BeginRun(AVDSHighwayArena* InArena)
 	if (!IsModeActive() || !InArena) return;
 	const int32 Layout = GetLayoutIndex(InArena->ActivePreset);
 	if (!VDS::ModeSupportsLayout(Mode, Layout)) return;
-	Run.Start(VDS::GetChallengeSpec(Mode, Layout));
+	VDS::ChallengeSpec Spec = VDS::GetChallengeSpec(Mode, Layout);
+#if !UE_BUILD_SHIPPING
+	// For tuning: how long crashes go on scoring in Rush Hour after the player's last hit or blast.
+	if (Spec.ChainSeconds > 0.0f) FParse::Value(FCommandLine::Get(), TEXT("VDSChainSeconds="), Spec.ChainSeconds);
+#endif
+	Run.Start(Spec);
 	bStandardSettings = InArena->IsAtStandardSettings();
 	// Set Piece is all about what the player places.
 	bLayoutAsShipped = Mode == VDS::ChallengeMode::SetPiece || !InArena->IsLayoutEdited();
 	if (Mode == VDS::ChallengeMode::SetPiece) InArena->HoldTraffic();
+
+	const AVDSDestructibleVehicle* Player = InArena->GetPlayerVehicle();
+	if (Run.GetSpec().TargetBonus > 0.0 && Player)
+	{
+		RunStartYawDeg = static_cast<float>(Player->GetActorRotation().Yaw);
+		MarkAttempt = FixedAttempt.IsSet() ? FixedAttempt.GetValue() : Attempts[Layout]++;
+		MarkVehicle(*InArena);
+	}
+}
+
+void UVDSChallengeSubsystem::MarkVehicle(const AVDSHighwayArena& InArena)
+{
+	TArray<VDS::TargetCandidate, TInlineAllocator<160>> Candidates;
+	for (const AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
+	{
+		if (!IsValid(Vehicle) || Vehicle == InArena.GetPlayerVehicle()) continue;
+		const FVector Location = Vehicle->GetActorLocation();
+		VDS::TargetCandidate& Entry = Candidates.AddDefaulted_GetRef();
+		Entry.Id = Vehicle->GetUniqueID();
+		Entry.X = static_cast<float>(Location.X);
+		Entry.Y = static_cast<float>(Location.Y);
+		Entry.HeadingDeg = static_cast<float>(Vehicle->GetActorRotation().Yaw);
+		Entry.SpeedMps = Vehicle->TargetCruiseSpeedMps;
+		Entry.bParked = Vehicle->TargetCruiseSpeedMps <= 0.1f;
+		FTransform BodyTransform;
+		FVector BodyHalf;
+		Vehicle->GetStrikeBox(BodyTransform, BodyHalf);
+		Entry.HalfLengthCm = static_cast<float>(BodyHalf.X);
+		Entry.HalfWidthCm = static_cast<float>(BodyHalf.Y);
+		Entry.bDamaged = Vehicle->GetDamagePercent() > 0.0f || Vehicle->bYieldedToPhysics
+			|| Run.IsWreck(Entry.Id, Vehicle->bYieldedToPhysics);
+	}
+	// Ahead means ahead of where the player is now, which matters when marking again.
+	const AVDSDestructibleVehicle* Player = InArena.GetPlayerVehicle();
+	if (!Player) return;
+	const FVector From = Player->GetActorLocation();
+	const uint32 Id = VDS::PickTarget(Candidates.GetData(), static_cast<size_t>(Candidates.Num()),
+		static_cast<float>(From.X), static_cast<float>(From.Y), RunStartYawDeg, Run.GetSpec().Layout, MarkAttempt);
+
+	Marked = nullptr;
+	for (AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
+	{
+		if (IsValid(Vehicle) && Vehicle->GetUniqueID() == Id) Marked = Vehicle;
+	}
+	Run.SetTarget(Id);
+}
+
+const AVDSDestructibleVehicle* UVDSChallengeSubsystem::GetMarkedVehicle() const
+{
+	return Marked.Get();
 }
 
 void UVDSChallengeSubsystem::ClearRun()
 {
 	Run.Reset();
 	if (Arena.IsValid()) Arena->ReleaseHeldTraffic();
+	Marked = nullptr;
 	Facts = VDS::ChallengeFacts();
 	FactsWait = 0.0f;
 	bStandardSettings = true;
 	bLayoutAsShipped = true;
 	bNewBest = false;
 	bResultRecorded = false;
+	CuedBlasts = 0;
+	CuedSecond = 0;
+	LastVelocities.Reset();
+	bCuedTarget = false;
 }
 
 void UVDSChallengeSubsystem::Tick(float DeltaTime)
@@ -157,8 +221,34 @@ void UVDSChallengeSubsystem::Tick(float DeltaTime)
 			Run.NotePosition(ToCore(Player->GetActorLocation()));
 		}
 		CheckContact(*Current);
+		// After the contacts, so that the jolt of a hit does not pass for a shove before it.
+		if (const AVDSDestructibleVehicle* Player = Current->GetPlayerVehicle(); Player && Player->ChassisBox)
+		{
+			Run.NoteVelocity(ToCore(Player->ChassisBox->GetPhysicsLinearVelocity()), DeltaTime);
+		}
+		if (Run.GetSpec().ChainSeconds > 0.0f)
+		{
+			LastVelocities.Reset();
+			for (const AVDSDestructibleVehicle* Vehicle : Current->GetVehicles())
+			{
+				if (IsValid(Vehicle) && Vehicle->ChassisBox) LastVelocities.Add(Vehicle->GetUniqueID(), Vehicle->ChassisBox->GetPhysicsLinearVelocity());
+			}
+		}
+		// Mark another if it is taken away before it is wrecked, or, before the player is involved, is damaged or, off
+		// the junctions, is left behind.
+		const AVDSDestructibleVehicle* Target = Marked.Get();
+		const AVDSDestructibleVehicle* Driver = Current->GetPlayerVehicle();
+		const bool bLeftBehind = Target && Driver && VDS::IsMarkLeftBehind(
+			static_cast<float>(Driver->GetActorLocation().X), static_cast<float>(Driver->GetActorLocation().Y), RunStartYawDeg,
+			static_cast<float>(Target->GetActorLocation().X), static_cast<float>(Target->GetActorLocation().Y), Run.GetSpec().Layout);
+		if (Run.GetTarget() != 0 && !Run.IsTargetWrecked()
+			&& (!Target || (!Run.IsInvolved() && (Target->GetDamagePercent() > 0.0f || Target->bYieldedToPhysics || bLeftBehind))))
+		{
+			MarkVehicle(*Current);
+		}
 		Run.Tick(DeltaTime, Facts);
 		if (Run.ConsumeFinalBlast()) FireBlast();
+		PlayCues();
 	}
 	if (Run.IsInvolved() && Arena.IsValid()) Arena->ReleaseHeldTraffic();
 	if (Run.GetState() == VDS::ChallengeState::Finished && !bResultRecorded) RecordResult();
@@ -188,6 +278,11 @@ void UVDSChallengeSubsystem::HandleScoreEvent(const VDS::CollisionScoreEvent& Ev
 		Damage.TimeSeconds = Event.TimeSeconds;
 		// The throttle may have been opened only this frame.
 		if (Player) Run.NoteInput(Player->ThrottleInput, Player->bBoost);
+		if (Damage.bTouchedByPlayer && Run.GetSpec().ChainSeconds > 0.0f)
+		{
+			const VDS::OrientedBox PlayerBox = GetBodyBox(*Player);
+			if (BodyWithin(PlayerBox, *Vehicle, HitGapCm)) NoteContact(PlayerBox, *Player, *Vehicle);
+		}
 		Run.RecordDamage(Damage);
 		return;
 	}
@@ -201,15 +296,17 @@ void UVDSChallengeSubsystem::HandleDrumsSetOff(const UWorld* World, const AActor
 	{
 		Run.NoteInput(Player->ThrottleInput, Player->bBoost);
 		Run.SetInvolved();
+		if (Run.IsInvolved()) Run.KeepChain();
 	}
 }
 
 void UVDSChallengeSubsystem::CheckContact(const AVDSHighwayArena& InArena)
 {
 	const AVDSDestructibleVehicle* Player = InArena.GetPlayerVehicle();
-	if (!Player || Run.IsInvolved()) return;
+	const bool bChain = Run.GetSpec().ChainSeconds > 0.0f;
+	if (!Player || (Run.IsInvolved() && !bChain)) return;
 	const VDS::OrientedBox PlayerBox = GetBodyBox(*Player);
-	if (InArena.TouchesSetPiece(PlayerBox, ContactGapCm))
+	if (!Run.IsInvolved() && InArena.TouchesSetPiece(PlayerBox, ContactGapCm))
 	{
 		Run.SetInvolved();
 		return;
@@ -219,9 +316,26 @@ void UVDSChallengeSubsystem::CheckContact(const AVDSHighwayArena& InArena)
 		if (IsValid(Vehicle) && Vehicle != Player && BodyWithin(PlayerBox, *Vehicle, ContactGapCm))
 		{
 			Run.SetInvolved();
-			return;
+			if (!bChain) return;
+			NoteContact(PlayerBox, *Player, *Vehicle);
 		}
 	}
+}
+
+void UVDSChallengeSubsystem::NoteContact(const VDS::OrientedBox& PlayerBox, const AVDSDestructibleVehicle& Player, const AVDSDestructibleVehicle& Vehicle)
+{
+	const auto Before = [this](const AVDSDestructibleVehicle& Of)
+	{
+		const FVector* Last = LastVelocities.Find(Of.GetUniqueID());
+		return ToCore(Last ? *Last : Of.ChassisBox ? Of.ChassisBox->GetPhysicsLinearVelocity() : FVector::ZeroVector);
+	};
+	// By now they may be some way into each other, so see which faces were to meet from where they were a frame ago.
+	const float Frame = GetWorld()->GetDeltaSeconds();
+	VDS::OrientedBox From = PlayerBox;
+	VDS::OrientedBox To = GetBodyBox(Vehicle);
+	From.Centre -= Before(Player) * Frame;
+	To.Centre -= Before(Vehicle) * Frame;
+	Run.NoteContact(Vehicle.GetUniqueID(), Before(Player), Before(Vehicle), VDS::ContactDirection(From, To));
 }
 
 void UVDSChallengeSubsystem::UpdateFacts(const AVDSHighwayArena& InArena)
@@ -291,9 +405,31 @@ double UVDSChallengeSubsystem::GetBestScore() const
 	return 0.0;
 }
 
+void UVDSChallengeSubsystem::PlayCues()
+{
+	UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>();
+	if (!FX) return;
+	if (Run.IsTargetWrecked() && !bCuedTarget) FX->PlayUICue(EVDSUICue::TargetHit);
+	bCuedTarget = Run.IsTargetWrecked();
+	if (Run.GetBlastsHeld() > CuedBlasts && !Run.IsFinalSettle()) FX->PlayUICue(EVDSUICue::BlastReady);
+	CuedBlasts = Run.GetBlastsHeld();
+
+	// The last five seconds to drive, or to crash at all.
+	const int32 Second = Run.IsFinalSettle() ? 0 : FMath::CeilToInt32(Run.GetTimeLeft());
+	const bool bCounts = Run.GetState() == VDS::ChallengeState::Ready || Run.GetSpec().DriveSeconds > 0.0f;
+	if (bCounts && Second >= 1 && Second <= 5 && Second != CuedSecond) FX->PlayUICue(EVDSUICue::CountdownTick);
+	CuedSecond = Second;
+}
+
 void UVDSChallengeSubsystem::RecordResult()
 {
 	bResultRecorded = true;
+	if (UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>())
+	{
+		// No medal sound for a run that cannot win one, as the results say.
+		const int32 Medal = bStandardSettings ? static_cast<int32>(Run.GetMedal()) : 0;
+		FX->PlayUICue(static_cast<EVDSUICue>(static_cast<int32>(EVDSUICue::ResultNone) + Medal));
+	}
 	if (!bSaveBestScores || !bStandardSettings || !bLayoutAsShipped || Run.GetScore() <= GetBestScore()) return;
 
 	const FString Key = GetBestKey();
