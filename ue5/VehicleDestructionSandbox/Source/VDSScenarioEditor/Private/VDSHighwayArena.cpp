@@ -1015,7 +1015,7 @@ void AVDSHighwayArena::FeedTraffic()
 	// None after time is up.
 	UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>();
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (!Challenge || !Challenge->GetRun().IsRunning() || Challenge->GetRun().IsFinalSettle() || Now - FedAt < VDS::FeedIntervalSec) return;
+	if (!Challenge || !Challenge->GetRun().IsRunning() || Challenge->GetRun().IsFinalSettle()) return;
 
 	FVector ViewLocation = PlayerVehicle->GetActorLocation();
 	FRotator ViewRotation = PlayerVehicle->GetActorRotation();
@@ -1072,8 +1072,19 @@ void AVDSHighwayArena::FeedTraffic()
 
 	const VDS::FeedStep Step = VDS::PlanTrafficFeed(Vehicles, static_cast<float>(PlayerVehicle->GetActorLocation().X),
 		static_cast<float>(PlayerVehicle->ChassisBox->GetPhysicsLinearVelocity().X) * 0.01f, StagedTrafficSpeedMps,
-		Kinds.Num() + VDS::FeedExtraVehicles, FedCount);
+		Kinds.Num() + VDS::FeedExtraVehicles, FedCount, static_cast<float>(ViewLocation.X), Now - FedAt >= VDS::FeedIntervalSec);
 	if (Step.What == VDS::FeedStep::Kind::None) return;
+
+	if (Step.What == VDS::FeedStep::Kind::Clear || Step.What == VDS::FeedStep::Kind::Replace)
+	{
+		AVDSDestructibleVehicle* Old = Traffic[Step.Index];
+		SpawnedVehicles.Remove(Old);
+		StoppedAtEnd.Remove(Old);
+		Old->Destroy();
+		++DestroyedSinceCollect; // the next rebuild collects, not the run
+		ActiveVehicleCount = SpawnedVehicles.Num();
+		if (Step.What == VDS::FeedStep::Kind::Clear) return;
+	}
 
 	if (Step.What == VDS::FeedStep::Kind::Pace)
 	{
@@ -1092,14 +1103,6 @@ void AVDSHighwayArena::FeedTraffic()
 	}
 	else
 	{
-		if (Step.What == VDS::FeedStep::Kind::Replace)
-		{
-			AVDSDestructibleVehicle* Old = Traffic[Step.Index];
-			SpawnedVehicles.Remove(Old);
-			StoppedAtEnd.Remove(Old);
-			Old->Destroy();
-			++DestroyedSinceCollect; // the next rebuild collects, not the run
-		}
 		FVDSStagedVehicleDef Def = *Kinds[FedCount % Kinds.Num()];
 		Def.YawDeg = 0.0f;
 		AVDSDestructibleVehicle* V = SpawnStagedVehicle(Def, FVector(Step.X, Step.LaneY, 0.0), false, SpawnedVehicles.Num() + FedCount);

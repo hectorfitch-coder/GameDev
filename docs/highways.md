@@ -87,10 +87,14 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
 - **Range:** 20 to 160 km/h in steps of 5; 5 to 150 vehicles, stepping through multiples of 5 and the standard number.
 - **More vehicles** make longer lines, never tighter ones. **Higher speed** stretches the spacing in proportion above the standard speed; lower speed does not
   shrink it. Junction traffic goes round a loop whose length follows from the vehicles in a lane, their spacing and the present gap.
-- **Rush Hour's traffic** never runs out. Once the player is on the main road or in the crash, it comes from 220 m behind the player, or from ahead when the player is about as fast or faster, instead of
-  going round the loop, nearing the player at 8 m/s or more: from behind at its usual speed or faster, from ahead at half its usual speed or more. It takes a lane with no old wreck in the way if there is one. Every 2 s at most, if fewer than six are on the way, one more is sent: one already 120 m or more off on that side changes its speed, else an undamaged one 150 m past the player, else a new one (12 more than the layout's own at most),
-  else one in place of the furthest wreck (never a vehicle the player placed) that is at rest, out of view and 12 m off, or 200 m off, else up to 12 more new ones. What a wreck scored stays; its injuries leave the injury panel. The rule is in `Core/TrafficFeed`.
-  Within 120 m of the road's west end none can come up from behind.
+- **Rush Hour's traffic** keeps coming. Once the player is on the main road or in the crash, it is sent after them instead of going round the loop:
+  - **Where from:** 220 m behind the player, or ahead when the player is about as fast or faster, in a lane with no wreck in the way. If there is none, nearer (down to 120 m), and past a long pile further (up to 400 m).
+  - **Speed:** it nears the player at 8 m/s or more, from behind at its usual speed or faster, from ahead at half its usual speed or more.
+  - **How often:** every 2 s at most, while fewer than six are on the way.
+  - **Which:** one already on that side that only keeps its distance changes speed. Else one the player has left behind is moved, or a new one is made: up to 12 more than the layout has, then in place of old wrecks out of view.
+    With all wrecks in view, 12 more are made, and after that the furthest wreck goes.
+  - **Blocked lanes:** when old wrecks block all four lanes, those out of view and 30 m or more off are taken out of one lane. Nothing the player placed is ever taken away.
+  - What a wreck scored stays; its injuries leave the injury panel. Within 120 m of the road's west end none can come from behind. The rule is in `Core/TrafficFeed`.
 - **Kept for each layout** in the player settings, and used whenever that layout is loaded.
 - **Where:** two rows under "Crash layout" in the pause menu's Game setup, showing and changing the values of the layout selected there, and a third that restores its standard settings.
   In staging, `[` and `]` change speed, and `,` and `.` change vehicles; the HUD shows both. Objects the player placed stay when the number changes.
