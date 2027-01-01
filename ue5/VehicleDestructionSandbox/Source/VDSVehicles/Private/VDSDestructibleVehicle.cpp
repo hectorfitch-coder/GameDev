@@ -1446,10 +1446,13 @@ void AVDSDestructibleVehicle::PrepareForCrash()
 	}
 	constexpr float SecondsAhead = 1.5f;
 	constexpr float MinClosingCmS = 500.0f;
+	constexpr double MaxMissCm = 300.0; // lanes are 360 apart, and cars only driven past need no copy
 	const FVector ToPlayer = Player->GetActorLocation() - GetActorLocation();
 	const float DistanceCm = static_cast<float>(ToPlayer.Size());
-	const float ClosingCmS = static_cast<float>(FVector::DotProduct(GetVelocity() - Player->GetVelocity(), ToPlayer.GetSafeNormal()));
-	if (ClosingCmS > MinClosingCmS && DistanceCm < ClosingCmS * SecondsAhead)
+	const FVector Relative = GetVelocity() - Player->GetVelocity();
+	const float ClosingCmS = static_cast<float>(FVector::DotProduct(Relative, ToPlayer.GetSafeNormal()));
+	const double MissCm = FVector::CrossProduct(ToPlayer, Relative.GetSafeNormal()).Size(); // as both go straight on
+	if (ClosingCmS > MinClosingCmS && DistanceCm < ClosingCmS * SecondsAhead && MissCm < MaxMissCm)
 	{
 		LastPreparedFrame = GFrameCounter;
 		BuildAndBindDeformableBody(); // stays hidden until the first hit
