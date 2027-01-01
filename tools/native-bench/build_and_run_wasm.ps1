@@ -18,6 +18,7 @@ $Sources = @(
     "$CoreSrc\ChainReactionScorer.cpp",
     "$CoreSrc\BotAim.cpp",
     "$CoreSrc\ChallengeRules.cpp",
+    "$CoreSrc\DriveFeed.cpp",
     "$CoreSrc\JobRules.cpp",
     "$CoreSrc\MenuFlow.cpp",
     "$CoreSrc\TrafficLayout.cpp",

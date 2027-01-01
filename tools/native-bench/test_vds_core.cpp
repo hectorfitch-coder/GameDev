@@ -4,6 +4,7 @@
 #include "Core/ChallengeRules.h"
 #include "Core/CityDetail.h"
 #include "Core/DeformationLattice.h"
+#include "Core/DriveFeed.h"
 #include "Core/FarTraffic.h"
 #include "Core/TrafficFeed.h"
 #include "Core/TrafficFlow.h"
@@ -3707,6 +3708,39 @@ namespace
 		Check(bPaths, "Every path used by these tests is allowed");
 	}
 
+	void TestMenuChoices()
+	{
+		using namespace VDS;
+		bool bStandard = true;
+		for (int Layout = 0; Layout < ChallengeLayoutCount; ++Layout)
+		{
+			const LayoutSettings Standard = GetStandardSettings(Layout);
+			const LayoutSettings Chosen = GetChosenSettings(Layout, 1, 1);
+			bStandard = bStandard && Chosen.Vehicles == Standard.Vehicles && Chosen.SpeedKmh == Standard.SpeedKmh
+				&& NearestAmount(Layout, Standard.Vehicles) == 1 && NearestSpeed(Layout, Standard.SpeedKmh) == 1;
+		}
+		Check(bStandard, "Standard amount and speed are the layout's own");
+		Check(GetChosenSettings(0, 0, 0).Vehicles == 12 && GetChosenSettings(0, 0, 0).SpeedKmh == 40.0f
+			&& GetChosenSettings(6, 3, 2).Vehicles == MaxTrafficVehicles && GetChosenSettings(6, 3, 2).SpeedKmh == 135.0f,
+			"The menu's traffic choices are rounded and limited");
+		Check(NearestAmount(0, 55) == 3 && NearestAmount(0, 5) == 0 && NearestSpeed(0, 160.0f) == 2, "Other settings show as the nearest choice");
+
+		int Medals[JobCount] = {};
+		int Aims[JobCount] = {};
+		const bool bFirst = NextJobToWin(Medals, Aims) == 0 && NextJobToWin(Medals, Aims, 0) == 1;
+		for (int i = 0; i < JobCount; ++i) Medals[i] = 2;
+		Medals[4] = 1;
+		Check(bFirst && NextJobToWin(Medals, Aims) == 4, "The next job is the one with the lowest medal");
+		for (int i = 0; i < JobCount; ++i)
+		{
+			Medals[i] = 4;
+			Aims[i] = 7;
+		}
+		Aims[5] = 3;
+		Check(NextJobToWin(Medals, Aims) == 5 && NextJobToWin(Medals, Aims, 5) == 0, "With every medal won, the next job has an aim left");
+		Check(GetRankStart(0) == 0 && GetRankStart(RankCount - 1) == MaxPoints && GetRank(GetRankStart(3)) == 3, "Each rank starts at its points");
+	}
+
 	void TestNextTile()
 	{
 		using Dir = VDS::MenuDirection;
@@ -3751,6 +3785,98 @@ namespace
 				&& VDS::NextTile({}, 0, D) == 0 && VDS::NextTile(Grid, -1, D) == -1 && VDS::NextTile(Grid, 12, D) == 12;
 		}
 		Check(bStay, "With one tile, none enabled or none chosen, the choice stays");
+	}
+
+	void TestDriveFeed()
+	{
+		using VDS::DriveBanner;
+		const double Medals[4] = { 100.0, 300.0, 600.0, 1000.0 };
+		Check(VDS::MedalBarFill(Medals, 0, 50.0) == 0.5f && VDS::MedalBarFill(Medals, 1, 50.0) == 0.0f
+			&& VDS::MedalBarFill(Medals, 0, 200.0) == 1.0f && VDS::MedalBarFill(Medals, 1, 200.0) == 0.5f
+			&& VDS::MedalBarFill(Medals, 3, 5000.0) == 1.0f && VDS::MedalBarFill(Medals, 4, 5000.0) == 0.0f,
+			"Each medal bar fills from the medal before it to its own");
+
+		double Shown = 0.0;
+		bool bRising = true;
+		for (int i = 0; i < 120; ++i)
+		{
+			const double Next = VDS::CountTowards(Shown, 500000.0, 1.0f / 60.0f);
+			bRising = bRising && Next >= Shown && Next <= 500000.0;
+			Shown = Next;
+		}
+		Check(bRising && Shown == 500000.0 && VDS::CountTowards(Shown, 20.0, 0.01f) == 20.0 && VDS::CountTowards(0.0, 9.0, 0.0f) == 0.0,
+			"The total counts up to the true value within 2 s, and drops at once");
+
+		VDS::DriveFeed Feed;
+		VDS::DriveSample Now;
+		Now.ToBeat = 40000.0;
+		Feed.Update(Now, 0.1f);
+		Check(Feed.GetLineCount() == 0 && Feed.GetBanner() == DriveBanner::None, "A run with nothing wrecked says nothing");
+
+		Now.Elapsed = 1.0f;
+		Now.Wrecks = 2;
+		Now.Score = 30000.0;
+		Feed.Update(Now, 0.1f);
+		Check(Feed.GetLineCount() == 1 && Feed.GetLine(0).Kind == VDS::FeedKind::Wrecked && Feed.GetLine(0).Count == 2
+			&& Feed.GetLine(0).Money == 30000.0 && Feed.GetBanner() == DriveBanner::FirstCrash,
+			"Wrecks go in the feed with what they added, and the first has a banner");
+
+		Now.Elapsed = 1.1f;
+		Now.Wrecks = 3;
+		Now.BlastBonus = 25000.0;
+		Now.TargetBonus = 100000.0;
+		Now.Score = 165000.0;
+		Now.BlastsHeld = 1;
+		Feed.Update(Now, 0.1f);
+		Check(Feed.GetLineCount() == 4 && Feed.GetLine(0).Kind == VDS::FeedKind::Marked && Feed.GetLine(0).Money == 100000.0
+			&& Feed.GetLine(1).Kind == VDS::FeedKind::BlastBonus && Feed.GetLine(1).Money == 25000.0
+			&& Feed.GetLine(2).Money == 10000.0 && Feed.IsBeaten(),
+			"Bonuses have their own lines, newest first, and are not counted twice");
+
+		// First crash, then the marked vehicle, the blast and the total beaten, 1.5 s each.
+		std::vector<DriveBanner> Seen{ Feed.GetBanner() };
+		for (int i = 0; i < 100; ++i)
+		{
+			Feed.Update(Now, 0.1f);
+			if (Feed.GetBanner() != Seen.back()) Seen.push_back(Feed.GetBanner());
+		}
+		Check(Seen == std::vector<DriveBanner>{ DriveBanner::FirstCrash, DriveBanner::Marked, DriveBanner::BlastEarned,
+			DriveBanner::Beaten, DriveBanner::None } && Feed.GetLineCount() == 0 && Feed.IsBeaten(),
+			"Banners take turns and the feed empties");
+
+		for (int i = 0; i < 6; ++i)
+		{
+			++Now.Wrecks;
+			Feed.Update(Now, 0.1f);
+		}
+		Check(Feed.GetLineCount() == VDS::DriveFeed::MaxLines && Feed.GetLine(0).Serial > Feed.GetLine(1).Serial,
+			"The feed holds four lines at most");
+		Feed.Update(Now, 3.0f);
+		Check(Feed.GetLineCount() == 0, "Lines go after 3 s");
+
+		Now.BlastsHeld = 2;
+		Feed.Update(Now, 0.1f);
+		Now.bTimeUp = true;
+		Now.BlastsHeld = 3;
+		Feed.Update(Now, 0.1f);
+		Check(Feed.GetBanner() == DriveBanner::TimeUp, "Time up comes before anything waiting");
+		Feed.Update(Now, 2.0f);
+		Check(Feed.GetBanner() == DriveBanner::None, "And is shown once, with no blast earned after it");
+
+		Now = VDS::DriveSample();
+		Now.bChain = true;
+		Feed.Update(Now, 0.1f);
+		Check(Feed.GetLineCount() == 0 && !Feed.IsBeaten() && Feed.GetChainWrecks() == 0, "A new run starts afresh");
+		Now.Elapsed = 1.0f;
+		Now.Wrecks = 2;
+		Feed.Update(Now, 0.1f);
+		const int During = Feed.GetChainWrecks();
+		Now.bChain = false;
+		Feed.Update(Now, 0.1f);
+		Now.bChain = true;
+		Now.Wrecks = 3;
+		Feed.Update(Now, 0.1f);
+		Check(During == 2 && Feed.GetChainWrecks() == 1, "The chain counts the wrecks since it last began");
 	}
 }
 
@@ -3798,6 +3924,8 @@ int main(int argc, char** argv)
 		TestJobCodes,
 		TestMenuFlow,
 		TestNextTile,
+		TestMenuChoices,
+		TestDriveFeed,
 	};
 	int Index = 0;
 	for (const auto Test : Tests)

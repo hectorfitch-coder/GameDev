@@ -31,25 +31,27 @@ One packaged `Win64 Development` build (`dist\Win64\Windows\`, zipped as `dist\P
 
 ### Controls
 
-| Action | Keyboard / Mouse / Gamepad |
-|---|---|
-| **Drive / Reverse** | `W` / `S` or Arrow Up/Down or Gamepad RT / LT |
-| **Steer** | `A` / `D` or Arrow Left/Right or Left Stick X |
-| **Handbrake / Drift** | `Space` or Gamepad Face Bottom |
-| **Boost / Spectator Sprint** | `Left Shift` or Left Stick Press |
-| **Camera Orbit / Look** | Mouse move |
-| **Cycle Vehicle Camera** | `C` (1P / 3P / Exterior) or Gamepad Y/Triangle |
-| **Toggle Free Spectator Cam** | `V` or Gamepad B/Circle |
-| **Toggle Scenario Editor** | `Tab` (`1–5`: Car/SUV/Van/Bus/Lorry · `LMB`: place · `RMB`: delete) |
-| **Traffic Scale Preset** | `G` (`10` → `25` → `50` vehicles) |
-| **Traffic Speed** | `[` / `]` (kept for each layout) |
-| **Number of Vehicles (staging)** | `,` / `.` (kept for each layout) |
-| **Cycle Weather & Grip** | `E` (`Clear` → `Overcast` → `Rain` → `Fog`) |
-| **Slow Motion** | `T` (`1.0x` → `0.5x` → `0.25x` → `0.1x`) |
-| **Pause / Resume** | `P` |
-| **Instant Scenario Reset** | `R` or Gamepad Start/Menu |
-| **Save / Load Scene** | `F5` (staging only) / `F9` (`Saved/Scenarios/quick.json`) |
-| **Record / Play Replay** | `F6` (start/stop) · `F7` (play last) |
+Everything but driving is chosen in the menus (see [docs/menus.md](docs/menus.md)).
+
+| Driving | Keyboard / Mouse | Gamepad |
+|---|---|---|
+| **Accelerate / brake and reverse** | `W` / `S` or Arrow Up/Down | RT / LT |
+| **Steer** | `A` / `D` or Arrow Left/Right | Left stick |
+| **Handbrake** | `Space` | A |
+| **Nitro** | `Left Shift` | Left stick press |
+| **Blast or fresh car** | `B` | X |
+| **Look around** | Mouse | Right stick |
+| **Camera** | `C` | Y |
+| **Pause** | `Esc` or `P` | Start |
+| **Drive again** | `R` | A on the results |
+
+| Building | Keyboard / Mouse | Gamepad |
+|---|---|---|
+| **Move the view** | `W A S D`, middle drag to look | Right stick to look |
+| **Point / place** | Mouse, click | Left stick, A |
+| **Take away** | Right click or `Delete` | X |
+| **Turn the piece** | Wheel, `Q` / `Z` | LB / RB |
+| **Choose a piece** | `1` to `8` | D-pad along the tray |
 
 ## Repository Layout
 

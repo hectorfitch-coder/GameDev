@@ -51,6 +51,13 @@ namespace VDS
 	/** 0 to RankCount - 1. */
 	VDS_CORE_API int GetRank(int Points);
 	VDS_CORE_API const char* GetRankName(int Rank);
+	/** The points a rank starts at. */
+	VDS_CORE_API int GetRankStart(int Rank);
+	/**
+	 * The job with the cheapest point to win: the lowest medal, the first of equals, else the first with an aim left.
+	 * Medals and Aims hold JobCount of each. Skip is a job to pass over. 0 when there is nothing left.
+	 */
+	VDS_CORE_API int NextJobToWin(const int* Medals, const int* Aims, int Skip = -1);
 	/** Zero at the top rank. */
 	VDS_CORE_API int PointsToNextRank(int Points);
 

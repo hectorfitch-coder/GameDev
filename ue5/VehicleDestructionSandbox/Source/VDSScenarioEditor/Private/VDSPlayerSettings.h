@@ -10,7 +10,7 @@
 #include "VDSPlayerSettings.generated.h"
 
 /**
- * The player's choices from the pause menu, kept in GameUserSettings.ini beside the engine's own.
+ * The player's choices from the menus, kept in GameUserSettings.ini beside the engine's own.
  * The engine saves the live sg.* values on exit, including ones a launch script set, so its copy
  * cannot tell us what the player picked. This one is only written from the menu.
  */
@@ -35,10 +35,35 @@ public:
 	UPROPERTY(config) int32 WindowMode = 0;
 	UPROPERTY(config) bool bShowFps = false;
 
+	/** The old on/off choice, read once to fill GoreLevel. */
 	UPROPERTY(config) bool bGore = true;
+	/** 0 off, 1 low, 2 full; -1 until one is chosen or the old choice read. */
+	UPROPERTY(config) int32 GoreLevel = -1;
+	/** FirstStart is shown until it has been answered. */
+	UPROPERTY(config) bool bGoreAsked = false;
 	UPROPERTY(config) int32 RoadPeople = 1;
 	UPROPERTY(config) bool bAutoSlowMo = true;
 	UPROPERTY(config) int32 CameraMode = 1;
+	UPROPERTY(config) bool bSlowAlways = false;
+
+	// The last setup driven, as the menus offer it again.
+	UPROPERTY(config) int32 HeroChoice = 1;
+	UPROPERTY(config) int32 Weather = 0;
+	UPROPERTY(config) int32 TimeOfDay = 1;
+	UPROPERTY(config) int32 FreeLayout = 0;
+
+	UPROPERTY(config) bool bCalmMenus = false;
+
+	/** 0 to 1; below zero for not chosen. */
+	UPROPERTY(config) float VolumeMaster = -1.0f;
+	UPROPERTY(config) float VolumeEffects = -1.0f;
+	UPROPERTY(config) float VolumeMusic = -1.0f;
+	UPROPERTY(config) float VolumeInterface = -1.0f;
+
+	/** The volumes in the order above. Each has a console variable, which may not be there yet. */
+	static constexpr int32 VolumeCount = 4;
+	static const TCHAR* GetVolumeCVar(int32 Index);
+	float& VolumeSetting(int32 Index);
 
 	/** One "mode:layout=score" entry each. Strings with their key, as the ini can drop repeated values. */
 	UPROPERTY(config) TArray<FString> BestScores;
@@ -55,7 +80,7 @@ public:
 
 	static UVDSPlayerSettings* Get();
 
-	/** Sets vds.Gore and vds.RoadPeople from the saved choice. A later console or -ExecCmds value still wins. */
+	/** Sets the volumes, vds.Gore and vds.RoadPeople from the saved choices. A later console or -ExecCmds value still wins. */
 	void ApplyGameplayCvars() const;
 };
 

@@ -110,9 +110,7 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
   - `vds.HighwayTraffic 0` switches it off. Test runs leave it off unless it is 2. Modes with a goal don't use it. The contraflow layouts don't have it yet.
   - The rules are in `Core/TrafficFlow` and `GetHighwayFeedRules`.
 - **Kept for each layout** in the player settings, and used whenever that layout is loaded.
-- **Where:** two rows below "Crash layout" in the pause menu's Game setup, showing and changing the values of the layout selected there, and a third that restores its standard settings.
-  In staging, `[` and `]` change speed, and `,` and `.` change vehicles; the HUD shows both. Objects the player placed stay when the number changes.
-- **While driving**, speed changes take effect at once, as now. A new number of vehicles waits for the next rebuild.
+- **Where:** the Traffic and Speed tiles of the setup screen (docs/menus.md), for the road chosen there. Objects the player placed stay when the number changes.
 - Labels lose their numbers: "Highway pile-up", not "Highway pileup (15)".
 - **Best scores and medals** count only at the standard speed and number. Otherwise the results say "Custom settings: no medal or best score".
 - **Test runs** always use standard settings unless `-VDSLayoutSpeed=<km/h>` or `-VDSLayoutVehicles=<n>` is given.

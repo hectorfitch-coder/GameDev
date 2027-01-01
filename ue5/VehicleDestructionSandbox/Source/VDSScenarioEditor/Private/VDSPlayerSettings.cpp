@@ -51,18 +51,45 @@ UVDSPlayerSettings* UVDSPlayerSettings::Get()
 	{
 		bLoaded = true;
 		Settings->LoadConfig(nullptr, *GGameUserSettingsIni);
+		if (Settings->GoreLevel < 0) Settings->GoreLevel = Settings->bGore ? 1 : 0;
 	}
 	return Settings;
+}
+
+const TCHAR* UVDSPlayerSettings::GetVolumeCVar(int32 Index)
+{
+	static const TCHAR* const Names[VolumeCount] = {
+		TEXT("vds.VolumeMaster"), TEXT("vds.VolumeEffects"), TEXT("vds.VolumeMusic"), TEXT("vds.VolumeInterface") };
+	return Names[FMath::Clamp(Index, 0, VolumeCount - 1)];
+}
+
+float& UVDSPlayerSettings::VolumeSetting(int32 Index)
+{
+	switch (Index)
+	{
+	case 1: return VolumeEffects;
+	case 2: return VolumeMusic;
+	case 3: return VolumeInterface;
+	default: return VolumeMaster;
+	}
 }
 
 void UVDSPlayerSettings::ApplyGameplayCvars() const
 {
 	// The speed test measures what the launcher set, not this player's saved choices.
-	if (!bGameplayChosen || UVDSSpeedTestSubsystem::IsRequested()) return;
-	if (IConsoleVariable* Gore = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.Gore")))
+	if (UVDSSpeedTestSubsystem::IsRequested()) return;
+	const float Volumes[VolumeCount] = { VolumeMaster, VolumeEffects, VolumeMusic, VolumeInterface };
+	for (int32 i = 0; i < VolumeCount; ++i)
 	{
-		Gore->Set(bGore ? 1 : 0, ECVF_SetByGameSetting);
+		IConsoleVariable* Volume = IConsoleManager::Get().FindConsoleVariable(GetVolumeCVar(i));
+		if (Volume && Volumes[i] >= 0.0f) Volume->Set(FMath::Min(Volumes[i], 1.0f), ECVF_SetByGameSetting);
 	}
+	IConsoleVariable* Gore = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.Gore"));
+	if (Gore && (bGoreAsked || bGameplayChosen))
+	{
+		Gore->Set(FMath::Clamp(GoreLevel, 0, 2), ECVF_SetByGameSetting);
+	}
+	if (!bGameplayChosen) return;
 	if (IConsoleVariable* People = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.RoadPeople")))
 	{
 		People->Set(FMath::Clamp(RoadPeople, 0, 2), ECVF_SetByGameSetting);

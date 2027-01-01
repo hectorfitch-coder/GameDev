@@ -132,6 +132,26 @@ namespace VDS
 		return RankNames[std::max(0, std::min(Rank, RankCount - 1))];
 	}
 
+	int GetRankStart(int Rank)
+	{
+		return RankPoints[std::max(0, std::min(Rank, RankCount - 1))];
+	}
+
+	int NextJobToWin(const int* Medals, const int* Aims, int Skip)
+	{
+		int Best = -1;
+		for (int i = 0; i < JobCount; ++i)
+		{
+			if (i != Skip && Medals[i] < 4 && (Best < 0 || Medals[i] < Medals[Best])) Best = i;
+		}
+		if (Best >= 0) return Best;
+		for (int i = 0; i < JobCount; ++i)
+		{
+			if (i != Skip && (Aims[i] & ((1 << JobAimCount) - 1)) != (1 << JobAimCount) - 1) return i;
+		}
+		return 0;
+	}
+
 	int PointsToNextRank(int Points)
 	{
 		const int Next = GetRank(Points) + 1;

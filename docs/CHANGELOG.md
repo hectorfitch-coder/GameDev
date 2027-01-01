@@ -1,5 +1,12 @@
 # Changelog
 
+## 2027-01-01 — Menu screens
+
+- Everything but driving is now chosen in menus (`docs/menus.md`): first start, title, job board, setup, build, results, pause, options and codes to beat, all in one widget (`SVDSGameMenu`), by mouse, keys or pad. The old menu is kept for Graphics, Controls and Credits.
+- The keys that changed settings are gone. `-VDSMenu=<screen>` opens one screen; `-VDSMenuShots` saves a picture of each to `Saved/MenuShots` and quits.
+- Gore is saved as off, low or full, and volumes are saved where the game has them. Menu sounds and music are hooks only.
+- Not yet compiled in Unreal. The native tests pass.
+
 ## 2026-12-30 — Initial Foundation, UE 5.9 Scaffold, Native Core Verification & Browser Feasibility
 
 - Assessed local machine (`ASUS Vivobook S 14 S3407QA`, Windows 11 ARM64, Snapdragon X, Adreno X1-45 `128 MB` dedicated VRAM, `15.6 GB` RAM, `495.1 GB` free `C:`) against **Unreal Engine 5.9** requirements; documented exact blockers in `docs/environment-blockers.md` without substituting engines.

@@ -39,10 +39,10 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
   heading for a wreck in its path. `LiveCapSeconds` ends a run that never settles.
 - **Blast:** every `WrecksPerBlast` wrecks earns one, up to `MaxBlastsHeld`. `B`, or X on a gamepad, sets it off at the player's car, wrecked or not.
   It throws the car up and towards where the player is steering, or forwards if not steering.
-- **Screen:** during a run the left panel shows speed, damage, the engine and DLSS only, and the key bar goes after 12 s. The menu lists the keys.
+- **Screen:** during a run the left panel shows speed, damage, the engine and DLSS only, and the key bar goes after 12 s. The Controls page lists the keys.
 - **Sounds:** a tick for each of the last five seconds to drive or to crash at all, and one each for a blast earned, the marked vehicle wrecked, and the result.
 - **Results:** medal, score, gap to the next medal, best score, vehicles wrecked, blasts used and why the run ended. The wreck stays visible and the
-  camera keeps working. `R` retries, `M` changes mode, `Tab` goes to staging.
+  camera keeps working. `R` drives again; the screen also offers the next job, the setup and the job board.
 - **Medals:** none, bronze, silver, gold, platinum. Best scores are kept per mode and layout.
 
 ## Modes
@@ -68,9 +68,9 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 - **Set Piece** starts in staging with 10 credits: car 1, SUV 1, van 2, bus 4, lorry 5, ramp 2, blockade 1, drums 3. Deleting something you placed
   refunds it; the layout's own vehicles cannot be deleted. Vehicles the player's car touches do not score, only the ones the chain reaches. No blast.
 - In Set Piece the layout's traffic and any you placed stand still until you are involved, then drive off at their usual speed, so that nothing but you starts the chain.
-- The goal is shown in one line while staging, and during a run until the first crash. The menu's Game setup shows it too, with the best score,
-  the next medal and a count of the medals won.
-- In the other modes staging is skipped: choosing the mode, or `R`, puts the player straight in the car.
+- The goal is shown in one line while staging, and during a run until the first crash. The job board shows it too, with the best score,
+  the medal scores and the extra aims.
+- In the other modes staging is skipped: choosing the job, or `R`, puts the player straight in the car.
 
 ## How it is tested
 

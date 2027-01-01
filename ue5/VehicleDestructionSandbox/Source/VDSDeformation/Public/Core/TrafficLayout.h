@@ -109,6 +109,11 @@ namespace VDS
 	/** The next multiple of five or standard number above (Direction > 0) or below. */
 	VDS_CORE_API int StepVehicleCount(int Layout, int Count, int Direction);
 	VDS_CORE_API float StepTrafficSpeed(float SpeedKmh, int Direction);
+	/** The menu's choices: amount 0 to 3 (quiet to packed) and speed 0 to 2 (slow to fast), rounded and limited. */
+	VDS_CORE_API LayoutSettings GetChosenSettings(int Layout, int Amount, int Speed);
+	/** The choice nearest to a number or speed, the standard one where two are as near. */
+	VDS_CORE_API int NearestAmount(int Layout, int Vehicles);
+	VDS_CORE_API int NearestSpeed(int Layout, float SpeedKmh);
 	/** How far spacing is stretched: above the standard speed only. */
 	VDS_CORE_API float SpacingStretch(int Layout, float SpeedKmh);
 
