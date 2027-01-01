@@ -1158,6 +1158,14 @@ namespace
 			Run.NoteContact(23, { 200.0f, 0.0f, 0.0f }, Still, Ahead);
 			Run.NoteContact(24, { 0.0f, 1500.0f, 0.0f }, Still, Ahead);
 			const bool bPassing = !Run.IsChainLive();
+			// Crossing in front of traffic is their doing, though it is the traffic that hits; the next one within moments is not.
+			VDS::ChallengeRun Cross = Run;
+			Cross.NoteContact(41, { 900.0f, 0.0f, 0.0f }, { 0.0f, 1900.0f, 0.0f }, { 0.0f, -1.0f, 0.0f });
+			const bool bCross = Cross.IsChainLive();
+			Advance(Cross, 1.0f);
+			const float Left = Cross.GetChainLeft();
+			Cross.NoteContact(42, { 900.0f, 900.0f, 0.0f }, { 0.0f, 1900.0f, 0.0f }, { 0.0f, -1.0f, 0.0f });
+			Check(bCross && Cross.GetChainLeft() == Left, "Driving across the path of traffic is the player's hit, being pushed along by it is not");
 			// Number 3 once ran into the player; driving into it later is a hit, once.
 			Run.NoteContact(3, Driving, Still, Ahead);
 			const bool bHit = Run.IsChainLive();

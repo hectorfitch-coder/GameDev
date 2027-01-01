@@ -351,13 +351,12 @@ namespace VDS
 
 		const float Own = Dot(PlayerVelocity, Towards);
 		const float Theirs = -Dot(VehicleVelocity, Towards);
-		if (Theirs >= OwnHitCmPerSec && Theirs > Own)
-		{
-			ShovedAt = Elapsed;
-			return;
-		}
-		if (Met.bHit || !bDriven || Own < OwnHitCmPerSec || Own + Theirs < OwnHitCmPerSec
-			|| Elapsed - LastInputAt > OwnHitInputSeconds || Elapsed - ShovedAt <= ShovedSeconds) return;
+		const bool bTheirs = Theirs >= OwnHitCmPerSec && Theirs > Own;
+		const bool bDriving = bDriven && Elapsed - LastInputAt <= OwnHitInputSeconds && Elapsed - ShovedAt > ShovedSeconds;
+		if (bTheirs) ShovedAt = Elapsed;
+		const float Speed = std::sqrt(PlayerVelocity.x * PlayerVelocity.x + PlayerVelocity.y * PlayerVelocity.y);
+		const bool bOwn = bTheirs ? Speed >= OwnPathCmPerSec : Own >= OwnHitCmPerSec && Own + Theirs >= OwnHitCmPerSec;
+		if (Met.bHit || !bDriving || !bOwn) return;
 		Met.bHit = true;
 		KeepChain();
 	}

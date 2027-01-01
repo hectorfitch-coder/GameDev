@@ -24,6 +24,7 @@ namespace VDS
 
 	/** A contact is the player's own hit when their car was closing at least this fast and had been driven this lately. */
 	constexpr float OwnHitCmPerSec = 300.0f;
+	constexpr float OwnPathCmPerSec = 600.0f; // driving this fast into the way of what hits them is their doing too
 	constexpr float OwnHitInputSeconds = 3.0f;
 	constexpr float ShoveCmPerSec = 80.0f; // gained in a frame, beyond what the engine gives
 	constexpr float EngineCmPerSec2 = 1500.0f;
@@ -167,8 +168,8 @@ namespace VDS
 		bool IsInvolved() const { return bInvolved; }
 		/**
 		 * The player's car is against a vehicle. Give it for as long as they touch, with the velocities from just before
-		 * and the direction from the player to the vehicle. The first time the player drives into each vehicle, rather
-		 * than being run into or shoved, the crash goes on scoring for ChainSeconds more.
+		 * and the direction from the player to the vehicle. The first time the player drives into each vehicle or
+		 * across its path, rather than being run into at a stand or shoved, the crash goes on scoring for ChainSeconds more.
 		 */
 		void NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards);
 		/** Keeps the crash scoring for ChainSeconds more. */
