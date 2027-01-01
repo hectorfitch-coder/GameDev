@@ -485,6 +485,7 @@ private:
 		float SpeedDeg = 0.0f;
 		float MinDeg = 0.0f;
 		float MaxDeg = 65.0f;
+		bool bNewSpeed = false; // the last speed is out of date
 	};
 	TArray<FHungPart> HungParts;
 	double LastRammedSeconds = -10.0;

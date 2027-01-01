@@ -3433,8 +3433,11 @@ void AVDSDestructibleVehicle::HangPart(uint8 Part, AVDSDebrisPiece* Piece, const
 		Pivot.Y = bHeldRight ? Bounds.Max.Y : Bounds.Min.Y;
 		Free = bHeldRight ? FVector::LeftVector : FVector::RightVector;
 		Open = FVector::DownVector;
-		Hung.MinDeg = 6.0f;
-		Hung.MaxDeg = 22.0f; // about where the loose end meets the road
+		// The loose end comes to rest on the road.
+		const double Gap = FMath::Max(Bounds.Min.Z - BodyFit.GroundRestZ, 0.0);
+		const double Sine = FMath::Min(Gap / FMath::Max(Bounds.GetSize().Y, 1.0), 1.0);
+		Hung.MaxDeg = FMath::Clamp(static_cast<float>(FMath::RadiansToDegrees(FMath::Asin(Sine))), 2.0f, 22.0f);
+		Hung.MinDeg = FMath::Min(4.0f, Hung.MaxDeg);
 		break;
 	}
 	default: // doors, hinged at the front
@@ -3464,8 +3467,16 @@ void AVDSDestructibleVehicle::HangPart(uint8 Part, AVDSDebrisPiece* Piece, const
 
 void AVDSDestructibleVehicle::SwingHungParts(float DeltaSeconds)
 {
-	if (HungParts.Num() == 0 || bStagingFrozen || DeltaSeconds <= 0.0f)
+	if (HungParts.Num() == 0 || DeltaSeconds <= 0.0f)
 	{
+		return;
+	}
+	if (bStagingFrozen)
+	{
+		for (FHungPart& Hung : HungParts)
+		{
+			Hung.bNewSpeed = true; // setting off again is not a jolt
+		}
 		return;
 	}
 	const FTransform Box = ChassisBox->GetComponentTransform();
@@ -3478,6 +3489,11 @@ void AVDSDestructibleVehicle::SwingHungParts(float DeltaSeconds)
 			continue;
 		}
 		const FVector Velocity = ChassisBox->GetPhysicsLinearVelocityAtPoint(Box.TransformPosition(Hung.Pivot));
+		if (Hung.bNewSpeed)
+		{
+			Hung.LastPivotVelCm = Velocity;
+			Hung.bNewSpeed = false;
+		}
 		// What the part feels from inside the car: its weight, and being left behind as the car brakes or turns.
 		const FVector Felt = (FVector(0.0, 0.0, -980.0) - (Velocity - Hung.LastPivotVelCm) / DeltaSeconds).GetClampedToMaxSize(30000.0);
 		Hung.LastPivotVelCm = Velocity;
@@ -3485,8 +3501,13 @@ void AVDSDestructibleVehicle::SwingHungParts(float DeltaSeconds)
 		const double Angle = FMath::DegreesToRadians(static_cast<double>(Hung.AngleDeg));
 		const FVector Across = Hung.Open * FMath::Cos(Angle) - Hung.Free * FMath::Sin(Angle); // square to the part, opening
 		const double Wind = FVector::DotProduct(Across, Box.InverseTransformVectorNoScale(-Velocity)) * 0.01; // m/s
+		// Air rushing over the nose sucks a flat bonnet up, from about 20 m/s. The body shelters what hangs behind it.
+		const double Ahead = FMath::Max(Box.InverseTransformVectorNoScale(Velocity).X * 0.01, 0.0); // m/s
+		const bool bFlatBonnet = Hung.Part == static_cast<uint8>(VDS::DetachablePartId::Bonnet) && Hung.Free.X > 0.7;
+		const double Lift = bFlatBonnet ? 0.3 * Ahead * Ahead * FMath::Cos(Angle) : 0.0;
+		const double Shelter = Hung.Part == static_cast<uint8>(VDS::DetachablePartId::BootLid) && Ahead > 0.0 ? 0.2 : 1.0;
 		const double Push = FVector::DotProduct(Across, Box.InverseTransformVectorNoScale(Felt))
-			+ 1.0 * Wind * FMath::Abs(Wind) * Hung.SailM2PerKg * 100.0; // cm/s2
+			+ (Shelter * Wind * FMath::Abs(Wind) + Lift) * Hung.SailM2PerKg * 100.0; // cm/s2
 
 		// A flat plate on a hinge at its edge.
 		Hung.SpeedDeg += static_cast<float>(FMath::RadiansToDegrees(0.75 * Push / Hung.ReachCm)) * Dt;
