@@ -3434,9 +3434,9 @@ namespace
 			&& Fourth(Wreck(Junction - 6224.0f, Lanes[3])) && !Fourth(Wreck(Junction - 6226.0f, Lanes[3])),
 			"A wreck more than 60 m from the junction does not count");
 
-		// The car is 92 cm either side, and the lane's middle 90 cm.
-		Check(Fourth(Wreck(Junction, Lanes[3] + 181.0f)) && !Fourth(Wreck(Junction, Lanes[3] + 183.0f))
-			&& Fourth(Wreck(Junction, Lanes[3] - 181.0f)) && !Fourth(Wreck(Junction, Lanes[3] - 183.0f)),
+		// The car is 92 cm either side, and the lane's middle 60 cm.
+		Check(Fourth(Wreck(Junction, Lanes[3] + 151.0f)) && !Fourth(Wreck(Junction, Lanes[3] + 153.0f))
+			&& Fourth(Wreck(Junction, Lanes[3] - 151.0f)) && !Fourth(Wreck(Junction, Lanes[3] - 153.0f)),
 			"A wreck that only clips a lane's edge does not count");
 
 		bool bOff = true;

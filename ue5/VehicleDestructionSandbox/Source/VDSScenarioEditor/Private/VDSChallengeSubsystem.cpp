@@ -319,8 +319,8 @@ void UVDSChallengeSubsystem::HandleDrumsSetOff(const UWorld* World, const AActor
 		Run.SetInvolved();
 		if (Run.IsInvolved()) Run.KeepChain();
 	}
-	// Set off by the player or by what the player started.
-	if (World == GetWorld() && Run.IsRunning() && Run.IsInvolved()) bDrumsSetOff = true;
+	// Whoever set them off: the player's own first hit may be told of after this.
+	if (World == GetWorld() && Run.IsRunning()) bDrumsSetOff = true;
 }
 
 void UVDSChallengeSubsystem::CheckContact(const AVDSHighwayArena& InArena)

@@ -45,7 +45,7 @@ namespace VDS
 		constexpr float PathMarginCm = 20.0f;
 		constexpr float FallenZCm = -300.0f;
 		constexpr float ClosedWithinCm = 6000.0f; // of the junction, either way along the road
-		constexpr float LaneMiddleHalfCm = 90.0f;
+		constexpr float LaneMiddleHalfCm = 60.0f;
 
 		/** Half the box's width along a unit axis. */
 		float Reach(const OrientedBox& Box, const Vec3& Axis)

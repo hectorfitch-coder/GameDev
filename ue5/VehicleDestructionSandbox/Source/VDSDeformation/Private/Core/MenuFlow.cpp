@@ -15,9 +15,9 @@ namespace VDS
 	void MenuFlow::Show(MenuScreen Next)
 	{
 		Screen = Next;
-		// Pause, and Options opened from it, keep what was playing.
-		if (Next == MenuScreen::Pause || (Next == MenuScreen::Options && From(Next) == MenuScreen::Pause)) return;
-		Music = Next == MenuScreen::Drive ? MusicState::Driving
+		// Pause is over the drive, whichever way it is come to, and so are Options opened from it.
+		const bool bOverDrive = Next == MenuScreen::Drive || Next == MenuScreen::Pause || (Next == MenuScreen::Options && From(Next) == MenuScreen::Pause);
+		Music = bOverDrive ? MusicState::Driving
 			: Next == MenuScreen::Results ? MusicState::Results : MusicState::Menu;
 	}
 
