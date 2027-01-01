@@ -454,6 +454,12 @@
 - Rain with effects High 58.4 ms, Medium 50.3, Low 45.3. Puddle mirror High 111.5 ms, Medium 86.5, Low 71.5; it is off by default.
 - Dusk and midnight skies tuned, and the dusk sun keeps its height. Near-road brightness is within 20% of the old look at golden hour, noon and dusk, and slightly over at midnight (27 against 22).
 - All 21 road layouts pass. The Motion blur, Colour grade, Sky and Puddle mirror rows step, save and reset.
+## 2027-01-01 (Crash effects drawn in marker, spray paint or chalk)
+
+- **Crash effects** in the Graphics menu (`vds.CrashStyle`, saved as `CrashStyle`): Realistic (default), Marker, Spray Paint, Chalk and Tape. Marker and Spray Paint replace smoke, fire, explosions and sparks. Chalk and Tape replaces only the sparks, and outlines wrecks at rest with how far they slid. All three add impact bursts labelled with the change of speed. Blood stays realistic.
+- The shapes are an engine-free core (`Core/DrawnEffects`, 16 tests). `UVDSDrawnFX` draws them as one mesh with one material, `M_VDS_Drawn`, built by `tools/assets/crash_fx/build_drawn_material.py`. Without that material the effects stay realistic.
+- Not yet compiled in Unreal, seen in the game or measured.
+
 ## 2027-01-01 (More gore, on three levels)
 
 - `vds.Gore`: 0 no blood, 1 blood (still the default), 2 more of it, and limbs come off, more easily than before. Nobody is hurt more or less at any level. The pause menu still offers only 0 and 1, so 2 is set in the console.

@@ -26,6 +26,10 @@ Natural shows both as they were before. Every value is in `VDSColourStyle.cpp`. 
 tries others in the running game. Afterglow's own sky is the CC0 `belfast_sunset_puresky`. Without it, the golden hour sky is
 tinted instead. Neither has been seen or measured in the game yet.
 
+**Crash effects** chooses how smoke, fire, sparks and impacts are drawn: Realistic (default), Marker, Spray Paint, or Chalk
+and Tape (`vds.CrashStyle` 0 to 3). It needs `M_VDS_Drawn`, from `tools/assets/crash_fx/build_drawn_material.py`. The shapes
+are in `Core/DrawnEffects.cpp`. Not seen or measured in the game yet.
+
 ## What they cost
 
 Measured at `145b888` on the laptop, DX11, uncooked, 1280 x 720 at 75% scale, effects at Epic. Average frame in ms. Use them

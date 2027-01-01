@@ -1,6 +1,7 @@
 #include "VDSCrashFXSubsystem.h"
 #include "Core/TrafficLayout.h"
 #include "VDSDestructibleVehicle.h"
+#include "VDSDrawnFX.h"
 #include "VDSDriverHelper.h"
 #include "VDSInjurySubsystem.h"
 #include "VDSRagdollComponent.h"
@@ -1207,6 +1208,9 @@ AVDSCrashFXActor::AVDSCrashFXActor()
 	BlastMesh->bUseAsyncCooking = false;
 	BlastMesh->TranslucencySortPriority = 2;
 
+	DrawnFX = CreateDefaultSubobject<UVDSDrawnFX>(TEXT("DrawnFX"));
+	DrawnFX->SetupAttachment(Root);
+
 	// Nothing else is overridden, so the level's own post-process settings stand. These two are switched on by
 	// HoldExposure, only around a flash or an explosion.
 	ExposureSpeeds = CreateDefaultSubobject<UPostProcessComponent>(TEXT("ExposureSpeeds"));
@@ -1261,6 +1265,7 @@ void AVDSCrashFXActor::ApplyMaterials()
 		return;
 	}
 	bMaterialsApplied = true;
+	DrawnFX->LoadMaterial();
 	const TCHAR* Fallback = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
 	SparkMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SparkStreak.M_VDS_SparkStreak"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	bSparkStreak = SparkMat != nullptr;
@@ -1775,6 +1780,11 @@ bool AVDSCrashFXActor::HasRoomForFlame(const FVector& Pos) const
 bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm, double GroundZ)
 {
 	ApplyMaterials();
+	DrawnFX->AddExplosion(Pos + FVector(0.0f, 0.0f, RadiusCm * 0.35f), RadiusCm);
+	if (DrawnFX->DrawsSmoke())
+	{
+		return true;
+	}
 	if (!bBlastFlipbook)
 	{
 		return false;
@@ -2169,6 +2179,7 @@ void AVDSCrashFXActor::ClearAll()
 	if (FireMesh) FireMesh->ClearAllMeshSections();
 	if (BitsMesh) BitsMesh->ClearAllMeshSections();
 	if (BlastMesh) BlastMesh->ClearAllMeshSections();
+	DrawnFX->Clear();
 	ClearBlood();
 }
 
@@ -2295,6 +2306,7 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 		RebuildSmokeMesh();
 		RebuildFireMesh();
 		RebuildBlastMesh();
+		DrawDrawnEffects(Dt);
 		// Fragments that all lie still need no update.
 		if (bBitsDirty)
 		{
@@ -2372,8 +2384,10 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 	const float PixelPerCm = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(FovDegrees, 10.0f, 170.0f) * 0.5f)) / 960.0f;
 
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
+	const bool bDrawn = DrawnFX->GetStyle() != VDS::CrashStyle::Realistic;
 	for (const FSparkParticle& P : Sparks)
 	{
+		if (bDrawn) break;
 		const float AgeFrac = P.Age / P.Lifetime;
 		const float LifeFrac = 1.0f - AgeFrac;
 		const FVector VelDir = P.Vel.GetSafeNormal();
@@ -2427,14 +2441,16 @@ void AVDSCrashFXActor::RebuildSmokeMesh()
 	// are sorted in among them, numbered after the smoke.
 	SortOrder.Reset();
 	SortDistanceSq.Reset();
+	const bool bDrawn = DrawnFX->DrawsSmoke();
 	for (int32 i = 0; i < Smoke.Num(); ++i)
 	{
-		SortOrder.Add(i);
+		// Only the mist of blood stays realistic in a drawn style.
+		if (!bDrawn || Smoke[i].Tint.Equals(VDSBloodMistColour)) SortOrder.Add(i);
 		SortDistanceSq.Add(FVector::DistSquared(CamLoc, Smoke[i].Pos));
 	}
 	const int32 SmokeNum = Smoke.Num();
 	FlameIndices.Reset();
-	for (int32 i = 0; bSmokeWithFlames && i < Fire.Num(); ++i)
+	for (int32 i = 0; bSmokeWithFlames && !bDrawn && i < Fire.Num(); ++i)
 	{
 		const FFireParticle& F = Fire[i];
 		// Fireballs stay in the fire mesh.
@@ -2951,7 +2967,7 @@ void AVDSCrashFXActor::UpdateWarmup()
 		}
 
 		// Only what is loaded already is drawn. Blood stains are decals, which can't be drawn here.
-		UMaterialInterface* const Materials[] = { SparkMat.Get(), SmokeMat.Get(), SmokeApartMat.Get(), FireMat.Get(), BlastMat.Get(),
+		UMaterialInterface* const Materials[] = { SparkMat.Get(), SmokeMat.Get(), SmokeApartMat.Get(), FireMat.Get(), BlastMat.Get(), DrawnFX->GetDrawnMaterial(),
 			BitsMat.Get(), SkidMat.Get(), ScorchMat.Get(), PuddleMat.Get(), WetMat.Get(), FX->GetCrackedGlassMaterial(), FX->GetAlloyMaterial(),
 			FX->GetRubberMaterial(), FX->GetVertexColorMaterial(), FX->GetBloodMarkMaterial() };
 		int32 Section = 0;
@@ -3115,7 +3131,7 @@ void AVDSCrashFXActor::RebuildFireMesh()
 	for (int32 i = 0; i < Fire.Num(); ++i)
 	{
 		SortDistanceSq.Add(FVector::DistSquared(CamLoc, Fire[i].Pos));
-		if (!bSmokeWithFlames || Fire[i].Drag > 0.0f)
+		if (!DrawnFX->DrawsSmoke() && (!bSmokeWithFlames || Fire[i].Drag > 0.0f))
 		{
 			SortOrder.Add(i);
 		}
@@ -3155,6 +3171,72 @@ void AVDSCrashFXActor::RebuildFireMesh()
 	}
 
 	SubmitVDSQuads(FireMesh, Batch, FireQuads, FireMat);
+}
+
+void AVDSCrashFXActor::DrawDrawnEffects(float DeltaSeconds)
+{
+	DrawnFX->Puffs.clear();
+	DrawnFX->Sparks.clear();
+	FVector CamLoc = FVector::ZeroVector;
+	FRotator CamRot = FRotator::ZeroRotator;
+	GetVDSViewPoint(GetWorld(), CamLoc, CamRot);
+	const auto ToCore = [](const FVector& Place)
+	{
+		return VDS::Vec3(static_cast<float>(Place.X), static_cast<float>(Place.Y), static_cast<float>(Place.Z));
+	};
+
+	if (DrawnFX->DrawsSmoke())
+	{
+		SortOrder.Reset();
+		SortDistanceSq.Reset();
+		const int32 SmokeNum = Smoke.Num();
+		for (const FSmokeParticle& P : Smoke) SortDistanceSq.Add(FVector::DistSquared(CamLoc, P.Pos));
+		for (const FFireParticle& F : Fire) SortDistanceSq.Add(FVector::DistSquared(CamLoc, F.Pos));
+		for (int32 i = 0; i < SortDistanceSq.Num(); ++i)
+		{
+			if (i >= SmokeNum || !Smoke[i].Tint.Equals(VDSBloodMistColour)) SortOrder.Add(i);
+		}
+		SortOrder.Sort([this](int32 A, int32 B) { return SortDistanceSq[A] > SortDistanceSq[B]; });
+		for (const int32 Index : SortOrder)
+		{
+			VDS::DrawnPuff Puff;
+			if (Index < SmokeNum)
+			{
+				const FSmokeParticle& P = Smoke[Index];
+				Puff.Age = P.Age / P.Lifetime;
+				Puff.RadiusCm = FMath::Lerp(P.StartSizeCm, P.EndSizeCm, FMath::Sqrt(Puff.Age)) * 0.5f;
+				Puff.Place = ToCore(P.Pos);
+				Puff.Alpha = P.Tint.A;
+				Puff.Seed = FMath::Frac(P.Rotation * 3.7f);
+			}
+			else
+			{
+				const FFireParticle& F = Fire[Index - SmokeNum];
+				Puff.Age = F.Age / F.Lifetime;
+				Puff.RadiusCm = FMath::Lerp(F.StartSizeCm, F.EndSizeCm, FMath::Sqrt(Puff.Age)) * 0.5f;
+				Puff.Place = ToCore(F.Pos);
+				Puff.Seed = FMath::Frac(F.Rotation * 53.0f);
+				Puff.bFlame = true;
+			}
+			// As for the realistic smoke: one that the camera is in would cover the screen.
+			Puff.Alpha *= FMath::Clamp((static_cast<float>(FMath::Sqrt(SortDistanceSq[Index])) / FMath::Max(Puff.RadiusCm * 2.0f, 1.0f) - 0.35f) / 0.95f, 0.0f, 1.0f);
+			DrawnFX->Puffs.push_back(Puff);
+		}
+	}
+	if (DrawnFX->GetStyle() != VDS::CrashStyle::Realistic)
+	{
+		for (const FSparkParticle& P : Sparks)
+		{
+			VDS::DrawnSpark Spark;
+			Spark.Head = ToCore(P.Pos);
+			Spark.Tail = ToCore(P.Pos - P.Vel.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector) * FMath::Clamp(P.Vel.Size() / 20.0, 8.0, 160.0));
+			Spark.Age = P.Age / P.Lifetime;
+			Spark.Seed = FMath::Frac(P.Lifetime * 91.0f);
+			DrawnFX->Sparks.push_back(Spark);
+		}
+	}
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	DrawnFX->Draw(DeltaSeconds, CamLoc, CamRot, PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetFOVAngle() : 90.0f);
 }
 
 void AVDSCrashFXActor::RebuildBlastMesh()
@@ -3982,6 +4064,10 @@ void UVDSCrashFXSubsystem::PlayCrashSound(const FVector& WorldPos, float ImpactD
 	if (!CrashBudget.Accept(World->GetRealTimeSeconds(), Loudness))
 	{
 		return;
+	}
+	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
+	{
+		Actor->DrawnFX->AddImpact(WorldPos, ImpactDeltaVMps);
 	}
 
 	for (int32 i = 0; i < Mix.Count; ++i)

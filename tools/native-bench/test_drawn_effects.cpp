@@ -1,0 +1,98 @@
+// Unit tests for the drawn crash effects core (zero Unreal Engine dependencies).
+#include "Core/DrawnEffects.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+
+namespace
+{
+	int gPassed = 0;
+	int gFailed = 0;
+
+	void Check(bool Condition, const char* Name)
+	{
+		Condition ? ++gPassed : ++gFailed;
+		(Condition ? std::cout : std::cerr) << (Condition ? "[PASS] " : "[FAIL] ") << Name << "\n";
+	}
+
+	VDS::DrawnView View()
+	{
+		VDS::DrawnView Out;
+		Out.Place = { -800.0f, 0.0f, 200.0f };
+		Out.Forward = { 1.0f, 0.0f, 0.0f };
+		Out.Right = { 0.0f, 1.0f, 0.0f };
+		Out.Up = { 0.0f, 0.0f, 1.0f };
+		return Out;
+	}
+
+	std::vector<VDS::DrawnQuad> Build(const VDS::DrawnEffects& Effects, VDS::CrashStyle Style, int Puffs = 0, int Sparks = 0)
+	{
+		std::vector<VDS::DrawnPuff> Smoke(static_cast<std::size_t>(Puffs));
+		for (VDS::DrawnPuff& Puff : Smoke) Puff.Age = 0.4f;
+		std::vector<VDS::DrawnSpark> Flying(static_cast<std::size_t>(Sparks));
+		for (VDS::DrawnSpark& Spark : Flying) Spark.Head = { 0.0f, 50.0f, 50.0f };
+		std::vector<VDS::DrawnQuad> Out;
+		Effects.Build(Style, View(), Smoke, Flying, Out);
+		return Out;
+	}
+
+	bool AllFinite(const std::vector<VDS::DrawnQuad>& Quads)
+	{
+		for (const VDS::DrawnQuad& Quad : Quads)
+		{
+			for (const VDS::Vec3& Corner : Quad.Corner)
+			{
+				if (!std::isfinite(Corner.x + Corner.y + Corner.z)) return false;
+			}
+			if (!(Quad.A > 0.0f && Quad.A <= 1.0f) || !(Quad.Seed >= 0.0f && Quad.Seed <= 1.0f)) return false;
+		}
+		return true;
+	}
+}
+
+int main()
+{
+	using VDS::CrashStyle;
+	std::cout << "=== Drawn effects core tests ===\n";
+	const CrashStyle Drawn[] = { CrashStyle::Marker, CrashStyle::SprayPaint, CrashStyle::ChalkAndTape };
+
+	VDS::DrawnEffects Effects;
+	Effects.AddImpact({}, 3.0f);
+	Effects.AddImpact({}, NAN);
+	Check(Effects.NumBursts() == 0, "Soft knocks and bad numbers draw nothing");
+	Effects.AddImpact({}, 12.0f);
+	Effects.AddImpact({ 100.0f, 0.0f, 0.0f }, 17.0f);
+	Check(Effects.NumBursts() == 1, "Contacts of one crash share a burst");
+	Effects.AddImpact({ 2000.0f, 0.0f, 0.0f }, 12.0f);
+	Check(Effects.NumBursts() == 2, "A crash elsewhere gets its own");
+
+	Check(Build(Effects, CrashStyle::Realistic, 5, 9).empty(), "Realistic draws nothing here");
+	for (const CrashStyle Style : Drawn)
+	{
+		const auto Quads = Build(Effects, Style, 5, 9);
+		Check(!Quads.empty() && AllFinite(Quads), "Each drawn style gives sound shapes");
+	}
+	Check(Build(VDS::DrawnEffects(), CrashStyle::ChalkAndTape, 5).empty(), "Chalk leaves the smoke realistic");
+	Check(!Build(VDS::DrawnEffects(), CrashStyle::Marker, 5).empty(), "Marker draws the smoke");
+
+	const VDS::Vec3 Corners[4] = { { 0, 0, 0 }, { 450, 0, 0 }, { 450, 190, 0 }, { 0, 190, 0 } };
+	VDS::Vec3 Moved[4];
+	for (int i = 0; i < 4; ++i) Moved[i] = Corners[i] + VDS::Vec3{ 200.0f, 0.0f, 0.0f };
+	VDS::DrawnEffects Wrecks;
+	Check(Wrecks.OutlineWreck(7, Corners, 31.0f) && !Wrecks.OutlineWreck(7, Corners, 31.0f), "A still wreck is outlined once");
+	Check(Wrecks.OutlineWreck(7, Moved, 33.0f) && Wrecks.NumOutlines() == 1, "One that moved is outlined afresh");
+	Check(Build(Wrecks, CrashStyle::Marker).empty() && !Build(Wrecks, CrashStyle::ChalkAndTape).empty(), "Only chalk shows outlines");
+	for (std::uint64_t Id = 100; Id < 200; ++Id) Wrecks.OutlineWreck(Id, Corners, 1.0f);
+	Check(Wrecks.NumOutlines() == VDS::DrawnEffects::MaxOutlines, "Outlines are limited");
+	Wrecks.RemoveOutline(199);
+	Check(Wrecks.NumOutlines() == VDS::DrawnEffects::MaxOutlines - 1, "One can be rubbed out");
+
+	for (int i = 0; i < 60; ++i) Effects.AddExplosion({ 5000.0f * static_cast<float>(i), 0.0f, 0.0f }, 500.0f);
+	Check(Effects.NumBursts() == VDS::DrawnEffects::MaxBursts, "Bursts are limited");
+	Effects.Update(VDS::DrawnEffects::LabelSeconds);
+	Check(Effects.NumBursts() == 0, "And all go");
+
+	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
+	return gFailed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

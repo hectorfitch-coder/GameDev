@@ -42,6 +42,7 @@ namespace
 	const TCHAR* const WeatherNames[] = { TEXT("Clear"), TEXT("Overcast"), TEXT("Rain"), TEXT("Fog") };
 	const TCHAR* const CameraNames[] = { TEXT("First person"), TEXT("Third person"), TEXT("Exterior orbit") };
 	const TCHAR* const PeopleNames[] = { TEXT("Pavements and bridges"), TEXT("Also hard shoulders"), TEXT("Also crossing the road") };
+	const TCHAR* const CrashStyleNames[] = { TEXT("Realistic"), TEXT("Marker"), TEXT("Spray Paint"), TEXT("Chalk and Tape") };
 	const TCHAR* const QualityNames[] = { TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic"), TEXT("Cinematic") };
 
 	// Spelled out here: packaged builds drop the enums' display names.
@@ -668,6 +669,7 @@ void SVDSPauseMenu::BuildGraphicsRows()
 		Settings->ColourGrade = CVarFloat(TEXT("vds.ColourGrade"), 1.0f);
 		Settings->bPhotographedSky = CVarInt(TEXT("vds.HDRISky"), 1) != 0;
 		Settings->bVibrantColours = CVarInt(TEXT("vds.Style"), 1) != 0;
+		Settings->CrashStyle = CVarInt(TEXT("vds.CrashStyle"), 0);
 		Settings->PuddleMirror = CVarInt(TEXT("vds.PlanarReflections"), 0);
 		Settings->bLookChosen = true;
 		VDSGraphics::Save();
@@ -696,6 +698,13 @@ void SVDSPauseMenu::BuildGraphicsRows()
 		[SaveLook](int32)
 		{
 			SetCVarInt(TEXT("vds.Style"), CVarInt(TEXT("vds.Style"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+	AddSelector(TEXT("Crash effects"), TEXT("Changes at once; how smoke, fire, sparks and impacts are drawn"),
+		[]() { return FString(CrashStyleNames[FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3)]); },
+		[SaveLook](int32 Direction)
+		{
+			SetCVarInt(TEXT("vds.CrashStyle"), Wrap(FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3) + Direction, 4));
 			SaveLook();
 		});
 	AddStrength(TEXT("Motion blur"), TEXT("Changes at once; needs Post-processing at Medium or higher"), TEXT("vds.MotionBlur"), 0.2f, 0.35f, 0.6f);
