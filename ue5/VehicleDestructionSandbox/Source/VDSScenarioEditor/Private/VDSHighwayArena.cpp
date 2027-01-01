@@ -72,7 +72,7 @@ namespace
 	};
 	const FWindowSetting WindowSettings[] = {
 		{ TEXT("AmountOff"), true, { 0.97f, 0.90f, 0.60f, 0.0f } }, // the share of rooms with their lights off
-		{ TEXT("Exposure"), false, { 0.05f, 0.09f, 0.15f, 0.25f } },
+		{ TEXT("Exposure"), false, { 0.02f, 0.03f, 0.07f, 0.11f } },
 	};
 	// The far-off boxes' Glow at the same times, before vds.WindowGlow.
 	constexpr float BoxGlowByTime[4] = { 0.02f, 0.06f, 0.12f, 0.2f };
