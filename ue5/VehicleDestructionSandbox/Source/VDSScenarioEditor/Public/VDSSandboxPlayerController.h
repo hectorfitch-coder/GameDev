@@ -98,6 +98,8 @@ private:
 	void ApplyMode(VDS::ChallengeMode Mode, EVDSCrashPreset Preset);
 	void CycleMode();
 	void Blast();
+	/** In Rush Hour, once the crash has stopped scoring: a new car at the start. */
+	bool TakeFreshCar();
 	void InitModeBot();
 	void StartModeBotRun();
 	void TickModeBot(float DeltaTime);

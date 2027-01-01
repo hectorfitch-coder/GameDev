@@ -1202,7 +1202,36 @@ namespace
 			Advance(Run, 90.0f - Run.GetElapsed() + 0.2f);
 			const int Wrecks = Run.GetWrecks();
 			Damage(Run, 40);
-			Check(Run.IsFinalSettle() && Run.GetWrecks() == Wrecks + 1, "What the last blast does always scores");
+			Check(Run.IsFinalSettle() && !Run.IsChainLive() && Run.GetWrecks() == Wrecks, "With nothing scoring when time runs out, the last blast scores nothing");
+		}
+		{
+			VDS::ChallengeRun Run = StartRun(Mode::RushHour, 0);
+			const float Chain = Run.GetSpec().ChainSeconds;
+			const VDS::Vec3 Ahead(1.0f, 0.0f, 0.0f), Driving(800.0f, 0.0f, 0.0f);
+			Run.NoteContact(1, Driving, {}, Ahead);
+			for (uint32_t Id = 1; Id <= 4; ++Id) Damage(Run, Id);
+			const bool bLive = !Run.CanTakeFreshCar();
+			Advance(Run, Chain + 0.5f);
+			const bool bHolding = !Run.CanTakeFreshCar();
+			Run.TryBlast();
+			Advance(Run, Chain + 0.5f);
+			const bool bCan = Run.CanTakeFreshCar();
+			Run.NoteFreshCar();
+			const bool bOnce = !Run.CanTakeFreshCar();
+			Advance(Run, 10.5f);
+			const bool bMissed = Run.CanTakeFreshCar();
+			Run.NoteFreshCar();
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(1, Driving, {}, Ahead);
+			Check(bLive && bHolding && bCan && bOnce && bMissed && Run.IsChainLive() && Run.GetFreshCars() == 2,
+				"A fresh car can be had once nothing scores, and any vehicle it hits counts afresh");
+			Advance(Run, 90.0f - Run.GetElapsed() - 1.0f);
+			Run.NoteInput(1.0f, false);
+			Run.NoteContact(2, Driving, {}, Ahead);
+			Advance(Run, 3.0f);
+			const int Wrecks = Run.GetWrecks();
+			Damage(Run, 40);
+			Check(Run.IsFinalSettle() && Run.GetWrecks() == Wrecks + 1 && !Run.CanTakeFreshCar(), "Crashes that score when time runs out go on scoring to the end");
 		}
 		{
 			// A touch too light to wreck anything, and only later a crash.

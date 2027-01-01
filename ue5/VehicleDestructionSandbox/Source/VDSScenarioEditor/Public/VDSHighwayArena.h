@@ -257,6 +257,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PileupLab|Scenario")
 	AVDSDestructibleVehicle* GetPlayerVehicle() const { return PlayerVehicle.Get(); }
+	/** Whether there is room at the start of the run for a fresh car, and where. */
+	bool FindFreshCarPlace(FVector& OutLocation) const;
+	/** Takes the player's car away and puts a new one there. Unpossess the old one first. */
+	AVDSDestructibleVehicle* ReplacePlayerVehicle(const FVector& Location);
 
 	const TArray<TObjectPtr<AVDSDestructibleVehicle>>& GetVehicles() const { return SpawnedVehicles; }
 	const TArray<TObjectPtr<AVDSCrashProp>>& GetProps() const { return SpawnedProps; }

@@ -36,6 +36,7 @@ public:
 	const VDS::ChallengeRun& GetRun() const { return Run; }
 	/** A new vehicle has come that may have the id of one taken away. */
 	void ForgetVehicle(uint32 VehicleId) { Run.ForgetVehicle(VehicleId); }
+	void NoteFreshCar() { Run.NoteFreshCar(); }
 	/** The vehicle worth a bonus to wreck, if this run has one. */
 	const AVDSDestructibleVehicle* GetMarkedVehicle() const;
 	/** For the test bot: which vehicle the next runs mark, in place of this session's count, so that they can be repeated. */

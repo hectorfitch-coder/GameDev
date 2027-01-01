@@ -1235,10 +1235,32 @@ void AVDSSandboxPlayerController::Blast()
 	UVDSChallengeSubsystem* Challenge = GetChallenge();
 	if (bInStagingMode || !Challenge || !Challenge->IsModeActive()) return;
 	const VDS::ChallengeRun& Run = Challenge->GetRun();
+	if (Run.CanTakeFreshCar())
+	{
+		if (bInSpectatorMode) SetToast(TEXT("V: back to the car first"));
+		else if (!TakeFreshCar()) SetToast(TEXT("The start is blocked: try again"));
+		return;
+	}
 	if (!Challenge->TryBlast() && Run.IsRunning() && Run.GetSpec().MaxBlastsPerRun != 0 && !Run.IsFinalSettle())
 	{
 		SetToast(TEXT("No blast ready: wreck more vehicles"));
 	}
+}
+
+bool AVDSSandboxPlayerController::TakeFreshCar()
+{
+	AVDSHighwayArena* Arena = GetArena();
+	FVector Location;
+	// Not while looking on as a spectator, whose place would be lost.
+	if (!Arena || bInSpectatorMode || !Arena->FindFreshCarPlace(Location)) return false;
+	UnPossess();
+	AVDSDestructibleVehicle* Car = Arena->ReplacePlayerVehicle(Location);
+	if (!Car) return false;
+	BindPlayerImpactDelegate(Car);
+	Car->SetCameraMode(PreferredCamera);
+	Possess(Car);
+	SetToast(TEXT("FRESH CAR"));
+	return true;
 }
 
 void AVDSSandboxPlayerController::SetPreferredCamera(EVDSCameraMode Mode)

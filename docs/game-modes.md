@@ -50,7 +50,7 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 | Mode | Layouts | Goal | What the player decides | Ends when |
 |---|---|---|---|---|
 | **Pile-Up** | all seven | Most damage from one crash | Where and when to hit; when to blast | Settled, or the cap |
-| **Rush Hour** | Junction T-Bone, Slip-Road Merge | Most damage in 90 s | Keep moving or keep blasting | Time is up: the car blasts once more by itself, then the wreck settles (8 s at most) |
+| **Rush Hour** | Junction T-Bone, Slip-Road Merge | Most damage in 90 s | When to blast, and when to fetch a fresh car | Time is up: the car blasts once more by itself, then the wreck settles (8 s at most) |
 | **Roadblock** | Junction T-Bone, Slip-Road Merge | Stop the traffic before eight vehicles get through | How to cover four lanes; blasts push wrecks into open lanes | Eight escapes, or no moving undamaged traffic is left |
 | **Set Piece** | Highway Pileup (15), Rush-Hour Gridlock (30) | Build a chain on a budget, then start it with one hit | What to place and where | As Pile-Up |
 
@@ -58,7 +58,8 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 - **Rush Hour** scores crashes only within `ChainSeconds` (6 s, a first guess) of the player's last hit or blast, so parking in the traffic wins little.
   A hit is the first time the player drives into each vehicle, closing at 3 m/s or more and faster than it closes on them; being run into, or going into another within 1.5 s of a shove, does not count.
   A vehicle wrecked while nothing scores earns no blast and no wreck bonus later.
-  The last blast and what follows it always score. `-VDSChainSeconds=` changes the time in test builds.
+  **Fresh car:** once nothing scores and no blast is held, `B` takes the player's car away and puts a new one at the start, as often as they like.
+  One that has touched nothing can be changed only after 10 s. If crashes still score when time runs out, so do the last blast and what follows; if not, they don't. `-VDSChainSeconds=` changes the time in test builds.
 - **Roadblock** score adds `EscapeBonus` for each of the eight allowed escapes not used. The line is 60 m past the junction.
   An escape is an undamaged vehicle that was still short of the junction at the first wreck and later passes the line. One that goes round the
   loop counts again as a new vehicle.

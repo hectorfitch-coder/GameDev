@@ -27,6 +27,7 @@ namespace VDS
 	constexpr float OwnHitInputSeconds = 3.0f;
 	constexpr float ShoveCmPerSec = 80.0f; // gained in a frame, beyond what the engine gives
 	constexpr float EngineCmPerSec2 = 1500.0f;
+	constexpr float FreshCarSeconds = 10.0f;
 	constexpr float ShovedSeconds = 1.5f;  // once run into, where the player's car goes is not their doing for this long
 	constexpr float ContactGapSeconds = 0.3f; // apart for this long, and touching again is a new contact
 
@@ -173,8 +174,20 @@ namespace VDS
 		/** Keeps the crash scoring for ChainSeconds more. */
 		void KeepChain() { ChainUntil = Elapsed + Spec.ChainSeconds; }
 		/** Whether crashes score now. Always, unless the mode has a ChainSeconds. */
-		bool IsChainLive() const { return Spec.ChainSeconds <= 0.0f || bFinalSettle || Elapsed <= ChainUntil; }
+		bool IsChainLive() const { return Spec.ChainSeconds <= 0.0f || (bFinalSettle ? bFinalChain : Elapsed <= ChainUntil); }
 		float GetChainLeft() const { return std::max(0.0f, ChainUntil - Elapsed); }
+		/**
+		 * Whether the player may change to a fresh car: the crash has stopped scoring, there is no blast to start it again,
+		 * and the car they have has met traffic or had FreshCarSeconds to do so.
+		 */
+		bool CanTakeFreshCar() const
+		{
+			return Spec.ChainSeconds > 0.0f && IsRunning() && bInvolved && !bFinalSettle && !IsChainLive() && BlastsHeld == 0
+				&& (!Contacts.empty() || Elapsed - FreshAt >= FreshCarSeconds);
+		}
+		/** The player has a fresh car, which has touched nothing yet. */
+		void NoteFreshCar();
+		int GetFreshCars() const { return FreshCars; }
 		/**
 		 * Where an AI vehicle on the highway is now, along the road from the junction. Give every one often, and all of
 		 * them just before the first damage, so that it is known which were still short of the junction at the first wreck.
@@ -256,6 +269,9 @@ namespace VDS
 		};
 		std::unordered_map<uint32_t, Contact> Contacts;
 		float ShovedAt = -1000.0f;
+		int FreshCars = 0;
+		float FreshAt = -1000.0f;
+		bool bFinalChain = false; // crashes were scoring when time ran out, and so go on to
 		float LastSpeed = -1.0f; // below zero: not known yet
 		float ChainUntil = -1.0f;
 		float LastInputAt = -1000.0f;

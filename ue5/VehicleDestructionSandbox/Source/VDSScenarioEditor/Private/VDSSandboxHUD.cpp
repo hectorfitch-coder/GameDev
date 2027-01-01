@@ -18,6 +18,14 @@
 
 namespace
 {
+	/** In whole pounds, with commas between the thousands. */
+	FString Money(double Pounds)
+	{
+		FString Out = FString::Printf(TEXT("%.0f"), FMath::Max(0.0, Pounds));
+		for (int32 At = Out.Len() - 3; At > 0; At -= 3) Out.InsertAt(At, TEXT(','));
+		return TEXT("£") + Out;
+	}
+
 	// Appends Text, split on spaces into as many rows as it takes to stay within MaxW.
 	void AddRow(const AHUD& HUD, FVDSHudRows& Rows, const FString& Text, const FLinearColor& Color, UFont* Font, float MaxW)
 	{
@@ -264,8 +272,8 @@ void AVDSSandboxHUD::DrawHUD()
 				const FVDSDamageTelemetry T = Scoring->GetDamageTelemetry();
 				if (!bMode)
 				{
-					AddDamage(FString::Printf(TEXT("Damage Value: £%.0f"), T.TotalPropertyDamage), FLinearColor::White);
-					AddDamage(FString::Printf(TEXT("Chain Bonus:  £%.0f (Peak x%d)"), T.ChainBonusScore, T.PeakCombo), FLinearColor(0.45f, 0.96f, 0.62f));
+					AddDamage(FString::Printf(TEXT("Damage Value: %s"), *Money(T.TotalPropertyDamage)), FLinearColor::White);
+					AddDamage(FString::Printf(TEXT("Chain Bonus:  %s (Peak x%d)"), *Money(T.ChainBonusScore), T.PeakCombo), FLinearColor(0.45f, 0.96f, 0.62f));
 				}
 				AddDamage(FString::Printf(TEXT("Vehicles Hit: %d | Parts: %d"), T.VehiclesDamaged, T.DetachedParts), FLinearColor(0.84f, 0.88f, 0.92f));
 				AddDamage(FString::Printf(TEXT("Glass: %d | Combo: x%d"), T.ShatteredGlassPanes, T.CurrentCombo), FLinearColor(0.75f, 0.88f, 1.0f));
@@ -334,7 +342,7 @@ void AVDSSandboxHUD::DrawHUD()
 			{
 				const VDS::ChallengeSpec& Spec = Run.GetSpec();
 				AddRow(*this, BannerRows, FString(UVDSChallengeSubsystem::GetModeName(Challenge->GetMode())).ToUpper(), TitleColor, TitleFont, BannerMaxText);
-				AddBanner(FString::Printf(TEXT("Score: £%.0f | Wrecks: %d"), Run.GetScore(), Run.GetWrecks()), FLinearColor::White);
+				AddBanner(FString::Printf(TEXT("Score: %s | Wrecks: %d"), *Money(Run.GetScore()), Run.GetWrecks()), FLinearColor::White);
 				FString RunLine;
 				if (Run.IsFinalSettle()) RunLine = TEXT("Time is up");
 				else if (Spec.DriveSeconds > 0.0f) RunLine = FString::Printf(TEXT("Time left: %.0f s"), FMath::CeilToFloat(Run.GetTimeLeft()));
@@ -350,16 +358,17 @@ void AVDSSandboxHUD::DrawHUD()
 				if (Spec.ChainSeconds > 0.0f && Run.IsInvolved() && !Run.IsFinalSettle())
 				{
 					if (Run.IsChainLive()) AddBanner(FString::Printf(TEXT("Crashes score for %.0f s"), FMath::CeilToFloat(Run.GetChainLeft())), FLinearColor(0.45f, 0.96f, 0.62f));
-					else AddBanner(Run.GetBlastsHeld() > 0 ? TEXT("NOT SCORING: hit another or blast") : TEXT("NOT SCORING: hit another vehicle"), FLinearColor(1.0f, 0.45f, 0.36f));
+					else AddBanner(Run.GetBlastsHeld() > 0 ? TEXT("NOT SCORING: blast [B]")
+						: Run.CanTakeFreshCar() ? TEXT("NOT SCORING: fresh car [B]") : TEXT("NOT SCORING: hit another vehicle"), FLinearColor(1.0f, 0.45f, 0.36f));
 				}
 				const int32 Medal = static_cast<int32>(Run.GetMedal());
 				AddBanner(!Challenge->IsStandardSettings() ? FString(CustomSettingsText)
-					: Medal < 4 ? FString::Printf(TEXT("Next: %s in £%.0f"), MedalNames[Medal + 1], Run.GetToNextMedal())
+					: Medal < 4 ? FString::Printf(TEXT("Next: %s in %s"), MedalNames[Medal + 1], *Money(Run.GetToNextMedal()))
 					: FString(TEXT("Platinum reached")), FLinearColor(0.82f, 0.90f, 1.0f));
 				if (Run.IsTargetWrecked()) AddBanner(TEXT("Marked vehicle wrecked"), FLinearColor(0.45f, 0.96f, 0.62f));
 				else if (Run.GetTarget() != 0)
 				{
-					AddBanner(FString::Printf(TEXT("Marked vehicle: +£%s"), *FText::AsNumber(static_cast<int64>(Spec.TargetBonus)).ToString()), TitleColor);
+					AddBanner(FString::Printf(TEXT("Marked vehicle: +%s"), *Money(Spec.TargetBonus)), TitleColor);
 				}
 			}
 			else if (PC && PC->bInSpectatorMode)
@@ -392,12 +401,13 @@ void AVDSSandboxHUD::DrawHUD()
 			const bool bCounts = Challenge->IsStandardSettings();
 			if (bCounts) AddRow(*this, ResultRows, MedalNames[Medal], FLinearColor(1.0f, 0.85f, 0.32f), TitleFont, ResultsMaxText);
 			else AddResult(CustomSettingsText, FLinearColor(1.0f, 0.72f, 0.36f));
-			AddResult(FString::Printf(TEXT("Score: £%.0f"), Run.GetScore()), FLinearColor::White);
-			if (bCounts && Medal < 4) AddResult(FString::Printf(TEXT("%s needs £%.0f more"), MedalNames[Medal + 1], Run.GetToNextMedal()), FLinearColor(0.82f, 0.90f, 1.0f));
-			if (bCounts) AddResult(FString::Printf(TEXT("Best: £%.0f%s"), Challenge->GetBestScore(), Challenge->IsNewBest() ? TEXT("  NEW BEST") : TEXT("")), FLinearColor(0.45f, 0.96f, 0.62f));
+			AddResult(FString::Printf(TEXT("Score: %s"), *Money(Run.GetScore())), FLinearColor::White);
+			if (bCounts && Medal < 4) AddResult(FString::Printf(TEXT("%s needs %s more"), MedalNames[Medal + 1], *Money(Run.GetToNextMedal())), FLinearColor(0.82f, 0.90f, 1.0f));
+			if (bCounts) AddResult(FString::Printf(TEXT("Best: %s%s"), *Money(Challenge->GetBestScore()), Challenge->IsNewBest() ? TEXT("  NEW BEST") : TEXT("")), FLinearColor(0.45f, 0.96f, 0.62f));
 			AddResult(FString::Printf(TEXT("Vehicles wrecked: %d | Blasts used: %d"), Run.GetWrecks(), Run.GetBlastsUsed()), FLinearColor(0.84f, 0.88f, 0.92f));
-			if (Run.GetBlastBonus() > 0.0) AddResult(FString::Printf(TEXT("Blast bonus: £%.0f"), Run.GetBlastBonus()), FLinearColor(0.84f, 0.88f, 0.92f));
-			if (Run.GetTargetBonus() > 0.0) AddResult(FString::Printf(TEXT("Marked vehicle bonus: £%.0f"), Run.GetTargetBonus()), FLinearColor(0.84f, 0.88f, 0.92f));
+			if (Run.GetFreshCars() > 0) AddResult(FString::Printf(TEXT("Cars used: %d"), Run.GetFreshCars() + 1), FLinearColor(0.84f, 0.88f, 0.92f));
+			if (Run.GetBlastBonus() > 0.0) AddResult(FString::Printf(TEXT("Blast bonus: %s"), *Money(Run.GetBlastBonus())), FLinearColor(0.84f, 0.88f, 0.92f));
+			if (Run.GetTargetBonus() > 0.0) AddResult(FString::Printf(TEXT("Marked vehicle bonus: %s"), *Money(Run.GetTargetBonus())), FLinearColor(0.84f, 0.88f, 0.92f));
 			const TCHAR* Reason = TEXT("");
 			switch (Run.GetEndReason())
 			{

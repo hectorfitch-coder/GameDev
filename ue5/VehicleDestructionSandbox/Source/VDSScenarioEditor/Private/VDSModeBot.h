@@ -42,6 +42,8 @@ struct FVDSModeBot : FVDSModeBotGroup
 	FRandomStream Driving;
 	FRandomStream Blasting;
 	float StartDelay = 0.0f;
+	float FreshAt = -1.0f; // when to take a fresh car; below zero: not settled
+	float FreshSince = -1000.0f;
 	bool bScoring = false; // Rush Hour: whether crashes scored last time
 	// The aim driver: when it leaves the start (below zero: still to be settled), and the drive it is on.
 	float SetOffAt = -1.0f;

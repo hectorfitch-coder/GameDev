@@ -2784,6 +2784,61 @@ VDS::LayoutBox AVDSHighwayArena::ClearPlayerBox(const FVDSStagedVehicleDef& Play
 	return Box;
 }
 
+bool AVDSHighwayArena::FindFreshCarPlace(FVector& OutLocation) const
+{
+	const FVDSStagedVehicleDef* Def = StagedVehicles.FindByPredicate([](const FVDSStagedVehicleDef& Each) { return Each.bIsPlayer; });
+	if (!Def) return false;
+	// The start, or a little further back if a wreck has come to rest there.
+	const VDS::LayoutBox Start = ClearPlayerBox(*Def);
+	const FVector Back = -FRotator(0.0f, Def->YawDeg, 0.0f).Vector();
+	for (int32 Try = 0; Try < 4; ++Try)
+	{
+		VDS::LayoutBox Box = Start;
+		Box.X += static_cast<float>(Back.X) * 600.0f * Try;
+		Box.Y += static_cast<float>(Back.Y) * 600.0f * Try;
+		const bool bTaken = SpawnedVehicles.ContainsByPredicate([&](const AVDSDestructibleVehicle* V)
+		{
+			if (!IsValid(V) || V == PlayerVehicle.Get()) return false;
+			FTransform Body;
+			FVector Half;
+			V->GetStrikeBox(Body, Half);
+			const VDS::LayoutBox Other{ static_cast<float>(Body.GetLocation().X), static_cast<float>(Body.GetLocation().Y),
+				static_cast<float>(Body.Rotator().Yaw), { static_cast<float>(Half.X), static_cast<float>(Half.Y) } };
+			return VDS::BoxesTouch(Box, Other, 100.0f);
+		});
+		if (bTaken) continue;
+		OutLocation = FVector(Box.X, Box.Y, 0.0);
+		return true;
+	}
+	return false;
+}
+
+AVDSDestructibleVehicle* AVDSHighwayArena::ReplacePlayerVehicle(const FVector& Location)
+{
+	FVDSStagedVehicleDef* Def = StagedVehicles.FindByPredicate([](const FVDSStagedVehicleDef& Each) { return Each.bIsPlayer; });
+	if (!Def) return nullptr;
+	// The old one first: the destructible SUV changes how physics runs when it is made and when it goes.
+	if (AVDSDestructibleVehicle* Old = PlayerVehicle.Get())
+	{
+		SpawnedVehicles.Remove(Old);
+		StoppedAtEnd.Remove(Old);
+		Old->Destroy();
+		++DestroyedSinceCollect;
+	}
+	PlayerVehicle = SpawnStagedVehicle(*Def, Location, false, SpawnedVehicles.Num() + 1);
+	Def->Actor = PlayerVehicle.Get();
+	ActiveVehicleCount = SpawnedVehicles.Num();
+	if (!PlayerVehicle.IsValid()) return nullptr;
+	if (UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>())
+	{
+		Challenge->ForgetVehicle(PlayerVehicle->GetUniqueID());
+		Challenge->NoteFreshCar();
+	}
+	if (UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>()) Scoring->ForgetVehicle(PlayerVehicle->GetUniqueID());
+	UpdateVehicleHeadlights();
+	return PlayerVehicle.Get();
+}
+
 void AVDSHighwayArena::StartDrivingPhase()
 {
 	ApplyWaitingRelayout();

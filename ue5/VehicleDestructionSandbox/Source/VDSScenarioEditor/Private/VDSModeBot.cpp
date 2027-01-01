@@ -132,6 +132,8 @@ void AVDSSandboxPlayerController::StartModeBotRun()
 	Bot.SteerTarget = 0.0f;
 	Bot.SteerWait = 0.0f;
 	Bot.BlastAt = -1.0f;
+	Bot.FreshAt = -1.0f;
+	Bot.FreshSince = -1000.0f;
 
 	Bot.RestartStarted = FPlatformTime::Seconds();
 	if (Bot.Run == 1)
@@ -273,6 +275,22 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 		bGo = Bot.SetOffAt >= 0.0f && Run.GetElapsed() >= Bot.SetOffAt;
 		bUsePlan = bGo && bDriving && Marked != nullptr;
 	}
+	// All but those who do nothing, or stay where they crashed, go for another car.
+	if (!Run.CanTakeFreshCar()) Bot.FreshAt = -1.0f;
+	else if (Bot.Driver != FVDSModeBot::EDriver::Idle && Bot.Driver != FVDSModeBot::EDriver::Stop)
+	{
+		if (Bot.FreshAt < 0.0f) Bot.FreshAt = Run.GetElapsed() + (bHuman ? Bot.Blasting.FRandRange(0.5f, 2.0f) : 0.5f);
+		else if (Run.GetElapsed() >= Bot.FreshAt)
+		{
+			Bot.FreshAt = Run.GetElapsed() + 1.0f; // if the start is blocked
+			if (TakeFreshCar())
+			{
+				Bot.FreshSince = Run.GetElapsed();
+				UE_LOG(LogTemp, Display, TEXT("[VDSModeBot] Fresh car %d at %.1f s"), Run.GetFreshCars(), Run.GetElapsed());
+				return;
+			}
+		}
+	}
 	float Steer = 0.0f;
 	float Throttle = bGo && !bStop ? 1.0f : 0.0f;
 	if (bHuman && bGo)
@@ -286,7 +304,7 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 		Bot.SteerError = FMath::FInterpTo(Bot.SteerError, Bot.SteerTarget, DeltaTime, 2.0f);
 		// Until the first wreck the driver aims to hold the starting heading.
 		const float Yaw = static_cast<float>(Vehicle->GetActorRotation().Yaw);
-		float Aim = Run.GetState() == VDS::ChallengeState::Ready ? FMath::FindDeltaAngleDegrees(Yaw, Bot.StartYaw) * 0.02f : 0.0f;
+		float Aim = Run.GetState() == VDS::ChallengeState::Ready || Run.GetElapsed() - Bot.FreshSince < 3.0f ? FMath::FindDeltaAngleDegrees(Yaw, Bot.StartYaw) * 0.02f : 0.0f;
 		if (bUsePlan)
 		{
 			Aim = VDS::AimSteer(AimIn, Bot.Plan.Offset);

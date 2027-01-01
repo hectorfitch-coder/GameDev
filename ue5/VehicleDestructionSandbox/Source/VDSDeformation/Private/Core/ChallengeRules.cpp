@@ -319,6 +319,15 @@ namespace VDS
 		LastSpeed = Speed;
 	}
 
+	void ChallengeRun::NoteFreshCar()
+	{
+		Contacts.clear();
+		LastSpeed = -1.0f;
+		ShovedAt = -1000.0f;
+		FreshAt = Elapsed;
+		++FreshCars;
+	}
+
 	void ChallengeRun::SetInvolved()
 	{
 		if (!IsRunning()) return;
@@ -410,6 +419,7 @@ namespace VDS
 					Finish(ChallengeEnd::NoCrash);
 					return;
 				}
+				bFinalChain = IsChainLive();
 				bFinalSettle = true;
 				bFinalBlastPending = true;
 				QuietSeconds = 0.0f;
