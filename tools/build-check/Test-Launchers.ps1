@@ -5,7 +5,7 @@
   Needs exclusive use of the PC. The launchers ask for high settings on DX12, so on a PC without an RTX card this only shows
   that the game starts, takes its settings and writes the speed test's report. Results go in a new folder under dist\checks.
 #>
-param([Parameter(Mandatory)][string]$BuildDir, [int]$StartSeconds = 75, [int]$SpeedTestSeconds = 600)
+param([Parameter(Mandatory)][string]$BuildDir, [int]$StartSeconds = 75, [int]$SpeedTestSeconds = 600, [string[]]$Only)
 $ErrorActionPreference = 'Stop'
 $BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path.TrimEnd('\')
 if (Get-Process | Where-Object ProcessName -match '^(UnrealEditor|UnrealPak|ShaderCompileWorker|VehicleDestructionSandbox|(cl|link)$)') { throw 'Unreal, a compile or the game is already running.' }
@@ -22,7 +22,7 @@ $Runs = @(
     @{ Id = 'speed-test-short'; Bat = 'Play-Pileup-Lab-DLSS.bat'; Args = '-VDSSpeedTest -VDSSpeedTestShot -VDSSpeedTestRows=0'; Seconds = $SpeedTestSeconds; Report = $true; Needs = @('Engine is initialized', 'LogExit: Exiting') }
     # Rows 1 and 16 draw parked cars the new way, row 15 the old way. The rest is the same.
     foreach ($Round in 1..3) { @{ Id = "parked-traffic-$Round"; Args = "-dx11 -windowed -ResX=1280 -ResY=720 -unattended -nosplash -VDSSpeedTest -VDSSpeedTestShot -VDSSpeedTestKeepSettings -VDSSpeedTestRows=1,15,16 -ExecCmds=`"$Low`""; Seconds = 240; Report = $true; Needs = @('Engine is initialized', 'LogExit: Exiting') } }
-)
+) | Where-Object { -not $Only -or $_.Id -in $Only }
 foreach ($Run in $Runs) {
     $Began = Get-Date; $Ready = $null
     if ($Run.Bat) { Start-Process cmd.exe -ArgumentList "/c `"`"$BuildDir\$($Run.Bat)`" $($Run.Args) < nul`"" -WorkingDirectory $BuildDir -WindowStyle Hidden | Out-Null }
@@ -39,11 +39,11 @@ foreach ($Run in $Runs) {
     $Missing = @($Run.Needs | Where-Object { $Need = $_; -not ($Lines | Where-Object { $_.Contains($Need) } | Select-Object -First 1) })
     $Errors = @($Lines | Where-Object { $_ -match ': (Error|Fatal|Critical): |Ensure condition failed|=== Critical error' -and $_ -notmatch 'Failed to initialize Streamline' } | ForEach-Object { $_ -replace '^\[.*?\]\[.*?\]' } | Select-Object -Unique -First 10)
     $Files = @(); if ($Run.Report) { $Files = @(Get-ChildItem "$SavedDir\SpeedTest" -File -ErrorAction SilentlyContinue | Where-Object LastWriteTime -ge $Began); $Files | ForEach-Object { Copy-Item -LiteralPath $_.FullName "$Out\$($Run.Id)-$($_.Name)" } }
-    $NoReport = $Run.Report -and -not ($Files | Where-Object Extension -eq '.txt')
+    $NoReport = $Run.Report -and -not ($Files | Where-Object Extension -eq '.txt' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -notmatch 'Not finished|Stopped early' })
     $Passed = -not $Missing.Count -and -not $Errors.Count -and -not $Early -and -not $NoReport; if (-not $Passed) { $Failed++ }
     $Text += "## $($Run.Id): $(if ($Passed) { 'passed' } else { 'FAILED' }) in $([int]$Age) s", ''
     if ($Early) { $Text += '- The game closed by itself.' }
-    if ($NoReport) { $Text += '- No speed test report was written.' }
+    if ($NoReport) { $Text += '- No finished speed test report was written.' }
     $Text += @($Missing | ForEach-Object { "- Not in the log: $_" }) + @($Errors | ForEach-Object { "- ERROR $_" })
     if ($Files) { $Text += "- Files: $($Files.Name -join ', ')", ''; $Files | Where-Object Extension -eq '.txt' | ForEach-Object { $Text += '```', (Get-Content -LiteralPath $_.FullName -Raw).TrimEnd(), '```' } }
     $Text += ''; $Text | Set-Content -LiteralPath "$Out\summary.md" -Encoding utf8

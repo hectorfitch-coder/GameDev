@@ -121,6 +121,12 @@ namespace
 	// Drivers sit behind glass, so they are not missed at a distance or in reflections. Each has a moving skeleton,
 	// which would otherwise be posed at any distance and rebuilt for ray tracing.
 	constexpr float DriverCullDistanceCm = 6000.0f;
+
+	// Drivers hold one still pose. The ticks that are left only change the level of detail, each driver at its own moment.
+	float DriverTickSeconds(int32 VariantSeed)
+	{
+		return 0.4f + 0.02f * (FMath::Abs(VariantSeed) % 11);
+	}
 }
 
 void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
@@ -175,13 +181,14 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 		BodyMeshComp->bVisibleInRayTracing = false;
 		BodyMeshComp->SetVisibility(true);
 		BodyMeshComp->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
-		BodyMeshComp->SetComponentTickInterval(1.0f / 15.0f);
+		BodyMeshComp->SetComponentTickInterval(DriverTickSeconds(VariantSeed));
 		BodyMeshComp->RegisterComponent();
 
 		if (bUsingCrowd && IdleAnim)
 		{
 			BodyMeshComp->PlayAnimation(IdleAnim, true);
 			BodyMeshComp->SetPosition(FMath::Fmod(VariantSeed * 0.73f, 2.5f), false);
+			BodyMeshComp->bPauseAnims = true;
 		}
 		// Hide legs below hips so nothing ever protrudes beneath vehicle undercarriages/tarmac.
 		BodyMeshComp->HideBoneByName(TEXT("thigh_l"), PBO_None);
@@ -198,6 +205,8 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 			TopClothingComp->SetCastShadow(false);
 			TopClothingComp->SetCullDistance(DriverCullDistanceCm);
 			TopClothingComp->bVisibleInRayTracing = false;
+			TopClothingComp->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+			TopClothingComp->SetComponentTickInterval(DriverTickSeconds(VariantSeed));
 			TopClothingComp->RegisterComponent();
 			TopClothingComp->HideBoneByName(TEXT("thigh_l"), PBO_None);
 			TopClothingComp->HideBoneByName(TEXT("thigh_r"), PBO_None);

@@ -6,9 +6,14 @@
 #include "VDSSandboxGameMode.h"
 #include "VDSSandboxPlayerController.h"
 #include "VDSScoringSubsystem.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
 #include "DynamicRHI.h"
+#include "Engine/Engine.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMemory.h"
 #include "HAL/PlatformMisc.h"
@@ -26,6 +31,7 @@
 #include "RHIStats.h"
 #include "UnrealClient.h"
 #include "UnrealEngine.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
@@ -34,6 +40,7 @@ namespace
 		const TCHAR* Name;
 		const TCHAR* Commands;  // "cvar value; cvar value", put back afterwards
 		bool bRebuild = false;  // the cars must be made again to feel it
+		bool bCloseUp = false;  // also takes a picture of one car and its driver from close by
 	};
 
 	#define VDS_SHADOWS_HIGH "sg.ShadowQuality 2; r.VolumetricFog.GridPixelSize 16; r.VolumetricFog.GridSizeZ 64"
@@ -49,7 +56,7 @@ namespace
 	const FSpeedTestRow TestRows[] = {
 		{ TEXT("As launched"),                        TEXT("r.VSync 0; t.MaxFPS 0") },
 		{ TEXT("As launched, no frame generation"),   TEXT("") },
-		{ TEXT("Maximum"),                            TEXT("") },
+		{ TEXT("Maximum"),                            TEXT(""), false, true },
 		{ TEXT("Global illumination High"),           TEXT("sg.GlobalIlluminationQuality 2") },
 		{ TEXT("Reflections High"),                   TEXT("sg.ReflectionQuality 2") },
 		{ TEXT("Shadows and fog High"),               TEXT(VDS_SHADOWS_HIGH) },
@@ -62,17 +69,24 @@ namespace
 		{ TEXT("Far objects not ray traced"),         TEXT("r.RayTracing.Culling.Radius 10000; r.RayTracing.Culling.Angle 2") },
 		{ TEXT("Real-time sky capture off"),          TEXT("r.SkyLight.RealTimeReflectionCapture 0") },
 		{ TEXT("Half resolution before upscaling"),   TEXT("r.ScreenPercentage 50") },
-		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true },
+		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true, true },
 		{ TEXT("Maximum again"),                      TEXT(""), true },
 		{ TEXT("View distance Medium"),               TEXT("sg.ViewDistanceQuality 1"), true },
 		{ TEXT("No DLSS (TSR instead)"),              TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 4") },
 		{ TEXT("No DLSS, and TAA instead of TSR"),    TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 2") },
+		// Not settings for players: each hides one kind of object, to show what it costs. 2 is "not forced".
+		// The kinds overlap, so the savings don't add up: the instanced and static rows hide Nanite meshes of their kind too.
+		{ TEXT("Hidden: Nanite meshes"),              TEXT("ShowFlag.NaniteMeshes 0") },
+		{ TEXT("Hidden: instanced meshes"),           TEXT("ShowFlag.InstancedStaticMeshes 0") },
+		{ TEXT("Hidden: static and instanced"),       TEXT("ShowFlag.StaticMeshes 0") },
+		{ TEXT("Hidden: people's bodies and clothes"), TEXT("ShowFlag.SkeletalMeshes 0") },
 	};
 
 	constexpr double SettleSeconds = 2.5;
 	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars
 	constexpr double MeasureSeconds = 5.0;
 	constexpr double CrashSeconds = 12.0;
+	constexpr double MaxTestSeconds = 1200.0; // about four minutes is normal
 	constexpr int32 MinSamples = 20;       // for slow PCs, where five seconds hold few frames
 	constexpr int32 MinSettleFrames = 15;
 	constexpr float CrashSpeedCmS = 3300.0f; // 119 km/h
@@ -165,17 +179,19 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 	do { ++Row; } while (Row < UE_ARRAY_COUNT(TestRows) && !IsRowWanted(Row));
 
 	Samples.Reset();
-	bShotTaken = false;
+	ShotsTaken = 0;
 	StepStarted = FPlatformTime::Seconds();
 	StepFrames = 0;
 	if (Row >= UE_ARRAY_COUNT(TestRows))
 	{
+		Announce(TEXT("Crash into the 30 cars"));
 		SetCVars(NoFrameGeneration);
 		SetCVars(TEXT("VDS.FXAuto 0")); // or a slow PC would draw fewer effects, and two crashes could not be compared
 		BuildScene(Player);
 		Step = EStep::CrashSettle;
 		return;
 	}
+	Announce(TestRows[Row].Name);
 	if (Row > 0) SetCVars(NoFrameGeneration);
 	if (Row >= FirstMaximumRow && !FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestKeepSettings"))) SetCVars(Maximum);
 	SetCVars(TestRows[Row].Commands);
@@ -193,10 +209,76 @@ bool UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
 	return true;
 }
 
+void UVDSSpeedTestSubsystem::SetCloseView(AVDSSandboxPlayerController& Player, bool bClose)
+{
+	if (bClose == CloseCamera.IsValid()) return;
+	if (!bClose)
+	{
+		Player.SetViewTarget(Player.GetPawn());
+		CloseCamera->Destroy();
+		CloseCamera.Reset();
+		return;
+	}
+	FVector From;
+	FRotator Unused;
+	Player.GetPlayerViewPoint(From, Unused);
+	const AVDSDestructibleVehicle* Nearest = nullptr;
+	for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
+	{
+		if (It->bAIControlled && (!Nearest || FVector::DistSquared(It->GetActorLocation(), From) < FVector::DistSquared(Nearest->GetActorLocation(), From)))
+		{
+			Nearest = *It;
+		}
+	}
+	if (!Nearest) return;
+	// High enough to clear the next car in a queue, and looking down through the windscreen.
+	const FVector Eye = Nearest->GetActorTransform().TransformPositionNoScale(FVector(270.0f, 130.0f, 210.0f));
+	const FVector Target = Nearest->GetActorTransform().TransformPositionNoScale(FVector(0.0f, 0.0f, 35.0f));
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	CloseCamera = GetWorld()->SpawnActor<ACameraActor>(Eye, (Target - Eye).Rotation(), Params);
+	if (CloseCamera.IsValid())
+	{
+		CloseCamera->GetCameraComponent()->bConstrainAspectRatio = false;
+		CloseCamera->GetCameraComponent()->SetFieldOfView(65.0f);
+		Player.SetViewTarget(CloseCamera.Get());
+	}
+}
+
+void UVDSSpeedTestSubsystem::LogTextureChanges(double Elapsed, float FrameMs)
+{
+	static const bool bWanted = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestTextures"));
+	if (!bWanted) return;
+	const bool bFirst = TextureMips.Num() == 0;
+	for (TObjectIterator<UTexture2D> It; It; ++It)
+	{
+		if (It->IsCurrentlyVirtualTextured()) continue;
+		const int32 Mips = It->GetNumResidentMips();
+		int32* Before = TextureMips.Find(*It);
+		if (Before && *Before == Mips) continue;
+		if (!bFirst)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] Texture at %.2f s, frame %.0f ms: %s, %d to %d of %d mips, full size %d x %d"),
+				Elapsed, FrameMs, *It->GetPathName(), Before ? *Before : 0, Mips, It->GetNumMips(), It->GetSizeX(), It->GetSizeY());
+		}
+		TextureMips.Add(*It, Mips);
+	}
+}
+
 void UVDSSpeedTestSubsystem::EndRow()
 {
 	AddResult(TestRows[Row].Name);
-	RestoreCVars();
+	RestoreCVars(); // the report lists the settings, so they go back before the next one is written
+}
+
+void UVDSSpeedTestSubsystem::Announce(const TCHAR* StepName)
+{
+	CurrentStep = StepName;
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(0x5D5, 120.0f, FColor::White, TEXT("Speed test: ") + CurrentStep);
+	}
+	WriteReport(false); // before the step's settings are switched on
 }
 
 void UVDSSpeedTestSubsystem::AddResult(const TCHAR* Name)
@@ -230,6 +312,15 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	const float FrameMs = LastFrame > 0.0 ? static_cast<float>((Now - LastFrame) * 1000.0) : 0.0f;
 	LastFrame = Now;
 
+	if (TestStarted <= 0.0) TestStarted = Now;
+	if (Now - TestStarted > MaxTestSeconds && Step < EStep::Exit)
+	{
+		Lines.Add(TEXT("Stopped early: the test took too long. It was on this step: ") + CurrentStep);
+		RestoreCVars();
+		WriteReport(true);
+		Step = EStep::Done;
+		FPlatformMisc::RequestExit(false);
+	}
 	AVDSSandboxPlayerController* Player = Cast<AVDSSandboxPlayerController>(GetWorld()->GetFirstPlayerController());
 	if (!Player || Step == EStep::Done) return;
 	if (StepStarted <= 0.0)
@@ -268,21 +359,30 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		break;
 
 	case EStep::Settle:
+	{
+		// In a full run, only the rows where the picture can show a fault.
+		const bool bWorthAShot = WantedRows.Num() > 0 || TestRows[Row].bCloseUp || TestRows[Row].bRebuild;
+		const int32 WantedShots = bWorthAShot ? (TestRows[Row].bCloseUp ? 2 : 1) : 0;
+		if (StepFrames == 3) // the picture just asked for is taken by now
+		{
+			SetCloseView(*Player, ShotsTaken > 0 && ShotsTaken < WantedShots);
+		}
 		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
 		{
 			bFirstRow = false;
 			StepStarted = Now;
 			StepFrames = 0;
-			// In a full run, only the rows where the picture can show a fault.
-			const bool bWorthAShot = WantedRows.Num() > 0 || Row == FirstMaximumRow || TestRows[Row].bRebuild;
-			if (bWorthAShot && !bShotTaken && TakeShot(FString::Printf(TEXT("Row%02d-%s"), Row, *FString(TestRows[Row].Name).Replace(TEXT(" "), TEXT("-")))))
+			const FString ShotName = FString::Printf(TEXT("Row%02d-%s%s"), Row, *FPaths::MakeValidFileName(FString(TestRows[Row].Name).Replace(TEXT(" "), TEXT("-"))),
+				ShotsTaken > 0 ? TEXT("-close") : TEXT(""));
+			if (ShotsTaken < WantedShots && TakeShot(ShotName))
 			{
-				bShotTaken = true; // settle once more: saving a picture takes time
+				++ShotsTaken; // settle once more: saving a picture takes time
 				break;
 			}
 			Step = EStep::Measure;
 		}
 		break;
+	}
 
 	case EStep::Measure:
 		Samples.Add(Sample);
@@ -310,6 +410,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	case EStep::Crash:
 	{
 		Samples.Add(Sample);
+		LogTextureChanges(Elapsed, FrameMs);
 		const UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
 		const int32 Damaged = Scoring ? Scoring->GetDamageTelemetry().VehiclesDamaged : 0;
 		AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn());
@@ -325,7 +426,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			AddResult(TEXT("Crash into the 30 cars"));
 			Lines.Add(FString::Printf(TEXT("Vehicles damaged in the crash: %d"), Damaged));
 			RestoreCVars();
-			WriteReport();
+			WriteReport(true);
 			TakeShot(TEXT("Crash"));
 			Step = EStep::Exit;
 			StepStarted = Now;
@@ -347,7 +448,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	}
 }
 
-void UVDSSpeedTestSubsystem::WriteReport()
+void UVDSSpeedTestSubsystem::WriteReport(bool bFinished)
 {
 	// Nothing here names the player or their folders, so the file can be passed on.
 	auto Value = [](const TCHAR* Name)
@@ -373,11 +474,12 @@ void UVDSSpeedTestSubsystem::WriteReport()
 	Report.Add(FString::Printf(TEXT("%-38s %7s %8s %8s %8s %7s %7s %7s %7s %7s %6s"),
 		TEXT("Test"), TEXT("FPS"), TEXT("Average"), TEXT("Worst 1%"), TEXT("Worst"), TEXT("Game"), TEXT("Render"), TEXT("RHI"), TEXT("GPU"), TEXT("Draws"), TEXT("Frames")));
 	Report.Append(Lines);
+	if (!bFinished) Report.Add(TEXT("Not finished. It was on this step: ") + CurrentStep);
 
 	const FString Path = RunFile(TEXT(".txt"));
 	const bool bSaved = FFileHelper::SaveStringArrayToFile(Report, *Path);
 	UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] %s %s"), bSaved ? TEXT("Report:") : TEXT("Could not write"), *Path);
-	if (bSaved && !FApp::IsUnattended())
+	if (bSaved && bFinished && !FApp::IsUnattended())
 	{
 		FPlatformProcess::ExploreFolder(*FPaths::ConvertRelativePathToFull(Path)); // shows the file to send back
 	}

@@ -100,6 +100,7 @@ namespace
 		{ &FLevels::ShadowQuality, TEXT("ShadowQuality"), TEXT("r.VolumetricFog.GridPixelSize") },
 		{ &FLevels::ShadowQuality, TEXT("ShadowQuality"), TEXT("r.VolumetricFog.GridSizeZ") },
 		{ &FLevels::TextureQuality, TEXT("TextureQuality"), TEXT("r.MaxAnisotropy") },
+		{ &FLevels::TextureQuality, TEXT("TextureQuality"), TEXT("r.VT.MaxAnisotropy") },
 		{ &FLevels::TextureQuality, TEXT("TextureQuality"), TEXT("r.Streaming.PoolSize") },
 		{ &FLevels::EffectsQuality, TEXT("EffectsQuality"), TEXT("r.VolumetricCloud") },
 	};

@@ -44,6 +44,9 @@ enum class EVDSSound : uint8
 	Groan,
 	WindLoop,
 	CrashRumble,
+	SteamHiss,
+	HotMetal,
+	HornStuck,
 	Count
 };
 
@@ -132,14 +135,14 @@ public:
 	bool AddBlast(const FVector& Pos, float RadiusCm);
 	/** False once a fire burning here already has all the flames it may. */
 	bool HasRoomForFlame(const FVector& Pos) const;
-	void Flash(const FVector& Pos, float Scale);
+	void Flash(const FVector& Pos, float Scale, float Seconds = 0.12f);
 	/** The height of the road or other scenery below a point struck, whose surface faces Normal. */
 	float TraceGroundZ(const FVector& Pos, const FVector& Normal) const;
 	/** The same, saying whether anything was found. */
 	bool FindGroundZ(const FVector& Pos, const FVector& Normal, float& OutZ) const;
 	/** The ground below a burst and at four points round it. Returns how many were filled in, 1 or 5. */
 	int32 TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5], bool bSides);
-	void AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch);
+	void AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch, bool bDoppler, uint32 Shot);
 	void AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime, float Share = 1.0f);
 	void AddSkid(const FVector& StartWorld, const FVector& EndWorld, float WidthCm, float Alpha);
 	void AddFluidPuddle(const FVector& WorldPos, const FLinearColor& Tint, float MaxRadiusCm);
@@ -258,6 +261,10 @@ private:
 		float Volume = 0.0f;
 		float Pitch = 1.0f;
 		float Loudness = 0.0f;
+		/** False for the player's own car, which gets no Doppler shift. */
+		bool bDoppler = true;
+		/** 0 for a loop. Otherwise a one-off sound, played once for each new number. */
+		uint32 Shot = 0;
 	};
 
 	struct FLoopVoice
@@ -268,6 +275,9 @@ private:
 		bool bInUse = false;
 		/** Still chosen at the last update, not fading out. */
 		bool bKept = false;
+		/** The last one-off sound this voice played. */
+		uint32 Shot = 0;
+		VDS::DopplerTrack Doppler;
 	};
 
 	void ApplyMaterials();
@@ -282,9 +292,14 @@ private:
 	/** Overrides the exposure speeds around flashes and explosions only. */
 	void HoldExposure(float DeltaSeconds);
 	void UpdateLights(float DeltaSeconds);
-	void UpdateLoopVoices(float RealDeltaSeconds);
+	void UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaSeconds);
 	void UpdateSoundSpeed();
 	void StopLoopVoices();
+	/**
+	 * Draws every material a crash can bring in, unseen, for the first frames: a pipeline state made at first
+	 * use would otherwise freeze the first crash.
+	 */
+	void UpdateWarmup();
 
 	static constexpr int32 MaxBloodMarks = 120;
 
@@ -298,7 +313,7 @@ private:
 	static constexpr int32 BlastsPerExplosion = 7;
 	static constexpr int32 MaxFlamesAFire = 18;
 	static constexpr int32 MaxLoopVoices = 8;
-	static constexpr int32 FlashLights = 2;
+	static constexpr int32 FlashLights = 3;
 
 	TArray<FSparkParticle> Sparks;
 	TArray<FSmokeParticle> Smoke;
@@ -311,10 +326,13 @@ private:
 	// Kept between frames, so that sorting far to near allocates nothing.
 	TArray<int32> SortOrder;
 	TArray<double> SortDistanceSq;
+	/** Which flames are sorted in with the smoke. */
+	TArray<int32> FlameIndices;
 	TArray<FLoopReport> LoopReports;
 	FLoopVoice Voices[MaxLoopVoices];
-	float FlashLeft[FlashLights] = { 0.0f, 0.0f };
-	float FlashScale[FlashLights] = { 0.0f, 0.0f };
+	float FlashLeft[FlashLights] = {};
+	float FlashScale[FlashLights] = {};
+	float FlashSeconds[FlashLights] = {};
 	double LastRealSeconds = 0.0;
 	float LastDilation = 1.0f;
 	// Quads that each pooled mesh section was created with.
@@ -334,8 +352,11 @@ private:
 	int32 BurstTraces = 0;
 	bool bSmokeFlipbook = false;
 	bool bFireFlipbook = false;
+	/** Flames are drawn in the smoke mesh, by the combined material. */
+	bool bSmokeWithFlames = false;
 	bool bBlastFlipbook = false;
 	bool bBitsGlint = false;
+	bool bSparkStreak = false;
 	/** Seconds for which either exposure speed is still overridden. */
 	float ExposureLeft = 0.0f;
 	int32 BloodWriteIndex = 0;
@@ -346,6 +367,18 @@ private:
 	bool bPuddlesDirty = false;
 	float GroundFXAccum = 0.0f;
 	bool bMaterialsApplied = false;
+	/** Made once at the start and destroyed when each material has been drawn: see UpdateWarmup. */
+	UPROPERTY()
+	TObjectPtr<UProceduralMeshComponent> WarmupMesh;
+
+	/** The smoke flipbook of its own, where the combined material has taken its place. */
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> SmokeApartMat;
+
+	double WarmupLastSeconds = 0.0;
+	double WarmupLongestSeconds = 0.0;
+	int32 WarmupFrames = 0;
+	bool bWarmedUp = false;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> SparkMat;
@@ -441,14 +474,30 @@ public:
 	/** A loose panel or wheel hitting something. */
 	void PlayPartLanding(const FVector& WorldPos, float DeltaVMps, bool bWheel);
 
-	/** A noise that a vehicle without audio components of its own is making. Call it every tick while it lasts. */
-	void ReportLoop(const UObject* Owner, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch);
+	/**
+	 * A noise played on a lent voice. Call it every tick while it lasts. bDoppler is false for the player's own car.
+	 * A Shot other than 0 marks a one-off sound, which starts once for each new number.
+	 */
+	void ReportLoop(const UObject* Owner, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch,
+		bool bDoppler = true, uint32 Shot = 0);
+
+	/** How far this is from the camera, 0 if there is none. */
+	float DistanceToListener(const FVector& WorldPos) const;
+
+	/** Whether this blow leaves a car's horn stuck: see VDS::HornRule. */
+	bool TryStartHorn(const FVector& Pos, float DeltaVMps, bool bFront, VDS::HornBlast& Out);
+
+	/** Whether this car, not the player's, is one of the two nearest the camera with cooling metal. */
+	bool ClaimMetalTicks(const UObject* Car, const FVector& Pos);
 
 	void PlayUICue(EVDSUICue Cue);
 
 	/** Small flat fragments that fly, bounce and lie on the ground for a while. */
 	void SpawnBits(const FVector& Pos, const FVector& BaseVel, const FVector& Normal, int32 Count, const FLinearColor& Colour,
-		float SizeMin, float SizeMax, float SpreadCmS);
+		float SizeMin, float SizeMax, float SpreadCmS, float ClumpShare = 0.0f);
+
+	/** The fragments of a broken window: small ones, and a few larger clumps that fly further. */
+	void SpawnGlassBurst(const FVector& Pos, const FVector& BaseVel, int32 Count);
 
 	/** A short light where something struck or blew up. */
 	void FlashAt(const FVector& WorldPos, float Scale = 1.0f);
@@ -461,6 +510,8 @@ public:
 
 	/** The first variant of a bank, for loops. Null if none is installed. */
 	USoundBase* GetSound(EVDSSound Kind) const;
+	/** One of the variants of a bank, never the same twice running. Null if none is installed. */
+	USoundBase* PickSound(EVDSSound Kind);
 	USoundAttenuation* GetLoopAttenuation() const { return LoopAttenuation; }
 
 	void AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm);
@@ -475,6 +526,7 @@ public:
 	UMaterialInterface* GetCrackedGlassMaterial() const { return CrackedGlassMat; }
 	UMaterialInterface* GetAlloyMaterial() const { return AlloyMat; }
 	UMaterialInterface* GetRubberMaterial() const { return RubberMat; }
+	UMaterialInterface* GetVertexColorMaterial() const { return VertexColorPBRMat; }
 	USoundBase* GetEngineLoopSound() const { return GetSound(EVDSSound::EngineLow); }
 	USoundBase* GetTyreScreechSound() const { return GetSound(EVDSSound::TyreScreech); }
 	USoundBase* GetMetalScrapeSound() const { return GetSound(EVDSSound::MetalScrape); }
@@ -495,10 +547,8 @@ private:
 	void CreateSoundSettings();
 	/** Holds the whole mix below full scale, above which the engine cuts it off flat. */
 	void AddLimiter(const UWorld& World);
-	USoundBase* PickSound(EVDSSound Kind);
 	void PlayPicked(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, bool bGroan = false);
 	void PlayLater(USoundBase* Sound, const FVector& WorldPos, float Volume, float Pitch, bool bSmall, float DelaySeconds, bool bGroan = false);
-	float DistanceToListener(const FVector& WorldPos) const;
 	/** The camera, looked up once a frame. False if there is none. */
 	bool GetView(FVector& OutLocation, FVector& OutForward) const;
 	/** The share of a burst or puff to make here: see VDS::EffectShare. */
@@ -510,6 +560,9 @@ private:
 	mutable bool bViewFound = false;
 	/** Set while an explosion is made, which is never thinned by distance. */
 	bool bFullEffects = false;
+
+	VDS::HornRule Horns;
+	VDS::NearestPair TickingCars;
 
 	UPROPERTY()
 	TArray<FVDSSoundBank> Banks;

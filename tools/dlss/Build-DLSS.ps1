@@ -38,16 +38,43 @@ foreach ($Path in $Final, $Archive) { if (Test-Path -LiteralPath $Path) { throw 
 # then stop BuildCookRun rebuilding it without them (-nocompileeditor).
 # Do not use BuildCookRun's own -EnablePlugins: UE 5.9 drops its closing quote, and the cooker then waits on a hidden
 # "Missing Plugin" window.
+# The SUV damage plugin is not in Git and gets swapped by hand. Swapped files can carry old dates, which the compiler takes for
+# unchanged, and a game built from two versions of it runs but shows no damage. So its contents decide, not the dates.
+$Suv = Join-Path $Root 'ue5\VehicleDestructionSandbox\Plugins\SUVDamage'; $SuvUser = Join-Path $Root 'ue5\VehicleDestructionSandbox\Source\VDSVehicles\Private\VDSSoftBody.cpp'
+$SuvMark = Join-Path $Root 'ue5\VehicleDestructionSandbox\Intermediate\SUVDamage.sha256'; $SuvHash = 'no plugin'; $SuvRebuild = $false
+if (Test-Path -LiteralPath "$Suv\Source") {
+    $SuvFiles = @(Get-ChildItem -LiteralPath "$Suv\Source" -Recurse -File | Sort-Object FullName) + @(Get-Item "$Suv\*.uplugin")
+    $List = ($SuvFiles | ForEach-Object { "$($_.FullName.Substring($Suv.Length)) $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)" }) -join "`n"
+    $SuvHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($List)))
+    $Last = if (Test-Path -LiteralPath $SuvMark) { (Get-Content -LiteralPath $SuvMark -Raw).Trim() }
+    if ($Last -ne $SuvHash) {
+        $SuvRebuild = $true; $Now = Get-Date
+        foreach ($File in $SuvFiles + @(Get-Item -LiteralPath $SuvUser)) { $File.LastWriteTime = $Now }
+        Write-Host 'The SUV damage plugin differs from the last build: compiling it and VDSSoftBody.cpp again.'
+    }
+}
+New-Item -ItemType Directory -Force (Split-Path $SuvMark) | Out-Null
+'unfinished' | Set-Content -LiteralPath $SuvMark # so that a build that stops halfway is not trusted by the next
+function Assert-SuvCompiled([string[]]$Lines, [string]$Which) {
+    if (-not $SuvRebuild) { return }
+    foreach ($Need in 'VDSSoftBody\.cpp', '(SUVDamageComponent|Module\.SUVDamage(\.\d+_of_\d+)?)\.cpp') {
+        if (-not ($Lines -match "Compile \[x64\] $Need")) { throw "The $Which build did not compile $Need again, so it may mix two versions of the SUV damage plugin." }
+    }
+}
+
 Push-Location $EngineDir
-& $DotNet $Ubt VehicleDestructionSandboxEditor Win64 Development "-Project=$Project" -WaitMutex -FromMsBuild -NoUBA "-MaxParallelActions=$Jobs" "-EnablePlugin=$($Plugins -join '+')"
+& $DotNet $Ubt VehicleDestructionSandboxEditor Win64 Development "-Project=$Project" -WaitMutex -FromMsBuild -NoUBA "-MaxParallelActions=$Jobs" "-EnablePlugin=$($Plugins -join '+')" | Tee-Object -Variable EditorLines
 if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)." }
+Assert-SuvCompiled $EditorLines 'editor'
 
 & $DotNet $Uat BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development `
     -cook -build -nocompileeditor -stage -pak -archive -map=/Engine/Maps/Templates/Template_Default -unattended -utf8output `
     "-stagingdirectory=$(Join-Path $Root 'dist\Staged-DLSS')" "-archivedirectory=$Archive" `
     "-ubtargs=-NoUBA -MaxParallelActions=$Jobs -EnablePlugin=$($Plugins -join '+')" `
-    "-AdditionalCookerOptions=-EnablePlugins=$($Plugins -join ',')"
+    "-AdditionalCookerOptions=-EnablePlugins=$($Plugins -join ',')" | Tee-Object -Variable GameLines
 if ($LASTEXITCODE -ne 0) { throw "BuildCookRun failed ($LASTEXITCODE)." }
+Assert-SuvCompiled $GameLines 'game'
+$SuvHash | Set-Content -LiteralPath $SuvMark
 Pop-Location
 
 # Licence texts and notices travel with the build (see tools\dlss\LICENSING.md).

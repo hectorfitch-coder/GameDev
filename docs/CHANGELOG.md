@@ -372,11 +372,27 @@
 - The layout check fails if a tower or its box reaches over the road.
 - Unreal's own test keys are off: `F5` and `F9` only save and load the scene.
 
+## 2027-01-01 (Combined build 2, published as `dlss-suv-test-3`)
+
+- Merged sounds and flames (`1747cb2`), game modes, trees and tower fixes (`042873a`) and the speed work (`9b42ef7`), packaged them and published [`dlss-suv-test-3`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-3), tagged at `f414b5e`.
+- Laptop crash tests (DX11, low settings, TAA, DLSS off, `VDS.FXAuto 0`, middle of 3 runs), test 2 then this build: SUV from outside 54.5 and 46.0 ms, SUV from the seat 48.2 and 36.5 ms, ordinary car 55.8 and 45.7 ms. The slowest single frames are still about 170 to 340 ms.
+- Thirty parked vehicles: 60.6 ms a frame drawn the old way, 44.1 ms the new way.
+- All 21 layouts, one run of each mode, effects, sound, and saving and loading passed. The three launchers start. Not tried on an RTX card, and the full speed test has not been run.
+- On DX12 this laptop draws no scenery and logs 46 pipeline errors, the same ones as test 2.
+- `Test-Scene.ps1` saves and loads a scene with the real keys. `Test-Launchers.ps1` starts each launcher and times parked traffic. `Test-Extras.ps1` takes pictures of each mode.
+
+## 2027-01-01 (Crash Sounds and Effects)
+
+- **Sound:** 70 new sounds from CC0 Freesound recordings and synthesis, built by `tools/assets/crash_fx`. Crashes are layered, fall off with distance and share a limited number of voices. Concrete, bending metal, wind, traffic and far crashes have their own sounds. Passing cars shift in pitch as they go by and are heard on their tyres. After a crash, steam hisses, hot metal ticks and now and then a horn sticks. The engine, road and wind come up over 0.4 s instead of starting with a click. A limiter keeps the whole mix from distorting.
+- **Effects:** smoke, flames and explosions use CC0 Unity Labs flipbooks. Sparks, fragments and marks use fixed buffers, and at most 150 loose pieces move at once. Far effects are thinned.
+- **Feel:** hits shake every camera and rumble the gamepad by their force.
+- **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit] [record]` shows, pictures and times every effect and can record its sound, and `VDS.RecordAudio <seconds> <name>` records the sound.
+
 ## 2027-01-01 (Traffic on the far carriageway; not compiled in Unreal yet)
 
 - In the four layouts without a contraflow, cars now pass the other way on the far carriageway. They are scenery: they never count as vehicles, score or start a crash.
 - They keep their distance, stop short of anything in their lane, turn solid beside a vehicle that has crossed over, and have lamps at dusk and midnight.
-- `vds.FarTraffic` sets how many (default 0 for none, at most 60) from the next layout build.
+- `vds.FarTraffic` sets how many (at most 60; off by default, because 40 cost about 550 draw calls a frame) from the next layout build.
 - They are drawn with the shared meshes of undamaged traffic. Without those there is no far traffic.
 
 ## 2027-01-01 (A marked vehicle in Pile-Up; not compiled in Unreal yet)
@@ -393,6 +409,15 @@
 - Shade by day is less blue.
 - During a run the left panel shows only speed, damage, the engine and DLSS, and the key bar goes after 12 seconds. The menu lists the keys.
 - Rush Hour no longer runs out of traffic: more keeps coming after the player, and old wrecks out of view make room for it.
+
+## 2027-01-01 (Combined build 3, published as `dlss-suv-test-4`)
+
+- Merged the new crash sounds and effects, the game mode work and the speed work into combined build 2, packaged them and published [`dlss-suv-test-4`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-4), tagged at `11f23ef`.
+- Laptop crash tests (DX11, low settings, TAA, DLSS off), in turn with build 2: SUV from outside 44.3 and 41.8 ms (build 2: 45.9 and 44.5), SUV from the seat 32.2 ms (33.3), ordinary car 43.4 ms (42.4). That is about the same speed. The slowest single frames were 179 to 392 ms.
+- Cars on the far carriageway slowed the SUV crash by about 4.5 ms a frame, so `vds.FarTraffic` is off by default.
+- Parked traffic (3 of 3), Rush Hour and both play launchers passed on the published package. Layouts, the other modes, effects, sound, and saving and loading passed on an earlier package of this build only. Not tried on an RTX card.
+- **A faulty package was caught before release:** the destructible SUV showed no damage, because one file had been compiled against another version of the SUV plugin. `Build-DLSS.ps1` now compares the plugin's contents with the last build, compiles it again when they differ, and stops if the log does not show it.
+- `Test-Build.ps1` now fails a crash where the player's car shows no damage, or where the damage value is more than 30% below the baseline's.
 
 ## 2027-01-01 (Medals in the menu, a goal line, and cheaper towers)
 
