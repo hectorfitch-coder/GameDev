@@ -175,6 +175,7 @@ void SVDSGameMenu::ShowScreen()
 	if (!Shown.IsSet() || Shown.GetValue() != Screen)
 	{
 		Shown = Screen;
+		ScreenAge = 0.0f;
 		SlideAge = UVDSPlayerSettings::Get()->bCalmMenus ? VDSGameMenuParts::SlideSeconds : 0.0f;
 		CountAge = UVDSPlayerSettings::Get()->bCalmMenus ? VDSGameMenuParts::CountSeconds : 0.0f;
 		NextTickAge = 0.0f;
@@ -1420,6 +1421,14 @@ FReply SVDSGameMenu::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& Eve
 	{
 		// The press that opened the screen keeps repeating into it.
 	}
+	else if (Screen == VDS::MenuScreen::EnterCode && Key == EKeys::SpaceBar)
+	{
+		// Spaces in a code are ignored.
+	}
+	else if (Screen == VDS::MenuScreen::Results && ScreenAge < 0.4f && Key != EKeys::R)
+	{
+		// The results come up by themselves, so a tap of the handbrake must not leave them at once.
+	}
 	else if (Key == EKeys::Enter || Key == EKeys::SpaceBar || Key == EKeys::Gamepad_FaceButton_Bottom)
 	{
 		if (bBuild && (!Tiles.IsValidIndex(Focus) || Tiles[Focus].Piece != INDEX_NONE)) PlaceAtPointer();
@@ -1619,6 +1628,7 @@ void SVDSGameMenu::Tick(const FGeometry& AllottedGeometry, const double InCurren
 
 	// Panels slide in by position only.
 	SlideAge += InDeltaTime;
+	ScreenAge += InDeltaTime;
 	const float Left = 1.0f - FMath::Clamp(SlideAge / SlideSeconds, 0.0f, 1.0f);
 	const float Out = Left * Left;
 	const FVector2f Offsets[4] = { FVector2f::ZeroVector, FVector2f(-90.0f * Out, 0.0f), FVector2f(90.0f * Out, 0.0f), FVector2f(0.0f, 40.0f * Out) };

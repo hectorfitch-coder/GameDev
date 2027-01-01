@@ -402,7 +402,7 @@ void AVDSSandboxHUD::DrawStaging(const AVDSSandboxPlayerController& PC, float S)
 		AddBanner(FString::Printf(TEXT("Brush: [%s] | Turn: %.0f deg | Hero: %s"), *BrushName, PC.PlacementYawDeg, *HeroStr), FLinearColor(0.92f, 0.96f, 0.92f));
 		if (Arena)
 		{
-			AddBanner(FString::Printf(TEXT("Traffic: %.0f km/h [ ] | %d vehicles , ."), AISpeedKmh,
+			AddBanner(FString::Printf(TEXT("Traffic: %.0f km/h | %d vehicles"), AISpeedKmh,
 				Arena->GetLayoutSettings(Arena->ActivePreset).Vehicles), FLinearColor(0.92f, 0.96f, 0.92f));
 		}
 		if (bMode && Arena)
@@ -417,12 +417,10 @@ void AVDSSandboxHUD::DrawStaging(const AVDSSandboxPlayerController& PC, float S)
 			AddBanner(ModeLine, TitleColor);
 			AddBanner(UVDSChallengeSubsystem::GetModeGoal(VDS::GetChallengeSpec(Challenge->GetMode(), UVDSChallengeSubsystem::GetLayoutIndex(Arena->ActivePreset))), FLinearColor::White);
 		}
-		// --- Bottom key bar: two lines, Esc Menu first ---
+		// --- Bottom key bar ---
 		const FLinearColor BarColor(0.88f, 0.90f, 0.94f);
 		BarRows.Reset();
-		AddRow(*this, BarRows, TEXT("Esc Menu  |  Enter/Tab Start Driving  |  WASD/Space/Ctrl Fly  |  1-5 Vehicles  |  6 Ramp  |  7 Blockade  |  8 Drums"),
-			BarColor, Font, BarW - 2.0f * Pad);
-		AddRow(*this, BarRows, TEXT("LMB Place  |  RMB Delete  |  Wheel/Q/Z Rotate  |  H Hero  |  [ ] Speed  |  , . Vehicles  |  M Mode  |  G Preset  |  L Time  |  E Weather  |  F5/F9 Save/Load"),
+		AddRow(*this, BarRows, TEXT("Esc Menu  |  Enter Start Driving  |  WASD/Space/Ctrl Fly"),
 			BarColor, Font, BarW - 2.0f * Pad);
 
 		// --- FPS counter, over the last half second ---

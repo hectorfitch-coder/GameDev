@@ -129,6 +129,7 @@ private:
 	FString DefaultKey;
 	TOptional<VDS::MenuScreen> Shown;
 	float SlideAge = 1.0f;
+	float ScreenAge = 0.0f; // since this screen came up
 	bool bPad = false;
 	bool bHeld[4] = {}; // Build: W, S, A, D
 	FVector2f LeftStick = FVector2f::ZeroVector;

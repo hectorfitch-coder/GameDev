@@ -163,21 +163,22 @@ namespace VDSMenuStyle
 
 	TSharedRef<SWidget> Slant(const TSharedRef<SWidget>& Content, bool bBack)
 	{
+		using namespace UE::Math; // where the engine keeps the shear type has varied
 		const float Lean = FMath::Tan(FMath::DegreesToRadians(SlantDeg)) * (bBack ? 1.0f : -1.0f);
 		return SNew(SBorder)
 			.BorderImage(FCoreStyle::Get().GetBrush("NoBorder"))
 			.Padding(0.0f)
-			.RenderTransform(FSlateRenderTransform(UE::Math::TShear2<float>(Lean, 0.0f)))
+			.RenderTransform(FSlateRenderTransform(TShear2<float>(Lean, 0.0f), FVector2f::ZeroVector))
 			.RenderTransformPivot(FVector2D(0.5, 0.5))
 			[
 				Content
 			];
 	}
 
-	TSharedRef<SWidget> Medal(int32 Medal, float Pixels)
+	TSharedRef<SWidget> Medal(int32 Level, float Pixels)
 	{
 		static const TCHAR* const Letters[] = { TEXT("-"), TEXT("B"), TEXT("S"), TEXT("G"), TEXT("P") };
-		const int32 Index = FMath::Clamp(Medal, 0, 4);
+		const int32 Index = FMath::Clamp(Level, 0, 4);
 		return SNew(SOverlay)
 			+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
 			[

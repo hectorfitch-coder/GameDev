@@ -75,7 +75,8 @@ namespace VDSDriveHudParts
 		if (FMath::IsNearlyEqual(Kept, Amount, 0.002f)) return;
 		Kept = Amount;
 		Show(Bar, Amount > 0.0f);
-		Bar->SetRenderTransform(FSlateRenderTransform(UE::Math::TScale2<float>(Amount, 1.0f)));
+		using namespace UE::Math;
+		Bar->SetRenderTransform(FSlateRenderTransform(TScale2<float>(Amount, 1.0f), FVector2f::ZeroVector));
 	}
 
 	TSharedRef<SWidget> MakeBar(TSharedPtr<SWidget>& OutFill, const FLinearColor& Back, const FLinearColor& Front)
