@@ -448,7 +448,7 @@ namespace
 		double TickSecondsBefore = 0.0;
 		int32 Step = -1;
 		int32 Frames = 0;
-		bool bPictured = false;
+		int32 Pictures = 0; // taken in this step
 		bool bQuit = false;
 		bool bRecord = false;
 		bool bReady = false;
@@ -644,7 +644,7 @@ namespace
 				Frames = 0;
 				WorstMs = 0.0;
 				TickSecondsBefore = GVDSTickSeconds;
-				bPictured = false;
+				Pictures = 0;
 				if (bRecord)
 				{
 					UE_LOG(LogTemp, Display, TEXT("[VDSFXTest] %s starts %.2f s into the recording"), Name(Step), Now - RecordStart);
@@ -653,10 +653,15 @@ namespace
 				return true;
 			}
 			During(FX, Elapsed, Delta);
-			if (!bPictured && Elapsed >= (Step == 6 || Step == 8 ? 1.2f : 0.25f))
+			// One picture a step, and four of the explosion, which changes quickly.
+			constexpr float ExplosionTimes[] = { 0.1f, 0.4f, 0.9f, 1.7f };
+			const bool bExplosion = Step == 10;
+			const float NextPicture = bExplosion ? ExplosionTimes[FMath::Min(Pictures, 3)] : Step == 6 || Step == 8 ? 1.2f : 0.25f;
+			if (Pictures < (bExplosion ? 4 : 1) && Elapsed >= NextPicture)
 			{
-				bPictured = true;
-				FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("VDS_FX_%02d_%s.png"), Step, Name(Step)), false, false);
+				++Pictures;
+				const FString Part = bExplosion ? FString::Printf(TEXT("_%d"), Pictures) : FString();
+				FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("VDS_FX_%02d_%s%s.png"), Step, Name(Step), *Part), false, false);
 			}
 			return true;
 		}
