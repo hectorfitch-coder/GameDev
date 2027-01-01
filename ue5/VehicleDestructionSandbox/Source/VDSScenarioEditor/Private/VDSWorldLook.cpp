@@ -80,9 +80,9 @@ namespace
 	}
 
 	template <typename T>
-	T* LoadLook(const TCHAR* Name)
+	T* LoadLook(const TCHAR* Name, const TCHAR* Folder = TEXT("/Game/Materials/"))
 	{
-		const FString Package = FString(TEXT("/Game/Materials/")) + Name;
+		const FString Package = FString(Folder) + Name;
 		if (!FPackageName::DoesPackageExist(Package))
 		{
 			UE_LOG(LogTemp, Warning, TEXT("[VDSWorldLook] %s is missing. Run tools/assets/look/build_look_assets.py."), *Package);
@@ -168,7 +168,7 @@ void UVDSWorldLook::ApplySky(const FVDSLookInput& Input)
 {
 	const bool bWanted = IsLookOn() && CVarVDSHDRISky.GetValueOnGameThread() != 0;
 	const FSkyChoice Choice = ChooseSky(Time, Weather);
-	UMaterialInterface* Picture = bWanted ? LoadLook<UMaterialInterface>(Choice.Material) : nullptr;
+	UMaterialInterface* Picture = bWanted ? LoadLook<UMaterialInterface>(Choice.Material, TEXT("/Game/Skies/")) : nullptr;
 	if (Picture && !SkyDome)
 	{
 		if (UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/EngineSky/SM_SkySphere.SM_SkySphere")))

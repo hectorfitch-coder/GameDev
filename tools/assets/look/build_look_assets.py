@@ -3,8 +3,9 @@
   1. Get-LookSources.ps1 -OutDir <folder outside the repository>
   2. UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/build_look_assets.py <that folder>" -unattended -nosplash -NullRHI
 
-Add --materials after the folder to rebuild the materials only. Everything is saved under /Game/Textures and
-/Game/Materials, so no folder shared between worktrees is touched.
+Add --materials after the folder to rebuild the materials only. Surfaces and rain are saved under /Game/Textures
+and /Game/Materials. The skies go in /Game/Skies, which Git ignores because their sources are about 300 MB: run this
+once in each folder the game is built from. Without them the game keeps its computed sky.
 """
 
 import os
@@ -20,6 +21,7 @@ ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 EDITOR_LIB = unreal.EditorAssetLibrary
 TEXTURES = "/Game/Textures"
 MATERIALS = "/Game/Materials"
+SKY_FOLDER = "/Game/Skies"
 SKIES = ("Noon", "GoldenHour", "Dusk", "Midnight", "Overcast")
 OCCLUSION = {"Asphalt": "asphalt_02", "Concrete": "concrete_wall_008", "Steel": "corrugated_iron", "Grass": "aerial_grass_rock"}
 
@@ -31,31 +33,31 @@ def save(asset, path):
     return asset
 
 
-def import_texture(file, name, compression, group, max_size):
+def import_texture(file, name, compression, group, max_size, folder=TEXTURES):
     if not os.path.isfile(file):
         raise RuntimeError(f"[VDSLook] Missing {file}")
     task = unreal.AssetImportTask()
-    for key, value in {"filename": file, "destination_path": TEXTURES, "destination_name": name,
+    for key, value in {"filename": file, "destination_path": folder, "destination_name": name,
                        "automated": True, "replace_existing": True, "save": False}.items():
         task.set_editor_property(key, value)
     ASSET_TOOLS.import_asset_tasks([task])
-    tex = unreal.load_asset(f"{TEXTURES}/{name}")
+    tex = unreal.load_asset(f"{folder}/{name}")
     if not isinstance(tex, unreal.Texture2D):
         raise RuntimeError(f"[VDSLook] {file} did not become a flat texture: {tex}")
     tex.set_editor_property("compression_settings", compression)
     tex.set_editor_property("srgb", False)
     tex.set_editor_property("lod_group", group)
     tex.set_editor_property("max_texture_size", max_size)
-    return save(tex, f"{TEXTURES}/{name}")
+    return save(tex, f"{folder}/{name}")
 
 
-def new_material(name, blend=unreal.BlendMode.BLEND_OPAQUE):
-    path = f"{MATERIALS}/{name}"
+def new_material(name, blend=unreal.BlendMode.BLEND_OPAQUE, folder=MATERIALS):
+    path = f"{folder}/{name}"
     mat = unreal.load_asset(path) if EDITOR_LIB.does_asset_exist(path) else None
     if mat:
         MAT_LIB.delete_all_material_expressions(mat)
     else:
-        mat = ASSET_TOOLS.create_asset(name, MATERIALS, unreal.Material, unreal.MaterialFactoryNew())
+        mat = ASSET_TOOLS.create_asset(name, folder, unreal.Material, unreal.MaterialFactoryNew())
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
     mat.set_editor_property("blend_mode", blend)
     return mat
@@ -72,7 +74,7 @@ def scalar(mat, name, value):
 
 def build_sky(first_sky):
     """A photographed sky on a dome. The picture is looked up by direction, so the dome's own shape doesn't matter."""
-    mat = new_material("M_VDS_Sky")
+    mat = new_material("M_VDS_Sky", folder=SKY_FOLDER)
     mat.set_editor_property("is_sky", True)
     picture = expr(mat, "TextureObjectParameter", -900, -200, parameter_name="Sky", texture=first_sky,
                    sampler_type=SAMPLER.SAMPLERTYPE_LINEAR_COLOR)
@@ -106,11 +108,11 @@ def build_sky_instances(parent, source):
     from measure_sky import measure
     for sky in SKIES:
         name = f"MI_VDS_Sky_{sky}"
-        path = f"{MATERIALS}/{name}"
+        path = f"{SKY_FOLDER}/{name}"
         instance = unreal.load_asset(path) if EDITOR_LIB.does_asset_exist(path) else ASSET_TOOLS.create_asset(
-            name, MATERIALS, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+            name, SKY_FOLDER, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
         MAT_LIB.set_material_instance_parent(instance, parent)
-        MAT_LIB.set_material_instance_texture_parameter_value(instance, "Sky", unreal.load_asset(f"{TEXTURES}/T_Sky_{sky}"))
+        MAT_LIB.set_material_instance_texture_parameter_value(instance, "Sky", unreal.load_asset(f"{SKY_FOLDER}/T_Sky_{sky}"))
         found = measure(os.path.join(source, f"{sky}_1k.hdr"))
         unreal.log(f"[VDSLook] {sky}: {found}")
         for key, parameter in (("sun_u", "SunU"), ("sun_elevation", "SunElevation"), ("sun_contrast", "SunContrast"),
@@ -200,8 +202,8 @@ def main():
             import_texture(os.path.join(source, f"{asset}_AO.jpg"), f"T_{kind}_AO", compression.TC_MASKS, group.TEXTUREGROUP_WORLD, 2048)
         for sky in SKIES:
             import_texture(os.path.join(source, f"T_Sky_{sky}.exr"), f"T_Sky_{sky}", compression.TC_HDR_COMPRESSED,
-                           group.TEXTUREGROUP_SKYBOX, 4096)
-    build_sky_instances(build_sky(unreal.load_asset(f"{TEXTURES}/T_Sky_Noon")), source)
+                           group.TEXTUREGROUP_SKYBOX, 4096, SKY_FOLDER)
+    build_sky_instances(build_sky(unreal.load_asset(f"{SKY_FOLDER}/T_Sky_Noon")), source)
     build_rain()
     build_splashes()
 
