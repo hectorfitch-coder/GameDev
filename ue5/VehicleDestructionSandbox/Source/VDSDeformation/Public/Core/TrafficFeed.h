@@ -1,0 +1,44 @@
+// Keeps traffic coming at the player in Rush Hour on the junction layouts. See docs/highways.md section 4.
+#pragma once
+
+#include "TrafficLayout.h"
+#include <cstdint>
+#include <vector>
+
+namespace VDS
+{
+	constexpr int FeedOnTheWay = 6;             // vehicles wanted between the place they come in and the player
+	constexpr int FeedExtraVehicles = 12;       // added to the layout's own before wrecks are replaced
+	constexpr float FeedIntervalSec = 2.0f;     // one vehicle at most in this time
+	constexpr float FeedDistanceCm = 22000.0f;  // from the player, where they come in
+	constexpr float FeedMinDistanceCm = 12000.0f; // near an end of the road
+	constexpr float FeedClearCm = 3500.0f;      // kept clear along the lane, middle to middle
+	constexpr float FeedPassedCm = 15000.0f;    // a vehicle this far past the player can be used again
+	constexpr float FeedWreckUnseenCm = 3000.0f; // a wreck out of view goes only when at least this far off
+	constexpr float FeedWreckFarCm = 20000.0f;  // and one in view when this far
+
+	struct FeedVehicle
+	{
+		float X = 0.0f;
+		float Y = 0.0f;
+		float SpeedMps = 0.0f;
+		bool bCruising = false; // undamaged traffic under way along the road; anything else is in the way or wrecked
+		bool bInView = false;
+	};
+
+	struct FeedStep
+	{
+		enum class Kind : uint8_t { None, Move, Add, Replace };
+		Kind What = Kind::None;
+		int Index = -1;      // the vehicle to move, or the one to take away
+		float X = 0.0f;
+		float LaneY = 0.0f;
+	};
+
+	/**
+	 * The next vehicle to send, all traffic driving towards +X. Vehicles leaves out the player's.
+	 * It comes up behind the player, or from ahead when the player is the faster. Turn goes up by one for each sent.
+	 */
+	VDS_CORE_API FeedStep PlanTrafficFeed(const std::vector<FeedVehicle>& Vehicles, float PlayerX, float PlayerSpeedXMps,
+		float TrafficSpeedMps, int MaxVehicles, int Turn);
+}

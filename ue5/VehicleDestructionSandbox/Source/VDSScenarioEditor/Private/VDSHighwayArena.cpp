@@ -2,6 +2,7 @@
 #include "VDSChallengeSubsystem.h"
 #include "Core/CityDetail.h"
 #include "Core/Scenery.h"
+#include "Core/TrafficFeed.h"
 #include "VDSCrashFXSubsystem.h"
 #include "VDSCrashProp.h"
 #include "VDSDebrisPiece.h"
@@ -633,7 +634,11 @@ void AVDSHighwayArena::UpdateRoad()
 	}
 	if (bIsStagingFrozen) return;
 
-	if (HasSideRoad(ActivePreset))
+	if (IsFeedingTraffic())
+	{
+		FeedTraffic();
+	}
+	else if (HasSideRoad(ActivePreset))
 	{
 		RecycleTraffic();
 	}
@@ -958,7 +963,6 @@ void AVDSHighwayArena::WrapTrafficAtRoadEnds()
 
 void AVDSHighwayArena::RecycleTraffic()
 {
-
 	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
 	{
 		if (!V || !V->bAIControlled || V->bYieldedToPhysics || V->TargetCruiseSpeedMps <= 0.1f) continue;
@@ -986,6 +990,104 @@ void AVDSHighwayArena::RecycleTraffic()
 		V->SetActorLocationAndRotation(NewLoc, FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
 		V->SetDesiredHeading(0.0f, NewLoc);
 	}
+}
+
+bool AVDSHighwayArena::IsFeedingTraffic()
+{
+	const UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>();
+	if (!Challenge || Challenge->GetMode() != VDS::ChallengeMode::RushHour || !PlayerVehicle.IsValid()
+		|| !Challenge->GetRun().IsRunning() || Challenge->GetRun().IsFinalSettle())
+	{
+		bFeeding = false;
+		return false;
+	}
+	if (!bFeeding && (Challenge->GetRun().IsInvolved() || FMath::Abs(PlayerVehicle->GetActorLocation().Y) < HighwayHalfW))
+	{
+		bFeeding = true;
+		FedAt = GetWorld()->GetTimeSeconds();
+		FedCount = 0;
+	}
+	return bFeeding;
+}
+
+void AVDSHighwayArena::FeedTraffic()
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now - FedAt < VDS::FeedIntervalSec) return;
+
+	FVector ViewLocation = PlayerVehicle->GetActorLocation();
+	FRotator ViewRotation = PlayerVehicle->GetActorRotation();
+	if (const APlayerController* PC = GetWorld()->GetFirstPlayerController())
+	{
+		PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	}
+	const FVector ViewDirection = ViewRotation.Vector();
+
+	TArray<AVDSDestructibleVehicle*> Traffic;
+	std::vector<VDS::FeedVehicle> Vehicles;
+	for (AVDSDestructibleVehicle* V : SpawnedVehicles)
+	{
+		if (!V || V == PlayerVehicle.Get()) continue;
+		const FVector Location = V->GetActorLocation();
+		VDS::FeedVehicle Entry;
+		Entry.X = static_cast<float>(Location.X);
+		Entry.Y = static_cast<float>(Location.Y);
+		Entry.SpeedMps = static_cast<float>(V->ChassisBox->GetPhysicsLinearVelocity().Size()) * 0.01f;
+		// One that is held up counts as standing in the way, not as on its way.
+		Entry.bCruising = V->bAIControlled && !V->bYieldedToPhysics && V->TargetCruiseSpeedMps > 0.1f && Entry.SpeedMps > 3.0f
+			&& V->GetDamagePercent() <= 0.0f && FMath::Abs(V->GetActorRotation().Yaw) <= 20.0f;
+		// Within 60 degrees of where the camera looks.
+		Entry.bInView = FVector::DotProduct((Location - ViewLocation).GetSafeNormal(), ViewDirection) > 0.5;
+		Traffic.Add(V);
+		Vehicles.push_back(Entry);
+	}
+
+	TArray<const FVDSStagedVehicleDef*> Kinds;
+	for (const FVDSStagedVehicleDef& Def : StagedVehicles)
+	{
+		if (!Def.bIsPlayer && !Def.bPlaced && Def.SpeedFactor > 0.0f) Kinds.Add(&Def);
+	}
+	if (Kinds.Num() == 0) return;
+
+	const VDS::FeedStep Step = VDS::PlanTrafficFeed(Vehicles, static_cast<float>(PlayerVehicle->GetActorLocation().X),
+		static_cast<float>(PlayerVehicle->ChassisBox->GetPhysicsLinearVelocity().X) * 0.01f, StagedTrafficSpeedMps,
+		Kinds.Num() + VDS::FeedExtraVehicles, FedCount);
+	if (Step.What == VDS::FeedStep::Kind::None) return;
+
+	if (Step.What == VDS::FeedStep::Kind::Move)
+	{
+		AVDSDestructibleVehicle* V = Traffic[Step.Index];
+		const FVector Location(Step.X, Step.LaneY, V->GetActorLocation().Z);
+		V->LaneCenterYCm = Step.LaneY;
+		V->SetActorLocationAndRotation(Location, FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+		V->SetDesiredHeading(0.0f, Location);
+		V->ChassisBox->SetPhysicsLinearVelocity(FVector(V->TargetCruiseSpeedMps * 100.0f, 0.0f, 0.0f));
+		StoppedAtEnd.Remove(V);
+	}
+	else
+	{
+		if (Step.What == VDS::FeedStep::Kind::Replace)
+		{
+			AVDSDestructibleVehicle* Old = Traffic[Step.Index];
+			SpawnedVehicles.Remove(Old);
+			StoppedAtEnd.Remove(Old);
+			Old->Destroy();
+			++DestroyedSinceCollect; // the next rebuild collects, not the run
+		}
+		FVDSStagedVehicleDef Def = *Kinds[FedCount % Kinds.Num()];
+		Def.YawDeg = 0.0f;
+		AVDSDestructibleVehicle* V = SpawnStagedVehicle(Def, FVector(Step.X, Step.LaneY, 0.0), false, SpawnedVehicles.Num() + FedCount);
+		if (!V) return;
+		// The engine uses ids again, so this may have a wreck's.
+		if (UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>())
+		{
+			Challenge->ForgetVehicle(V->GetUniqueID());
+		}
+		ActiveVehicleCount = SpawnedVehicles.Num();
+		UpdateVehicleHeadlights();
+	}
+	FedAt = Now;
+	++FedCount;
 }
 
 void AVDSHighwayArena::BuildHighwayGeometry()
@@ -2537,51 +2639,18 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 	int32 DriverSeed = 1;
 	for (FVDSStagedVehicleDef& Def : StagedVehicles)
 	{
-		const EVDSVehicleCategory EffectiveCat = Def.bIsPlayer ? HeroCategory : Def.Category;
-		const float CruiseMps = Def.bIsPlayer ? 0.0f : (StagedTrafficSpeedMps * Def.SpeedFactor);
-		// Start at rest height: anything lower puts tall vehicles inside the road, and physics then throws them out.
 		FVector SpawnLoc = Def.Location;
-		SpawnLoc.Z = AVDSDestructibleVehicle::GetRideHeightCm(EffectiveCat);
 		if (Def.bIsPlayer)
 		{
 			const VDS::LayoutBox Start = ClearPlayerBox(Def);
 			SpawnLoc.X = Start.X;
 			SpawnLoc.Y = Start.Y;
 		}
-		const FTransform SpawnXform(FRotator(0.0f, Def.YawDeg, 0.0f), SpawnLoc);
-		if (AVDSDestructibleVehicle* Veh = World->SpawnActorDeferred<AVDSDestructibleVehicle>(
-			AVDSDestructibleVehicle::StaticClass(),
-			SpawnXform,
-			this,
-			nullptr,
-			ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn))
+		if (AVDSDestructibleVehicle* Veh = SpawnStagedVehicle(Def, SpawnLoc, bFreezeForStaging, DriverSeed))
 		{
-			// Pre-populate vehicle config before BeginPlay so it builds its exact category once (no redundant Car build).
-			Veh->VehicleCategory = EffectiveCat;
-			Veh->MeshVariant = Def.bIsPlayer ? AVDSDestructibleVehicle::GetPlayerMeshVariant(EffectiveCat) : Def.MeshVariant;
-			Veh->bDestructibleSUV = Def.bIsPlayer && bHeroDestructible;
-			Veh->BodyPaintColour = Def.PaintColour;
-			Veh->bAIControlled = !Def.bIsPlayer;
-			Veh->TargetCruiseSpeedMps = CruiseMps;
-			Veh->LaneCenterYCm = static_cast<float>(Def.Location.Y);
-			Veh->RoadFrictionMultiplier = ActiveRoadFriction;
-			UGameplayStatics::FinishSpawningActor(Veh, SpawnXform);
-			Veh->PlaceOnRoad();
-
-			Veh->SetDesiredHeading(Def.YawDeg, Def.Location);
-			Veh->SetStagingFrozen(bFreezeForStaging);
-			UVDSDriverMeshComponent::AttachDriverToVehicle(Veh, Veh->ChassisBox, EffectiveCat, DriverSeed++);
-			if (!bFreezeForStaging && CruiseMps > 0.1f)
-			{
-				Veh->ChassisBox->SetPhysicsLinearVelocity(Veh->GetActorForwardVector() * (CruiseMps * 100.0f));
-			}
-			Veh->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
+			++DriverSeed;
 			Def.Actor = Veh;
-			SpawnedVehicles.Add(Veh);
-			if (Def.bIsPlayer)
-			{
-				PlayerVehicle = Veh;
-			}
+			if (Def.bIsPlayer) PlayerVehicle = Veh;
 		}
 	}
 
@@ -2610,6 +2679,46 @@ AVDSDestructibleVehicle* AVDSHighwayArena::RebuildFromStagedLayout(bool bFreezeF
 		else Challenge->BeginRun(this);
 	}
 	return PlayerVehicle.Get();
+}
+
+AVDSDestructibleVehicle* AVDSHighwayArena::SpawnStagedVehicle(const FVDSStagedVehicleDef& Def, const FVector& Location, bool bFrozen, int32 DriverSeed)
+{
+	const EVDSVehicleCategory EffectiveCat = Def.bIsPlayer ? HeroCategory : Def.Category;
+	const float CruiseMps = Def.bIsPlayer ? 0.0f : (StagedTrafficSpeedMps * Def.SpeedFactor);
+	// Start at rest height: anything lower puts tall vehicles inside the road, and physics then throws them out.
+	FVector SpawnLoc = Location;
+	SpawnLoc.Z = AVDSDestructibleVehicle::GetRideHeightCm(EffectiveCat);
+	const FTransform SpawnXform(FRotator(0.0f, Def.YawDeg, 0.0f), SpawnLoc);
+	AVDSDestructibleVehicle* Veh = GetWorld()->SpawnActorDeferred<AVDSDestructibleVehicle>(
+		AVDSDestructibleVehicle::StaticClass(),
+		SpawnXform,
+		this,
+		nullptr,
+		ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+	if (!Veh) return nullptr;
+
+	// Pre-populate vehicle config before BeginPlay so it builds its exact category once (no redundant Car build).
+	Veh->VehicleCategory = EffectiveCat;
+	Veh->MeshVariant = Def.bIsPlayer ? AVDSDestructibleVehicle::GetPlayerMeshVariant(EffectiveCat) : Def.MeshVariant;
+	Veh->bDestructibleSUV = Def.bIsPlayer && bHeroDestructible;
+	Veh->BodyPaintColour = Def.PaintColour;
+	Veh->bAIControlled = !Def.bIsPlayer;
+	Veh->TargetCruiseSpeedMps = CruiseMps;
+	Veh->LaneCenterYCm = static_cast<float>(Def.bIsPlayer ? Def.Location.Y : Location.Y);
+	Veh->RoadFrictionMultiplier = ActiveRoadFriction;
+	UGameplayStatics::FinishSpawningActor(Veh, SpawnXform);
+	Veh->PlaceOnRoad();
+
+	Veh->SetDesiredHeading(Def.YawDeg, Def.bIsPlayer ? Def.Location : Location);
+	Veh->SetStagingFrozen(bFrozen);
+	UVDSDriverMeshComponent::AttachDriverToVehicle(Veh, Veh->ChassisBox, EffectiveCat, DriverSeed);
+	if (!bFrozen && CruiseMps > 0.1f)
+	{
+		Veh->ChassisBox->SetPhysicsLinearVelocity(Veh->GetActorForwardVector() * (CruiseMps * 100.0f));
+	}
+	Veh->OnDebrisSpawned.AddDynamic(this, &AVDSHighwayArena::HandleDebrisSpawned);
+	SpawnedVehicles.Add(Veh);
+	return Veh;
 }
 
 VDS::LayoutBox AVDSHighwayArena::ClearPlayerBox(const FVDSStagedVehicleDef& Player) const
@@ -3348,6 +3457,7 @@ void AVDSHighwayArena::ClearVehicles()
 	PlayerVehicle.Reset();
 	StoppedAtEnd.Reset();
 	bTrafficHeld = false;
+	bFeeding = false;
 }
 
 void AVDSHighwayArena::CountDestroyedVehicles(int32 Number)

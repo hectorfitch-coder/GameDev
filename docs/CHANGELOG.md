@@ -392,3 +392,4 @@
 - The far-off towers' wall repeats every 32 windows, not 8. Lit windows come in runs along a floor, and by day no longer make a chequered pattern.
 - Shade by day is less blue.
 - During a run the left panel shows only speed, damage, the engine and DLSS, and the key bar goes after 12 seconds. The menu lists the keys.
+- Rush Hour no longer runs out of traffic: more keeps coming after the player, and old wrecks out of view make room for it.

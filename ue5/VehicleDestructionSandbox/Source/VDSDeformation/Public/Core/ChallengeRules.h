@@ -160,6 +160,8 @@ namespace VDS
 		/** The marked vehicle; 0 for none. It cannot be changed once it has been wrecked. */
 		void SetTarget(uint32_t VehicleId);
 		void Tick(float DeltaSeconds, const ChallengeFacts& Facts);
+		/** A new vehicle has come that may have the id of one taken away. What that one scored stays. */
+		void ForgetVehicle(uint32_t VehicleId) { Vehicles.erase(VehicleId); }
 		/** True once, when Rush Hour's time is up and the car is to blast by itself. */
 		bool ConsumeFinalBlast();
 

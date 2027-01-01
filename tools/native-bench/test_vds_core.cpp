@@ -5,6 +5,7 @@
 #include "Core/CityDetail.h"
 #include "Core/DeformationLattice.h"
 #include "Core/FarTraffic.h"
+#include "Core/TrafficFeed.h"
 #include "Core/InjuryModel.h"
 #include "Core/ScenarioModel.h"
 #include "Core/TrafficLODSimulator.h"
@@ -1974,6 +1975,125 @@ namespace
 		}
 	}
 
+	struct FeedResult
+	{
+		float LongestWait = 0.0f; // between two vehicles reaching the player, or, for a moving player, with none near
+		int Most = 0;
+		bool bClear = true;
+		int Wrecks = 0;
+	};
+
+	// Traffic drives into whatever stands in its lane. A player who stands still has the road blocked beside them.
+	FeedResult RunFeed(int Layout, float PlayerX, float PlayerSpeed, bool bFeed)
+	{
+		const float Cruise = VDS::GetStandardSettings(Layout).SpeedKmh / 3.6f;
+		const int Count = VDS::GetStandardSettings(Layout).Vehicles;
+		std::vector<VDS::FeedVehicle> Cars;
+		for (const VDS::LayoutVehicle& V : VDS::DesignLayout(Layout, Count, Cruise * 3.6f, VDS::VehicleCategory::SUV).Vehicles)
+		{
+			if (!V.bPlayer) Cars.push_back({ V.X, V.Y, Cruise, true, false });
+		}
+		const int Max = static_cast<int>(Cars.size()) + VDS::FeedExtraVehicles;
+		FeedResult Out;
+		float Wait = 0.0f, Since = 0.0f;
+		int Turn = 0;
+		const float Dt = 0.25f;
+		for (float T = 0.0f; T < 90.0f; T += Dt)
+		{
+			PlayerX += PlayerSpeed * 100.0f * Dt;
+			if (PlayerX < VDS::Road::MinX + 15000.0f || PlayerX > VDS::Road::MaxX - 15000.0f) break; // nothing can come from past the end
+			bool bNews = false;
+			for (VDS::FeedVehicle& V : Cars)
+			{
+				if (!V.bCruising) continue;
+				const float Before = V.X;
+				V.X += Cruise * 100.0f * Dt;
+				bool bHit = PlayerSpeed == 0.0f && Before < PlayerX && V.X >= PlayerX;
+				for (const VDS::FeedVehicle& W : Cars)
+				{
+					if (!W.bCruising && std::abs(W.Y - V.Y) < 200.0f && Before < W.X && V.X > W.X - 480.0f) bHit = true;
+				}
+				if (!bHit) continue;
+				V.X = std::max(Before, V.X - 480.0f);
+				V.bCruising = false;
+				V.SpeedMps = 0.0f;
+				bNews = true;
+				++Out.Wrecks;
+			}
+			if (PlayerSpeed != 0.0f)
+			{
+				for (const VDS::FeedVehicle& V : Cars) bNews |= V.bCruising && std::abs(V.X - PlayerX) < 25000.0f;
+			}
+			Wait = bNews ? 0.0f : Wait + Dt;
+			Out.LongestWait = std::max(Out.LongestWait, Wait);
+			Since += Dt;
+			if (bFeed && Since >= VDS::FeedIntervalSec)
+			{
+				for (VDS::FeedVehicle& V : Cars) V.bInView = V.X > PlayerX; // looking the way traffic drives
+				const VDS::FeedStep Step = VDS::PlanTrafficFeed(Cars, PlayerX, PlayerSpeed, Cruise, Max, Turn);
+				if (Step.What != VDS::FeedStep::Kind::None)
+				{
+					Since = 0.0f;
+					++Turn;
+					if (Step.What != VDS::FeedStep::Kind::Add) Cars.erase(Cars.begin() + Step.Index);
+					for (const VDS::FeedVehicle& V : Cars)
+					{
+						Out.bClear &= std::abs(V.Y - Step.LaneY) > 200.0f || std::abs(V.X - Step.X) >= VDS::FeedClearCm;
+					}
+					Out.bClear &= std::abs(Step.X - PlayerX) >= VDS::FeedMinDistanceCm && Step.X > VDS::Road::MinX && Step.X < VDS::Road::MaxX - VDS::EndZoneCm;
+					Cars.push_back({ Step.X, Step.LaneY, Cruise, true, false });
+				}
+			}
+			Out.Most = std::max(Out.Most, static_cast<int>(Cars.size()));
+		}
+		return Out;
+	}
+
+	void TestTrafficFeed()
+	{
+		const char* Names[2] = { "T-Bone", "Slip road" };
+		for (int Layout = 0; Layout < 2; ++Layout)
+		{
+			const int Count = VDS::GetStandardSettings(Layout).Vehicles;
+			for (const float Speed : { 0.0f, -15.0f, -45.0f, 10.0f, 19.0f, 24.0f, 50.0f })
+			{
+				const FeedResult Without = RunFeed(Layout, 8000.0f, Speed, false);
+				const FeedResult With = RunFeed(Layout, 8000.0f, Speed, true);
+				std::cout << "  " << Names[Layout] << ", player at " << Speed << " m/s: longest wait " << Without.LongestWait << " s without the feed, "
+					<< With.LongestWait << " s with it; " << With.Wrecks << " run into something, at most " << With.Most << " vehicles\n";
+				Check(With.LongestWait <= 15.0f && With.bClear && With.Most <= Count + VDS::FeedExtraVehicles,
+					(std::string(Names[Layout]) + ": Rush Hour traffic keeps coming, clear of other vehicles and the player").c_str());
+			}
+		}
+		// At an end of the road there may be nothing that fits, but nothing is put off the road either.
+		for (const float X : { VDS::Road::MinX + 600.0f, VDS::Road::MaxX - 600.0f })
+		{
+			const VDS::FeedStep Slow = VDS::PlanTrafficFeed({}, X, 0.0f, 19.4f, 30, 0);
+			const VDS::FeedStep Fast = VDS::PlanTrafficFeed({}, X, 60.0f, 19.4f, 30, 0);
+			for (const VDS::FeedStep& S : { Slow, Fast })
+			{
+				Check(S.What == VDS::FeedStep::Kind::None || (S.X > VDS::Road::MinX && S.X < VDS::Road::MaxX - VDS::EndZoneCm
+					&& std::abs(S.X - X) >= VDS::FeedMinDistanceCm), "Fed traffic stays on the road at its ends");
+			}
+		}
+
+		// A new vehicle with a used id scores again, and the old one's score stays.
+		VDS::ChallengeRun Run;
+		Run.Start(VDS::GetChallengeSpec(VDS::ChallengeMode::RushHour, 0));
+		Run.NoteInput(1.0f, false);
+		VDS::ChallengeDamage Hit;
+		Hit.VehicleId = 5;
+		Hit.bTouchedByPlayer = true;
+		Hit.BaseValue = 20000.0;
+		Hit.AddedRatio = 1.0f;
+		Run.RecordDamage(Hit);
+		const double Once = Run.GetScore();
+		Run.ForgetVehicle(5);
+		const bool bKept = Run.GetScore() == Once && Run.GetWrecks() == 1 && !Run.IsWreck(5, true);
+		Run.RecordDamage(Hit);
+		Check(bKept && Run.GetWrecks() == 2 && Run.GetScore() == 2.0 * Once, "A vehicle with the id of one taken away counts afresh");
+	}
+
 	void TestFarTraffic()
 	{
 		const std::vector<VDS::FarLook> Lengths = { { 420.0f, 95.0f }, { 480.0f, 100.0f }, { 1650.0f, 135.0f }, { 450.0f, 90.0f }, { 700.0f, 120.0f } };
@@ -2298,6 +2418,7 @@ int main()
 	TestLampColumns();
 	TestTrees();
 	TestFarTraffic();
+	TestTrafficFeed();
 	TestMarkedVehicle();
 	TestBotAim();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";

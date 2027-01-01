@@ -291,6 +291,11 @@ private:
 	void UpdateRoad();
 	/** Junction presets only: sends traffic that has driven past back to the start of the stream. */
 	void RecycleTraffic();
+	/** True once Rush Hour's player is on the main road or in the crash: then traffic is sent after them instead. */
+	bool IsFeedingTraffic();
+	void FeedTraffic();
+	/** Spawns a vehicle of the layout, at rest height and at its cruising speed unless frozen. */
+	AVDSDestructibleVehicle* SpawnStagedVehicle(const FVDSStagedVehicleDef& Def, const FVector& Location, bool bFrozen, int32 DriverSeed);
 	/** Undamaged traffic reaching an end of the road goes back to the start of its lane, or stops. */
 	void WrapTrafficAtRoadEnds();
 	/** Moves the spotlights to the lamp columns nearest the camera, with shadows from the two closest. */
@@ -370,6 +375,9 @@ private:
 	FTimerHandle RelayoutTimer;
 	int32 DestroyedSinceCollect = 0;
 	bool bTrafficHeld = false;
+	bool bFeeding = false;
+	double FedAt = 0.0;  // world seconds
+	int32 FedCount = 0;  // this run
 	/** Vehicles stopped at an end of the road, with the speed to go on at. */
 	TMap<TWeakObjectPtr<AVDSDestructibleVehicle>, float> StoppedAtEnd;
 	TArray<TWeakObjectPtr<AVDSDebrisPiece>> RoadsideBarrels;
