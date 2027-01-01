@@ -28,6 +28,10 @@ if (-not (Test-Path -LiteralPath $Nvidia)) { throw 'NVIDIA plugins not installed
 $Logo = Join-Path $Root 'ue5\VehicleDestructionSandbox\Content\NVIDIA\nvidia_logo.png'
 if (-not (Test-Path -LiteralPath $Logo)) { throw "NVIDIA logo missing: $Logo (the credits page needs it)." }
 
+# The terms for players go in the top folder of the download, next to the launchers.
+$Terms = Join-Path $PSScriptRoot 'PLAYER-TERMS.txt'
+if (-not (Test-Path -LiteralPath $Terms)) { throw "The player terms are missing: $Terms." }
+
 $Plugins = 'DLSS', 'StreamlineCore', 'StreamlineDLSSG', 'StreamlineReflex', 'StreamlineNGXCommon', 'VDSNeuralRendering'
 $Final = Join-Path $Root "dist\$OutputName"
 $Archive = "$Final.partial" # gets its real name as the last step, so a failed build never looks finished
@@ -87,6 +91,10 @@ Copy-Item (Join-Path $Root 'ue5\VehicleDestructionSandbox\Plugins\NVIDIA\DLSS\So
 Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') $Licences -Force
 Copy-Item (Join-Path $NeuralPlugin 'LICENSE') (Join-Path $Licences 'DLSS5ForUE5-MIT-LICENSE.txt') -Force
 Copy-Item (Join-Path $NeuralPlugin 'NOTICE.md') (Join-Path $Licences 'DLSS5ForUE5-NOTICE.md') -Force
+
+$PackedTerms = Join-Path $Exe.DirectoryName 'PLAYER-TERMS.txt'
+Copy-Item -LiteralPath $Terms $PackedTerms -Force
+if (-not (Test-Path -LiteralPath $PackedTerms) -or (Get-Item -LiteralPath $PackedTerms).Length -eq 0) { throw "The player terms are not in the package: $PackedTerms." }
 
 $Paks = Get-ChildItem -LiteralPath $Archive -Recurse -Directory -Filter 'Paks' |
     Where-Object { $_.Parent.Parent.Name -eq 'VehicleDestructionSandbox' } | Select-Object -First 1

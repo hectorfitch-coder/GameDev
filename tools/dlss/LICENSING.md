@@ -13,6 +13,7 @@ before giving the build to anyone.
   - `StreamlineCore/Binaries/ThirdParty/Win64/`: `sl.interposer.dll`, `sl.common.dll`, `sl.reflex.dll`,
     `sl.pcl.dll`, `sl.dlss_g.dll`, `nvngx_dlssg.dll`, `sl.deepdvc.dll`, `nvngx_deepdvc.dll`
 - `VehicleDestructionSandbox/Content/NVIDIA/nvidia_logo.png` (added by `Build-DLSS.ps1`, DLSS build only).
+- `PLAYER-TERMS.txt`, next to the exe (added by `Build-DLSS.ps1`): the terms for players.
 - `Licences/` (added by `Build-DLSS.ps1`): NVIDIA's licence text, `THIRD-PARTY-NOTICES.txt`,
   the DLSS5ForUE5 MIT licence and notice.
 

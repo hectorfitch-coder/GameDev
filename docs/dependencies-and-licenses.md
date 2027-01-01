@@ -60,4 +60,8 @@ Purchasing any paid plugin requires **explicit approval from Hector** before che
 
 ## Fab Packs in Use Locally (31 Dec 2026, `ADR-017`)
 
-City Sample Vehicles, City Sample Buildings, City Sample Crowd, Anim Starter Pack and Substrate Materials are in the local project. They are Git-ignored and must never be pushed as raw assets. They may ship only inside a packaged Unreal build.
+City Sample Vehicles, City Sample Buildings, City Sample Crowd, Anim Starter Pack and Substrate Materials are in the local project. Nothing from Substrate Materials is in `dlss-suv-test-5`. They are Git-ignored and must never be pushed as raw assets. They may ship only inside a packaged Unreal build.
+
+**MetaHuman parts:** City Sample Crowd's people use MetaHuman materials (skin and hair), three hair styles, a skeleton and a hand animation, all under `Content/CitySampleCrowd/Character`. They ship inside the packaged game. Epic's terms: the [Fab EULA](https://www.fab.com/eula) for content from Fab, and the [Epic Content License Agreement](https://www.unrealengine.com/eula/content) with its MetaHuman addendum, which allows MetaHuman content only with Unreal Engine.
+
+**Players:** Epic's terms need us to pass some limits on to players. `tools/dlss/PLAYER-TERMS.txt` does that and goes in the top folder of each DLSS download.

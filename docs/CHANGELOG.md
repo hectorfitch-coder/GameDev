@@ -444,3 +444,9 @@
 - `Test-VcCheck.ps1` tries the check on made-up versions. Microsoft's installer is not in the package, because its licence isn't settled.
 - `tools/dlss/RELEASE-NOTES-TEMPLATE.md` holds the lasting parts of the release notes.
 - The `dlss-suv-test-5` release page now gives the requirement and Microsoft's link. Its files are unchanged.
+
+## 2027-01-01 (Terms for players; not packaged yet)
+
+- `PLAYER-TERMS.txt` goes in the top folder of the DLSS download. `Build-DLSS.ps1` stops if it is missing. The release notes template refers to it.
+- The Unreal Engine credit uses Epic's exact wording with the year 2027, in the game and in `THIRD-PARTY-NOTICES.txt`. The credits no longer list Substrate Materials, which the game does not contain. The game needs compiling for this.
+- `docs/dependencies-and-licenses.md` lists the MetaHuman parts.

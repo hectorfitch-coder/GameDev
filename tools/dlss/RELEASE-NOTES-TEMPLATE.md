@@ -6,6 +6,8 @@
 
 This game contains blood and gore.
 
+By playing, you accept `PLAYER-TERMS.txt` and the licences in the `Licences` folder, both in the download.
+
 **New since [last version]**
 - **[Area]:** [change]
 
@@ -54,4 +56,4 @@ If the game is slow when you look at the city, lower View distance in the menu. 
 - Frame rate while driving and during a crash, with and without frame generation, and with and without nitro (**Shift**).
 - Anything that flickers, smears or looks wrong, and whether it crashes.
 
-**F8** switches DLSS on and off. Neural Rendering (**F10**) is off and does nothing yet. Please don't add NVIDIA files from other sites. NVIDIA's software in this download is covered by NVIDIA's licence, in the `Licences` folder. By using it you agree to those terms. NVIDIA does not endorse this game.
+**F8** switches DLSS on and off. Neural Rendering (**F10**) is off and does nothing yet. Please don't add NVIDIA files from other sites. NVIDIA's software in this download is covered by NVIDIA's licence, in the `Licences` folder. NVIDIA does not endorse this game.
