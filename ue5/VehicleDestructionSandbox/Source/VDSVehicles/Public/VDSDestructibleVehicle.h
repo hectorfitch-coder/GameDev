@@ -293,6 +293,10 @@ private:
 
 	/** Swaps the shared body for the car's own copy. Called before the first damage is drawn. */
 	void ShowDeformableBody();
+	bool BuildAndBindDeformableBody();
+
+	/** Builds the car's own copy, still hidden, when the player is about to reach it. */
+	void PrepareForCrash();
 
 	/** Shows the shared wheel. Wheels do not bend, so only one that loses its tyre or comes off needs its own copy. */
 	bool ShowIntactWheel(int32 WheelIndex);

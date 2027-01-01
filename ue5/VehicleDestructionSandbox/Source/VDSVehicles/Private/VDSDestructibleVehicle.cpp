@@ -19,6 +19,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "KismetProceduralMeshLibrary.h"
@@ -37,6 +38,10 @@ static TAutoConsoleVariable<int32> CVarVDSIntactMeshes(
 static TAutoConsoleVariable<int32> CVarVDSTrimTraffic(
 	TEXT("vds.TrimTraffic"), 1,
 	TEXT("1: cameras and sounds of traffic leave the scene. Read when a car is configured."));
+
+static TAutoConsoleVariable<int32> CVarVDSPrepareCars(
+	TEXT("vds.PrepareCars"), 1,
+	TEXT("1: cars the player is about to reach get their deformable copy before the hit, one a frame. 0: at the hit."));
 
 // -VDSOldCars, from Play-Pileup-Lab-DLSS-Safe.bat: both settings above count as 0 for the whole run.
 static bool UseOldCars()
@@ -1405,19 +1410,50 @@ void AVDSDestructibleVehicle::ShowDeformableBody()
 		return;
 	}
 	TRACE_CPUPROFILER_EVENT_SCOPE(VDS_ShowDeformableBody);
-	if (!bDeformableBodyBuilt)
+	if (!bDeformableBodyBuilt && !BuildAndBindDeformableBody())
 	{
-		if (!BuildDeformableBody())
-		{
-			return;
-		}
-		BindBodyToDeformation();
-		DeformationComponent->AssignParts(RestChassisHalfCm.Y);
+		return;
 	}
 	bIntactBodyShown = false;
 	IntactBody->SetVisibility(false);
 	IntactGlass->SetVisibility(false);
 	BodyMesh->SetVisibility(true);
+}
+
+bool AVDSDestructibleVehicle::BuildAndBindDeformableBody()
+{
+	if (!BuildDeformableBody())
+	{
+		return false;
+	}
+	BindBodyToDeformation();
+	DeformationComponent->AssignParts(RestChassisHalfCm.Y);
+	return true;
+}
+
+void AVDSDestructibleVehicle::PrepareForCrash()
+{
+	static uint64 LastPreparedFrame = 0;
+	if (!bIntactBodyShown || bDeformableBodyBuilt || LastPreparedFrame == GFrameCounter || CVarVDSPrepareCars.GetValueOnGameThread() == 0)
+	{
+		return;
+	}
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const APawn* Player = PC ? PC->GetPawn() : nullptr;
+	if (!Player)
+	{
+		return;
+	}
+	constexpr float SecondsAhead = 1.5f;
+	constexpr float MinClosingCmS = 500.0f;
+	const FVector ToPlayer = Player->GetActorLocation() - GetActorLocation();
+	const float DistanceCm = static_cast<float>(ToPlayer.Size());
+	const float ClosingCmS = static_cast<float>(FVector::DotProduct(GetVelocity() - Player->GetVelocity(), ToPlayer.GetSafeNormal()));
+	if (ClosingCmS > MinClosingCmS && DistanceCm < ClosingCmS * SecondsAhead)
+	{
+		LastPreparedFrame = GFrameCounter;
+		BuildAndBindDeformableBody(); // stays hidden until the first hit
+	}
 }
 
 bool AVDSDestructibleVehicle::ShowIntactWheel(int32 WheelIndex)
@@ -2149,6 +2185,7 @@ void AVDSDestructibleVehicle::Tick(float DeltaSeconds)
 	if (bAIControlled)
 	{
 		UpdateAICruise();
+		PrepareForCrash();
 	}
 	ReleaseLooseParts();
 	UpdateSuspensionAndDrive(DeltaSeconds);
