@@ -59,9 +59,10 @@ bool UVDSScenarioSubsystem::SaveSceneToFile(const FString& SlotName, const VDS::
 	const FString Path = ResolveScenarioPath(SlotName);
 	const FString Temp = Path + TEXT(".tmp");
 	// A copy left by a failed move may be the only one, so it is put in place before being written over.
-	if (!FPaths::FileExists(Path) && FPaths::FileExists(Temp))
+	if (!FPaths::FileExists(Path) && FPaths::FileExists(Temp) && !IFileManager::Get().Move(*Path, *Temp))
 	{
-		IFileManager::Get().Move(*Path, *Temp);
+		OutError = TEXT("Could not save the scene");
+		return false;
 	}
 	FString Written;
 	if (!FFileHelper::SaveStringToFile(Text, *Temp) || !FFileHelper::LoadFileToString(Written, *Temp) || Written != Text)

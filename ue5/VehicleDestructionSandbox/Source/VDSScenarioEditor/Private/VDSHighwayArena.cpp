@@ -675,16 +675,6 @@ UMaterialInstanceDynamic* AVDSHighwayArena::MakeWindowMaterial(UMaterialInterfac
 		if (!Source.GetVectorParameterValue(FHashedMaterialParameterInfo(Info), Value)) continue;
 		Listing += FString::Printf(TEXT(" [vector %s = %s]"), *Info.Name.ToString(), *Value.ToString());
 	}
-	TArray<FMaterialParameterInfo> Switches;
-	TArray<FGuid> SwitchIds;
-	Source.GetAllStaticSwitchParameterInfo(Switches, SwitchIds);
-	for (const FMaterialParameterInfo& Info : Switches)
-	{
-		bool bValue = false;
-		FGuid Expression;
-		if (!Source.GetStaticSwitchParameterValue(FHashedMaterialParameterInfo(Info), bValue, Expression)) continue;
-		Listing += FString::Printf(TEXT(" [switch %s = %d]"), *Info.Name.ToString(), bValue ? 1 : 0);
-	}
 	UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Window material %s:%s"), *Source.GetPathName(), *Listing);
 
 	UMaterialInstanceDynamic* Material = nullptr;
