@@ -265,7 +265,9 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			bFirstRow = false;
 			StepStarted = Now;
 			StepFrames = 0;
-			if (!bShotTaken && TakeShot(FString::Printf(TEXT("Row%02d"), Row)))
+			// In a full run, only the rows where the picture can show a fault.
+			const bool bWorthAShot = WantedRows.Num() > 0 || Row == FirstMaximumRow || TestRows[Row].bRebuild;
+			if (bWorthAShot && !bShotTaken && TakeShot(FString::Printf(TEXT("Row%02d"), Row)))
 			{
 				bShotTaken = true; // settle once more: saving a picture takes time
 				break;
