@@ -2432,6 +2432,10 @@ void AVDSCrashFXActor::UpdateWarmup()
 		WarmupMesh->DestroyComponent();
 		WarmupMesh = nullptr;
 		bWarmedUp = true;
+		if (Lights.Num() > 0 && Lights[0] && FlashLeft[0] <= 0.0f)
+		{
+			Lights[0]->SetVisibility(false);
+		}
 		UE_LOG(LogTemp, Log, TEXT("VDS FX: drew the crash materials once over %d frames, the longest %.0f ms."), DrawnFrames, WarmupLongestSeconds * 1000.0);
 		return;
 	}
@@ -2439,7 +2443,16 @@ void AVDSCrashFXActor::UpdateWarmup()
 	FVector CamLoc = FVector::ZeroVector;
 	FRotator CamRot = FRotator::ZeroRotator;
 	GetVDSViewPoint(World, CamLoc, CamRot);
-	WarmupMesh->SetWorldLocation(CamLoc + CamRot.Vector() * 300.0);
+	const FVector Ahead = CamLoc + CamRot.Vector() * 300.0;
+	WarmupMesh->SetWorldLocation(Ahead);
+	// A lamp too faint to see, as the first light to appear can hold up a frame too. Not through Flash(), which
+	// would also hold the exposure. A real flash in these frames takes it over.
+	if (Lights.Num() > 0 && Lights[0] && FlashLeft[0] <= 0.0f)
+	{
+		Lights[0]->SetWorldLocation(Ahead);
+		Lights[0]->SetIntensity(0.02f);
+		Lights[0]->SetVisibility(true);
+	}
 }
 
 void AVDSCrashFXActor::UpdateSoundSpeed()
