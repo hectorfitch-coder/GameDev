@@ -123,6 +123,8 @@ namespace
 		// Against "Every car its own mesh, settled": what casting shadows in one piece saves. Run the two
 		// next to each other, more than once (-VDSSpeedTestRows=42,51).
 		{ TEXT("Settled, a shadow for each part"),    TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0; vds.SettledMeshes 2"), true },
+		// Against "Maximum, third time", without Nanite: what the simpler meshes for distance save (-VDSSpeedTestRows=40,52).
+		{ TEXT("Cars in full detail far away"),       TEXT("vds.CarDistanceLevels 0"), true },
 	};
 
 	constexpr double SettleSeconds = 2.5;
