@@ -2236,7 +2236,7 @@ namespace
 	// does now; otherwise as it did before, flat out and straight, then with only its steering errors.
 	// Place: start there instead, already following the road. Wrecks: they do not move.
 	RoadDrive DriveOnRoad(int Layout, int Seed, bool bFollow, bool bTraffic, const VDS::LayoutBox* Place = nullptr,
-		const std::vector<VDS::LayoutBox>& Wrecks = {}, float TrafficX = -13000.0f)
+		const std::vector<VDS::LayoutBox>& Wrecks = {}, float TrafficX = -13000.0f, float GripG = 0.0f, float Friction = 0.0f)
 	{
 		using namespace VDS;
 		constexpr float Tick = 1.0f / 30.0f;
@@ -2250,6 +2250,8 @@ namespace
 		}
 		const Size2 Half{ 225.0f, 92.0f };
 		CarHandlingSpec Spec;
+		if (GripG > 0.0f) Spec.GripG = GripG;
+		if (Friction > 0.0f) Spec.RoadFriction = Friction;
 		CarHandlingState Handling;
 		CarWheel Wheels[4];
 		for (int i = 0; i < 4; ++i)
@@ -2404,6 +2406,33 @@ namespace
 			}
 		}
 		std::cout << "  Out of the side road: meets traffic in " << Hits << " of " << Leaves << ", into the barrier at " << Hardest << " km/h at most, before " << Before << "\n";
+		// With less grip, and nothing to meet.
+		float Slippery = 0.0f;
+		for (const float GripG : { 0.98f, 1.09f })
+		{
+			for (const float Friction : { 0.92f, 0.76f, 0.56f })
+			{
+				for (int i = 0; i < 10; ++i)
+				{
+					Slippery = std::max(Slippery, DriveOnRoad(Layouts::TBone, 600 + i, true, false, nullptr, {}, 0.0f, GripG, Friction).BarrierKmh);
+				}
+			}
+		}
+		// A wreck in the near lanes, with traffic it would meet beyond it.
+		BotCar Out;
+		Out.X = Road::TBoneHeroX;
+		Out.Y = -1800.0f;
+		Out.YawDeg = 90.0f;
+		Out.SpeedCm = 1800.0f;
+		const Size2 Body{ 225.0f, 92.0f };
+		std::vector<BotObject> Objects{ { { Out.X, 540.0f, 0.0f, Body }, 0.0f, 0.0f, true } };
+		bool bTurn = false;
+		const float Open = LeaveSideRoad(Out, Body, Objects, 0.92f, 90.0f, bTurn).Throttle;
+		Objects.push_back({ { Out.X, -540.0f, 0.0f, Body }, 0.0f, 0.0f, false });
+		const float Barred = LeaveSideRoad(Out, Body, Objects, 0.92f, 90.0f, bTurn).Throttle;
+		std::cout << "  Out of the side road with any grip and no traffic: into the barrier at " << Slippery << " km/h at most\n";
+		Check(Slippery < 25.0f, "Nor in the rain or in the SUV");
+		Check(Open == 1.0f && Barred < 0.0f, "A wreck in front of the traffic slows it as well");
 		Check(Hardest < 25.0f, "The test driver does not run hard into the barrier from the side road");
 
 		// From beside either barrier, facing any way.
