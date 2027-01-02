@@ -20,6 +20,9 @@ namespace
 	/** Wrecks creep for seconds before they stop. Marked below the first speed, and rubbed out above the second. */
 	constexpr float OutlineStillCmS = 60.0f;
 	constexpr float OutlineMovedCmS = 120.0f;
+	/** One still faster than this is given time to stop, so that its outline is drawn once. */
+	constexpr float OutlineRestCmS = 15.0f;
+	constexpr float OutlineCreepSeconds = 2.0f;
 	/** A wreck that has crept this far is marked afresh. */
 	constexpr double OutlineFollowCm = 50.0;
 	constexpr float OutlineFollowDegrees = 8.0f;
@@ -179,11 +182,14 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 		Wreck->StillSeconds += Waited;
 		const bool bWhereMarked = Wreck->bMarked && FVector::DistSquared(Place, Wreck->MarkedAt) < FMath::Square(OutlineFollowCm)
 			&& FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, Wreck->MarkedYaw)) < OutlineFollowDegrees;
-		if (bWhereMarked || Wreck->StillSeconds < OutlineStillSeconds || FVector::DistSquared(Place, Eye) > FMath::Square(OutlineRangeCm)) continue;
+		const bool bAtRest = It->GetVelocity().SizeSquared() < FMath::Square(OutlineRestCmS);
+		if (bWhereMarked || Wreck->StillSeconds < (bAtRest ? OutlineStillSeconds : OutlineCreepSeconds) || FVector::DistSquared(Place, Eye) > FMath::Square(OutlineRangeCm)) continue;
 		if (Traced >= OutlinesPerCheck) continue;
 		++Traced;
-		[[maybe_unused]] const double Moved = Wreck->bMarked ? FVector::Dist(Place, Wreck->MarkedAt) : 0.0;
-		[[maybe_unused]] const float Turned = Wreck->bMarked ? FMath::FindDeltaAngleDegrees(Wreck->MarkedYaw, Yaw) : 0.0f;
+		// Also once its outline is rubbed out.
+		[[maybe_unused]] const bool bMarkedBefore = !Wreck->MarkedAt.IsZero();
+		[[maybe_unused]] const double Moved = bMarkedBefore ? FVector::Dist(Place, Wreck->MarkedAt) : 0.0;
+		[[maybe_unused]] const float Turned = bMarkedBefore ? FMath::FindDeltaAngleDegrees(Wreck->MarkedYaw, Yaw) : 0.0f;
 		// Marked even without ground, so that it isn't traced again and again.
 		Wreck->bMarked = true;
 		Wreck->MarkedAt = Place;
