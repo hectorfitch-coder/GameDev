@@ -420,7 +420,7 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 	static const bool bCleanShots = FParse::Param(FCommandLine::Get(), TEXT("VDSModeBotClean"));
 	if (bCleanShots && Run.GetState() == VDS::ChallengeState::Live && Run.GetLiveElapsed() >= static_cast<float>(Bot.CleanShots))
 	{
-		const FString File = FPaths::ProjectSavedDir() / TEXT("TitleShots") / FString::Printf(TEXT("%02d-%02d.png"), Bot.Run, ++Bot.CleanShots);
+		const FString File = FPaths::ProjectSavedDir() / TEXT("TitleShots") / FString::Printf(TEXT("%s-%s-%02d-%02d.png"), *Bot.ModeName, *Bot.LayoutName, Bot.Run, ++Bot.CleanShots);
 		FScreenshotRequest::RequestScreenshot(File, false, false);
 	}
 }
