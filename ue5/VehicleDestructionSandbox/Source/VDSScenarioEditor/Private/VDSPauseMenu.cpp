@@ -360,6 +360,44 @@ void SVDSPauseMenu::StepWindowMode(int32 Direction)
 
 void SVDSPauseMenu::BuildGraphicsRows()
 {
+	// The parts of the look that no quality level controls. These need no Apply.
+	auto SaveLook = []()
+	{
+		UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
+		Settings->MotionBlur = CVarFloat(TEXT("vds.MotionBlur"), 0.35f);
+		Settings->ColourGrade = CVarFloat(TEXT("vds.ColourGrade"), 1.0f);
+		Settings->bPhotographedSky = CVarInt(TEXT("vds.HDRISky"), 1) != 0;
+		Settings->bVibrantColours = CVarInt(TEXT("vds.Style"), 1) != 0;
+		Settings->CrashStyle = CVarInt(TEXT("vds.CrashStyle"), 0);
+		Settings->bMotorwayRoad = CVarInt(TEXT("vds.UKMotorway"), 1) != 0;
+		Settings->PuddleMirror = CVarInt(TEXT("vds.PlanarReflections"), 0);
+		Settings->bLookChosen = true;
+		VDSGraphics::Save();
+	};
+	AddText(EKind::Header, TEXT("Look"));
+	AddSelector(TEXT("Colours"), TEXT("Vibrant: Heatwave at noon and Afterglow at golden hour. Traffic is repainted at the next restart"),
+		[]() { return FString(CVarInt(TEXT("vds.Style"), 1) != 0 ? TEXT("Vibrant") : TEXT("Natural")); },
+		[SaveLook](int32)
+		{
+			SetCVarInt(TEXT("vds.Style"), CVarInt(TEXT("vds.Style"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+	AddSelector(TEXT("Scenery"), TEXT("What stands beside the road. Changes when you next start or restart a drive"),
+		[]() { return FString(CVarInt(TEXT("vds.UKMotorway"), 1) != 0 ? TEXT("M1 motorway") : TEXT("City")); },
+		[SaveLook](int32)
+		{
+			SetCVarInt(TEXT("vds.UKMotorway"), CVarInt(TEXT("vds.UKMotorway"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+	AddSelector(TEXT("Crash effects"), TEXT("Changes at once; how smoke, fire, sparks and impacts are drawn"),
+		[]() { return FString(CrashStyleNames[FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3)]); },
+		[SaveLook](int32 Direction)
+		{
+			SetCVarInt(TEXT("vds.CrashStyle"), Wrap(FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3) + Direction, 4));
+			SaveLook();
+		});
+
+	AddText(EKind::Header, TEXT("Screen and quality"));
 	AddSelector(TEXT("Overall preset"), TEXT("Sets all the quality rows below"),
 		[this]()
 		{
@@ -432,20 +470,6 @@ void SVDSPauseMenu::BuildGraphicsRows()
 			[this](int32) { Draft.bRayTracing = !Draft.bRayTracing; });
 	}
 
-	// The parts of the look that no quality level above controls. These change at once.
-	auto SaveLook = []()
-	{
-		UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
-		Settings->MotionBlur = CVarFloat(TEXT("vds.MotionBlur"), 0.35f);
-		Settings->ColourGrade = CVarFloat(TEXT("vds.ColourGrade"), 1.0f);
-		Settings->bPhotographedSky = CVarInt(TEXT("vds.HDRISky"), 1) != 0;
-		Settings->bVibrantColours = CVarInt(TEXT("vds.Style"), 1) != 0;
-		Settings->CrashStyle = CVarInt(TEXT("vds.CrashStyle"), 0);
-		Settings->bMotorwayRoad = CVarInt(TEXT("vds.UKMotorway"), 1) != 0;
-		Settings->PuddleMirror = CVarInt(TEXT("vds.PlanarReflections"), 0);
-		Settings->bLookChosen = true;
-		VDSGraphics::Save();
-	};
 	auto AddStrength = [this, SaveLook](const TCHAR* Label, const TCHAR* Hint, const TCHAR* CVar, float Low, float Medium, float High)
 	{
 		AddSelector(Label, Hint,
@@ -465,27 +489,6 @@ void SVDSPauseMenu::BuildGraphicsRows()
 				}
 			});
 	};
-	AddSelector(TEXT("Colours"), TEXT("Vibrant: Heatwave at noon and Afterglow at golden hour. Traffic is repainted at the next restart"),
-		[]() { return FString(CVarInt(TEXT("vds.Style"), 1) != 0 ? TEXT("Vibrant") : TEXT("Natural")); },
-		[SaveLook](int32)
-		{
-			SetCVarInt(TEXT("vds.Style"), CVarInt(TEXT("vds.Style"), 1) != 0 ? 0 : 1);
-			SaveLook();
-		});
-	AddSelector(TEXT("Scenery"), TEXT("What stands beside the road. Changes when you next start or restart a drive"),
-		[]() { return FString(CVarInt(TEXT("vds.UKMotorway"), 1) != 0 ? TEXT("M1 motorway") : TEXT("City")); },
-		[SaveLook](int32)
-		{
-			SetCVarInt(TEXT("vds.UKMotorway"), CVarInt(TEXT("vds.UKMotorway"), 1) != 0 ? 0 : 1);
-			SaveLook();
-		});
-	AddSelector(TEXT("Crash effects"), TEXT("Changes at once; how smoke, fire, sparks and impacts are drawn"),
-		[]() { return FString(CrashStyleNames[FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3)]); },
-		[SaveLook](int32 Direction)
-		{
-			SetCVarInt(TEXT("vds.CrashStyle"), Wrap(FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3) + Direction, 4));
-			SaveLook();
-		});
 	AddStrength(TEXT("Motion blur"), TEXT("Changes at once; needs Post-processing at Medium or higher"), TEXT("vds.MotionBlur"), 0.2f, 0.35f, 0.6f);
 	AddStrength(TEXT("Colour grade"), TEXT("Changes at once; a tint for each time of day and weather"), TEXT("vds.ColourGrade"), 0.35f, 0.7f, 1.0f);
 	AddSelector(TEXT("Sky"), TEXT("Changes at once; a computed sky has clouds from Effects at Medium"),

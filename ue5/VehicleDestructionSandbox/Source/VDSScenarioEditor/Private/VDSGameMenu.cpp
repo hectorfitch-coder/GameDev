@@ -437,7 +437,7 @@ int32 SVDSGameMenu::ListItem(float Y, float H, const FString& Key, const FString
 {
 	using namespace VDSGameMenuParts;
 	const int32 Index = AddTile(0.0f, Y, 470.0f, H, Key, FString(), MoveTemp(Act));
-	Put(-30.0f, Y, 500.0f, H, Style::Slant(
+	Put(-760.0f, Y, 1230.0f, H, Style::Slant(
 		SNew(SImage)
 		.Image(Style::Plain())
 		.ColorAndOpacity(Style::Yellow)
