@@ -17,6 +17,16 @@ namespace VDS
 		constexpr float WorrySeconds = 2.0f;
 		constexpr float ClearanceCm = 15.0f; // kept round everything but the mark
 
+		// For FollowRoad.
+		constexpr float LaneLimitCm = 600.0f;       // the outer lanes' middles are at 540, the hard shoulders begin at 720
+		constexpr float LookAheadCm = 15000.0f;
+		constexpr float ChaseSpeedCm = 4500.0f;
+		constexpr float WaitSpeedCm = 1200.0f;      // above the 6 m/s at which being run into counts as the player's crash
+		constexpr float SharpTurnSpeedCm = 1200.0f;
+		constexpr float StuckSpeedCm = 60.0f;
+		constexpr float StuckAfterSeconds = 0.6f;
+		constexpr float BackForSeconds = 2.5f;
+
 		struct BotDrive
 		{
 			float Offset1 = 0.0f;
@@ -125,6 +135,58 @@ namespace VDS
 	float AimSteer(const BotAimInput& In, float Offset)
 	{
 		return SteerFor(In, In.Car, Offset);
+	}
+
+	bool HasCrossedJunction(int Layout, float Y)
+	{
+		return (Layout == Layouts::TBone || Layout == Layouts::SlipRoad) && Y > 300.0f;
+	}
+
+	// The idea of a forward and a backing driver, which swap when a wall is too close, is from Thomas ten Cate's "Driver code":
+	// https://frozenfractal.com/blog/2010/11/7/driver-code/ (no code used).
+	BotControls FollowRoad(const BotCar& Car, const Size2& Half, const std::vector<BotObject>& Objects, float Friction, float Seconds,
+		BotRoadState& State)
+	{
+		const float Yaw = std::remainder(Car.YawDeg, 360.0f);
+		State.StuckSeconds = std::fabs(Car.SpeedCm) < StuckSpeedCm ? State.StuckSeconds + Seconds : 0.0f;
+		if (State.StuckSeconds > StuckAfterSeconds)
+		{
+			// Stuck while backing as well: try forwards again.
+			State.BackSeconds = State.BackSeconds > 0.0f ? 0.0f : BackForSeconds;
+			State.StuckSeconds = 0.0f;
+		}
+		if (State.BackSeconds > 0.0f)
+		{
+			State.BackSeconds = std::max(0.0f, State.BackSeconds - Seconds);
+			// Far enough round, or the tail nearly at a barrier.
+			const float TailY = Car.Y - std::sin(Yaw * BotDegToRad) * Half.X;
+			const bool bTailOut = TailY * std::sin(Yaw * BotDegToRad) < 0.0f && std::fabs(TailY) > Road::HalfW - 150.0f;
+			if (Car.SpeedCm < -StuckSpeedCm && (std::fabs(Yaw) < 25.0f || bTailOut)) State.BackSeconds = 0.0f;
+			// Backwards the wheels turn the car the other way.
+			return { std::clamp(Yaw / 20.0f, -1.0f, 1.0f), -1.0f };
+		}
+
+		float AimY = Road::LaneY[NearLaneIndex(Car.Y)];
+		float TopSpeed = WaitSpeedCm;
+		float Nearest = LookAheadCm;
+		for (const BotObject& Object : Objects)
+		{
+			const float Ahead = Object.Box.X - Car.X;
+			if (!Object.bMark || Ahead < Half.X || Ahead >= Nearest || std::fabs(Object.Box.Y) > Road::HalfW) continue;
+			Nearest = Ahead;
+			// Where it will be when the car gets there.
+			const float Closing = std::max(500.0f, Car.SpeedCm - Object.VelX);
+			AimY = Object.Box.Y + Object.VelY * std::min(2.0f, Ahead / Closing);
+			TopSpeed = ChaseSpeedCm;
+		}
+
+		BotAimInput Line; // along the middle of the carriageway
+		Line.Car = Car;
+		Line.Friction = Friction;
+		if (std::fabs(Yaw) > 40.0f) TopSpeed = SharpTurnSpeedCm;
+		const float Over = Car.SpeedCm - TopSpeed;
+		return { SteerFor(Line, Car, std::clamp(AimY, -LaneLimitCm, LaneLimitCm)),
+			Over > 300.0f ? -1.0f : std::clamp(-Over / 200.0f, 0.0f, 1.0f) };
 	}
 
 	BotAimCommand PlanAim(const BotAimInput& In, const std::vector<BotObject>& Objects, const BotAimCommand& Last)

@@ -51,6 +51,25 @@ namespace
 		}
 		return Out;
 	}
+
+	/** The traffic still driving, for a car on the road to go after. */
+	std::vector<VDS::BotObject> BotTraffic(const AVDSHighwayArena& Arena, const AVDSDestructibleVehicle& Own)
+	{
+		std::vector<VDS::BotObject> Out;
+		for (const AVDSDestructibleVehicle* Vehicle : Arena.GetVehicles())
+		{
+			if (!IsValid(Vehicle) || Vehicle == &Own || !Vehicle->ChassisBox || !Vehicle->bAIControlled || Vehicle->bYieldedToPhysics) continue;
+			const FVector Location = Vehicle->GetActorLocation();
+			const FVector Velocity = Vehicle->ChassisBox->GetPhysicsLinearVelocity();
+			VDS::BotObject& Object = Out.emplace_back();
+			Object.Box.X = static_cast<float>(Location.X);
+			Object.Box.Y = static_cast<float>(Location.Y);
+			Object.VelX = static_cast<float>(Velocity.X);
+			Object.VelY = static_cast<float>(Velocity.Y);
+			Object.bMark = true;
+		}
+		return Out;
+	}
 }
 
 void AVDSSandboxPlayerController::InitModeBot()
@@ -127,6 +146,9 @@ void AVDSSandboxPlayerController::StartModeBotRun()
 	Bot.SetOffAt = -1.0f;
 	Bot.PlanWait = 0.0f;
 	Bot.Plan = VDS::BotAimCommand();
+	Bot.bOnRoad = false;
+	Bot.Road = VDS::BotRoadState();
+	Bot.HeldSeconds = 0.0f;
 	if (UVDSChallengeSubsystem* Challenge = GetChallenge()) Challenge->SetAttempt(RunSeed);
 	Bot.SteerError = 0.0f;
 	Bot.SteerTarget = 0.0f;
@@ -312,6 +334,9 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 				Bot.SetOffAt = -1.0f;
 				Bot.PlanWait = 0.0f;
 				Bot.Plan = VDS::BotAimCommand();
+				Bot.bOnRoad = false;
+				Bot.Road = VDS::BotRoadState();
+				Bot.HeldSeconds = 0.0f;
 				if (const APawn* Fresh = GetPawn())
 				{
 					Bot.StartX = static_cast<float>(Fresh->GetActorLocation().X);
@@ -343,6 +368,39 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 			Aim = VDS::AimSteer(AimIn, Bot.Plan.Offset);
 			// The brake would back the car up once it had stopped.
 			Throttle = Bot.Plan.Throttle < 0.0f && AimIn.Car.SpeedCm < 300.0f ? 0.0f : Bot.Plan.Throttle;
+		}
+		// From the crash on in Rush Hour, when a junction was crossed without one, or once held up, it drives along the road.
+		// Without this it ran flat out down the hard shoulder, or stood with its nose against the central barrier.
+		const float ForwardCm = static_cast<float>(FVector::DotProduct(Vehicle->GetVelocity(), Vehicle->GetActorForwardVector()));
+		Bot.HeldSeconds = Throttle > 0.0f && FMath::Abs(ForwardCm) < 60.0f ? Bot.HeldSeconds + DeltaTime : 0.0f;
+		// A road in to a junction is left only by driving on.
+		const float RoadY = static_cast<float>(Vehicle->GetActorLocation().Y);
+		if (!Bot.bOnRoad && !bStop && FMath::Abs(RoadY) < VDS::Road::HalfW)
+		{
+			const bool bRushHour = Bot.Mode == VDS::ChallengeMode::RushHour;
+			const bool bCrashed = bRushHour && Run.GetState() == VDS::ChallengeState::Live && !bJustFresh;
+			// In the other modes a car held up after the crash stays in it.
+			const bool bHeld = Bot.HeldSeconds > 1.0f && (bRushHour || Run.GetState() == VDS::ChallengeState::Ready);
+			Bot.bOnRoad = bCrashed || bHeld
+				|| (!bUsePlan && VDS::HasCrossedJunction(Run.GetSpec().Layout, RoadY));
+		}
+		if (Bot.bOnRoad && !bStop && Vehicle->ChassisBox)
+		{
+			FTransform Body;
+			FVector Half;
+			Vehicle->GetStrikeBox(Body, Half);
+			VDS::BotCar Car;
+			Car.X = static_cast<float>(Body.GetLocation().X);
+			Car.Y = static_cast<float>(Body.GetLocation().Y);
+			Car.YawDeg = Yaw;
+			Car.YawRateDeg = static_cast<float>(Vehicle->ChassisBox->GetPhysicsAngularVelocityInDegrees().Z);
+			Car.SpeedCm = ForwardCm;
+			Car.GripG = Vehicle->GetHandlingGripG();
+			Car.WheelBaseCm = Vehicle->GetWheelBaseCm();
+			const VDS::BotControls Controls = VDS::FollowRoad(Car, { static_cast<float>(Half.X), static_cast<float>(Half.Y) },
+				BotTraffic(*GetArena(), *Vehicle), GetArena()->ActiveRoadFriction, DeltaTime, Bot.Road);
+			Aim = Controls.Steer;
+			Throttle = Controls.Throttle;
 		}
 		Steer = FMath::Clamp(Aim + Bot.SteerError, -1.0f, 1.0f);
 	}

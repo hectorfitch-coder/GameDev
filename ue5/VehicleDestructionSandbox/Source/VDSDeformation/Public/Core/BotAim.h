@@ -64,4 +64,27 @@ namespace VDS
 	VDS_CORE_API BotAimCommand PlanAim(const BotAimInput& In, const std::vector<BotObject>& Objects, const BotAimCommand& Last);
 	/** The steering that brings the car on to the line Offset across from the start line. */
 	VDS_CORE_API float AimSteer(const BotAimInput& In, float Offset);
+
+	/** What FollowRoad carries over from frame to frame. Start afresh with each car. */
+	struct BotRoadState
+	{
+		float StuckSeconds = 0.0f; // asking to move and not moving
+		float BackSeconds = 0.0f;  // left of backing away; zero when driving forwards
+	};
+
+	struct BotControls
+	{
+		float Steer = 0.0f;
+		float Throttle = 0.0f;
+	};
+
+	/**
+	 * Drives along the near carriageway: in the lanes, off the hard shoulders, and at the nearest marked object ahead if
+	 * there is one. With none ahead it goes slowly, for traffic to catch up. Stuck against something, it backs away while
+	 * turning its nose along the road. SpeedCm is below zero in reverse.
+	 */
+	VDS_CORE_API BotControls FollowRoad(const BotCar& Car, const Size2& Half, const std::vector<BotObject>& Objects, float Friction,
+		float Seconds, BotRoadState& State);
+	/** Whether the car has missed everything at a junction: it is past the middle of the far lanes, with only the barrier ahead. */
+	VDS_CORE_API bool HasCrossedJunction(int Layout, float Y);
 }
