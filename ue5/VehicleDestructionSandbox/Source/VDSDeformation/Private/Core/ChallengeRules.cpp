@@ -40,10 +40,14 @@ namespace VDS
 		constexpr float LoopJumpCm = 2000.0f;
 
 		constexpr float MovingCmPerSec = 200.0f;
+		constexpr float SetOffCmPerSec = 500.0f; // over this, the player has driven off
+		constexpr float StandingCmPerSec = 100.0f;
 		constexpr float InboundRangeCm = 15000.0f;
 		constexpr float RollingRangeCm = 6000.0f; // a moving wreck with nothing this close ahead is left to roll
 		constexpr float PathMarginCm = 20.0f;
 		constexpr float FallenZCm = -300.0f;
+		constexpr float ClosedWithinCm = 6000.0f; // of the junction, either way along the road
+		constexpr float LaneMiddleHalfCm = 60.0f;
 
 		/** Half the box's width along a unit axis. */
 		float Reach(const OrientedBox& Box, const Vec3& Axis)
@@ -52,6 +56,45 @@ namespace VDS
 				+ Box.Half.y * std::fabs(Dot(Box.Axis[1], Axis))
 				+ Box.Half.z * std::fabs(Dot(Box.Axis[2], Axis));
 		}
+	}
+
+	namespace
+	{
+		/** Whether the box, seen from above at whatever tilt, overlaps a rectangle on the road. */
+		bool CoversGround(const OrientedBox& Box, float MinX, float MaxX, float MinY, float MaxY)
+		{
+			const float Half[3] = { Box.Half.x, Box.Half.y, Box.Half.z };
+			const float Dx = Box.Centre.x - (MinX + MaxX) * 0.5f;
+			const float Dy = Box.Centre.y - (MinY + MaxY) * 0.5f;
+			const auto Separates = [&](float X, float Y)
+			{
+				float Wide = std::fabs(X) * (MaxX - MinX) * 0.5f + std::fabs(Y) * (MaxY - MinY) * 0.5f;
+				for (int i = 0; i < 3; ++i) Wide += Half[i] * std::fabs(Box.Axis[i].x * X + Box.Axis[i].y * Y);
+				return std::fabs(Dx * X + Dy * Y) >= Wide;
+			};
+			// Separating axis test: the rectangle's sides and the edges of the box's shadow.
+			if (Separates(1.0f, 0.0f) || Separates(0.0f, 1.0f)) return false;
+			for (const Vec3& Axis : Box.Axis)
+			{
+				if (Axis.x * Axis.x + Axis.y * Axis.y > 1e-6f && Separates(-Axis.y, Axis.x)) return false;
+			}
+			return true;
+		}
+	}
+
+	bool IsRoadClosed(const ChallengeVehicle* Vehicles, size_t Count, float JunctionX)
+	{
+		for (const float LaneY : Road::LaneY)
+		{
+			const bool bShut = std::any_of(Vehicles, Vehicles + Count, [=](const ChallengeVehicle& V)
+			{
+				return V.bWreck && V.Box.Centre.z >= FallenZCm && LengthSq(V.Velocity) <= MovingCmPerSec * MovingCmPerSec
+					&& CoversGround(V.Box, JunctionX - ClosedWithinCm, JunctionX + ClosedWithinCm,
+						LaneY - LaneMiddleHalfCm, LaneY + LaneMiddleHalfCm);
+			});
+			if (!bShut) return false;
+		}
+		return true;
 	}
 
 	bool ModeSupportsLayout(ChallengeMode Mode, int Layout)
@@ -103,6 +146,53 @@ namespace VDS
 		// 40% of bronze, to the nearest 5,000.
 		if (Mode == ChallengeMode::PileUp) Out.TargetBonus = std::round(Out.Medals[0] * 0.4 / 5000.0) * 5000.0;
 		return Out;
+	}
+
+	int MedalForScore(const ChallengeSpec& Spec, double Score)
+	{
+		int Medal = 0;
+		while (Medal < 4 && Spec.Medals[Medal] > 0.0 && Score >= Spec.Medals[Medal]) ++Medal;
+		return Medal;
+	}
+
+	float GetWreckRatio(VehicleCategory Category)
+	{
+		constexpr int Count = static_cast<int>(VehicleCategory::Lorry) + 1;
+		static const std::vector<float> Ratios = []
+		{
+			std::vector<float> Out;
+			for (int c = 0; c < Count; ++c)
+			{
+				const VehicleSpec Hit = GetVehicleSpec(static_cast<VehicleCategory>(c));
+				const Vec3 Size = Hit.DimensionsMeters;
+				const Vec3 Points[3] = { { 0.0f, -Size.y * 0.1f, Size.z * 0.5f }, { 0.0f, -Size.y * 0.1f, -Size.z * 0.5f }, { Size.x * 0.5f, 0.0f, Size.z * 0.11f } };
+				const Vec3 Pushes[3] = { { 0.0f, 0.0f, -1.0f }, { 0.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 0.0f } };
+				const float CarKg = GetVehicleSpec(VehicleCategory::Car).MassKg;
+				// The game gives 1.3 times the real push.
+				const float PushNs = 1.3f * CarKg * Hit.MassKg / (CarKg + Hit.MassKg) * (60.0f / 3.6f);
+				constexpr int Contacts = 2; // as the game reports a crash, in more than one push
+				float Sum = 0.0f;
+				for (int Face = 0; Face < 3; ++Face)
+				{
+					DeformationLattice Lattice(static_cast<VehicleCategory>(c), 7, 4, 11);
+					for (int i = 0; i < Contacts; ++i)
+					{
+						ImpactEvent Event;
+						Event.LocalPoint = Points[Face];
+						Event.LocalDirection = Pushes[Face];
+						Event.ImpulseNs = PushNs / Contacts;
+						Event.ContactRadius = 1.15f;
+						Event.TimeSeconds = 1.0f + 0.02f * static_cast<float>(i);
+						Lattice.ApplyImpact(Event);
+					}
+					Sum += Lattice.GetTotalDamageRatio();
+				}
+				Out.push_back(std::clamp(Sum / 3.0f, 0.0001f, 0.05f));
+			}
+			return Out;
+		}();
+		const int Index = static_cast<int>(Category);
+		return Index >= 0 && Index < Count ? Ratios[static_cast<size_t>(Index)] : 0.05f;
 	}
 
 	int SetPieceCost(int Brush)
@@ -239,12 +329,13 @@ namespace VDS
 		const float Added = std::max(0.0f, Damage.AddedRatio);
 		const float Before = Hit.Ratio;
 		Hit.Ratio = std::min(1.0f, Hit.Ratio + Added);
+		const float WreckAt = Damage.WreckRatio > 0.0f ? Damage.WreckRatio : Spec.WreckRatio;
 		if (!bInvolved) return;
 		if (!IsChainLive())
 		{
 			// Wrecked for nothing: it shows that there is a crash, but can't be counted later.
 			Hit.InvolvedRatio += Added;
-			if (Hit.InvolvedRatio < Spec.WreckRatio && Damage.Parts == 0) return;
+			if (Hit.InvolvedRatio < WreckAt && Damage.Parts == 0) return;
 			Hit.bWrecked = true;
 			State = ChallengeState::Live;
 			return;
@@ -268,7 +359,7 @@ namespace VDS
 		}
 
 		Hit.InvolvedRatio += Added;
-		if (Hit.bWrecked || (Hit.InvolvedRatio < Spec.WreckRatio && Damage.Parts == 0)) return;
+		if (Hit.bWrecked || (Hit.InvolvedRatio < WreckAt && Damage.Parts == 0)) return;
 		Hit.bWrecked = true;
 		// Even a vehicle that does not count shows that there is a crash.
 		State = ChallengeState::Live;
@@ -276,7 +367,11 @@ namespace VDS
 		Hit.bCounted = true;
 		++Wrecks;
 		if (Damage.VehicleId == TargetId && Spec.TargetBonus > 0.0) bTargetWrecked = true;
-		if (LastBlastAt >= 0.0f && Elapsed - LastBlastAt <= Spec.BlastWindowSeconds) ++BlastCaught;
+		if (LastBlastAt >= 0.0f && Elapsed - LastBlastAt <= Spec.BlastWindowSeconds)
+		{
+			++BlastCaught;
+			BestBlast = std::max(BestBlast, ++LastBlastCaught);
+		}
 		const bool bMoreAllowed = Spec.MaxBlastsPerRun < 0 || BlastsUsed + BlastsHeld < Spec.MaxBlastsPerRun;
 		if (bMoreAllowed && BlastsHeld < Spec.MaxBlastsHeld && Wrecks % Spec.WrecksPerBlast == 0)
 		{
@@ -317,6 +412,8 @@ namespace VDS
 		const bool bOwnBlast = LastBlastAt >= 0.0f && Elapsed - LastBlastAt < 0.5f;
 		if (LastSpeed >= 0.0f && !bOwnBlast && Speed - LastSpeed > ShoveCmPerSec + EngineCmPerSec2 * DeltaSeconds) ShovedAt = Elapsed;
 		LastSpeed = Speed;
+		if (Speed > SetOffCmPerSec) bSetOff = true;
+		StoodSeconds = bSetOff && Speed < StandingCmPerSec ? StoodSeconds + DeltaSeconds : 0.0f;
 	}
 
 	void ChallengeRun::NoteFreshCar()
@@ -325,6 +422,8 @@ namespace VDS
 		LastSpeed = -1.0f;
 		ShovedAt = -1000.0f;
 		FreshAt = Elapsed;
+		bSetOff = false;
+		StoodSeconds = 0.0f;
 		++FreshCars;
 	}
 
@@ -340,9 +439,10 @@ namespace VDS
 		bInvolved = true;
 	}
 
-	void ChallengeRun::NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards)
+	ContactVerdict ChallengeRun::NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards)
 	{
-		if (!IsRunning()) return;
+		ContactVerdict Out;
+		if (!IsRunning()) return Out;
 		const auto Added = Contacts.try_emplace(VehicleId);
 		Contact& Met = Added.first->second;
 		const bool bNew = Added.second || Elapsed - Met.TouchedAt > ContactGapSeconds;
@@ -350,7 +450,7 @@ namespace VDS
 		if (!bNew)
 		{
 			if (Elapsed <= Met.ShovingUntil) ShovedAt = Elapsed;
-			return;
+			return Out;
 		}
 
 		const float Own = Dot(PlayerVelocity, Towards);
@@ -361,9 +461,11 @@ namespace VDS
 		Met.ShovingUntil = bTheirs ? Elapsed + PushSeconds : -1.0f;
 		const float Speed = std::sqrt(PlayerVelocity.x * PlayerVelocity.x + PlayerVelocity.y * PlayerVelocity.y);
 		const bool bOwn = bTheirs ? Speed >= OwnPathCmPerSec : Own >= OwnHitCmPerSec && Own + Theirs >= OwnHitCmPerSec;
-		if (Met.bHit || !bDriving || !bOwn) return;
+		Out = { true, !Met.bHit && bDriving && bOwn, bDriving, Met.bHit, Own, Theirs, Speed };
+		if (!Out.bCounted) return Out;
 		Met.bHit = true;
 		KeepChain();
+		return Out;
 	}
 
 	void ChallengeRun::TrackRoadVehicle(uint32_t VehicleId, float PastJunctionCm, bool bYielded)
@@ -388,6 +490,7 @@ namespace VDS
 	{
 		if (Spec.Mode != ChallengeMode::Roadblock || State != ChallengeState::Live
 			|| GetEscapeCountdown() > 0.0f || IsWreck(VehicleId, bYielded)) return;
+		QuietSeconds = 0.0f;
 		if (++Escapes >= Spec.EscapesAllowed) Finish(ChallengeEnd::Escapes);
 	}
 
@@ -397,6 +500,7 @@ namespace VDS
 		--BlastsHeld;
 		++BlastsUsed;
 		LastBlastAt = Elapsed;
+		LastBlastCaught = 0;
 		KeepChain();
 		QuietSeconds = 0.0f;
 		return true;
@@ -407,6 +511,11 @@ namespace VDS
 		if (!IsRunning() || DeltaSeconds <= 0.0f) return;
 		Elapsed += DeltaSeconds;
 		QuietSeconds += DeltaSeconds;
+		if (Spec.ChainSeconds > 0.0f)
+		{
+			ChainSpell = IsChainLive() ? ChainSpell + DeltaSeconds : 0.0f;
+			BestChainSeconds = std::max(BestChainSeconds, ChainSpell);
+		}
 		const bool bSettled = QuietSeconds >= Spec.SettleSeconds && !Facts.bDamagedMoving && !Facts.bTrafficInbound;
 
 		if (Spec.DriveSeconds > 0.0f)
@@ -437,12 +546,14 @@ namespace VDS
 			return;
 		}
 		LiveElapsed += DeltaSeconds;
+		// Traffic that queues or creeps past can look inbound for ever. At 70 km/h it covers the whole range in this time.
+		const bool bQuiet = QuietSeconds >= Spec.QuietEndSeconds && StoodSeconds >= Spec.QuietEndSeconds && !Facts.bDamagedMoving;
 		if (Spec.Mode == ChallengeMode::Roadblock)
 		{
 			// Traffic still to come keeps the run open; once none is left the crash is allowed to finish.
-			if (!Facts.bMovingTrafficLeft && bSettled) Finish(ChallengeEnd::NoTraffic);
+			if (bQuiet || (!Facts.bMovingTrafficLeft && bSettled)) Finish(ChallengeEnd::NoTraffic);
 		}
-		else if (bSettled)
+		else if (bSettled || bQuiet)
 		{
 			Finish(ChallengeEnd::Settled);
 		}
@@ -494,10 +605,7 @@ namespace VDS
 	ChallengeMedal ChallengeRun::GetMedal() const
 	{
 		if (EndReason == ChallengeEnd::NoCrash) return ChallengeMedal::None;
-		int Medal = 0;
-		const double Score = GetScore();
-		while (Medal < 4 && Spec.Medals[Medal] > 0.0 && Score >= Spec.Medals[Medal]) ++Medal;
-		return static_cast<ChallengeMedal>(Medal);
+		return static_cast<ChallengeMedal>(MedalForScore(Spec, GetScore()));
 	}
 
 	double ChallengeRun::GetToNextMedal() const

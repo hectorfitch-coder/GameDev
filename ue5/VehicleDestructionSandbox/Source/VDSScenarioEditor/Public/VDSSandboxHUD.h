@@ -4,6 +4,8 @@
 #include "GameFramework/HUD.h"
 #include "VDSSandboxHUD.generated.h"
 
+class AVDSSandboxPlayerController;
+class SVDSDriveHud;
 class UFont;
 
 /** A line of HUD text with its measured size. */
@@ -18,8 +20,8 @@ struct FVDSHudRow
 using FVDSHudRows = TArray<FVDSHudRow, TInlineAllocator<16>>;
 
 /**
- * Zero-dependency Canvas HUD for Pileup Lab displaying live phase, speed,
- * camera/weather/slow-mo state, fictional property-damage scoring, and keybind hints.
+ * What is on screen outside the menus. While driving that is SVDSDriveHud, and the marked vehicle's pointer drawn on the
+ * Canvas; staging is drawn on the Canvas.
  */
 UCLASS()
 class VDSSCENARIOEDITOR_API AVDSSandboxHUD : public AHUD
@@ -29,7 +31,16 @@ class VDSSCENARIOEDITOR_API AVDSSandboxHUD : public AHUD
 public:
 	virtual void DrawHUD() override;
 
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 private:
+	/** The staging panels, laid out at 1280x720 and scaled by S. */
+	void DrawStaging(const AVDSSandboxPlayerController& PC, float S);
+
+	TSharedPtr<SVDSDriveHud> DriveHud;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UFont> BodyFont;
 
@@ -45,10 +56,8 @@ private:
 	FVDSHudRows DamageRows;
 	FVDSHudRows InjuryRows;
 	FVDSHudRows BannerRows;
-	FVDSHudRows ResultRows;
 	FVDSHudRows BarRows;
 	FVDSHudRows FpsRows;
-	FLinearColor BannerBack = FLinearColor::Black;
 	double RowsBuiltAt = 0.0;
 	uint32 RowsPhase = 0;
 	FVector2f RowsScreen = FVector2f::ZeroVector;

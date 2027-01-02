@@ -1,5 +1,19 @@
 # Changelog
 
+## 2027-01-01 — Menu screens
+
+- The M1 has no footways, so 14 people now wait in pairs on its near hard shoulder, as if broken down (`UK::WaitingX`, off with People near the road).
+- Everything but driving is now chosen in menus (`docs/menus.md`): first start, title, job board, setup, build, results, pause, options and codes to beat, all in one widget (`SVDSGameMenu`), by mouse, keys or pad. The old menu is kept for Graphics, Controls and Credits.
+- The keys that changed settings are gone. `-VDSMenu=<screen>` opens one screen; `-VDSMenuShots` saves a picture of each to `Saved/MenuShots` and quits.
+- Gore is saved as off, low or full, and volumes are saved where the game has them. Menus have music and sounds.
+- Not yet compiled in Unreal. The native tests pass.
+
+## Music, volume settings and the hush before impact (test 7)
+
+- Console variables `vds.VolumeMaster`, `VolumeEffects`, `VolumeMusic` and `VolumeInterface` (0 to 1, heard squared), applied to every sound.
+- `UVDSMusicSubsystem`: menu, driving and results music once `SetScreen` is called; music and the player's engine, road and wind hush just before an impact; no music over a crash. The rules are `VDS::MusicDirector`, with core tests.
+- `import_crash_fx.py` imports the tracks listed in `sources/music/MUSIC.json` as streamed, looping waves. The 12 tracks are CC0 loops by Abstraction (Tallbeard Studios).
+
 ## 2026-12-30 — Initial Foundation, UE 5.9 Scaffold, Native Core Verification & Browser Feasibility
 
 - Assessed local machine (`ASUS Vivobook S 14 S3407QA`, Windows 11 ARM64, Snapdragon X, Adreno X1-45 `128 MB` dedicated VRAM, `15.6 GB` RAM, `495.1 GB` free `C:`) against **Unreal Engine 5.9** requirements; documented exact blockers in `docs/environment-blockers.md` without substituting engines.
@@ -385,8 +399,10 @@
 
 - **Sound:** 70 new sounds from CC0 Freesound recordings and synthesis, built by `tools/assets/crash_fx`. Crashes are layered, fall off with distance and share a limited number of voices. Concrete, bending metal, wind, traffic and far crashes have their own sounds. Passing cars shift in pitch as they go by and are heard on their tyres. After a crash, steam hisses, hot metal ticks and now and then a horn sticks. The engine, road and wind come up over 0.4 s instead of starting with a click. A limiter keeps the whole mix from distorting.
 - **Effects:** smoke, flames and explosions use CC0 Unity Labs flipbooks. Sparks, fragments and marks use fixed buffers, and at most 150 loose pieces move at once. Far effects are thinned.
-- **Feel:** hits shake every camera and rumble the gamepad by their force.
+- **Feel:** hits shake every camera and rumble the gamepad by their force. The view widens a little with speed.
+- **After a crash:** fragments stay on the road until the scene is reset, wrecks steam and smoke less after a while, and dragging metal sparks where it touches the ground. Sliding traffic near the camera smokes. Explosions leave a scorch mark, small fires and a rising column of smoke, and a car burning where it stands scorches the road under it. Oil and coolant lie as ragged wet patches that reflect the sky and lamps (`M_VDS_WetPatch`).
 - **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit] [record]` shows, pictures and times every effect and can record its sound, and `VDS.RecordAudio <seconds> <name>` records the sound.
+- **Checked on the laptop (DX11, low settings):** the effects test, a showcase crash and recorded play ran without errors or clipping. Effects cost 0.06 to 0.44 ms a frame, and puddles nothing measurable. Not checked: DX12, an RTX card, puddles from a real leak, and whether steam is loud enough beside the engine.
 
 ## 2027-01-01 (Traffic on the far carriageway; not compiled in Unreal yet)
 
@@ -418,3 +434,99 @@
 - Parked traffic (3 of 3), Rush Hour and both play launchers passed on the published package. Layouts, the other modes, effects, sound, and saving and loading passed on an earlier package of this build only. Not tried on an RTX card.
 - **A faulty package was caught before release:** the destructible SUV showed no damage, because one file had been compiled against another version of the SUV plugin. `Build-DLSS.ps1` now compares the plugin's contents with the last build, compiles it again when they differ, and stops if the log does not show it.
 - `Test-Build.ps1` now fails a crash where the player's car shows no damage, or where the damage value is more than 30% below the baseline's.
+
+## 2027-01-01 (Medals in the menu, a goal line, and cheaper towers)
+
+- The Game setup page shows the mode's goal, your best score, the next medal and the medals you have won. The goal also shows on screen before a run.
+- Roadside drums stand upright; they lay on their sides before. Footways and bridge decks are concrete.
+- A test driver for Rush Hour that goes after traffic and takes a fresh car when it can.
+- `vds.CityTrim` (default 3), on DirectX 11 only, leaves out tower walls that face away from the road and draws the second row of towers as plain boxes. Parked at the T-Bone start on a laptop, shadows off: 32.1 ms without, 30.7 with the first part, 26 to 27 with both. `vds.CityTrim 1` brings the second row back.
+- Compiled, and all 21 layouts passed, at `60e5d93`; the last change to the towers compiled and passed them again at `566a65b`, with the second row still in full by default. Not tried on an RTX card.
+
+## 2027-01-01 (Combined build 4, published as `dlss-suv-test-5`)
+
+- Merged the newest sound and effects work (`1de0cc9`) and game mode work (`b0f9cdc`) into combined build 3, with SUV plugin 31i, and published [`dlss-suv-test-5`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-5), tagged at `5b1ccc0`.
+- **Airbags:** the destructible SUV's front airbags deflate after a crash. The side curtain ones still block part of the view.
+- **Laptop crash tests** (DX11, low settings, TAA, DLSS off), two of each, in turn with build 3. Average frame, build 3 then build 4: SUV outside with nitro 46.0 and 38.6 ms, without 39.7 and 33.5; SUV seat with nitro 37.2 and 34.8, without 38.7 and 32.8; ordinary car 52.0 and 37.5. The slowest single frames were 129 to 393 ms.
+- **31i against the plugin in build 3,** ten crashes each: 33 parts lost against 32, and frame times level. Ten are too few to rule out a small difference.
+- All 21 layouts, the four modes, saving and loading, effects with sound, a crash recording, parked traffic (3 of 3) and both play launchers passed on the published package. Not tried on an RTX card.
+- New tests: `-VDSReleaseAfterHit` lets go of the throttle 0.3 s after the first damage (`Test-Build.ps1 -ReleaseAfterHit`), and each lost part's log line names the vehicles touching it.
+
+## 2027-01-01 (Twelve graphics effects with quality levels)
+
+- **Sky:** photographed skies for noon, golden hour, dusk, midnight and overcast weather (Poly Haven, CC0), lined up with the game's sun. The computed sky can still be chosen.
+- **Surfaces:** procedural wear and grime, occlusion maps, a close-up layer on the road, puddles when it rains, and skin that scatters light.
+- **Light and picture:** softer shadows, light beams in the air, a colour grade for each time of day and weather, and adjustable motion blur.
+- **Rain:** falling drops, splashes, tyre spray and an optional mirror for puddles.
+- **Quality levels:** every effect follows a row in the graphics menu: see [graphics-effects.md](graphics-effects.md).
+- **First measurements** on the laptop (DX11, so without Lumen), before the quality levels: 1 to 3 ms a frame for everything but the mirror, which took rain from 58.6 to 113.9 ms. It is off by default. Not tried on an RTX card.
+
+## 2027-01-01 (Twelve graphics effects: laptop test with test 5 merged in)
+
+- Tested at `145b888` on the laptop (DX11, 1280 x 720 at 75%), run from the project, not packaged. SUV plugin 31i.
+- New look against old, average frame: golden hour 52.8 / 51.6 ms, noon 52.2 / 52.3, dusk 59.5 / 57.8, midnight 58.7 / 57.3, rain at dusk 60.8 / 58.5.
+- Rain with effects High 58.4 ms, Medium 50.3, Low 45.3. Puddle mirror High 111.5 ms, Medium 86.5, Low 71.5; it is off by default.
+- Dusk and midnight skies tuned, and the dusk sun keeps its height. Near-road brightness is within 20% of the old look at golden hour, noon and dusk, and slightly over at midnight (27 against 22).
+- All 21 road layouts pass. The Motion blur, Colour grade, Sky and Puddle mirror rows step, save and reset.
+
+## 2027-01-01 (Motorway traffic that keeps coming; not compiled in Unreal yet)
+
+- In free play on Highway Pile-up and Rush-Hour Gridlock, traffic keeps coming past the player. It keeps its distance, changes lane round a crash, and queues when the road is blocked. About one in seven brakes too late and joins the crash. The lower the View distance setting, the fewer come.
+- Vehicles far behind are used again, so the number on the road hardly grows. `vds.HighwayTraffic 0` switches it off.
+- `-VDSTrafficTest=<layout>,<driver>,<seconds>` measures it, without and with, in turn.
+- Rush Hour's own traffic is unchanged: old and new planner agree on 300,000 random situations.
+
+## 2027-01-01 (Crash effects drawn in marker, spray paint or chalk)
+
+- **Crash effects** in the Graphics menu (`vds.CrashStyle`, saved as `CrashStyle`): Realistic (default), Marker, Spray Paint, Chalk and Tape. Marker and Spray Paint replace smoke, fire, explosions and sparks. Chalk and Tape replaces only the sparks, and outlines wrecks at rest with how far they slid. All three add impact bursts labelled with the change of speed. Blood stays realistic.
+- The shapes are an engine-free core (`Core/DrawnEffects`, 16 tests). `UVDSDrawnFX` draws them as one mesh with one material, `M_VDS_Drawn`, built by `tools/assets/crash_fx/build_drawn_material.py`. Without that material the effects stay realistic.
+- Seen in the game on 2 January (DX11, laptop) at `03e3f3a`. In the same crash the game thread took up to 0.20 ms more than Realistic, and whole frames 3.2% at most, which is about the size of the noise.
+- Since then: bursts move towards the camera, as Niagara's Camera Offset does, so the road no longer cuts them off. Explosions are clusters of separate puffs that turn from fire to soot. The speed has a dark edge and stands above the burst. Chalk outlines appear while wrecks still creep, follow them, go when the wreck is removed, and leave out the player's own car. Seen in the game at 5b82e6e.
+- Seen in the game at a79fc20: explosions stand on the ground, one number at a time (the hardest hit's) on a dark plate, smoke thins out near the camera, chalk outlines round wrecks, and an engine fire and a side hit from the driver's seat. Spray paint added 0.11 ms to the game thread. `-VDSSpeedTestView=driver`, `fire` or `side` with `-VDSSpeedTestStyles` shows the crash from there.
+- Afterglow's shaded road is brown instead of purple (seen at 07dc19a).
+- Not yet compiled or seen: a wreck is outlined once it is below 15 cm/s, or after 2 seconds below 60 cm/s. Before, some were marked while still sliding and then marked again.
+
+## 2027-01-01 (More gore, on three levels)
+
+- `vds.Gore`: 0 no blood, 1 blood (still the default), 2 more of it, and limbs come off, more easily than before. The same blow does the same injury at every level, though at 2 a body that has lost a limb can fall differently. Options in the menus offers all three.
+- Bursts of drops that land and leave marks, ground marks from a sheet of 16 shapes, stains on cars, walls, clothing and drivers, tyre prints through pools, spurting stumps, bleeding limbs, some movement after landing, and a body-hit sound.
+- Strikes also throw clots that leave large marks, a person held up on a car or barrier bleeds onto the road below, and pools spread fast at first. Stains on cars are larger at Full.
+- Stains no longer stretch into bars over an edge, such as the top of a barrier, and pools mirror less of the sky, which made them look purple at dusk.
+- A body held up by a car falls when that car moves away. Before, it stayed in the air.
+- Flames fade out close to the camera, and the light of a fire dims, because it casts no shadow and would light the dashboard through the bodywork.
+- `VDS.GoreTest [quit]` shows the shapes, both levels, two people struck and two stains on the car, with pictures and frame times, and the pool nearest to each person from above. It then times one view with gore off and full in turn, for the game thread, render thread and card.
+- Blood stains are a fixed set made before play and used again, and the cut ends of limbs are loaded beforehand, so a hit makes no material and loads nothing.
+- Sparks are fewer and thinner. A square hit throws 5 at most instead of up to 48, a fast slide up to 18, and metal that scrapes the road still throws the most. They fly along the way the metal slid, and stay hair-thin close to the camera.
+- Native core tests, the importer test and the sound test pass. The C++ has not been compiled or run in Unreal. Run `import_crash_fx.py` in the editor to make the new sound, texture and materials.
+
+## 2027-01-02 (The M1 road: first run on the laptop)
+
+- Compiled at `2916138` and imported every Poly Haven and Fab piece. Run from the project in DX11 at 1280 x 720, 75%, TAA; not packaged, and not tried on an RTX card.
+- **Import fixes:** meshes now go straight into `Content/UKMotorway`, not into folders of their own, and `split_gltf.py` handles models stored at any angle, such as Poly Haven's shrubs.
+- **Layout check:** 21 of 21 pass with `vds.UKMotorway` at 1 and at 0.
+- **Speed,** parked view along the road at Low settings, in turn twice: M1 16.2 and 16.2 ms a frame with 627 draw calls, older city road 44.4 and 44.4 ms with 921.
+- The M1 is drawn at both ends and in the middle. Switching to 0 in the running game and restarting the layout brings the city road back whole.
+- Faults seen are in [open-questions.md](open-questions.md).
+
+## 2027-01-02 (The M1 road: second run, with the new grass, concrete and cracks)
+
+- Compiled at `328d307` and imported again in full, with `M_UK_Grass_Ground`, `M_UK_Concrete` and `T_UK_Crack_Opacity`. DX11, 1280 x 720, 75%, TAA, every quality level at Low. Not packaged, and not tried on an RTX card.
+- **Fixed:** the grass and hills are green (about 82, 104, 52 in sRGB; they were 138, 115, 24), concrete in the sun is grey, and the cracks show at Low Effects. What is left is in [open-questions.md](open-questions.md).
+- **Layout check:** 21 of 21 pass with `vds.UKMotorway` at 1 and at 0.
+- **Speed, one run each, average (worst) ms a frame and draw calls:** 30 cars standing: M1 19.0 (29), 1312 calls; older city road 44.7 (75), 1974. Crash into them: M1 26.9 (174), 1529; city road 33.4 (158), 1933. About a minute of Rush Hour at the T-junction with the `human` test driver, seed 3: M1 29.5 (215), 823; city road 29.9 (349), 1014. The crashes and drives don't play out the same each time.
+- **Correction to the first run:** its "Low" speed figures were not at Low. View distance, global illumination, reflections, textures, effects and shading were at Medium, and foliage at its highest, from a settings file that uncooked projects share. See [handover.md](handover.md).
+
+## 2027-01-01 (Launchers check the Visual C++ version; not packaged yet)
+
+- `dlss-suv-test-5` did not start on a fresh Windows PC with an RTX card: it needs the Microsoft Visual C++ Redistributable 14.50.35719 or later. Version 14.44 was too old and 14.52 worked.
+- `Play-Pileup-Lab-DLSS.bat` now checks the version first. If it is missing or older, it says what is needed, what it found and where to get it, then waits for a key. The Safe launcher and `Speed-Test.bat` use the same check. If the version can't be read, it warns and starts the game.
+- `Test-VcCheck.ps1` tries the check on made-up versions. Microsoft's installer is not in the package, because its licence isn't settled.
+- `tools/dlss/RELEASE-NOTES-TEMPLATE.md` holds the lasting parts of the release notes.
+- The `dlss-suv-test-5` release page now gives the requirement and Microsoft's link. Its files are unchanged.
+
+## 2027-01-01 (Terms for players; not packaged yet)
+
+- `PLAYER-TERMS.txt` goes in the top folder of the DLSS download. `Build-DLSS.ps1` stops if it is missing. The release notes template refers to it.
+- The Unreal Engine credit uses Epic's exact wording with the year 2027, in the game and in `THIRD-PARTY-NOTICES.txt`. The credits no longer list Substrate Materials, which the game does not contain. The game needs compiling for this.
+- The DLSS build gets a start-up picture with the game's name, NVIDIA's logo and a short notice. `tools/dlss/Make-Splash.ps1` draws it during packaging, which stops if it is missing.
+- `docs/dependencies-and-licenses.md` lists the MetaHuman parts.

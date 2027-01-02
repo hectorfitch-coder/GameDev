@@ -2,6 +2,7 @@
 
 #include "VDSPlayerSettings.h"
 #include "VDSSpeedTest.h"
+#include "Core/JobRules.h"
 #include "ComponentRecreateRenderStateContext.h"
 #include "Engine/Engine.h"
 #include "Engine/GameEngine.h"
@@ -9,9 +10,13 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformProcess.h"
 #include "HAL/PlatformProperties.h"
+#include "Misc/App.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreDelegates.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "RenderUtils.h"
 #include "RHIGlobals.h"
 #include "UnrealClient.h"
@@ -51,18 +56,131 @@ UVDSPlayerSettings* UVDSPlayerSettings::Get()
 	{
 		bLoaded = true;
 		Settings->LoadConfig(nullptr, *GGameUserSettingsIni);
+		if (Settings->GoreLevel < 0) Settings->GoreLevel = Settings->bGore ? 1 : 0;
+		Settings->LoadKept();
 	}
 	return Settings;
+}
+
+namespace VDSKept
+{
+	FString GetPath()
+	{
+		return FPaths::Combine(FPlatformProcess::UserSettingsDir(), TEXT("PileupLab"), TEXT("progress.txt"));
+	}
+
+	FString GetKey(int32 Job)
+	{
+		const VDS::Job& Of = VDS::GetJob(Job);
+		return FString::Printf(TEXT("%d:%d="), static_cast<int32>(Of.Mode), Of.Layout);
+	}
+
+	double Find(const TArray<FString>& Entries, const FString& Key)
+	{
+		const FString* Entry = Entries.FindByPredicate([&Key](const FString& Each) { return Each.StartsWith(Key); });
+		return Entry ? FCString::Atod(*Entry->RightChop(Key.Len())) : 0.0;
+	}
+
+	void Put(TArray<FString>& Entries, const FString& Key, double Value)
+	{
+		Entries.RemoveAll([&Key](const FString& Each) { return Each.StartsWith(Key); });
+		Entries.Add(Key + FString::Printf(TEXT("%.0f"), Value));
+	}
+
+	bool Read(VDS::Progress& Out)
+	{
+		FString Text;
+		return FPaths::FileExists(GetPath()) && FFileHelper::LoadFileToString(Text, *GetPath()) && VDS::ReadProgress(TCHAR_TO_ANSI(*Text), Out);
+	}
+}
+
+void UVDSPlayerSettings::LoadKept()
+{
+	VDS::Progress Kept;
+	if (FApp::IsUnattended() || !VDSKept::Read(Kept)) return;
+	for (int32 i = 0; i < VDS::JobCount; ++i)
+	{
+		const FString Key = VDSKept::GetKey(i);
+		if (Kept.Best[i] > VDSKept::Find(BestScores, Key)) VDSKept::Put(BestScores, Key, Kept.Best[i]);
+		const int32 Here = static_cast<int32>(VDSKept::Find(JobAims, Key));
+		if ((Kept.Aims[i] & ~Here) != 0) VDSKept::Put(JobAims, Key, Here | Kept.Aims[i]);
+	}
+	if (!bGoreAsked && Kept.Gore >= 0)
+	{
+		GoreLevel = Kept.Gore;
+		bGoreAsked = true;
+		bCalmMenus = Kept.bCalmMenus;
+	}
+}
+
+void UVDSPlayerSettings::SaveKept() const
+{
+	if (FApp::IsUnattended()) return;
+	// Another copy of the game may have added to the file since it was read.
+	VDS::Progress Kept;
+	if (VDSKept::Read(Kept) && Kept.Rules > VDS::JobRulesVersion) return; // a newer game's
+	for (int32 i = 0; i < VDS::JobCount; ++i)
+	{
+		const FString Key = VDSKept::GetKey(i);
+		Kept.Best[i] = FMath::Max(Kept.Best[i], VDSKept::Find(BestScores, Key));
+		Kept.Aims[i] |= static_cast<int32>(VDSKept::Find(JobAims, Key));
+	}
+	if (bGoreAsked && (bKeepChoices || Kept.Gore < 0))
+	{
+		Kept.Gore = GoreLevel;
+		Kept.bCalmMenus = bCalmMenus;
+	}
+	FFileHelper::SaveStringToFile(FString(VDS::WriteProgress(Kept).c_str()), *VDSKept::GetPath());
+}
+
+const TCHAR* UVDSPlayerSettings::GetVolumeCVar(int32 Index)
+{
+	static const TCHAR* const Names[VolumeCount] = {
+		TEXT("vds.VolumeMaster"), TEXT("vds.VolumeEffects"), TEXT("vds.VolumeMusic"), TEXT("vds.VolumeInterface") };
+	return Names[FMath::Clamp(Index, 0, VolumeCount - 1)];
+}
+
+float& UVDSPlayerSettings::VolumeSetting(int32 Index)
+{
+	switch (Index)
+	{
+	case 1: return VolumeEffects;
+	case 2: return VolumeMusic;
+	case 3: return VolumeInterface;
+	default: return VolumeMaster;
+	}
 }
 
 void UVDSPlayerSettings::ApplyGameplayCvars() const
 {
 	// The speed test measures what the launcher set, not this player's saved choices.
-	if (!bGameplayChosen || UVDSSpeedTestSubsystem::IsRequested()) return;
-	if (IConsoleVariable* Gore = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.Gore")))
+	if (UVDSSpeedTestSubsystem::IsRequested()) return;
+	if (bLookChosen)
 	{
-		Gore->Set(bGore ? 1 : 0, ECVF_SetByGameSetting);
+		auto Choose = [](const TCHAR* Name, float Value)
+		{
+			if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(Name)) CVar->Set(Value, ECVF_SetByGameSetting);
+		};
+		Choose(TEXT("vds.MotionBlur"), FMath::Clamp(MotionBlur, 0.0f, 1.0f));
+		Choose(TEXT("vds.ColourGrade"), FMath::Clamp(ColourGrade, 0.0f, 1.0f));
+		Choose(TEXT("vds.HDRISky"), bPhotographedSky ? 1.0f : 0.0f);
+		Choose(TEXT("vds.Style"), bVibrantColours ? 1.0f : 0.0f);
+		Choose(TEXT("vds.CrashStyle"), static_cast<float>(FMath::Clamp(CrashStyle, 0, 3)));
+		Choose(TEXT("vds.UKMotorway"), bMotorwayRoad ? 1.0f : 0.0f);
+		Choose(TEXT("vds.PlanarReflections"), static_cast<float>(FMath::Clamp(PuddleMirror, 0, 3)));
 	}
+	const float Volumes[VolumeCount] = { VolumeMaster, VolumeEffects, VolumeMusic, VolumeInterface };
+	for (int32 i = 0; i < VolumeCount; ++i)
+	{
+		IConsoleVariable* Volume = IConsoleManager::Get().FindConsoleVariable(GetVolumeCVar(i));
+		if (Volume && Volumes[i] >= 0.0f) Volume->Set(FMath::Min(Volumes[i], 1.0f), ECVF_SetByGameSetting);
+	}
+	IConsoleVariable* Gore = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.Gore"));
+	if (Gore && (bGoreAsked || bGameplayChosen))
+	{
+		Gore->Set(FMath::Clamp(GoreLevel, 0, 2), ECVF_SetByGameSetting);
+	}
+	if (!bGameplayChosen) return;
 	if (IConsoleVariable* People = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.RoadPeople")))
 	{
 		People->Set(FMath::Clamp(RoadPeople, 0, 2), ECVF_SetByGameSetting);
@@ -75,13 +193,13 @@ namespace
 
 	const VDSGraphics::FGroup GroupTable[] = {
 		{ &FLevels::ViewDistanceQuality, TEXT("ViewDistanceQuality"), TEXT("View distance"), TEXT("How far away objects are drawn") },
-		{ &FLevels::ShadowQuality, TEXT("ShadowQuality"), TEXT("Shadows"), TEXT("Shadow detail and volumetric fog") },
+		{ &FLevels::ShadowQuality, TEXT("ShadowQuality"), TEXT("Shadows"), TEXT("Shadow detail and softness, and beams of light in fog") },
 		{ &FLevels::GlobalIlluminationQuality, TEXT("GlobalIlluminationQuality"), TEXT("Global illumination"), TEXT("Bounced light") },
 		{ &FLevels::ReflectionQuality, TEXT("ReflectionQuality"), TEXT("Reflections"), TEXT("Reflections on paint, glass and wet road") },
 		{ &FLevels::AntiAliasingQuality, TEXT("AntiAliasingQuality"), TEXT("Anti-aliasing"), TEXT("Smooths jagged edges") },
-		{ &FLevels::TextureQuality, TEXT("TextureQuality"), TEXT("Textures"), TEXT("Texture memory and filtering") },
-		{ &FLevels::EffectsQuality, TEXT("EffectsQuality"), TEXT("Effects"), TEXT("Particles, materials and clouds") },
-		{ &FLevels::PostProcessQuality, TEXT("PostProcessQuality"), TEXT("Post-processing"), TEXT("Bloom, motion blur and depth of field") },
+		{ &FLevels::TextureQuality, TEXT("TextureQuality"), TEXT("Textures"), TEXT("Sharpness of every surface and of the photographed sky") },
+		{ &FLevels::EffectsQuality, TEXT("EffectsQuality"), TEXT("Effects"), TEXT("Sparks, smoke, rain, puddles, skin, surface detail and clouds") },
+		{ &FLevels::PostProcessQuality, TEXT("PostProcessQuality"), TEXT("Post-processing"), TEXT("Motion blur, bloom, sun shafts and contact shading") },
 		{ &FLevels::ShadingQuality, TEXT("ShadingQuality"), TEXT("Shading"), TEXT("Small effect: hair and brushed metal") },
 		{ &FLevels::FoliageQuality, TEXT("FoliageQuality"), nullptr, nullptr },
 		{ &FLevels::LandscapeQuality, TEXT("LandscapeQuality"), nullptr, nullptr },
@@ -117,6 +235,9 @@ namespace
 	// TOptional: FQualityLevels must not be constructed during static initialisation.
 	TOptional<FBaseline> Baseline;
 
+	/** What BeforeFirstFrame changed, and the values to put back. */
+	TArray<TPair<IConsoleVariable*, FString>> FirstFrameValues;
+
 	bool bDisplayPending = false;
 	bool bPendingIsReset = false;
 	FIntPoint PreviousResolution;
@@ -131,6 +252,14 @@ namespace
 	bool SetFromConsole(const IConsoleVariable* CVar)
 	{
 		return CVar && (static_cast<uint32>(CVar->GetFlags()) & static_cast<uint32>(ECVF_SetByMask)) == static_cast<uint32>(ECVF_SetByConsole);
+	}
+
+	/** The level the low-spec launcher uses. */
+	int32 GetLowLevel(const VDSGraphics::FGroup& Group)
+	{
+		const bool bCostly = Group.Level == &FLevels::ShadowQuality || Group.Level == &FLevels::AntiAliasingQuality
+			|| Group.Level == &FLevels::EffectsQuality || Group.Level == &FLevels::PostProcessQuality;
+		return bCostly ? 0 : 1;
 	}
 
 	/** TAA at the two lowest levels. The project's default, TSR, took most of each frame on a laptop's graphics chip. */
@@ -279,6 +408,16 @@ namespace
 		RestorePreviousWindow(false);
 	}
 
+	/** The player's own choices were loaded before the launch values could be noted, so these go back to the game's defaults. */
+	void ResetLook(UVDSPlayerSettings& Settings)
+	{
+		for (const TCHAR* Name : { TEXT("vds.MotionBlur"), TEXT("vds.ColourGrade"), TEXT("vds.HDRISky"), TEXT("vds.Style"), TEXT("vds.CrashStyle"), TEXT("vds.UKMotorway"), TEXT("vds.PlanarReflections") })
+		{
+			if (IConsoleVariable* CVar = FindCVar(Name)) CVar->Set(*CVar->GetDefaultValue(), ECVF_SetByConsole);
+		}
+		Settings.bLookChosen = false; // the saved values are ignored from here on
+	}
+
 	void CaptureBaseline()
 	{
 		if (Baseline.IsSet()) return;
@@ -335,6 +474,54 @@ namespace
 		}
 		Baseline = Captured;
 	}
+
+	/**
+	 * Lower defaults for graphics without ray tracing, where the engine's default, Epic, is too heavy. They are the
+	 * low-spec launcher's levels. What a launch script set stays as it is.
+	 */
+	void LowerDefaults()
+	{
+		if (GIsEditor || GRHISupportsRayTracing) return;
+		FBaseline Lowered = *Baseline;
+		for (const VDSGraphics::FGroup& Group : GroupTable)
+		{
+			if (!SetFromConsole(FindCVar(*FString::Printf(TEXT("sg.%s"), Group.Name))))
+			{
+				Lowered.State.Levels.*Group.Level = GetLowLevel(Group);
+			}
+		}
+		if (!SetFromConsole(FindCVar(TEXT("r.ScreenPercentage")))) Lowered.State.ScreenPercentage = 75.0f;
+
+		bool bFromScript[UE_ARRAY_COUNT(Overrides)];
+		for (int32 i = 0; i < UE_ARRAY_COUNT(Overrides); ++i)
+		{
+			bFromScript[i] = SetFromConsole(FindCVar(Overrides[i].CVar));
+		}
+		// Applied while the old baseline is in place, so that the overrides take the values of the new levels.
+		ApplyQuality(Lowered.State);
+		for (int32 i = 0; i < UE_ARRAY_COUNT(Overrides); ++i)
+		{
+			IConsoleVariable* CVar = FindCVar(Overrides[i].CVar);
+			if (!CVar) continue;
+			if (bFromScript[i]) CVar->Set(Baseline->OverrideValues[i], ECVF_SetByConsole);
+			Lowered.OverrideValues[i] = CVar->GetInt();
+		}
+		Baseline = Lowered;
+	}
+
+	/**
+	 * Textures in use load in full and stay, in place of streaming their detail in and out. On a laptop without ray
+	 * tracing, streaming let go of over 1 GB during the first crash and held one frame for 170 to 250 ms. This ignores
+	 * r.Streaming.PoolSize, so cards with ray tracing, which run much higher settings, keep streaming until measured.
+	 * In DX11 no card has ray tracing, so there it is on for all of them.
+	 */
+	void LoadUsedTexturesFully()
+	{
+		if (GIsEditor || GRHISupportsRayTracing) return;
+		IConsoleVariable* CVar = FindCVar(TEXT("r.Streaming.FullyLoadUsedTextures"));
+		if (CVar && !SetFromConsole(CVar)) CVar->Set(1, ECVF_SetByGameSetting); // an ini, a device profile or -dpcvars wins
+		UE_LOG(LogTemp, Log, TEXT("VDS: used textures load in full: %d"), CVar ? CVar->GetInt() : -1);
+	}
 }
 
 namespace VDSGraphics
@@ -379,9 +566,44 @@ namespace VDSGraphics
 		return SameQuality(A, B) && SameWindow(A, B) && A.bVSync == B.bVSync && FMath::IsNearlyEqual(A.FrameLimit, B.FrameLimit, 0.5f);
 	}
 
+	void BeforeFirstFrame()
+	{
+		if (Baseline.IsSet() || FirstFrameValues.Num() > 0 || GIsEditor || GRHISupportsRayTracing) return;
+		const auto Lower = [](const FString& Name, const TCHAR* Value)
+		{
+			IConsoleVariable* CVar = FindCVar(*Name);
+			if (CVar && !SetFromConsole(CVar))
+			{
+				FirstFrameValues.Emplace(CVar, CVar->GetString());
+				CVar->Set(Value, ECVF_SetByCode); // below the priority of -ExecCmds, which has not run yet
+			}
+		};
+		for (const FGroup& Group : GroupTable)
+		{
+			Lower(FString::Printf(TEXT("sg.%s"), Group.Name), *FString::FromInt(GetLowLevel(Group)));
+		}
+		Lower(TEXT("r.VolumetricFog"), TEXT("0"));
+		Lower(TEXT("r.VolumetricCloud"), TEXT("0"));
+		Lower(TEXT("r.AntiAliasingMethod"), TEXT("2"));
+		Lower(TEXT("r.ScreenPercentage"), TEXT("75"));
+	}
+
 	void StartUp(bool bShowcase)
 	{
+		for (const TPair<IConsoleVariable*, FString>& Changed : FirstFrameValues)
+		{
+			if (!SetFromConsole(Changed.Key)) Changed.Key->Set(*Changed.Value, ECVF_SetByCode);
+		}
+		FirstFrameValues.Reset();
+
+		const bool bFirst = !Baseline.IsSet();
 		CaptureBaseline();
+		// Test runs keep the engine's defaults, so that their figures stay comparable.
+		if (bFirst && !bShowcase && !UVDSSpeedTestSubsystem::IsRequested())
+		{
+			LowerDefaults();
+		}
+		if (bFirst) LoadUsedTexturesFully(); // in test runs too: they measure what players get
 		ApplyAntiAliasingMethod(Read().Levels.AntiAliasingQuality);
 		static bool bPreExitBound = false;
 		if (!bPreExitBound)
@@ -394,8 +616,8 @@ namespace VDSGraphics
 		if (bShowcase || UVDSSpeedTestSubsystem::IsRequested())
 		{
 			Settings->bShowFps = false; // in memory only: a showcase run never saves
-			// Screenshots stay comparable: the engine has already loaded the player's saved levels.
-			if (Settings->bGraphicsChosen)
+			// Screenshots stay comparable: the engine has already loaded the levels of the last run.
+			if (!GIsEditor || Settings->bGraphicsChosen)
 			{
 				ApplyQuality(Baseline->State);
 			}
@@ -480,6 +702,7 @@ namespace VDSGraphics
 		UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
 		Settings->bGraphicsChosen = false;
 		Settings->bShowFps = false;
+		ResetLook(*Settings);
 		if (bNeedsConfirm)
 		{
 			bPendingIsReset = true; // The saved window is forgotten only if the new one is kept.
@@ -526,5 +749,6 @@ namespace VDSGraphics
 			}
 		}
 		Settings->SaveConfig(CPF_Config, *GGameUserSettingsIni);
+		Settings->SaveKept();
 	}
 }

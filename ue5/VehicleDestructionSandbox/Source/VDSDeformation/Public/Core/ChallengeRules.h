@@ -1,6 +1,7 @@
 // Rules of the game modes: what a run scores and when it ends. See docs/game-modes.md.
 #pragma once
 
+#include "DeformationLattice.h"
 #include "DeformationMath.h"
 #include <algorithm>
 #include <cstddef>
@@ -29,9 +30,22 @@ namespace VDS
 	constexpr float ShoveCmPerSec = 80.0f; // gained in a frame, beyond what the engine gives
 	constexpr float EngineCmPerSec2 = 4000.0f; // with nitro
 	constexpr float FreshCarSeconds = 10.0f;
+	constexpr float FreshCarStandSeconds = 2.0f; // sooner when it has come to a stand, say against a barrier
 	constexpr float ShovedSeconds = 1.5f;  // once run into, where the player's car goes is not their doing for this long
 	constexpr float PushSeconds = 4.0f;    // and while what hit them stays against them, up to this long
 	constexpr float ContactGapSeconds = 0.3f; // apart for this long, and touching again is a new contact
+
+	/** How a contact was judged, for the test log. Speeds are along the line from the player to the vehicle. */
+	struct ContactVerdict
+	{
+		bool bNew = false;     // not the same touch going on
+		bool bCounted = false; // the player's own hit, so the crash goes on scoring
+		bool bDriving = false; // driven lately, and not just run into
+		bool bHitBefore = false;
+		float Own = 0.0f;
+		float Theirs = 0.0f;
+		float Speed = 0.0f;
+	};
 
 	struct ChallengeSpec
 	{
@@ -41,6 +55,7 @@ namespace VDS
 		double WreckBonus = 5000.0;
 		float CommitSeconds = 30.0f;
 		float SettleSeconds = 4.0f;
+		float QuietEndSeconds = 8.0f;  // ends it even with traffic on its way, once the player's car has stood this long too
 		float LiveCapSeconds = 60.0f;
 		int WrecksPerBlast = 5;
 		int MaxBlastsHeld = 1;
@@ -60,6 +75,8 @@ namespace VDS
 
 	VDS_CORE_API bool ModeSupportsLayout(ChallengeMode Mode, int Layout);
 	VDS_CORE_API ChallengeSpec GetChallengeSpec(ChallengeMode Mode, int Layout);
+	/** 0 none, 1 bronze, 2 silver, 3 gold, 4 platinum. */
+	VDS_CORE_API int MedalForScore(const ChallengeSpec& Spec, double Score);
 	/** Set Piece price of a staging brush: car, SUV, van, bus, lorry, ramp, blockade, drums. */
 	VDS_CORE_API int SetPieceCost(int Brush);
 
@@ -86,7 +103,14 @@ namespace VDS
 		uint32_t Parts = 0;
 		uint32_t Glass = 0;
 		float TimeSeconds = 0.0f;
+		float WreckRatio = 0.0f; // for this kind of vehicle; zero for the run's own
 	};
+
+	/**
+	 * The damage at which a vehicle of this kind counts as wrecked. Heavy ones hardly gain any, so it is what a car driven into
+	 * one at 60 km/h does to it, and never more than the 5% that wrecks a car. Worked out once from the damage rules themselves.
+	 */
+	VDS_CORE_API float GetWreckRatio(VehicleCategory Category);
 
 	struct ChallengeFacts
 	{
@@ -108,6 +132,12 @@ namespace VDS
 	VDS_CORE_API bool IsInPath(const ChallengeVehicle& Mover, const OrientedBox& Target, float RangeCm);
 	/** Whether a wreck is still going to hit something, and what undamaged traffic is moving or heading for a wreck. */
 	VDS_CORE_API ChallengeFacts GetChallengeFacts(const ChallengeVehicle* Vehicles, size_t Count);
+
+	/**
+	 * True when each of the four lanes has a standing wreck across its middle 180 cm, within 60 m of the junction along
+	 * the road.
+	 */
+	VDS_CORE_API bool IsRoadClosed(const ChallengeVehicle* Vehicles, size_t Count, float JunctionX);
 
 	/** A vehicle that might be marked. Centimetres and degrees, as for the layouts. */
 	struct TargetCandidate
@@ -172,20 +202,20 @@ namespace VDS
 		 * and the direction from the player to the vehicle. The first time the player drives into each vehicle or
 		 * across its path, rather than being run into at a stand or shoved, the crash goes on scoring for ChainSeconds more.
 		 */
-		void NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards);
+		ContactVerdict NoteContact(uint32_t VehicleId, const Vec3& PlayerVelocity, const Vec3& VehicleVelocity, const Vec3& Towards);
 		/** Keeps the crash scoring for ChainSeconds more. */
 		void KeepChain() { ChainUntil = Elapsed + Spec.ChainSeconds; }
 		/** Whether crashes score now. Always, unless the mode has a ChainSeconds. */
 		bool IsChainLive() const { return Spec.ChainSeconds <= 0.0f || (bFinalSettle ? bFinalChain : Elapsed <= ChainUntil); }
 		float GetChainLeft() const { return std::max(0.0f, ChainUntil - Elapsed); }
 		/**
-		 * Whether the player may change to a fresh car: nothing scores, and the car they have has met traffic or had
-		 * FreshCarSeconds to do so.
+		 * Whether the player may change to a fresh car: nothing scores, and the car they have has met traffic, has
+		 * driven off and stood for FreshCarStandSeconds since, or has had FreshCarSeconds.
 		 */
 		bool CanTakeFreshCar() const
 		{
 			return Spec.ChainSeconds > 0.0f && IsRunning() && bDriven && !bFinalSettle && !IsChainLive()
-				&& ((bInvolved && !Contacts.empty()) || Elapsed - FreshAt >= FreshCarSeconds);
+				&& ((bInvolved && !Contacts.empty()) || StoodSeconds >= FreshCarStandSeconds || Elapsed - FreshAt >= FreshCarSeconds);
 		}
 		/** The player has a fresh car, which has touched nothing yet. */
 		void NoteFreshCar();
@@ -198,6 +228,10 @@ namespace VDS
 		/** An AI vehicle that could still be stopped at the first wreck has crossed the Roadblock line. */
 		void VehiclePassed(uint32_t VehicleId, bool bYielded = false);
 		bool TryBlast();
+		/** The most vehicles first wrecked by any one blast. */
+		int GetBestBlast() const { return BestBlast; }
+		/** The longest that crashes have gone on scoring without a break, in modes with a ChainSeconds. */
+		float GetBestChainSeconds() const { return BestChainSeconds; }
 		/** The marked vehicle; 0 for none. It cannot be changed once it has been wrecked. */
 		void SetTarget(uint32_t VehicleId);
 		void Tick(float DeltaSeconds, const ChallengeFacts& Facts);
@@ -274,6 +308,8 @@ namespace VDS
 		float ShovedAt = -1000.0f;
 		int FreshCars = 0;
 		float FreshAt = 0.0f;
+		bool bSetOff = false; // the car they have has been at driving speed
+		float StoodSeconds = 0.0f; // and has now stood this long
 		bool bFinalChain = false; // crashes were scoring when time ran out, and so go on to
 		float LastSpeed = -1.0f; // below zero: not known yet
 		float ChainUntil = -1.0f;
@@ -290,6 +326,10 @@ namespace VDS
 		int BlastsHeld = 0;
 		int BlastsUsed = 0;
 		int BlastCaught = 0; // vehicles first wrecked just after a blast
+		int LastBlastCaught = 0; // those of the last one
+		int BestBlast = 0;
+		float ChainSpell = 0.0f; // how long crashes have now been scoring
+		float BestChainSeconds = 0.0f;
 		uint32_t TargetId = 0;
 		bool bTargetWrecked = false;
 		float LastBlastAt = -1.0f; // below zero: none yet

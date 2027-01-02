@@ -33,10 +33,11 @@ CRASHES = (237375, 592388, 587443, 587442)
 GLASS = (169601, 221528, 440773)
 SCRAPES = (530075, 422437, 422431, 104348)
 TYRES = (71741, 76806)
+STEAM = (462922, 413475)
 ENGINES = {391671: 140.0}  # made-up firing frequency of the fake
 AT_LEAST = dict(CrashLight=4, CrashMedium=4, CrashHeavy=4, GlassBreak=4, PanelDrop=4, Crunch=3, DebrisTail=3,
                 GlassTinkle=3, Explosion=3, LowBoom=2, WheelDrop=2, TyreBlowout=2, ScenicHit=4, Groan=3, CrashRumble=2,
-                HotMetal=3)
+                HotMetal=3, BodyHit=3)
 LOOPS = ("TyreScreech", "MetalScrape", "FireLoop", "EngineIdle", "EngineLow", "EngineHigh",
          "TruckIdle", "TruckHigh", "RoadNoise", "WindLoop", "SteamHiss", "HornStuck")
 FIRING = dict(EngineIdle=900 / 15, EngineLow=2600 / 30, EngineHigh=5000 / 30, TruckIdle=600 / 20,
@@ -76,6 +77,9 @@ def fake_sources(folder):
         # One is nearly silent, as some of the real scrapes are.
         save(os.path.join(folder, f"fs_{i}_noise.wav"), x / np.abs(x).max() * (0.004 if n == 1 else 0.5),
              float32=True)
+    for i in STEAM:
+        x = ms.noise(rng, SR * 4, 2000.0, 9000.0, 2)
+        save(os.path.join(folder, f"fs_{i}.wav"), x / np.abs(x).max() * 0.5, channels=2)
     for i, hz in ENGINES.items():
         rate = 44100
         t = np.arange(rate * 4) / rate
@@ -155,7 +159,7 @@ def main():
         table = re.search(r"static const FBankName Names\[\] =\s*\{(.*?)\n\t\};", handle.read(), re.S).group(1)
     named = re.findall(r'\{\s*TEXT\("(\w+)"\)', table)
     assert named == banks, f"Names[] in LoadSoundBanks is not in the order of EVDSSound: {named}"
-    assert len(banks) == 28 and len(cues) == 8, (banks, cues)
+    assert len(banks) == 29 and len(cues) == 14, (banks, cues)
     assert set(recipes["banks"]) == set(banks), set(recipes["banks"]) ^ set(banks)
     assert set(recipes["ui"]["cues"]) == set(cues)
     for bank in banks:
@@ -168,7 +172,13 @@ def main():
     # Every cut is filled in, and only the recordings below are used.
     layers = [l for b in recipes["banks"].values() for v in b["variants"] for l in v if "source" in l]
     assert not any(ms.null_fields(j) for j in ms.jobs_from(recipes))
-    assert {l["source"] for l in layers} == set(CRASHES + GLASS + SCRAPES + TYRES) | set(ENGINES)
+    assert {l["source"] for l in layers} == set(CRASHES + GLASS + SCRAPES + TYRES + STEAM) | set(ENGINES)
+    with open(os.path.join(HERE, "sources", "SOURCES.json"), encoding="utf-8") as handle:
+        recorded = {int(re.search(r"\d+", a["file"]).group()): a["seconds"] for a in json.load(handle)["audio"]}
+    for layer in layers:
+        assert layer["start"] + layer["length"] <= recorded[layer["source"]] + 0.01, f"cut past the end: {layer}"
+    # A short hiss would be heard to repeat.
+    assert all(l["length"] >= 7.0 for v in recipes["banks"]["SteamHiss"]["variants"] for l in v)
     # A groan is slow bending: it swells rather than strikes, and lasts 1.2 to 2 s.
     for variant in recipes["banks"]["Groan"]["variants"]:
         assert all(l["fade_in"] >= 0.06 and 0.4 <= l["pitch"] <= 0.6 and l["lowpass"] <= 1800 for l in variant)
@@ -278,10 +288,16 @@ def main():
             x = load(os.path.join(first, name + ".wav"))
             return np.abs(np.fft.rfft(x)) ** 2, np.fft.rfftfreq(len(x), 1 / SR)
 
-        assert 3.9 <= seconds["SFX_SteamHiss_01"] <= 4.1
+        assert 2.5 <= seconds["SFX_SteamHiss_01"] <= 3.0  # from the 3 s cuts of the made-up recordings
         power, hz = spectrum("SFX_SteamHiss_01")
-        assert power[(hz >= 2000) & (hz <= 9000)].sum() > 0.85 * power.sum(), "the steam is not mostly 2 to 9 kHz"
+        assert power[(hz >= 2000) & (hz <= 9000)].sum() > 0.85 * power.sum(), "the steam lost its hiss on the way through"
         assert all(0.04 <= seconds[f"SFX_HotMetal_{i:02d}"] <= 0.25 for i in (1, 2, 3))
+        # A body struck: dull, and short.
+        for i in (1, 2, 3):
+            name = f"SFX_BodyHit_{i:02d}"
+            power, hz = spectrum(name)
+            assert 0.25 <= seconds[name] <= 0.4, (name, seconds[name])
+            assert power[hz > 3000].sum() < 0.02 * power.sum() and power[hz < 300].sum() > 0.5 * power.sum(), name
         assert 1.9 <= seconds["SFX_HornStuck_01"] <= 2.1
         power, hz = spectrum("SFX_HornStuck_01")
         for note in (400, 500):

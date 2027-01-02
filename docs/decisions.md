@@ -228,3 +228,16 @@ The owner approved publishing tested combined builds as pre-releases overnight, 
 
 - **Far carriageway traffic is off by default.** It cost about 550 draw calls and 4.5 ms a frame in the SUV crash on the laptop. It can come back once it is cheaper.
 - **The newer SUV plugin (31e) is left out.** All 15 of its crashes were good, but it showed no clear gain in frame time on the laptop.
+
+## 2027-01-01 — What combined build 4 includes
+
+- **SUV plugin 31i is in.** The condition was that it is no worse: over ten crashes each, parts lost and frame times were level, and its front airbags no longer fill the view.
+- **The second row of towers is drawn as boxes in DX11** (`vds.CityTrim 3`), because it is faster and they still read as office blocks from the road by day, at dusk and at midnight.
+
+## 2027-01-01 — Midnight sky brightness
+
+- **The clear midnight sky is set to 0.0010.** At 0.0008 stars were hard to see; at 0.0013 auto exposure made the near road almost twice as bright as in the old look (41 against 22).
+
+## 2027-01-01 — Link to Microsoft's Visual C++ installer, don't ship it
+
+Its licence isn't settled, so the launchers check the version themselves and give Microsoft's link. `tools/dlss/LICENSING.md` says how to include it later.

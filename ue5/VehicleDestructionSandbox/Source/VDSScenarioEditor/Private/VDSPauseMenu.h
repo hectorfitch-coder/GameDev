@@ -9,10 +9,12 @@
 class AVDSSandboxPlayerController;
 class SScrollBox;
 struct FSlateDynamicImageBrush;
-enum class EVDSMenuExit : uint8;
+
+/** The page the settings menu opens at. */
+enum class EVDSSettingsPage : uint8 { Graphics, Controls, Credits };
 
 /**
- * Pause menu: Main, Game setup, Graphics, Controls and Credits pages, plus confirmations.
+ * The Graphics, Controls and Credits pages, opened from the menu's Options, plus confirmations.
  * Plain Slate so it needs no editor-made assets. It takes keyboard focus and handles every key,
  * pad button and click itself, so nothing reaches the game while it is open. Slate keeps ticking
  * while the game is paused. It exists only while open.
@@ -22,6 +24,7 @@ class SVDSPauseMenu : public SCompoundWidget
 public:
 	SLATE_BEGIN_ARGS(SVDSPauseMenu) {}
 		SLATE_ARGUMENT(TWeakObjectPtr<AVDSSandboxPlayerController>, Owner)
+		SLATE_ARGUMENT(EVDSSettingsPage, Start)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);
@@ -39,8 +42,8 @@ public:
 	virtual FReply OnMouseWheel(const FGeometry& MyGeometry, const FPointerEvent& Event) override { return FReply::Handled(); }
 
 private:
-	enum class EPage : uint8 { Main, GameSetup, Graphics, Controls, Credits };
-	enum class EModal : uint8 { None, Quit, Unapplied, Countdown };
+	using EPage = EVDSSettingsPage;
+	enum class EModal : uint8 { None, Unapplied, Countdown };
 	enum class EAfter : uint8 { Stay, Back, Close };
 	enum class EKind : uint8 { Action, Selector, Info, Header };
 	enum class EPart : uint8 { Body, Left, Right };
@@ -65,8 +68,6 @@ private:
 
 	/** Rebuilds the rows for the current page or confirmation and selects SelectRow if it can be. */
 	void ShowPage(int32 SelectRow = INDEX_NONE);
-	void BuildMainRows();
-	void BuildSetupRows();
 	void BuildGraphicsRows();
 	void BuildControlsRows();
 	void BuildModalRows();
@@ -83,10 +84,10 @@ private:
 	void ActivateSelected();
 	bool HitRow(const FPointerEvent& Event, int32& OutRow, EPart& OutPart) const;
 
-	void OpenPage(EPage NewPage);
 	void Back();
 	void RequestClose();
-	void Close(EVDSMenuExit Action);
+	/** Back to Options. */
+	void Close();
 	void Ask(EModal NewModal, EAfter NewAfter);
 	void Finish(EAfter Next);
 
@@ -101,7 +102,6 @@ private:
 	TArray<FIntPoint> Resolutions() const;
 	void StepPreset(int32 Direction);
 	void StepWindowMode(int32 Direction);
-	int32 ShownRoadPeople() const;
 
 	TWeakObjectPtr<AVDSSandboxPlayerController> Owner;
 	TSharedPtr<SScrollBox> Scroll;
@@ -111,7 +111,7 @@ private:
 	int32 PressedRow = INDEX_NONE;
 	EPart PressedPart = EPart::Body;
 
-	EPage Page = EPage::Main;
+	EPage Page = EPage::Graphics;
 	EModal Modal = EModal::None;
 	EAfter After = EAfter::Stay;
 	double CountdownEnd = 0.0;

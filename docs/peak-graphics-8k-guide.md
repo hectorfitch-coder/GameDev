@@ -13,7 +13,7 @@ Every RTX build (`Play-Pileup-Lab-MAX-RTX.bat` & `Start-Pixel-Streaming-Host.bat
 - **Recomputed deformed normals & tangents** (`UKismetProceduralMeshLibrary::CalculateTangentsForMesh` in `UVDSDeformationComponent`) — dents and crumples now catch sunlight, headlights, and gantry spotlights accurately instead of keeping flat box shading.
 - **Finer vehicle mesh subdivision (`16×8×6`)** and **metre-scaled world UVs** across both the 600 m highway and every vehicle body/prop so real 8K PBR textures tile sharply with zero stretching.
 - **Full UE 5.9 atmosphere stack:** `ASkyAtmosphere` + `AVolumetricCloud` (`m_SimpleVolumetricCloud_Inst`) + `SunLight` Atmosphere Sun + real-time capture `ASkyLight` + Volumetric `AExponentialHeightFog` (`GridPixelSize=4`, `GridSizeZ=128`) + unbound ACES `APostProcessVolume` (Bloom, Auto Exposure, Vignette, AO).
-- **Dynamic Time of Day (`L`) & Weather (`E`):** `Noon`, `Golden Hour` (default), `Dusk`, `Midnight` × `Clear`, `Overcast`, `Rain`, `Fog`.
+- **Time of day and weather** (chosen in the setup or pause menu): `Noon`, `Golden Hour` (default), `Dusk`, `Midnight` × `Clear`, `Overcast`, `Rain`, `Fog`.
 - **8K Virtual Texturing unlocked** in `Config/DefaultEngine.ini` (`r.VirtualTextures=True`, `r.VT.MaxAnisotropy=16`, `r.MaxAnisotropy=16`, `r.Streaming.PoolSize=6144`) and `Config/DefaultDeviceProfiles.ini` (`MaxLODSize=8192` for `World*` and `Vehicle*` texture groups).
 - **Laptop safety preserved:** `Play-Pileup-Lab-Standalone.bat` forces `-dx11` + `r.MegaLights.Enable 0`, `r.VolumetricCloud 0`, `r.VolumetricFog 0`, `r.Streaming.PoolSize 512` so Hector's Snapdragon X ARM64 laptop stays responsive.
 

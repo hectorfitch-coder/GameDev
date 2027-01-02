@@ -21,6 +21,8 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 ## Shared rules
 
 - **Wrecked:** a traffic vehicle whose damage in this run reaches `WreckRatio` or that loses a part. Each vehicle counts once.
+- **Wrecked:** a vehicle counts as wrecked at 5% damage or its first lost part. Heavier ones hardly gain damage, so theirs is the damage that a car driven into one
+  at 60 km/h does (`GetWreckRatio`), worked out from the damage rules themselves, so it follows them when they change.
 - **Score:** damage value in pounds for traffic vehicles, plus `WreckBonus` for each one wrecked. The player's own car never scores.
   In Pile-Up each vehicle first wrecked within `BlastWindowSeconds` (2 s) of your own blast adds £25,000 more, shown on the results as the blast
   bonus, so that timing a blast counts for more than what piles in by itself. The amount and the window are first guesses, to be tuned.
@@ -39,42 +41,49 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
   heading for a wreck in its path. `LiveCapSeconds` ends a run that never settles.
 - **Blast:** every `WrecksPerBlast` wrecks earns one, up to `MaxBlastsHeld`. `B`, or X on a gamepad, sets it off at the player's car, wrecked or not.
   It throws the car up and towards where the player is steering, or forwards if not steering.
-- **Screen:** during a run the left panel shows speed, damage, the engine and DLSS only, and the key bar goes after 12 s. The menu lists the keys.
+- **Screen:** during a run the left panel shows speed, damage, the engine and DLSS only, and the key bar goes after 12 s. The Controls page lists the keys.
 - **Sounds:** a tick for each of the last five seconds to drive or to crash at all, and one each for a blast earned, the marked vehicle wrecked, and the result.
 - **Results:** medal, score, gap to the next medal, best score, vehicles wrecked, blasts used and why the run ended. The wreck stays visible and the
-  camera keeps working. `R` retries, `M` changes mode, `Tab` goes to staging.
+  camera keeps working. `R` drives again; the screen also offers the next job, the setup and the job board.
 - **Medals:** none, bronze, silver, gold, platinum. Best scores are kept per mode and layout.
 
 ## Modes
 
 | Mode | Layouts | Goal | What the player decides | Ends when |
 |---|---|---|---|---|
-| **Pile-Up** | all seven | Most damage from one crash | Where and when to hit; when to blast | Settled, or the cap |
+| **Pile-Up** | all seven | Most damage from one crash | Where and when to hit; when to blast | Settled, or 8 s with nothing happening and the player's car at a stand, or the cap |
 | **Rush Hour** | Junction T-Bone, Slip-Road Merge | Most damage in 90 s | When to blast, and when to fetch a fresh car | Time is up: the car blasts once more by itself, then the wreck settles (8 s at most) |
-| **Roadblock** | Junction T-Bone, Slip-Road Merge | Stop the traffic before eight vehicles get through | How to cover four lanes; blasts push wrecks into open lanes | Eight escapes, or no moving undamaged traffic is left |
+| **Roadblock** | Junction T-Bone, Slip-Road Merge | Stop the traffic before eight vehicles get through | How to cover four lanes; blasts push wrecks into open lanes | Eight escapes, no moving undamaged traffic is left, or the same 8 s |
 | **Set Piece** | Highway Pileup (15), Rush-Hour Gridlock (30) | Build a chain on a budget, then start it with one hit | What to place and where | As Pile-Up |
 
 - **Rush Hour** and **Roadblock** need traffic that keeps coming, which only the two junction layouts have. In Rush Hour more keeps being sent (docs/highways.md section 4).
 - **Rush Hour** scores crashes only within `ChainSeconds` (6 s, a first guess) of the player's last hit or blast, so parking in the traffic wins little.
   A hit is the first time the player drives into each vehicle, closing at 3 m/s or more and faster than it closes on them; being run into counts only if they were driving at 6 m/s or more, and nothing within 1.5 s of a shove does.
   A vehicle wrecked while nothing scores earns no blast and no wreck bonus later.
-  **Fresh car:** once nothing scores, `B` uses a blast if one is held, and otherwise takes the player's car away and puts a new one at the start, as often as they like.
-  One that has touched nothing can be changed only after 10 s. If crashes still score when time runs out, so do the last blast and what follows; if not, they don't. `-VDSChainSeconds=` changes the time in test builds.
+  **Fresh car:** once nothing scores, `B` uses a blast if one is held, and otherwise takes the player's car away and puts a new one at the start, as often as they like. One that hasn't met traffic can be changed after 10 s, or once it has driven off and stood for 2 s.
+  If crashes still score when time runs out, so do the last blast and what follows; if not, they don't. `-VDSChainSeconds=` changes the time in test builds.
 - **Roadblock** score adds `EscapeBonus` for each of the eight allowed escapes not used. The line is 60 m past the junction.
   An escape is an undamaged vehicle that was still short of the junction at the first wreck and later passes the line. One that goes round the
   loop counts again as a new vehicle.
   Nothing counts as an escape in the first 6 s after the first wreck; the HUD counts them down. A vehicle over the line in that time never counts.
   The 6 s and the limit of eight are first guesses, to be tuned.
 - **Set Piece** starts in staging with 10 credits: car 1, SUV 1, van 2, bus 4, lorry 5, ramp 2, blockade 1, drums 3. Deleting something you placed
-- In Set Piece the layout's traffic and any you placed stand still until you are involved, then drive off at their usual speed, so that nothing but you starts the chain.
   refunds it; the layout's own vehicles cannot be deleted. Vehicles the player's car touches do not score, only the ones the chain reaches. No blast.
-- In the other modes staging is skipped: choosing the mode, or `R`, puts the player straight in the car.
+- In Set Piece the layout's traffic and any you placed stand still until you are involved, then drive off at their usual speed, so that nothing but you starts the chain.
+- The goal is shown in one line while staging, and during a run until the first crash. The job board shows it too, with the best score,
+  the medal scores and the extra aims.
+- In the other modes staging is skipped: choosing the job, or `R`, puts the player straight in the car.
 
 ## How it is tested
 
 1. **Rules** live in `Core/ChallengeRules`, plain C++17 without Unreal, tested in `tools/native-bench`.
 2. **Automatic runs in Unreal:** `-VDSModeBot=<mode>,<layout>,<driver>,<runs>,<seed>` plays runs back to back, writes one CSV line for each, then exits.
-   Drivers: `idle` (does nothing), `aim` (as `human`, but steering for the marked vehicle, with a delay of at most 0.6 s; it changes lane through gaps and goes round what is in the way, and at a junction it waits until setting off will meet it; the choosing is in `Core/BotAim`), `flat` (full throttle, straight), `human` (random delay, steering error and blast delay), `noblast` (as `human`, never blasts), `stop` (full throttle, straight, then the handbrake from the first wreck on; `rushhour,tbone,stop,1,1` shows whether traffic keeps coming, with a log line for each vehicle sent).
+   `-VDSModeBotClean` also saves a picture a second of each crash, without the driving display, in `Saved/TitleShots`: the title picture comes from these.
+   Drivers: `idle` (does nothing), `aim` (as `human`, but steering for the marked vehicle, with a delay of at most 0.6 s; it changes lane through gaps and goes round what is in the way, and at a junction it waits until setting off will meet it, or in Rush Hour any moving vehicle, for 4 s at most; the choosing is in `Core/BotAim`), `flat` (full throttle, straight), `human` (random delay, steering error and blast delay), `noblast` (as `human`, never blasts), `stop` (full throttle, straight, then the handbrake from the first wreck on; `rushhour,tbone,stop,1,1` shows whether traffic keeps coming, with a log line for each vehicle sent).
+   In Rush Hour they leave the T-Bone's side road flat out only at traffic they will meet, and otherwise slow down and turn along the road.
+   From the crash on in Rush Hour, once across a junction without one, or when held up, `human`, `noblast` and `aim` follow the road (`FollowRoad` in `Core/BotAim`): in the lanes, after the nearest
+   moving vehicle ahead, slowly if there is none, round wrecks by trying short routes ahead, and backing away when stuck against something. In the other modes they do so only before the crash, and `aim` not while it has a marked vehicle.
+   In Rush Hour all but `idle` and `stop` take a fresh car when they can. The log says when scoring goes on and off.
    One launch can play several groups, separated by semicolons. Without rendering and with a fixed step it runs as fast as the PC allows,
    with the same game time in each frame (PowerShell needs the quotes):
    ```

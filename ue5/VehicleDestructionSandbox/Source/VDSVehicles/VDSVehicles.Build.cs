@@ -15,6 +15,7 @@ public class VDSVehicles : ModuleRules
 			"VDSCore", "VDSDeformation"
 		});
 		PrivateDependencyModuleNames.Add("AudioMixer"); // VDS.RecordAudio
+		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "RHI" }); // VDSCarMeshComponent and VDS.GoreTest's frame times
 
 		// The destructible SUV is optional: without its plugin the game builds and plays as it does without the car.
 		string SUVPlugin = Path.GetFullPath(Path.Combine(ModuleDirectory, "..", "..", "Plugins", "SUVDamage", "SUVDamage.uplugin"));

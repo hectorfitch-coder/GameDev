@@ -109,6 +109,37 @@ namespace VDS
 		return ClampTrafficSpeed(SpeedKmh);
 	}
 
+	LayoutSettings GetChosenSettings(int Layout, int Amount, int Speed)
+	{
+		static const float Amounts[4] = { 0.5f, 1.0f, 1.5f, 2.5f };
+		static const float Speeds[3] = { 0.6f, 1.0f, 1.5f };
+		const LayoutSettings Standard = GetStandardSettings(Layout);
+		LayoutSettings Out;
+		Out.Vehicles = ClampVehicleCount(static_cast<int>(std::lround(Standard.Vehicles * Amounts[std::clamp(Amount, 0, 3)])));
+		Out.SpeedKmh = ClampTrafficSpeed(std::round(Standard.SpeedKmh * Speeds[std::clamp(Speed, 0, 2)] / TrafficSpeedStepKmh) * TrafficSpeedStepKmh);
+		return Out;
+	}
+
+	int NearestAmount(int Layout, int Vehicles)
+	{
+		int Best = 1;
+		for (int i = 0; i < 4; ++i)
+		{
+			if (std::abs(GetChosenSettings(Layout, i, 1).Vehicles - Vehicles) < std::abs(GetChosenSettings(Layout, Best, 1).Vehicles - Vehicles)) Best = i;
+		}
+		return Best;
+	}
+
+	int NearestSpeed(int Layout, float SpeedKmh)
+	{
+		int Best = 1;
+		for (int i = 0; i < 3; ++i)
+		{
+			if (std::fabs(GetChosenSettings(Layout, 1, i).SpeedKmh - SpeedKmh) < std::fabs(GetChosenSettings(Layout, 1, Best).SpeedKmh - SpeedKmh)) Best = i;
+		}
+		return Best;
+	}
+
 	float SpacingStretch(int Layout, float SpeedKmh)
 	{
 		return std::max(1.0f, SpeedKmh / GetStandardSettings(Layout).SpeedKmh);

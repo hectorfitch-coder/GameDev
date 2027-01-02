@@ -1,4 +1,4 @@
-// Keeps traffic coming at the player in Rush Hour on the junction layouts. See docs/highways.md section 4.
+// Keeps traffic coming at the player, in Rush Hour on the junction layouts and in free play on the motorway. See docs/highways.md section 4.
 #pragma once
 
 #include "TrafficLayout.h"
@@ -35,8 +35,41 @@ namespace VDS
 		bool bCruising = false; // undamaged traffic under way along the road; anything else is in the way or wrecked
 		bool bInView = false;
 		float HalfAcrossCm = 100.0f; // half of what it covers across the road, as it lies now
-		bool bFixed = false; // a prop, or a vehicle the player placed: only in the way
+		bool bFixed = false; // a prop, a vehicle the player placed or a runaway lorry: never moved or taken away
+		bool bQueued = false; // undamaged traffic that is standing because it must: it will move on, so it is no wreck
+		float StandingSec = 0.0f; // for how long
 	};
+
+	/** How the motorway differs from Rush Hour, whose values these are. */
+	struct FeedRules
+	{
+		int OnTheWay = FeedOnTheWay;
+		int LastVehicles = FeedLastVehicles;
+		float BehindCm = FeedDistanceCm;             // where they come in when they come up from behind,
+		float AheadCm = FeedDistanceCm;              // and when they come from ahead
+		float SlowestShare = 0.5f;                   // of the usual speed, for one from ahead
+		float ClearUnseenCm = FeedPileCm;            // a wreck in the way and out of view goes when this far off
+		float IdleUnseenCm = FeedWreckUnseenCm;      // one out of view that keeps its distance can be used again when this far off
+		float WreckUnseenCm = FeedWreckUnseenCm;     // a wreck out of view can be replaced when this far off,
+		float WreckLastUnseenCm = FeedWreckUnseenCm; // or this far when there is no other way to send more
+		float WreckLastSeenCm = FeedWreckLastCm;     // and one in view this far
+		bool bBrakes = false;                        // traffic brakes and queues (TrafficFlow), so it needs room to
+		float PassedUnseenCm = FeedPassedCm;         // one this far past the player can be used again when out of view,
+		float PassedSeenCm = FeedDistanceCm;         // and this far past even in view
+		float QueuedShare = 0.0f;                    // how much one that queues counts towards OnTheWay
+		bool bReusesStuck = false;                   // one out of view that has stood for long can be used again
+	};
+
+	/**
+	 * For a one-way layout with this many vehicles of its own. OutMaxVehicles is for PlanTrafficFeed.
+	 * ViewDistance is the graphics level, 0 for Low: on a slow PC fewer come, as each in view costs.
+	 */
+	VDS_CORE_API FeedRules GetHighwayFeedRules(int LayoutVehicles, int& OutMaxVehicles, int ViewDistance = 3);
+	constexpr float FeedStuckSec = 10.0f;     // standing for this long is stuck,
+	constexpr float FeedStuckCm = 2500.0f;    // and can be used again this far from the player
+	constexpr float FeedLookAwaySec = 2.0f;   // out of view for this long before it counts as that
+	constexpr float HighwayFeedIntervalSec = 1.25f;
+	constexpr int HighwayMostVehicles = 40;      // that may drive at once without costing too much, unless the layout has more
 
 	struct FeedStep
 	{
@@ -58,5 +91,24 @@ namespace VDS
 	 * from the player's. Ask often, to have the way cleared; one is sent only with bMaySend. Turn goes up by one for each sent.
 	 */
 	VDS_CORE_API FeedStep PlanTrafficFeed(const std::vector<FeedVehicle>& Vehicles, float PlayerX, float PlayerSpeedXMps,
-		float TrafficSpeedMps, int MaxVehicles, int Turn, float CameraX, bool bMaySend = true);
+		float TrafficSpeedMps, int MaxVehicles, int Turn, float CameraX, bool bMaySend = true,
+		const FeedRules& Rules = FeedRules());
+
+	struct FeedSpot
+	{
+		float X = 0.0f;
+		float LaneY = 0.0f;
+	};
+	constexpr int FreshTrafficVehicles = 8; // wanted on the way to the junction when the player gets a fresh car
+	constexpr float FreshMeetSec = 3.5f;    // about how long the player takes from the start to the traffic
+
+	/**
+	 * The player has a fresh car at the start, which the traffic sent after the last one has left behind: the next vehicle to
+	 * put back where the layout has its traffic when it starts. Spots holds those places, in any order. Ask every frame
+	 * until it gives none: the change of car hides it only for a moment. MeetX is where the player gets to the traffic.
+	 */
+	VDS_CORE_API FeedStep PlanFreshTraffic(const std::vector<FeedVehicle>& Vehicles, const std::vector<FeedSpot>& Spots,
+		float MeetX, float TrafficSpeedMps, int MaxVehicles);
+	/** For Rush Hour until the fresh car is on the main road: more come from nearer, so that there are still some for a player who waits. */
+	VDS_CORE_API FeedRules GetFreshFeedRules();
 }

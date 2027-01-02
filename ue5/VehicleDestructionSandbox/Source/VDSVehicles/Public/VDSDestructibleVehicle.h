@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/CarHandling.h"
 #include "Core/CrashFeedback.h"
 #include "GameFramework/Pawn.h"
 #include "Math/RandomStream.h"
@@ -167,6 +168,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "VDS|AI")
 	bool bYieldedToPhysics = false;
 
+	/** Half the undamaged body box, in cm. */
+	const FVector& GetRestHalfSizeCm() const { return RestChassisHalfCm; }
+
 	UPROPERTY(BlueprintReadOnly, Category = "VDS|Staging")
 	bool bStagingFrozen = false;
 
@@ -240,6 +244,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "VDS|Camera")
 	void AddCameraOrbitInput(float YawDelta, float PitchDelta);
 
+	/** For the test bot, which reckons ahead how the car will turn. */
+	float GetHandlingGripG() const;
+	float GetWheelBaseCm() const;
+
 	UFUNCTION(BlueprintPure, Category = "VDS|Vehicle")
 	float GetSpeedKmh() const;
 
@@ -287,7 +295,8 @@ private:
 	void HandleGlassShattered(FName PaneName, FVector LocalCentre);
 
 	/** Sparks, dust, sound and camera shake of one hit. */
-	void PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps, bool bScenery = false);
+	/** OtherVelocity is that of what was struck, in cm/s. */
+	void PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps, const FVector& OtherVelocity, bool bScenery = false);
 
 	/** Nitro Ram shove of another vehicle. */
 	void TryNitroRam(AActor* OtherActor, const FVector& Point, const FVector& Impulse);
@@ -296,12 +305,25 @@ private:
 	void HandleSoftContact(AActor* OtherActor, const FVector& Point, const FVector& Push, const FVector& Impulse);
 
 	void ReleaseLooseParts();
-	void SpawnLoosePart(const TArray<FVDSCutSection>& Sections, const FTransform& MeshTransform, bool bSheetMetal, float MassKg, const FVector& LocalVelCm);
+	AVDSDebrisPiece* SpawnLoosePart(const TArray<FVDSCutSection>& Sections, const FTransform& MeshTransform, bool bSheetMetal, float MassKg, const FVector& LocalVelCm, FBox* OutBounds = nullptr);
+
+	/** Queues the parts whose latch has just given, so that they are cut out and hung on a hinge. */
+	void HangLoosenedParts();
+	/** Hinges a part that has just been cut out at its closed place. Bounds are in the body's space. */
+	void HangPart(uint8 Part, AVDSDebrisPiece* Piece, const FBox& Bounds);
+	/** Swings the hanging parts: gravity, the car's own braking and turning, and the wind. */
+	void SwingHungParts(float DeltaSeconds);
+	/** Lets a hanging part go. False if it was not hanging. */
+	bool DropHungPart(uint8 Part, const FVector& LocalVelCm);
+	/** Removes every hanging part, for a repaired car or one that is going away. */
+	void ClearHungParts();
 	void RebuildBodyAndWheelMeshes();
 	bool TryBuildBodyFromStaticMesh();
 
 	/** Fills BodyMesh with this car's own copy of the shared body, which can then crumple and lose parts. */
 	bool BuildDeformableBody();
+	/** Compiles in the background what this model needs to be drawn as the car's own copy, before the first hit needs it. */
+	void PreparePipelines(std::initializer_list<const UStaticMesh*> Meshes);
 	/** The same for every car of one model. */
 	int32 GetBodyPatternKey() const;
 	void BindBodyToDeformation();
@@ -315,6 +337,9 @@ private:
 
 	/** Builds the car's own copy, still hidden, when the player is about to reach it. */
 	void PrepareForCrash();
+	bool IsPlayerAboutToReach() const;
+	/** Draws the car's own body as cheaply as a shared one once it has stopped changing shape. */
+	void SettleBody();
 
 	/** Shows the shared wheel. Wheels do not bend, so only one that loses its tyre or comes off needs its own copy. */
 	bool ShowIntactWheel(int32 WheelIndex);
@@ -332,7 +357,14 @@ private:
 	void BuildHingedBonnetAndBumpers(const FVector& DimensionsCm);
 	void BuildWheelCylinder(UProceduralMeshComponent* WheelComp, float RadiusCm, float WidthCm);
 	void UpdateSuspensionAndDrive(float DeltaSeconds);
+	void DriveOnTyres(VDS::CarWheel (&Tyres)[4], float DriveAccelCm, float DeltaSeconds);
 	void UpdateMechanicalAndFX(float DeltaSeconds);
+	/** Sparks, and the scraping they go with, where the bare metal or a rim meets the ground. */
+	void UpdateScrapeSparks(float DeltaSeconds, class UVDSCrashFXSubsystem& FX);
+	/** The scorch mark that grows under the engine bay of a car burning where it stands. */
+	void UpdateFireScorch(float DeltaSeconds, class UVDSCrashFXSubsystem& FX);
+	/** Pale steam or dark smoke from the engine bay, which calms down in time. */
+	void UpdateWreckSmoke(float DeltaSeconds, class UVDSCrashFXSubsystem& FX);
 	void UpdateCameraEffects(float DeltaSeconds);
 	void UpdateAICruise();
 	void ApplyBodyMaterial();
@@ -367,6 +399,7 @@ private:
 	TArray<TObjectPtr<UStaticMeshComponent>> IntactWheels;
 
 	bool bIntactBodyShown = false;
+	double BodyUnsettledSeconds = -10.0; // when it was last made ready for the player to hit
 	bool bIntactWheelShown[4] = { false, false, false, false };
 	bool bDeformableBodyBuilt = false;
 
@@ -407,6 +440,16 @@ private:
 	int32 PuddlesSpawned = 0;
 	float FluidLeakAccum = 0.0f;
 	float FireAccum = 0.0f;
+	/** The mark now growing, or 0. */
+	uint32 FireScorchId = 0;
+	float FireScorchAge = 0.0f;
+	/** How long the burning car has been at rest. */
+	float FireRestSeconds = 0.0f;
+	/** Marks left by this fire. */
+	int32 FireScorchCount = 0;
+	/** Where the engine bay was when a mark was last tried, if one was. */
+	FVector FireScorchAt = FVector::ZeroVector;
+	bool bFireScorchTried = false;
 	bool bUsingImportedStaticMesh = false;
 	float ImportedUniformScale = 1.0f;
 	TArray<int32> GlassSectionIndices;
@@ -422,6 +465,10 @@ private:
 	bool bHadLastSkid[4] = { false, false, false, false };
 	float WheelWobblePhase = 0.0f;
 	float SteeringBias = 0.0f;
+	VDS::CarHandlingState Handling;
+	/** Where the front wheels point, before damage. */
+	float WheelSteerDeg = 0.0f;
+	float TyreSlipDeg[4] = {};
 
 	// Hinged panel & bumper states.
 	bool bBonnetAttached = true;
@@ -437,14 +484,49 @@ private:
 	{
 		uint8 Part = 0; // VDS::DetachablePartId
 		FVector LocalVelCm = FVector::ZeroVector;
+		bool bHang = false; // only its latch has given
 	};
 	TArray<FLoosePart> LooseParts;
+
+	/** Parts that swing on a hinge: doors, the bonnet, the boot lid, or a bumper held at one end. */
+	struct FHungPart
+	{
+		uint8 Part = 0;
+		TWeakObjectPtr<AVDSDebrisPiece> Piece;
+		// All in the chassis box's space.
+		FTransform Shut;
+		FVector Pivot = FVector::ZeroVector;
+		FVector Free = FVector::ForwardVector; // from the hinge to the end that swings, when shut
+		FVector Open = FVector::UpVector;      // the way that end moves as it opens
+		FVector LastPivotVelCm = FVector::ZeroVector; // in the world
+		float ReachCm = 50.0f;  // from the hinge to the part's middle
+		float SailM2PerKg = 0.03f; // area the wind can catch, for its mass
+		float AngleDeg = 0.0f;
+		float SpeedDeg = 0.0f;
+		float MinDeg = 0.0f;
+		float MaxDeg = 65.0f;
+		bool bNewSpeed = false; // the last speed is out of date
+	};
+	TArray<FHungPart> HungParts;
 	double LastRammedSeconds = -10.0;
 
 	// FX & camera punch accumulators.
 	float SmokeAccum = 0.0f;
 	float TyreSmokeAccum = 0.0f;
 	float ScrapeSparkAccum = 0.0f;
+	/** Ground was found under the dragging bodywork at the last spark interval. */
+	bool bScrapeContact = false;
+	/** The missing wheel's corner to look under next. */
+	int32 ScrapeCorner = 0;
+	/** The wheels on the ground this frame with their tyre gone, one bit each, and where. */
+	uint8 RimContactMask = 0;
+	FVector RimContacts[4];
+	/** Since the engine bay began to smoke, or turned dark; negative before it has. */
+	float SmokeAge = -1.0f;
+	/** 0 none, 1 pale steam, 2 dark smoke. */
+	int32 SmokeStage = 0;
+	/** Until a sliding traffic car may smoke again. */
+	float TrafficSmokeLeft = 0.0f;
 	/** Seconds the scrape loop is still held after the last contact. */
 	float ScrapeHold = 0.0f;
 	float LastColliderShrinkRatio = 0.0f;
@@ -473,6 +555,8 @@ private:
 	FRotator FirstPersonRestRotation = FRotator::ZeroRotator;
 	bool bFirstPersonShaken = false;
 	float CameraFovKick = 0.0f;
+	/** Degrees the view is wider for the speed. */
+	float SpeedFov = 0.0f;
 	float CurrentMaxSlip = 0.0f;
 	bool bCurrentlyScraping = false;
 	float RestTimer = 0.0f;

@@ -7,6 +7,7 @@
 #include "VDSSandboxPlayerController.h"
 #include "VDSScoringSubsystem.h"
 #include "Components/BoxComponent.h"
+#include "Core/JobRules.h"
 #include "Engine/World.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -38,6 +39,12 @@ namespace
 		Box.Axis[2] = ToCore(Transform.GetUnitAxis(EAxis::Z));
 		Box.Half = ToCore(Half);
 		return Box;
+	}
+
+	/** "mode:layout=", the start of an entry in the saved best scores and aims. */
+	FString JobKey(VDS::ChallengeMode Mode, int32 Layout)
+	{
+		return FString::Printf(TEXT("%d:%d="), static_cast<int32>(Mode), Layout);
 	}
 
 	/** VDS::BoxesWithin, ruling out vehicles too far apart before building the second box. */
@@ -88,6 +95,18 @@ const TCHAR* UVDSChallengeSubsystem::GetModeName(VDS::ChallengeMode InMode)
 	case VDS::ChallengeMode::Roadblock: return TEXT("Roadblock");
 	case VDS::ChallengeMode::SetPiece: return TEXT("Set Piece");
 	default: return TEXT("Free play");
+	}
+}
+
+FString UVDSChallengeSubsystem::GetModeGoal(const VDS::ChallengeSpec& Spec)
+{
+	switch (Spec.Mode)
+	{
+	case VDS::ChallengeMode::PileUp: return TEXT("Goal: the most damage from one crash");
+	case VDS::ChallengeMode::RushHour: return FString::Printf(TEXT("Goal: the most damage in %.0f s"), Spec.DriveSeconds);
+	case VDS::ChallengeMode::Roadblock: return FString::Printf(TEXT("Goal: block the road before %d vehicles get past"), Spec.EscapesAllowed);
+	case VDS::ChallengeMode::SetPiece: return TEXT("Goal: the most damage from a chain you start. Vehicles you touch don't score");
+	default: return FString();
 	}
 }
 
@@ -193,6 +212,8 @@ void UVDSChallengeSubsystem::ClearRun()
 	bLayoutAsShipped = true;
 	bNewBest = false;
 	bResultRecorded = false;
+	AimsMet = 0;
+	bDrumsSetOff = false;
 	CuedBlasts = 0;
 	CuedSecond = 0;
 	LastVelocities.Reset();
@@ -276,6 +297,7 @@ void UVDSChallengeSubsystem::HandleScoreEvent(const VDS::CollisionScoreEvent& Ev
 		Damage.Parts = Event.DetachedPartsCount;
 		Damage.Glass = Event.ShatteredGlassCount;
 		Damage.TimeSeconds = Event.TimeSeconds;
+		Damage.WreckRatio = VDS::GetWreckRatio(static_cast<VDS::VehicleCategory>(static_cast<uint8>(Vehicle->VehicleCategory)));
 		// The throttle may have been opened only this frame.
 		if (Player) Run.NoteInput(Player->ThrottleInput, Player->bBoost);
 		if (Damage.bTouchedByPlayer && Run.GetSpec().ChainSeconds > 0.0f)
@@ -298,6 +320,8 @@ void UVDSChallengeSubsystem::HandleDrumsSetOff(const UWorld* World, const AActor
 		Run.SetInvolved();
 		if (Run.IsInvolved()) Run.KeepChain();
 	}
+	// Whoever set them off: the player's own first hit may be told of after this.
+	if (World == GetWorld() && Run.IsRunning()) bDrumsSetOff = true;
 }
 
 void UVDSChallengeSubsystem::CheckContact(const AVDSHighwayArena& InArena)
@@ -335,13 +359,20 @@ void UVDSChallengeSubsystem::NoteContact(const VDS::OrientedBox& PlayerBox, cons
 	VDS::OrientedBox To = GetBodyBox(Vehicle);
 	From.Centre -= Before(Player) * Frame;
 	To.Centre -= Before(Vehicle) * Frame;
-	Run.NoteContact(Vehicle.GetUniqueID(), Before(Player), Before(Vehicle), VDS::ContactDirection(From, To));
+	const VDS::ContactVerdict Verdict = Run.NoteContact(Vehicle.GetUniqueID(), Before(Player), Before(Vehicle), VDS::ContactDirection(From, To));
+	static const bool bLog = FCString::Strifind(FCommandLine::Get(), TEXT("-VDSModeBot=")) != nullptr;
+	if (bLog && Verdict.bNew)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VDSModeBot] Contact at %.2f s with %s: %s; own %.1f, theirs %.1f, speed %.1f m/s, driving %d, hit before %d, yielded %d, fresh cars %d"),
+			Run.GetElapsed(), *Vehicle.GetName(), Verdict.bCounted ? TEXT("counted") : TEXT("not counted"), Verdict.Own / 100.0f, Verdict.Theirs / 100.0f,
+			Verdict.Speed / 100.0f, Verdict.bDriving ? 1 : 0, Verdict.bHitBefore ? 1 : 0, Vehicle.bYieldedToPhysics ? 1 : 0, Run.GetFreshCars());
+	}
 }
 
-void UVDSChallengeSubsystem::UpdateFacts(const AVDSHighwayArena& InArena)
+UVDSChallengeSubsystem::FArenaVehicles UVDSChallengeSubsystem::GetRuleVehicles(const AVDSHighwayArena& InArena) const
 {
 	const AVDSDestructibleVehicle* Player = InArena.GetPlayerVehicle();
-	TArray<VDS::ChallengeVehicle, TInlineAllocator<128>> Vehicles;
+	FArenaVehicles Vehicles;
 	for (const AVDSDestructibleVehicle* Vehicle : InArena.GetVehicles())
 	{
 		if (!IsValid(Vehicle) || !Vehicle->ChassisBox) continue;
@@ -351,6 +382,12 @@ void UVDSChallengeSubsystem::UpdateFacts(const AVDSHighwayArena& InArena)
 		Entry.bPlayer = Vehicle == Player;
 		Entry.bWreck = Entry.bPlayer ? Vehicle->GetDamagePercent() > 0.0f : Run.IsWreck(Vehicle->GetUniqueID(), Vehicle->bYieldedToPhysics);
 	}
+	return Vehicles;
+}
+
+void UVDSChallengeSubsystem::UpdateFacts(const AVDSHighwayArena& InArena)
+{
+	const FArenaVehicles Vehicles = GetRuleVehicles(InArena);
 	Facts = VDS::GetChallengeFacts(Vehicles.GetData(), static_cast<size_t>(Vehicles.Num()));
 }
 
@@ -390,19 +427,60 @@ void UVDSChallengeSubsystem::FireBlast()
 	Player->ChassisBox->AddImpulse(Kick * MassScale, NAME_None, true);
 }
 
-FString UVDSChallengeSubsystem::GetBestKey() const
+FString UVDSChallengeSubsystem::GetMoneyText(double Pounds)
 {
-	return FString::Printf(TEXT("%d:%d="), static_cast<int32>(Mode), Run.GetSpec().Layout);
+	FString Out = FString::Printf(TEXT("%.0f"), FMath::Max(0.0, Pounds));
+	for (int32 At = Out.Len() - 3; At > 0; At -= 3) Out.InsertAt(At, TEXT(','));
+	return TEXT("\u00A3") + Out;
 }
 
-double UVDSChallengeSubsystem::GetBestScore() const
+const TCHAR* UVDSChallengeSubsystem::GetMedalName(int32 Medal)
 {
-	const FString Key = GetBestKey();
+	static const TCHAR* const Names[] = { TEXT("No medal"), TEXT("Bronze"), TEXT("Silver"), TEXT("Gold"), TEXT("Platinum") };
+	return Names[FMath::Clamp(Medal, 0, 4)];
+}
+
+double UVDSChallengeSubsystem::GetBestScore(VDS::ChallengeMode InMode, int32 Layout)
+{
+	const FString Key = JobKey(InMode, Layout);
 	for (const FString& Entry : UVDSPlayerSettings::Get()->BestScores)
 	{
 		if (Entry.StartsWith(Key)) return FCString::Atod(*Entry.RightChop(Key.Len()));
 	}
 	return 0.0;
+}
+
+int32 UVDSChallengeSubsystem::GetSavedAims(VDS::ChallengeMode InMode, int32 Layout)
+{
+	const FString Key = JobKey(InMode, Layout);
+	for (const FString& Entry : UVDSPlayerSettings::Get()->JobAims)
+	{
+		if (Entry.StartsWith(Key)) return FCString::Atoi(*Entry.RightChop(Key.Len()));
+	}
+	return 0;
+}
+
+void UVDSChallengeSubsystem::SetTotalToBeat(int32 InJob, double Total)
+{
+	BeatJob = InJob;
+	BeatTotal = InJob >= 0 ? Total : 0.0;
+}
+
+double UVDSChallengeSubsystem::GetTotalToBeat(VDS::ChallengeMode InMode, int32 Layout) const
+{
+	return BeatJob >= 0 && BeatJob == VDS::FindJob(InMode, Layout) ? BeatTotal : 0.0;
+}
+
+int32 UVDSChallengeSubsystem::GetAllPoints()
+{
+	int32 Points = 0;
+	for (int32 i = 0; i < VDS::JobCount; ++i)
+	{
+		const VDS::Job& Job = VDS::GetJob(i);
+		const VDS::ChallengeSpec Spec = VDS::GetChallengeSpec(Job.Mode, Job.Layout);
+		Points += VDS::GetJobPoints(VDS::MedalForScore(Spec, GetBestScore(Job.Mode, Job.Layout)), GetSavedAims(Job.Mode, Job.Layout));
+	}
+	return Points;
 }
 
 void UVDSChallengeSubsystem::PlayCues()
@@ -430,12 +508,35 @@ void UVDSChallengeSubsystem::RecordResult()
 		const int32 Medal = bStandardSettings ? static_cast<int32>(Run.GetMedal()) : 0;
 		FX->PlayUICue(static_cast<EVDSUICue>(static_cast<int32>(EVDSUICue::ResultNone) + Medal));
 	}
-	if (!bSaveBestScores || !bStandardSettings || !bLayoutAsShipped || Run.GetScore() <= GetBestScore()) return;
+	VDS::JobFacts Extra;
+	const AVDSHighwayArena* Current = Arena.Get();
+	if (Current)
+	{
+		Extra.CreditsLeft = Run.GetSpec().Budget - Current->GetPlacedCost();
+		const FArenaVehicles Vehicles = GetRuleVehicles(*Current);
+		Extra.bRoadClosed = VDS::IsRoadClosed(Vehicles.GetData(), static_cast<size_t>(Vehicles.Num()),
+			Current->GetRoadblockLineX() - VDS::RoadblockLinePastJunctionCm);
+	}
+	Extra.bDrums = bDrumsSetOff;
+	AimsMet = VDS::GetAimsMet(Run, Extra);
+	if (!bSaveBestScores || !bStandardSettings || !bLayoutAsShipped) return;
 
-	const FString Key = GetBestKey();
-	TArray<FString>& Best = UVDSPlayerSettings::Get()->BestScores;
-	Best.RemoveAll([&Key](const FString& Entry) { return Entry.StartsWith(Key); });
-	Best.Add(Key + FString::Printf(TEXT("%.0f"), Run.GetScore()));
-	bNewBest = true;
-	VDSGraphics::Save();
+	const FString Key = JobKey(Mode, Run.GetSpec().Layout);
+	const auto SameJob = [&Key](const FString& Entry) { return Entry.StartsWith(Key); };
+	const int32 SavedAims = GetSavedAims(Mode, Run.GetSpec().Layout);
+	const bool bNewAims = (AimsMet & ~SavedAims) != 0;
+	if (bNewAims)
+	{
+		TArray<FString>& Aims = UVDSPlayerSettings::Get()->JobAims;
+		Aims.RemoveAll(SameJob);
+		Aims.Add(Key + FString::FromInt(SavedAims | AimsMet));
+	}
+	if (Run.GetScore() > GetBestScore())
+	{
+		TArray<FString>& Best = UVDSPlayerSettings::Get()->BestScores;
+		Best.RemoveAll(SameJob);
+		Best.Add(Key + FString::Printf(TEXT("%.0f"), Run.GetScore()));
+		bNewBest = true;
+	}
+	if (bNewAims || bNewBest) VDSGraphics::Save();
 }

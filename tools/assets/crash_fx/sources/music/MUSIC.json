@@ -1,0 +1,112 @@
+{
+  "tracks": [
+    {
+      "file": "menu-loose-screws.ogg",
+      "asset": "MUS_Menu_01",
+      "title": "Loose Screws",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": -1.6
+    },
+    {
+      "file": "menu-piecemeal.ogg",
+      "asset": "MUS_Menu_02",
+      "title": "Piecemeal (COLLECTED)",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": -0.2
+    },
+    {
+      "file": "menu-freefall.ogg",
+      "asset": "MUS_Menu_03",
+      "title": "Freefall (WHAT A VIEW)",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": -1.6
+    },
+    {
+      "file": "menu-good-life.ogg",
+      "asset": "MUS_Menu_04",
+      "title": "The Good Life (WATERING HOLE)",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": 0.8
+    },
+    {
+      "file": "drive-schmoovin.ogg",
+      "asset": "MUS_Drive_01",
+      "title": "Schmoovin",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": -2.8
+    },
+    {
+      "file": "drive-crushing-it.ogg",
+      "asset": "MUS_Drive_02",
+      "title": "Crushing It (ROUGH)",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": -3.0
+    },
+    {
+      "file": "drive-sketchbook-2025-12-14.ogg",
+      "asset": "MUS_Drive_03",
+      "title": "Sketchbook 2025-12-14",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": -2.2
+    },
+    {
+      "file": "drive-never-miss.ogg",
+      "asset": "MUS_Drive_04",
+      "title": "Never Miss (FIRE)",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": -3.1
+    },
+    {
+      "file": "drive-sol.ogg",
+      "asset": "MUS_Drive_05",
+      "title": "Sol (SLINGSHOT ORBIT)",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": -1.1
+    },
+    {
+      "file": "drive-waterfall.ogg",
+      "asset": "MUS_Drive_06",
+      "title": "Waterfall (PLUMMET)",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": 0.6
+    },
+    {
+      "file": "results-vacation-day.ogg",
+      "asset": "MUS_Results_01",
+      "title": "Vacation Day (CHILLOUT)",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": -2.5
+    },
+    {
+      "file": "results-sunburn.ogg",
+      "asset": "MUS_Results_02",
+      "title": "Sunburn (SPF 3000)",
+      "artist": "Abstraction (Tallbeard Studios)",
+      "licence": "CC0 1.0",
+      "url": "https://tallbeard.itch.io/music-loop-bundle",
+      "gain_db": 0.9
+    }
+  ]
+}

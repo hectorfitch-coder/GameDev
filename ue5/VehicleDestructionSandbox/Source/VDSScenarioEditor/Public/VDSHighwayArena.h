@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "VDSTypes.h"
+#include "Core/CityDetail.h"
 #include "Core/TrafficLayout.h"
 #include "Core/ScenarioModel.h"
 #include "MaterialTypes.h"
@@ -26,6 +27,9 @@ class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class USpotLightComponent;
 class UVDSFarTraffic;
+class UTextRenderComponent;
+class UVDSMotorwayDressing;
+class UVDSWorldLook;
 
 USTRUCT(BlueprintType)
 struct FVDSStagedVehicleDef
@@ -59,6 +63,9 @@ struct FVDSStagedVehicleDef
 
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	FLinearColor PaintColour = FLinearColor(0.75f, 0.14f, 0.12f);
+
+	/** Its place in PaintColourForIndex, looked up again at every spawn, because vds.Style changes the colours. Below zero: PaintColour as it is. */
+	int32 PaintIndex = INDEX_NONE;
 };
 
 USTRUCT(BlueprintType)
@@ -93,6 +100,9 @@ class VDSSCENARIOEDITOR_API AVDSHighwayArena : public AActor
 	GENERATED_BODY()
 
 public:
+	/** Shows a changed setting of the look while the game is paused, when the arena's own check doesn't run. */
+	void RefreshLook() { ApplyEnvironmentLighting(); }
+
 	AVDSHighwayArena();
 
 	/** The original 600 m stretch of road. Pavement colliders and the spotlights hang from it. */
@@ -298,6 +308,16 @@ private:
 	/** True once Rush Hour's player is on the main road or in the crash: then traffic is sent after them instead. */
 	bool IsFeedingTraffic();
 	void FeedTraffic();
+	/** Puts traffic back near the start for a fresh car: one vehicle a frame, so that making them doesn't hold up one frame. */
+	void SendFreshTraffic();
+	/** True in free play on a one-way road: traffic keeps coming past the player, and drives with an eye on what is ahead. */
+	/** Whether this layout is one where traffic keeps coming, in the mode and with the settings as they are. */
+	bool WantsFlowingTraffic(EVDSCrashPreset Preset) const;
+	bool IsTrafficFlowing();
+	/** Tells each vehicle how fast to go and where across the road. */
+	void FlowTraffic();
+	/** What a vehicle drives at with nothing in its way, even while it is held up. */
+	void SetCruiseSpeed(AVDSDestructibleVehicle* Vehicle, float CruiseMps);
 	/** Spawns a vehicle of the layout, at rest height and at its cruising speed unless frozen. */
 	AVDSDestructibleVehicle* SpawnStagedVehicle(const FVDSStagedVehicleDef& Def, const FVector& Location, bool bFrozen, int32 DriverSeed);
 	/** Undamaged traffic reaching an end of the road goes back to the start of its lane, or stops. */
@@ -331,10 +351,20 @@ private:
 	/** Sets the towers' draw distances again when the view distance setting changes. */
 	void UpdateSkylineDrawDistances();
 	void ApplyTowerDrawDistance(const FTowerPart& Part) const;
+	/** Takes away the pieces of a tower that only someone behind it could see. Pieces are as MeasureTower gives them. */
+	void RemoveBackWall(AActor& Tower, const std::vector<VDS::CityPiece>& Pieces);
+#if !UE_BUILD_SHIPPING
+	/** What vds.SceneryReport and vds.HideScenery ask for. */
+	void ReportScenery() const;
+#endif
 	void ApplyBoxDrawDistance(int32 Index) const;
 
 	/** The first call builds the whole road; later ones only what a layout changes. */
 	void BuildHighwayGeometry();
+	/** Changes between the M1 and the road as it was before (vds.UKMotorway). */
+	void SwitchRoadDressing();
+	/** Moves what people walk on to match what is drawn. */
+	void PlaceFootwayColliders();
 	void BuildRoadStretch(int32 Stretch);
 	/** The hills beside one stretch. They are the same for every layout. */
 	void BuildHills(int32 Stretch);
@@ -382,8 +412,26 @@ private:
 	bool bFeeding = false;
 	double FedAt = 0.0;  // world seconds
 	int32 FedCount = 0;  // this run
+	int32 FreshTrafficLeft = 0; // vehicles that may still be put back near the start for a fresh car
+	bool bFreshWaits = false;   // the fresh car has not been on the main road yet
 	/** Vehicles stopped at an end of the road, with the speed to go on at. */
 	TMap<TWeakObjectPtr<AVDSDestructibleVehicle>, float> StoppedAtEnd;
+	struct FFlowState
+	{
+		float WantedMps = 0.0f;
+		float SinceChangeSec = 1000.0f;
+		bool bLate = false;
+		float StandingSec = 0.0f;
+		double SeenAt = 0.0; // when it was last in view
+		bool bPlans = true; // false for runaways, and for what the player placed against the traffic or across the barrier: those stop for nothing
+	};
+	bool bFlowing = false;
+	int32 FlowDrivers = 0; // this run, to spread the late ones evenly
+	int32 FlowTicks = 0;
+	TMap<TWeakObjectPtr<AVDSDestructibleVehicle>, FFlowState> FlowStates;
+	FFlowState& AddFlowState(AVDSDestructibleVehicle* Vehicle, float WantedMps);
+	/** How one drives that looks where it is going, or null. */
+	FFlowState* FindFlowState(AVDSDestructibleVehicle* Vehicle);
 	TArray<TWeakObjectPtr<AVDSDebrisPiece>> RoadsideBarrels;
 
 	TArray<FVDSStagedVehicleDef> StagedVehicles;
@@ -468,6 +516,8 @@ private:
 	float SkylineViewScale = 1.0f;
 	/** The vds.CityDetail the city was built with. */
 	int32 CityDetailBuilt = -1;
+	int32 CityTrimBuilt = -1;
+	int32 TrimmedPieces = 0;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSUrbanPedestrian>> UrbanPedestrians;
@@ -517,4 +567,24 @@ private:
 
 	UPROPERTY()
 	TWeakObjectPtr<APostProcessVolume> PostProcessVolume;
+
+	UPROPERTY()
+	TObjectPtr<UVDSWorldLook> WorldLook;
+
+	/** The plants beside the M1. */
+	UPROPERTY()
+	TObjectPtr<UVDSMotorwayDressing> MotorwayDressing;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextRenderComponent>> SignLabels;
+
+	/** The road is dressed as the M1. */
+	bool bUKBuilt = false;
+
+	/** vds.ForceTime and vds.ForceWeather: shows another time or weather, and puts the player's own back afterwards. */
+	void ApplyForcedConditions();
+	int32 ForcedTime = -1;
+	int32 ForcedWeather = -1;
+	EVDSTimeOfDay TimeBeforeForced = EVDSTimeOfDay::GoldenHour;
+	EVDSWeatherCondition WeatherBeforeForced = EVDSWeatherCondition::Clear;
 };

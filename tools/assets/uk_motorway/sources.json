@@ -1,0 +1,31 @@
+{
+  "about": "Poly Haven files (CC0) for the M1 road, and below them Fab files (Fab Standard License, never in Git). Each plant is one model from a file that holds several, made 'scale' times larger.",
+  "textures": [
+    {"name": "T_UK_Asphalt", "id": "asphalt_04", "size": "2k", "maps": {"BaseColor": "Diffuse", "Normal": "nor_dx", "Roughness": "Rough", "AO": "AO"}}
+  ],
+  "plants": [
+    {"name": "Grass", "id": "grass_medium_02", "scale": 1.7, "dry": true,
+     "models": ["grass_medium_02_c", "grass_medium_02_d", "grass_medium_02_e"]},
+    {"name": "Weed", "id": "weed_plant_02", "scale": 1.8,
+     "models": ["weed_plant_02_a_LOD0", "weed_plant_02_b_LOD0", "weed_plant_02_c_LOD0"]},
+    {"name": "Nettle", "id": "nettle_plant", "scale": 3.5,
+     "models": ["nettle_plant_tall_a_LOD0", "nettle_plant_tall_b_LOD0", "nettle_plant_medium_a_LOD0"]},
+    {"name": "Shrub", "id": "shrub_02", "scale": 1.3,
+     "models": ["shrub_02_a", "shrub_02_b", "shrub_02_d"]}
+  ],
+  "fab": {
+    "textures": [
+      {"name": "T_UK_FabAsphalt", "zip": "asphalt_road_tiggcjdo_2k.zip", "files": "Asphalt_Road_tiggcjdo_2K", "maps": ["BaseColor", "Normal", "Roughness", "AO"]},
+      {"name": "T_UK_Oil", "zip": "large_oil_stain_seqlq3d_2k.zip", "files": "Large_Oil_Stain_seqlq3d_2K", "maps": ["BaseColor", "Opacity"]},
+      {"name": "T_UK_Crack", "zip": "road_crack_sfisjpg_2k.zip", "files": "Road_Crack_sfisjpg_2K", "maps": ["Cavity", "Opacity"]}
+    ],
+    "grass": {"name": "WildGrass", "zip": "wild_grass_vlkhcbxia_ue_mid.zip", "gltf": "vlkhcbxia_tier_2.gltf", "scale": 1.7, "cutout": true,
+              "models": ["SM_vlkhcbxia_VarA", "SM_vlkhcbxia_VarD", "SM_vlkhcbxia_VarE"],
+              "maps": {"Colour": "Textures/T_vlkhcbxia_2K_B-O.png", "Normal": "Textures/T_vlkhcbxia_2K_N.png", "ARM": "Textures/T_vlkhcbxia_2K_ORT.png"}},
+    "rail": {"name": "T_UK_Rail", "zip": "modular_metal_guardrail_kit_uh5gcflfa_gltf_high.zip", "gltf": "Modular_Metal_Guardrail_Kit_uh5gcflfa_High.gltf",
+             "model": "uh5gcflfa_LOD0_TIER1_000_MatID_1_0", "scale": 0.01,
+             "maps": {"BaseColor": "textures/Modular_Metal_Guardrail_Kit_uh5gcflfa_High_4K_albedo.jpeg",
+                      "Normal": "textures/Modular_Metal_Guardrail_Kit_uh5gcflfa_High_4K_normal.jpeg",
+                      "ARM": "textures/Modular_Metal_Guardrail_Kit_uh5gcflfa_High_4K_orm.png"}}
+  }
+}

@@ -17,16 +17,23 @@ $Sources = @(
     "$CoreSrc\DeformationLattice.cpp",
     "$CoreSrc\ChainReactionScorer.cpp",
     "$CoreSrc\BotAim.cpp",
+    "$CoreSrc\CarHandling.cpp",
     "$CoreSrc\ChallengeRules.cpp",
+    "$CoreSrc\DriveFeed.cpp",
+    "$CoreSrc\JobRules.cpp",
+    "$CoreSrc\MenuFlow.cpp",
     "$CoreSrc\TrafficLayout.cpp",
     "$CoreSrc\Scenery.cpp",
+    "$CoreSrc\UKMotorway.cpp",
     "$CoreSrc\ScenarioModel.cpp",
     "$CoreSrc\FarTraffic.cpp",
     "$CoreSrc\TrafficFeed.cpp",
+    "$CoreSrc\TrafficFlow.cpp",
     "$CoreSrc\TrafficLODSimulator.cpp",
     "$CoreSrc\VehicleParts.cpp"
     "$CoreSrc\InjuryModel.cpp"
     "$CoreSrc\CrashFeedback.cpp"
+    "$CoreSrc\DrawnEffects.cpp"
 )
 
 $SrcArgs = ($Sources | ForEach-Object { "`"$_`"" }) -join " "

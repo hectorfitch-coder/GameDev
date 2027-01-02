@@ -24,6 +24,9 @@ and layouts that make sense (no ramp facing the wrong way, ramps on the ground).
   at a distance (under about 5 pixels, and the walls at 500 m, whatever the view distance setting), puts a box for each tower beyond that (with
   the wall from `tools/unreal/import_scenery.py`, its windows lit from dusk, or plain without it), turns off most of their shadows and builds three towers a side in each further group;
   0 builds none.
+  `vds.CityTrim` (default 3) saves more in the cheap city, on DirectX 11 only, as Lumen's rays would find what is missing. 1 leaves out the towers' back walls, except on
+  towers that cast a shadow; they show as holes only to a camera flown behind them. 2 draws the second row of towers as boxes: plainer from 300 m, about 4 ms a frame less on a laptop. Boxes casting the near towers' shadows were tried
+  and dropped: they put the whole junction in shade at golden hour and saved next to nothing. In test builds `vds.SceneryReport 1` lists each instanced mesh's triangles, and `vds.HideScenery` hides them by name.
   By day the towers' own windows have more rooms unlit (at least 0.97 at noon, 0.90 at golden hour, 0.60 at dusk) and are less bright (0.02 by day
   and at dusk, and 0.03 at midnight, of what they came with, times `vds.WindowGlow`, set in stops), and the boxes' windows are dimmed too.
 - **Signs:** the gantry boards name invented places, with distances in km to match the gantry's place on the road. The exit is on the board at the
@@ -94,11 +97,33 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
   - **Which:** one already on that side that only keeps its distance changes speed. Else one the player has left behind is moved, or a new one is made: up to 12 more than the layout has, then in place of old wrecks out of view or 200 m off.
     With all wrecks in view, 12 more are made, and after that the furthest wreck goes.
   - **Blocked lanes:** when old wrecks block all four lanes, those 30 m or more off and out of view, or 200 m or more off, are taken out of one lane. Nothing the player placed is ever taken away.
+  - **Fresh car:** it starts where the first one did, far behind the traffic sent after that one. So up to eight vehicles are put back, one a frame, where the layout has its traffic at the start,
+    those first that reach the junction about when the player does (3.5 s). Places with less than 35 m of room, or with an old wreck between them and the junction, are left out. The picture comes in from black over half a second meanwhile. Vehicles already on their way count towards the eight.
+    Until the car is on the main road, more come from 120 m behind it, up to 14 on the way at once, so that a player who waits has traffic too.
+    With few or slow vehicles the gaps are longer: with 12 at 40 km/h on the slip road, 11 s for a player who waits (calculated, not measured in the game).
   - What a wreck scored stays; its injuries leave the injury panel. Within 120 m of the road's west end none can come from behind. The rule is in `Core/TrafficFeed`.
+- **Free play on the motorway** (Highway Pile-up and Rush-Hour Gridlock, where all four lanes go one way) has traffic that keeps coming too, and that looks where it is going:
+  - **Sending:** as in Rush Hour, but from 400 m when it comes from ahead, every 1.25 s at most, into a lane that is also open just past the player if there is one.
+  - **How many** goes by the View distance setting, because each car in view costs (`vds.HighwayTrafficLevel` overrides it):
+
+    | | Low | Medium | High and above |
+    |---|---|---|---|
+    | On the way at once | 4, and a car that queues counts as one | 6, and a car that queues counts as half | 8 |
+    | Added to the layout's own | none | 3, and 3 more once wrecks can't go | 6, and up to 40 in all once wrecks can't go |
+    | Come up from behind from | 140 m | 180 m | 220 m |
+    A queued car that could be used again (below) doesn't count.
+  - **Used again first:** traffic left more than 50 m behind and out of view for 2 s, or 220 m behind even in view (150 m on Low). When there is no room for a new one, also one that has stood for 10 s, 25 m or more off and out of view.
+    A wreck goes only out of view and 80 m off (30 m when there is no other way), or 200 m off.
+  - **Distance:** each keeps a speed from which it can still stop behind what is ahead of it: 4 m short of a vehicle, 14 m short of a wreck or object. In the wet it allows for less grip.
+  - **Lanes:** one held up changes to a lane that lets it go faster, if nobody there has to brake hard for it. If every lane is blocked they queue, and go on when there is room.
+    Buses and lorries turn slowly, so they look for another lane 45 m sooner, and change only at 8 m/s or more with 45 m in hand. One that has had to stop behind a wreck stays there.
+  - **Late drivers:** 15% of them (`vds.LateDrivers`) see a wreck or the queue behind it only at a third of their braking distance, and join the crash. They see ramps, barriers and drums in time.
+  - **Open lanes:** the layouts' own barriers and drums are moved into one closed lane on Gridlock and to the roadside on Pile-up, because they shut three lanes out of four. None does that to a player whose car is undamaged.
+  - **Runaway lorries**, and vehicles the player placed facing the traffic or on the far side, stop for nothing, as before. At the end of the road the rest queue instead of going round.
+  - `vds.HighwayTraffic 0` switches it off. Test runs leave it off unless it is 2. Modes with a goal don't use it. The contraflow layouts don't have it yet.
+  - The rules are in `Core/TrafficFlow` and `GetHighwayFeedRules`.
 - **Kept for each layout** in the player settings, and used whenever that layout is loaded.
-- **Where:** two rows under "Crash layout" in the pause menu's Game setup, showing and changing the values of the layout selected there, and a third that restores its standard settings.
-  In staging, `[` and `]` change speed, and `,` and `.` change vehicles; the HUD shows both. Objects the player placed stay when the number changes.
-- **While driving**, speed changes take effect at once, as now. A new number of vehicles waits for the next rebuild.
+- **Where:** the Traffic and Speed tiles of the setup screen (docs/menus.md), for the road chosen there. Objects the player placed stay when the number changes.
 - Labels lose their numbers: "Highway pile-up", not "Highway pileup (15)".
 - **Best scores and medals** count only at the standard speed and number. Otherwise the results say "Custom settings: no medal or best score".
 - **Test runs** always use standard settings unless `-VDSLayoutSpeed=<km/h>` or `-VDSLayoutVehicles=<n>` is given.
@@ -138,6 +163,7 @@ Cars passing the other way, so that the far side is not an empty road. They are 
 - **Solid when it matters:** while the player's vehicle, or a damaged or stopped one, is on the far side, six far cars near it get a solid box each,
   the player's nearest first. Otherwise they have no collision.
 - **Lights:** front and rear lamps glow at dusk and midnight.
+- **Cost:** `vds.FarTrafficLooks` (default 4) is how many kinds of car there are; `vds.FarTrafficExtras` adds their glass (1) and motion vectors (2), both off by default.
 - **Time** is game time: slow motion and pause apply, and nothing moves in staging. There, a car that something is put on is hidden until it is clear.
 
 ## 8. Checks

@@ -1,0 +1,35 @@
+PLAYER TERMS FOR PILEUP LAB (TEST VERSION)
+
+By playing Pileup Lab you accept these terms and the licences in the Licences folder.
+If you do not accept them, please do not play, and delete the download.
+"We" and "us" mean the makers of Pileup Lab.
+
+1. Use it only as a game
+   You may use this download only to play Pileup Lab. You may not:
+   - extract, copy out or reuse its content, such as models, pictures, sounds and maps, or its
+     Unreal Engine files
+   - use any of these outside Pileup Lab or in any other product, service or project.
+   If a licence in the Licences folder gives you wider rights over a particular part, you keep them.
+
+2. This is a test version
+   It is provided as is. It may contain faults, run badly, crash or lose saved scores. We do not
+   promise that it will work on your PC, or that it will be fixed or updated.
+
+3. Unreal Engine and Epic content
+   Pileup Lab includes Unreal Engine, and content supplied by Epic Games and through its Fab
+   marketplace. These parts come with no warranty. As far as the law allows, all representations,
+   warranties, conditions and liabilities related to them are disclaimed, both for us and for
+   Epic Games, Inc., its affiliates and the content's suppliers. This includes any implied warranty
+   or condition of quality, fitness for a particular purpose, title or non-infringement.
+
+4. NVIDIA and other parts
+   The NVIDIA files have their own terms. Please read THIRD-PARTY-NOTICES.txt and
+   NVIDIA-DLSS-LICENSE.txt in the Licences folder. Other licences and notices are there too.
+
+5. Our responsibility to you
+   As far as the law allows, we give no warranty for the rest of the game either, and we are not
+   liable for loss or damage caused by using it.
+
+6. Your legal rights
+   Nothing in these terms takes away consumer or other rights that the law does not allow to be
+   excluded, or limits liability that cannot be limited by law.

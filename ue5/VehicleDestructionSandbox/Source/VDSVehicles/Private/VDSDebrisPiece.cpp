@@ -1,4 +1,5 @@
 #include "VDSDebrisPiece.h"
+#include "VDSSettledMeshComponent.h"
 #include "VDSCrashFXSubsystem.h"
 #include "VDSInjurySubsystem.h"
 #include "Engine/World.h"
@@ -27,7 +28,9 @@ AVDSDebrisPiece::AVDSDebrisPiece()
 	CollisionBox->SetMaxDepenetrationVelocity(NAME_None, MaxDepenetrationCmPerSec);
 	SetRootComponent(CollisionBox);
 
-	VisualMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("VisualMesh"));
+	UVDSSettledMeshComponent* Settled = CreateDefaultSubobject<UVDSSettledMeshComponent>(TEXT("VisualMesh"));
+	Settled->SetSettled(true); // it never changes shape once built
+	VisualMesh = Settled;
 	VisualMesh->SetupAttachment(CollisionBox);
 	VisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	VisualMesh->bUseAsyncCooking = false;
@@ -234,9 +237,52 @@ void AVDSDebrisPiece::InitialiseVehiclePart(
 	ListenForLanding(!bSheetMetal, bSheetMetal); // the parts that are not sheet metal are wheels
 
 	// The part starts inside its own vehicle. Pass through vehicles until it is clear, or the overlap would throw both apart.
+	WaitUntilClear();
+}
+
+void AVDSDebrisPiece::WaitUntilClear()
+{
 	PassThroughVehicles();
 	ClearanceChecksLeft = 8;
 	GetWorldTimerManager().SetTimer(ClearanceTimer, this, &AVDSDebrisPiece::CollideOnceClear, 0.5f, true);
+}
+
+void AVDSDebrisPiece::HoldOn(USceneComponent* To)
+{
+	GetWorldTimerManager().ClearTimer(ClearanceTimer);
+	GetWorldTimerManager().ClearTimer(ListenTimer);
+	if (UVDSDebrisSubsystem* Debris = GetWorld()->GetSubsystem<UVDSDebrisSubsystem>())
+	{
+		Debris->Unregister(this);
+	}
+	// The vehicle strikes people, not each of its doors.
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->UnregisterMover(CollisionBox);
+	}
+	CollisionBox->SetSimulatePhysics(false);
+	CollisionBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	AttachToComponent(To, FAttachmentTransformRules::KeepWorldTransform);
+}
+
+void AVDSDebrisPiece::LetGo(const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec)
+{
+	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	CollisionBox->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	CollisionBox->SetSimulatePhysics(true);
+	CollisionBox->SetPhysicsLinearVelocity(VelocityCmPerSec);
+	CollisionBox->SetPhysicsAngularVelocityInDegrees(SpinDegPerSec);
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->RegisterMover(CollisionBox, nullptr);
+	}
+	if (UVDSDebrisSubsystem* Debris = GetWorld()->GetSubsystem<UVDSDebrisSubsystem>())
+	{
+		Debris->Register(this);
+	}
+	CollisionBox->SetNotifyRigidBodyCollision(true);
+	StartListenTimer();
+	WaitUntilClear();
 }
 
 void AVDSDebrisPiece::CollideOnceClear()
@@ -473,9 +519,11 @@ void AVDSDebrisPiece::HandleLandingHit(
 	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
 	{
 		FX->PlayPartLanding(Hit.ImpactPoint, DeltaVMps, bLandsAsWheel);
-		if (bSparksOnLanding && DeltaVMps > 3.0f)
+		// Steel sparks by rubbing, at about 10 mph or more.
+		const FVector Velocity = CollisionBox->GetPhysicsLinearVelocity();
+		if (bSparksOnLanding && DeltaVMps > 3.0f && FVector::VectorPlaneProject(Velocity, Hit.ImpactNormal).Size() > 450.0)
 		{
-			FX->SpawnSparkBurst(Hit.ImpactPoint, Hit.ImpactNormal, CollisionBox->GetPhysicsLinearVelocity(), 5, 0.6f);
+			FX->SpawnSparkBurst(Hit.ImpactPoint, Hit.ImpactNormal, Velocity, 3, 0.6f);
 		}
 	}
 }

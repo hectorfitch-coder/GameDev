@@ -1,12 +1,23 @@
 #include "VDSCrashFXSubsystem.h"
+#include "VDSCrashSkip.h"
+#include "Core/TrafficLayout.h"
 #include "VDSDestructibleVehicle.h"
+#include "VDSDrawnFX.h"
+#include "VDSDriverHelper.h"
+#include "VDSInjurySubsystem.h"
+#include "VDSRagdollComponent.h"
+#include "VDSVolume.h"
 #include "AudioMixerBlueprintLibrary.h"
 #include "Camera/CameraActor.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/PostProcessComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Containers/Ticker.h"
+#include "DynamicRHI.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -22,6 +33,7 @@
 #include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
 #include "ProceduralMeshComponent.h"
+#include "RenderTimer.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "Sound/SoundConcurrency.h"
@@ -63,7 +75,11 @@ namespace
 
 	float GetVDSUserScale()
 	{
-		return FMath::Clamp(CVarVDSFXScale.GetValueOnGameThread(), 0.25f, 1.0f);
+		// The Effects setting: half at Low, three quarters at Medium. An effects test always runs in full.
+		static const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality"));
+		const int32 Level = Quality && GVDSAutoHeld == 0 ? Quality->GetInt() : 2;
+		const float Share = Level <= 0 ? 0.5f : Level == 1 ? 0.75f : 1.0f;
+		return FMath::Clamp(CVarVDSFXScale.GetValueOnGameThread() * Share, 0.25f, 1.0f);
 	}
 
 	/** How much of each new effect to make. */
@@ -120,18 +136,45 @@ namespace
 	constexpr int32 VDSFireFlipRows = 4;
 	constexpr int32 VDSBlastFlipColumns = 5;
 	constexpr int32 VDSBlastFlipRows = 5;
+	// Rows of the blood sheet: round splats, thrown splats, fine spatter, then two pools and two smears.
+	constexpr int32 VDSBloodColumns = 4;
+	constexpr int32 VDSBloodRows = 4;
+
+	/** A drop that never lands. */
+	constexpr float VDSBloodDropSeconds = 6.0f;
+	constexpr float VDSBloodOnEdgeCm = 12.0f;
+	/** A drop this large is a clot, which always leaves a mark, and a large one. */
+	constexpr float VDSBloodClotCm = 2.0f;
+	const FLinearColor VDSBloodDropColour(0.06f, 0.002f, 0.002f, 1.0f);
+	/** Also how ClearBlood tells the mist from other smoke. */
+	const FLinearColor VDSBloodMistColour(0.20f, 0.008f, 0.006f, 0.35f);
 
 	constexpr float VDSFlashCandelas = 400.0f;
 	constexpr float VDSFireCandelas = 60.0f; // the low sun gives the road only about 1 lux
+	constexpr float VDSFireLightFullCm = 400.0f;
 	constexpr float VDSFlashSeconds = 0.12f;
 	constexpr float VDSFlashLiftCm = 80.0f;
+
+	/** How long a lent voice takes to fade out. */
+	constexpr float VDSLoopFadeSeconds = 0.25f;
 
 	/** How long the slow adaptation to brightness outlasts a flash or explosion, and the quick return after that. */
 	constexpr float VDSExposureUpSeconds = 0.5f;
 	constexpr float VDSExposureDownSeconds = 6.0f;
 
+	/** For a fragment that never comes to rest. */
 	constexpr float VDSBitLifeSeconds = 14.0f;
-	constexpr float VDSBitShrinkSeconds = 2.0f;
+	constexpr float VDSLitterDrawCm = 12000.0f;
+
+	/** Vertex alpha of glass in the air. The further under a half, the more light it gives off. */
+	constexpr float VDSGlassAlpha = 0.42f;
+
+	/** Vertex alpha of a fragment that lies still. A half: a glint that catches the light, and gives off none.
+	 *  Just over, as the vertex colour is stored in 255 steps and rounded down. */
+	float VDSRestingAlpha(bool bGlint)
+	{
+		return bGlint ? 0.505f : 1.0f;
+	}
 
 	/** Quads collected for one pooled mesh section. */
 	struct FVDSQuadBatch
@@ -226,16 +269,27 @@ namespace
 		return FMath::Clamp(Frame - static_cast<float>(Whole), 0.0f, 1.0f);
 	}
 
-	/** The camera's directions, as the flames need them. */
+	/**
+	 * Something that the camera is in or right next to would be drawn over much of the screen: it fades out from 1.3 of
+	 * its widths away, and is gone at about a third of one. What Unreal calls Near Camera Falloff.
+	 */
+	float NearVDSFade(double DistanceCm, float SizeCm)
+	{
+		return FMath::Clamp((static_cast<float>(DistanceCm) / FMath::Max(SizeCm, 1.0f) - 0.35f) / 0.95f, 0.0f, 1.0f);
+	}
+
+	/** The camera's place and directions, as the flames need them. */
 	struct FVDSFlameView
 	{
+		FVector Location;
 		FVector Right;
 		FVector Facing;
 		/** The world's up as it lies on the screen, and the direction across it. */
 		FVector Upright;
 		FVector Sideways;
 
-		explicit FVDSFlameView(const FRotator& CamRot)
+		FVDSFlameView(const FVector& CamLoc, const FRotator& CamRot)
+			: Location(CamLoc)
 		{
 			const FVector Forward = FRotationMatrix(CamRot).GetUnitAxis(EAxis::X);
 			Right = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Y);
@@ -260,14 +314,19 @@ namespace
 		const float Cos = FMath::Cos(F.Rotation);
 		const float Sin = FMath::Sin(F.Rotation);
 		const float HalfWidth = Size * (bBall ? 0.5f : 0.375f);
+		const float Near = NearVDSFade(FVector::Dist(View.Location, F.Pos), Size);
+		if (Near <= 0.0f)
+		{
+			return;
+		}
 		const FVector Along = View.Upright * Cos + View.Sideways * Sin;
 		const FVector Across = (View.Sideways * Cos - View.Upright * Sin) * HalfWidth;
-		// A flame's foot is below its place by more than shows, as the material fades its lowest fifth.
-		const FVector Bottom = F.Pos - Along * (bBall ? HalfWidth * 2.0f : Size * 0.4f);
+		// A flame's foot is below its place by more than shows, as the material rounds its lowest part away.
+		const FVector Bottom = F.Pos - Along * (bBall ? HalfWidth * 2.0f : Size * 0.45f);
 		const FVector Top = Bottom + Along * (HalfWidth * 4.0f);
 		// Only alpha is used: the sheet has its own colours.
 		const float Alpha = FMath::Clamp(T * 6.0f, 0.0f, 1.0f) * FMath::Pow(FMath::Max(1.0f - T, 0.0f), 0.8f)
-			* (bBall ? 1.0f / 3.0f : 1.0f);
+			* (bBall ? 1.0f / 3.0f : 1.0f) * Near;
 		const FLinearColor Col(1.0f, 1.0f, 1.0f, Alpha);
 		Batch.Add(Bottom - Across, Bottom + Across, Top + Across, Top - Across, View.Facing, FProcMeshTangent(View.Right, false), Col, Col);
 
@@ -275,6 +334,33 @@ namespace
 		FVector2D UVsB[4];
 		const float Blend = GetVDSFlipBlend(F.StartFrame, F.Age, VDSFireFlipColumns, VDSFireFlipRows, F.bMirror, UVsA, UVsB);
 		Batch.AddUVs(UVsA, UVsB, Blend, Kind);
+		// UV3.y is across the quad, -1 on its left corners and 1 on its right, for the rounded foot.
+		const int32 First = Batch.UV3.Num() - 4;
+		for (int32 k = 0; k < 4; ++k)
+		{
+			Batch.UV3[First + k].Y = k == 1 || k == 2 ? 1.0 : -1.0;
+		}
+	}
+
+	/** One fragment. Alpha below one makes the material smoother and shinier, and below a half gives it light. */
+	template <typename ParticleType>
+	void AddVDSBitQuad(FVDSQuadBatch& Batch, const ParticleType& B, float Alpha)
+	{
+		const FVector Across = B.Rotation.RotateVector(FVector(B.SizeCm, 0.0f, 0.0f));
+		const FVector Side = B.Rotation.RotateVector(FVector(0.0f, B.SizeCm * 0.6f, 0.0f));
+		// Lit from above: halfway between its own face, turned upwards, and straight up.
+		const FVector Face = B.Rotation.RotateVector(FVector::UpVector);
+		const bool bFaceDown = Face.Z < 0.0;
+		const FVector Normal = ((bFaceDown ? -Face : Face) + FVector::UpVector).GetSafeNormal();
+		FLinearColor Colour = B.Color;
+		Colour.A = Alpha;
+		const FVector P0 = B.Pos - Across - Side;
+		const FVector P1 = B.Pos + Across - Side * 0.6f;
+		const FVector P2 = B.Pos + Across * 0.7f + Side;
+		const FVector P3 = B.Pos - Across * 0.8f + Side;
+		// The material is two-sided and turns the normal round on a back face, so the upper side must be the front.
+		Batch.Add(P0, bFaceDown ? P3 : P1, P2, bFaceDown ? P1 : P3, Normal, FProcMeshTangent(1, 0, 0), Colour, Colour);
+		Batch.AddPlainUVs();
 	}
 
 	/**
@@ -283,7 +369,7 @@ namespace
 	 */
 	void SubmitVDSQuads(UProceduralMeshComponent* Mesh, FVDSQuadBatch& Batch, int32& Capacity, UMaterialInterface* Material)
 	{
-		const int32 Used = Batch.Num();
+		const int32 Used = VDSCrashSkip::Is(VDSCrashSkip::Effects) ? 0 : Batch.Num();
 		if (Used == 0)
 		{
 			if (Capacity > 0)
@@ -416,7 +502,7 @@ namespace
 		double TickSecondsBefore = 0.0;
 		int32 Step = -1;
 		int32 Frames = 0;
-		bool bPictured = false;
+		int32 Pictures = 0; // taken in this step
 		bool bQuit = false;
 		bool bRecord = false;
 		bool bReady = false;
@@ -442,13 +528,12 @@ namespace
 		{
 			const FVector Normal = (FVector::UpVector * 0.4f - Side).GetSafeNormal();
 			const FVector Velocity = Side * (DeltaVMps * 60.0f);
-			FX->SpawnSparkBurst(Pos, Normal, Velocity, FMath::Clamp(static_cast<int32>(DeltaVMps * 2.8f), 8, 48), 1.2f);
+			FX->SpawnSparkBurst(Pos, Normal, Velocity, VDS::ImpactSparkCount(DeltaVMps, DeltaVMps * 0.6f), 1.0f);
 			for (int32 i = 0; i < FMath::Clamp(static_cast<int32>(DeltaVMps / 3.0f), 2, 6); ++i)
 			{
 				FX->SpawnSmokePuff(Pos + FMath::VRand() * 35.0f, FVector(0.0f, 0.0f, 80.0f), FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, 1.2f);
 			}
 			FX->SpawnBits(Pos, Velocity, Normal, FMath::Clamp(static_cast<int32>(DeltaVMps * 2.5f), 5, 30) / (bScenery ? 2 : 1), FLinearColor(0.5f, 0.03f, 0.02f), 1.5f, 5.0f, 420.0f);
-			if (DeltaVMps >= 12.0f) FX->FlashAt(Pos);
 			if (bScenery)
 			{
 				// The grit and dust of AVDSDestructibleVehicle::PlayImpactEffects against concrete.
@@ -513,7 +598,7 @@ namespace
 			}
 			else if (Step == 7)
 			{
-				for (int32 i = 0; i < Due; ++i) FX->SpawnSparkBurst(Along + FVector(0.0f, 0.0f, 10.0f), FVector::UpVector, Side * 700.0f, 3, 0.7f);
+				for (int32 i = 0; i < Due; ++i) FX->SpawnScrapeSparks(Along, FVector::UpVector, Side * 1200.0f, 3);
 				FX->ReportLoop(FX, EVDSSound::MetalScrape, Along, 0.7f, 1.0f);
 			}
 			else if (Step == 8 || Step == 10)
@@ -522,7 +607,7 @@ namespace
 				const int32 Flames = FMath::Clamp(FMath::FloorToInt32(Elapsed * 24.0f) - FMath::FloorToInt32((Elapsed - Delta) * 24.0f), 0, 3);
 				// Beside the explosion, as a car burns on the road when a drum goes up next to it.
 				const FVector Fire = Step == 8 ? Spot : Spot + Side * 350.0f;
-				for (int32 i = 0; i < Flames; ++i) FX->SpawnFirePuff(Fire + FMath::VRand() * 25.0f + FVector(0.0f, 0.0f, 60.0f), FVector(0.0f, 0.0f, 160.0f), 60.0f, 150.0f, 0.7f);
+				for (int32 i = 0; i < Flames; ++i) FX->SpawnFirePuff(Fire + FMath::VRand() * 25.0f + FVector(0.0f, 0.0f, 60.0f), FVector(0.0f, 0.0f, 60.0f), 60.0f, 150.0f, 0.7f);
 				FX->ReportLoop(FX, EVDSSound::FireLoop, Fire, 0.8f, 1.0f);
 			}
 		}
@@ -597,6 +682,8 @@ namespace
 					// Only the test's own recording: another may have been started since.
 					const bool bRecorded = bRecord && RecordingNumber == GVDSRecordingNumber;
 					if (bRecorded) FinishVDSRecording(Current);
+					// Leaves no marks, litter or fires of its own behind.
+					FX->ClearAllFX();
 					if (bQuit && bRecorded)
 					{
 						// The file is written in the background, which closing at once would cut short.
@@ -610,7 +697,7 @@ namespace
 				Frames = 0;
 				WorstMs = 0.0;
 				TickSecondsBefore = GVDSTickSeconds;
-				bPictured = false;
+				Pictures = 0;
 				if (bRecord)
 				{
 					UE_LOG(LogTemp, Display, TEXT("[VDSFXTest] %s starts %.2f s into the recording"), Name(Step), Now - RecordStart);
@@ -619,35 +706,34 @@ namespace
 				return true;
 			}
 			During(FX, Elapsed, Delta);
-			if (!bPictured && Elapsed >= (Step == 6 || Step == 8 ? 1.2f : 0.25f))
+			// One picture a step, and four of the explosion, which changes quickly.
+			constexpr float ExplosionTimes[] = { 0.1f, 0.4f, 0.9f, 1.7f };
+			const bool bExplosion = Step == 10;
+			const float NextPicture = bExplosion ? ExplosionTimes[FMath::Min(Pictures, 3)] : Step == 6 || Step == 8 ? 1.2f : 0.25f;
+			if (Pictures < (bExplosion ? 4 : 1) && Elapsed >= NextPicture)
 			{
-				bPictured = true;
-				FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("VDS_FX_%02d_%s.png"), Step, Name(Step)), false, false);
+				++Pictures;
+				const FString Part = bExplosion ? FString::Printf(TEXT("_%d"), Pictures) : FString();
+				FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("VDS_FX_%02d_%s%s.png"), Step, Name(Step), *Part), false, false);
 			}
 			return true;
 		}
 	};
 
-	void RunVDSFXTest(const TArray<FString>& Args, UWorld* World)
+	struct FVDSTestCamera
 	{
-		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-		if (!PC)
-		{
-			UE_LOG(LogTemp, Warning, TEXT("VDS.FXTest needs a running game with a player."));
-			return;
-		}
-		// Only a running test holds the automatic thinning.
-		if (GVDSAutoHeld > 0)
-		{
-			UE_LOG(LogTemp, Warning, TEXT("VDS.FXTest is already running."));
-			return;
-		}
-		TSharedRef<FVDSFXTest> Test = MakeShared<FVDSFXTest>();
-		Test->World = World;
-		Test->bQuit = Args.Contains(TEXT("quit"));
-		Test->bRecord = Args.Contains(TEXT("record"));
-		Test->LastTime = FPlatformTime::Seconds();
-		Test->WaitStart = Test->LastTime;
+		TWeakObjectPtr<AActor> Camera;
+		TWeakObjectPtr<AActor> OldView;
+		/** The empty road that the camera looks at, and the direction across its view. */
+		FVector Spot = FVector::ZeroVector;
+		FVector Side = FVector::RightVector;
+		double ClearCm = 0.0;
+	};
+
+	/** Points the player's view at empty road from a low camera of its own. */
+	FVDSTestCamera SetUpVDSTestCamera(UWorld* World, APlayerController* PC, double AheadCm = 650.0)
+	{
+		FVDSTestCamera View;
 		FVector Eye;
 		FRotator Look;
 		PC->GetPlayerViewPoint(Eye, Look);
@@ -670,26 +756,595 @@ namespace
 				BestYaw = Yaw;
 			}
 		}
-		const FVector Ahead = Stand + FRotator(0.0f, BestYaw, 0.0f).Vector() * 650.0;
-		Test->Side = FRotationMatrix(FRotator(0.0f, BestYaw, 0.0f)).GetUnitAxis(EAxis::Y);
-		Test->Spot = World->LineTraceSingleByObjectType(Hit, Ahead, Ahead - FVector(0.0, 0.0, 3000.0), Scenery) ? Hit.ImpactPoint : FVector(Ahead.X, Ahead.Y, Below.Z);
+		const FVector Ahead = Stand + FRotator(0.0f, BestYaw, 0.0f).Vector() * AheadCm;
+		View.Side = FRotationMatrix(FRotator(0.0f, BestYaw, 0.0f)).GetUnitAxis(EAxis::Y);
+		View.Spot = World->LineTraceSingleByObjectType(Hit, Ahead, Ahead - FVector(0.0, 0.0, 3000.0), Scenery) ? Hit.ImpactPoint : FVector(Ahead.X, Ahead.Y, Below.Z);
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		const FRotator Aim = (Test->Spot + FVector(0.0, 0.0, 70.0) - Stand).Rotation();
+		const FRotator Aim = (View.Spot + FVector(0.0, 0.0, 70.0) - Stand).Rotation();
 		if (ACameraActor* Camera = World->SpawnActor<ACameraActor>(Stand, Aim, Params))
 		{
-			Test->Camera = Camera;
-			Test->OldView = PC->GetViewTarget();
+			View.Camera = Camera;
+			View.OldView = PC->GetViewTarget();
 			PC->SetViewTarget(Camera);
 		}
+		View.ClearCm = BestClear;
+		return View;
+	}
+
+	void RunVDSFXTest(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		if (!PC)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("VDS.FXTest needs a running game with a player."));
+			return;
+		}
+		// Only a running test holds the automatic thinning.
+		if (GVDSAutoHeld > 0)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("VDS.FXTest is already running."));
+			return;
+		}
+		TSharedRef<FVDSFXTest> Test = MakeShared<FVDSFXTest>();
+		Test->World = World;
+		Test->bQuit = Args.Contains(TEXT("quit"));
+		Test->bRecord = Args.Contains(TEXT("record"));
+		Test->LastTime = FPlatformTime::Seconds();
+		Test->WaitStart = Test->LastTime;
+		const FVDSTestCamera View = SetUpVDSTestCamera(World, PC, Args.Contains(TEXT("far")) ? 2500.0 : 650.0);
+		Test->Camera = View.Camera;
+		Test->OldView = View.OldView;
+		Test->Spot = View.Spot;
+		Test->Side = View.Side;
+		const double BestClear = View.ClearCm;
 		UE_LOG(LogTemp, Display, TEXT("[VDSFXTest] Started at %s, clear for %.0f cm"), *Test->Spot.ToString(), BestClear);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Test](float) { return Test->Tick(); }));
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSFXTestCommand(
 		TEXT("VDS.FXTest"),
-		TEXT("VDS.FXTest [quit] [record] shows and plays each crash effect in turn, with pictures and frame times. It can record the sound and then close the game."),
+		TEXT("VDS.FXTest [quit] [record] [far] shows and plays each crash effect in turn, with pictures and frame times. It can record the sound and then close the game. With far they are 25 m away."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunVDSFXTest));
+
+	/**
+	 * VDS.GoreTest [quit]: (1) the sixteen shapes of the blood sheet on the road, (2) a burst at each gore level,
+	 * (3) and (4) the player's car into a standing person at 14 and then 27 m/s, and at the end of each the pool
+	 * nearest to them from above, with the car taken away, (5) two stains thrown forwards on the
+	 * car's right side. Pictures and frame times of each. (6) is what blood costs: one still view of the parked car and
+	 * the road, with gore off and then full of blood, four times in turn. For that, start from the Junction T-Bone: in
+	 * other layouts the car is parked among traffic, which may hit it.
+	 */
+	struct FVDSGoreTest
+	{
+		TWeakObjectPtr<UWorld> World;
+		FVDSTestCamera View;
+		TWeakObjectPtr<UVDSRagdollComponent> Target;
+		double StepStart = 0.0;
+		/** When the frames now being counted began. */
+		double CountFrom = 0.0;
+		double LastTime = 0.0;
+		double WaitStart = 0.0;
+		double HitAt = 0.0;
+		double QuitAt = 0.0;
+		double WorstMs = 0.0;
+		int32 Step = 0;
+		int32 Frames = 0;
+		int32 Pictures = 0;
+		int32 MostDrops = 0;
+		int32 SteadyFrames = 0;
+		int32 OldGore = 1;
+		int32 OldRoad = INDEX_NONE;
+		bool bQuit = false;
+		bool bReady = false;
+		bool bFullBurst = false;
+		bool bStained = false;
+		/** In steps 3 and 4, how many times the camera has been pointed at the body or its pool. */
+		int32 Looks = 0;
+		/** Where the player's car was before the test drove it. */
+		FTransform CarStart = FTransform::Identity;
+		bool bHaveStart = false;
+
+		static constexpr int32 LastStep = 6;
+		static constexpr int32 CostTurns = 8;
+		static constexpr double CostTurnSeconds = 2.5;
+		/** Step 6, in milliseconds, without blood and then with it. */
+		struct FCost { double Frame = 0.0, Worst = 0.0, Game = 0.0, Render = 0.0, Card = 0.0; int32 Frames = 0; };
+		FCost Costs[2];
+		int32 CostTurn = -1;
+		double NextBurst = 0.0;
+
+		FVDSGoreTest() { ++GVDSAutoHeld; }
+		~FVDSGoreTest() { --GVDSAutoHeld; }
+
+		static void SetGore(int32 Level)
+		{
+			if (IConsoleVariable* Gore = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.Gore")))
+			{
+				Gore->Set(Level, ECVF_SetByConsole);
+			}
+		}
+
+		/** vds.UKMotorway. Returns what it was, or INDEX_NONE if there is no such setting. */
+		static int32 SetRoad(int32 Value)
+		{
+			IConsoleVariable* Road = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.UKMotorway"));
+			const int32 Old = Road ? Road->GetInt() : INDEX_NONE;
+			if (Road && Value >= 0 && Old != Value) Road->Set(Value, ECVF_SetByConsole);
+			return Old;
+		}
+
+		void Burst(UVDSCrashFXSubsystem* FX) const
+		{
+			FX->SpawnBloodBurst(View.Spot + FVector(0.0f, 0.0f, 110.0f), View.Side, FVector::ZeroVector, 0.7f);
+		}
+
+		static AVDSDestructibleVehicle* PlayerCar(UWorld* Current)
+		{
+			const APlayerController* PC = Current->GetFirstPlayerController();
+			return PC ? Cast<AVDSDestructibleVehicle>(PC->GetPawn()) : nullptr;
+		}
+
+		/** Puts the car there, clean of what the last step left on it. */
+		static void Place(AVDSDestructibleVehicle* Car, UVDSInjurySubsystem* Injury, const FTransform& At, float SpeedMps)
+		{
+			TInlineComponentArray<UVDSDriverMeshComponent*> Drivers(Car);
+			for (UVDSDriverMeshComponent* Driver : Drivers)
+			{
+				Injury->ForgetDriver(Driver);
+			}
+			Car->SetStagingFrozen(false);
+			Car->ResetVehicle(At, SpeedMps, Car->VehicleCategory, false);
+		}
+
+		/** The car goes 14 m short of the nearest standing person, pointing as it does now. */
+		void Drive(UWorld* Current, float SpeedMps)
+		{
+			APlayerController* PC = Current->GetFirstPlayerController();
+			AVDSDestructibleVehicle* Car = PlayerCar(Current);
+			UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>();
+			Target = Car && Injury ? Injury->FindStandingPerson(Car->GetActorLocation()) : nullptr;
+			if (PC) PC->SetViewTarget(View.OldView.IsValid() ? View.OldView.Get() : PC->GetPawn());
+			if (!Car || !Target.IsValid())
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[VDSGoreTest] No car of the player's, or nobody standing."));
+				return;
+			}
+			if (!bHaveStart)
+			{
+				CarStart = Car->GetActorTransform();
+				bHaveStart = true;
+			}
+			const FRotator Yaw(0.0f, Car->GetActorRotation().Yaw, 0.0f);
+			const FVector CarAt = Car->GetActorLocation();
+			const FVector Feet = Target->GetOwner()->GetActorLocation();
+			FVector At = Feet - Yaw.Vector() * 1400.0;
+			FHitResult Hit;
+			// As high above the road there as it is here.
+			const double Above = UVDSCrashFXSubsystem::TraceScenery(*Current, CarAt + FVector(0.0, 0.0, 50.0), CarAt - FVector(0.0, 0.0, 500.0), Hit)
+				? CarAt.Z - Hit.ImpactPoint.Z : 100.0;
+			const double Ground = UVDSCrashFXSubsystem::TraceScenery(*Current, At + FVector(0.0, 0.0, 200.0), At - FVector(0.0, 0.0, 500.0), Hit)
+				? Hit.ImpactPoint.Z : Feet.Z;
+			At.Z = Ground + Above;
+			Place(Car, Injury, FTransform(Yaw, At), SpeedMps);
+		}
+
+		FVector BodyAt() const
+		{
+			// Not the middle of the mesh's bounds: once a limb is lost, those reach to the middle of the world.
+			return Target.IsValid() ? Target->GetCentre() : FVector::ZeroVector;
+		}
+
+		/** The test's own camera looks down at the body from 4 m, from the side the car came from. */
+		void LookAtBody(UWorld* Current)
+		{
+			const AVDSDestructibleVehicle* Car = PlayerCar(Current);
+			APlayerController* PC = Current->GetFirstPlayerController();
+			const FVector Body = BodyAt();
+			if (!Car || !PC || !View.Camera.IsValid() || Body.IsZero())
+			{
+				return;
+			}
+			const FVector Eye = Body - Car->GetActorForwardVector().GetSafeNormal2D() * 300.0 + FVector(0.0, 0.0, 260.0);
+			View.Camera->SetActorLocationAndRotation(Eye, (Body - Eye).Rotation());
+			PC->SetViewTarget(View.Camera.Get());
+			TArray<FVector4> Pools;
+			Current->GetSubsystem<UVDSCrashFXSubsystem>()->GetBloodPools(Pools);
+			FHitResult Hit;
+			const bool bGround = Current->GetSubsystem<UVDSCrashFXSubsystem>()->TraceBlood(Body + FVector(0.0, 0.0, 50.0), Body - FVector(0.0, 0.0, 300.0), Hit);
+			UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step %d: body at %s, ground %.1f (%s), %d pools, the last at %s"), Step, *Body.ToString(),
+				bGround ? Hit.ImpactPoint.Z : 0.0, *GetNameSafe(Hit.GetComponent()), Pools.Num(), Pools.Num() > 0 ? *Pools.Last().ToString() : TEXT("nowhere"));
+		}
+
+		/** From above at the pool nearest to the body. The car may be over it, so that goes first. */
+		void LookAtPool(UWorld* Current)
+		{
+			APlayerController* PC = Current->GetFirstPlayerController();
+			const FVector Body = BodyAt();
+			TArray<FVector4> Pools;
+			Current->GetSubsystem<UVDSCrashFXSubsystem>()->GetBloodPools(Pools);
+			if (Pools.Num() == 0 || Body.IsZero() || !PC || !View.Camera.IsValid())
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[VDSGoreTest] Step %d: no pool to look at."), Step);
+				return;
+			}
+			FVector4 Nearest = Pools[0];
+			for (const FVector4& Pool : Pools)
+			{
+				if (FVector::DistSquared(FVector(Pool), Body) < FVector::DistSquared(FVector(Nearest), Body)) Nearest = Pool;
+			}
+			Park(Current);
+			const FVector At(Nearest);
+			const FVector Eye = At + FVector(-150.0, 0.0, 320.0);
+			View.Camera->SetActorLocationAndRotation(Eye, (At - Eye).Rotation());
+			PC->SetViewTarget(View.Camera.Get());
+			UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step %d: picture 5 is the pool at %s, %.0f cm in radius, %.0f cm from the body, which was at %s"), Step,
+				*At.ToString(), Nearest.W, FVector::Dist(At, Body), *Body.ToString());
+		}
+
+		/** Back where it began, and still. */
+		void Park(UWorld* Current)
+		{
+			AVDSDestructibleVehicle* Car = PlayerCar(Current);
+			UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>();
+			if (Car && Injury && bHaveStart)
+			{
+				Place(Car, Injury, CarStart, 0.0f);
+				Car->SetStagingFrozen(true);
+			}
+		}
+
+		/** A round-headed and a fine thrown stain on the right side, both thrown towards the front. */
+		void Stain(UWorld* Current)
+		{
+			AVDSDestructibleVehicle* Car = PlayerCar(Current);
+			UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>();
+			APlayerController* PC = Current->GetFirstPlayerController();
+			if (!Car || !Car->ChassisBox || !Injury || !PC || !View.Camera.IsValid())
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[VDSGoreTest] No car of the player's or no camera for the stains."));
+				return;
+			}
+			const FTransform Box = Car->ChassisBox->GetComponentTransform();
+			const FVector Extent = Car->ChassisBox->GetScaledBoxExtent();
+			const FVector Forward = Box.GetUnitAxis(EAxis::X);
+			const FVector Right = Box.GetUnitAxis(EAxis::Y);
+			// Below the windows, as blood does not show on glass.
+			const FVector Side = Box.GetLocation() + Right * Extent.Y - FVector(0.0, 0.0, 30.0);
+			Injury->AddCarStain(Car, Side - Forward * 70.0, Right, Forward, 20.0f, 4);
+			Injury->AddCarStain(Car, Side + Forward * 70.0, Right, Forward, 20.0f, 8);
+			const FVector Eye = Side + Right * 350.0 + FVector(0.0, 0.0, 60.0);
+			View.Camera->SetActorLocationAndRotation(Eye, (Side - Eye).Rotation());
+			PC->SetViewTarget(View.Camera.Get());
+			UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step 5: cell 4 (rear) and cell 8 (front) on the right side, thrown towards the front, which is to the right in the picture."));
+		}
+
+		/** As much blood in view as a bad crash leaves. */
+		void Spread(UWorld* Current, UVDSCrashFXSubsystem* FX)
+		{
+			const FVector Forward = FVector::CrossProduct(View.Side, FVector::UpVector);
+			for (int32 i = 0; i < 120; ++i)
+			{
+				const FVector At = View.Spot + View.Side * ((i % 12 - 5.5f) * 45.0f) + Forward * ((i / 12 - 4.5f) * 60.0f);
+				FX->AddBloodMark(EVDSBloodMark::Splat, At, At + View.Side, 22.0f, 1.0f, i % 16);
+			}
+			AVDSDestructibleVehicle* Car = PlayerCar(Current);
+			UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>();
+			for (int32 i = 0; Car && Car->ChassisBox && Injury && i < 24; ++i)
+			{
+				const FTransform Box = Car->ChassisBox->GetComponentTransform();
+				const FVector Extent = Car->ChassisBox->GetScaledBoxExtent();
+				const FVector Back = -Box.GetUnitAxis(EAxis::X);
+				Injury->AddCarStain(Car, Box.GetLocation() + Back * Extent.X + Box.GetUnitAxis(EAxis::Y) * FMath::FRandRange(-Extent.Y, Extent.Y)
+					+ FVector(0.0, 0.0, FMath::FRandRange(-0.5, 0.8) * Extent.Z), Back, FVector::UpVector, 20.0f);
+			}
+		}
+
+		/** Step 6. True when it is over. */
+		bool Compare(UWorld* Current, UVDSCrashFXSubsystem* FX, double Elapsed, double Now, float Delta)
+		{
+			const int32 Turn = static_cast<int32>(Elapsed / CostTurnSeconds);
+			if (Turn >= CostTurns)
+			{
+				for (int32 i = 0; i < 2; ++i)
+				{
+					const FCost& C = Costs[i];
+					const double N = FMath::Max(C.Frames, 1);
+					UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Cost, gore %s: frame %.2f ms (worst %.2f), game thread %.2f, render thread %.2f, card %.2f, %d frames"),
+						i == 0 ? TEXT("off") : TEXT("full"), C.Frame / N, C.Worst, C.Game / N, C.Render / N, C.Card / N, C.Frames);
+				}
+				return true;
+			}
+			const bool bBlood = Turn % 2 == 1;
+			if (Turn != CostTurn)
+			{
+				CostTurn = Turn;
+				SetGore(bBlood ? 2 : 0);
+				NextBurst = Now + 0.3; // the change of level takes effect in the next frame
+				bStained = false;
+			}
+			if (bBlood && Now >= NextBurst)
+			{
+				if (!bStained) Spread(Current, FX);
+				bStained = true;
+				NextBurst = Now + 0.5;
+				Burst(FX);
+			}
+			// Not the change itself.
+			if (Elapsed - Turn * CostTurnSeconds >= 0.8)
+			{
+				FCost& C = Costs[bBlood ? 1 : 0];
+				++C.Frames;
+				C.Frame += Delta * 1000.0;
+				C.Worst = FMath::Max(C.Worst, Delta * 1000.0);
+				C.Game += FPlatformTime::ToMilliseconds(GGameThreadTime);
+				C.Render += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+				C.Card += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0));
+			}
+			return false;
+		}
+
+		void Begin(UWorld* Current, UVDSCrashFXSubsystem* FX)
+		{
+			Pictures = 0;
+			CountFrom = StepStart;
+			Frames = 0;
+			WorstMs = 0.0;
+			MostDrops = 0;
+			HitAt = 0.0;
+			bFullBurst = false;
+			bStained = false;
+			Looks = 0;
+			if (Step == 1)
+			{
+				SetGore(2);
+				const FVector Forward = FVector::CrossProduct(View.Side, FVector::UpVector);
+				for (int32 Cell = 0; Cell < 16; ++Cell)
+				{
+					const FVector At = View.Spot + View.Side * ((Cell % 4 - 1.5f) * 110.0f) + Forward * ((Cell / 4 - 1.5f) * 110.0f);
+					FX->AddBloodMark(EVDSBloodMark::Splat, At, At + View.Side, 50.0f, 1.0f, Cell);
+				}
+			}
+			else if (Step == 2)
+			{
+				FX->ClearBlood();
+				SetGore(1);
+				Burst(FX);
+			}
+			else if (Step <= 4)
+			{
+				SetGore(2);
+				Drive(Current, Step == 3 ? 14.0f : 27.0f);
+			}
+			else if (Step >= 6)
+			{
+				if (UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>()) Injury->ResetAll();
+				FX->ClearAllFX();
+				Park(Current);
+				// From behind the car, over the road that the blood goes on.
+				const AVDSDestructibleVehicle* Car = PlayerCar(Current);
+				APlayerController* PC = Current->GetFirstPlayerController();
+				if (Car && Car->ChassisBox && PC && View.Camera.IsValid())
+				{
+					const FTransform Box = Car->ChassisBox->GetComponentTransform();
+					const FVector Back = -Box.GetUnitAxis(EAxis::X).GetSafeNormal2D();
+					const FVector Rear = Box.GetLocation() + Back * Car->ChassisBox->GetScaledBoxExtent().X;
+					FHitResult Hit;
+					View.Spot = Rear + Back * 320.0;
+					if (UVDSCrashFXSubsystem::TraceScenery(*Current, View.Spot + FVector(0.0, 0.0, 50.0), View.Spot - FVector(0.0, 0.0, 500.0), Hit))
+					{
+						View.Spot = Hit.ImpactPoint;
+					}
+					View.Side = FVector::CrossProduct(FVector::UpVector, Back);
+					const FVector Eye = Rear + Back * 800.0 + FVector(0.0, 0.0, 200.0);
+					View.Camera->SetActorLocationAndRotation(Eye, (Rear - Eye).Rotation());
+					PC->SetViewTarget(View.Camera.Get());
+				}
+				else
+				{
+					UE_LOG(LogTemp, Warning, TEXT("[VDSGoreTest] No car of the player's or no camera for the cost."));
+				}
+			}
+			else
+			{
+				SetGore(2);
+				FX->ClearBlood();
+				Park(Current);
+			}
+		}
+
+		void Picture()
+		{
+			++Pictures;
+			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("VDS_GORE_%d_%d.png"), Step, Pictures), false, false);
+		}
+
+		void LogStep(UWorld* Current, const UVDSCrashFXSubsystem* FX, double Seconds) const
+		{
+			int32 Drops = 0, Marks = 0;
+			FX->GetBloodCounts(Drops, Marks);
+			const UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>();
+			UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step %d: %.2f ms a frame, worst %.2f ms, %d frames; %d drops at most, %d marks, %d decals"),
+				Step, Seconds * 1000.0 / FMath::Max(Frames, 1), WorstMs, Frames, MostDrops, Marks, Injury ? Injury->GetDecalCount() : 0);
+		}
+
+		/** False when the test is over. */
+		bool Tick()
+		{
+			UWorld* Current = World.Get();
+			UVDSCrashFXSubsystem* FX = Current && !Current->bIsTearingDown ? Current->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
+			const double Now = FPlatformTime::Seconds();
+			if (QuitAt > 0.0)
+			{
+				if (Now < QuitAt)
+				{
+					return true;
+				}
+				FPlatformMisc::RequestExit(false);
+				return false;
+			}
+			if (!FX)
+			{
+				SetRoad(OldRoad);
+				QuitAt = bQuit ? Now + 5.0 : 0.0;
+				return bQuit;
+			}
+			const float Delta = static_cast<float>(Now - LastTime);
+			LastTime = Now;
+			if (!bReady)
+			{
+				SteadyFrames = Delta < 0.25f ? SteadyFrames + 1 : 0;
+				if (SteadyFrames < 10 && Now - WaitStart < 60.0)
+				{
+					return true;
+				}
+				bReady = true;
+				Step = 1;
+				StepStart = Now;
+				Begin(Current, FX);
+				return true;
+			}
+			++Frames;
+			WorstMs = FMath::Max(WorstMs, Delta * 1000.0);
+			int32 Drops = 0, Marks = 0;
+			FX->GetBloodCounts(Drops, Marks);
+			MostDrops = FMath::Max(MostDrops, Drops);
+			const double Elapsed = Now - StepStart;
+			bool bDone = false;
+			if (Step == 1)
+			{
+				if (Pictures < 1 && Elapsed >= 1.0) Picture();
+				bDone = Elapsed >= 2.0;
+			}
+			else if (Step == 2)
+			{
+				if (!bFullBurst && Elapsed >= 2.0)
+				{
+					// Low is logged apart from Full.
+					LogStep(Current, FX, Elapsed);
+					CountFrom = Now;
+					Frames = 0;
+					WorstMs = 0.0;
+					MostDrops = 0;
+					bFullBurst = true;
+					SetGore(2);
+					Burst(FX);
+				}
+				static constexpr double Times[] = { 0.15, 1.5, 2.15, 3.5 };
+				if (Pictures < 4 && Elapsed >= Times[Pictures]) Picture();
+				bDone = Elapsed >= 4.0;
+			}
+			else if (Step == 5)
+			{
+				// After the car has settled.
+				if (!bStained && Elapsed >= 0.5)
+				{
+					bStained = true;
+					Stain(Current);
+				}
+				if (Pictures < 1 && Elapsed >= 1.5) Picture();
+				bDone = Elapsed >= 2.5;
+			}
+			else if (Step == 6)
+			{
+				bDone = Compare(Current, FX, Elapsed, Now, Delta);
+			}
+			else
+			{
+				if (HitAt <= 0.0 && Target.IsValid() && !Target->IsStanding())
+				{
+					HitAt = Now;
+				}
+				// The pool has had time to spread by the fourth. The body may have moved on since the first look.
+				static constexpr double Times[] = { 0.1, 0.5, 4.0, 8.0, 9.5 };
+				static constexpr double LookTimes[] = { 3.0, 7.0, 8.5 };
+				if (HitAt > 0.0 && Looks < 3 && Now - HitAt >= LookTimes[Looks])
+				{
+					++Looks;
+					if (Looks < 3)
+					{
+						LookAtBody(Current);
+					}
+					else
+					{
+						// Before the car is moved, which is no part of what blood costs.
+						LogStep(Current, FX, Now - CountFrom);
+						LookAtPool(Current);
+					}
+				}
+				if (HitAt > 0.0 && Pictures < 5 && Now - HitAt >= Times[Pictures]) Picture();
+				bDone = HitAt > 0.0 ? Now - HitAt >= 10.0 : Elapsed >= 6.0;
+				if (bDone && HitAt <= 0.0)
+				{
+					UE_LOG(LogTemp, Warning, TEXT("[VDSGoreTest] Step %d: the car struck nobody."), Step);
+				}
+			}
+			if (!bDone)
+			{
+				return true;
+			}
+			if (Looks < 3) LogStep(Current, FX, Now - CountFrom);
+			if (Step < LastStep)
+			{
+				++Step;
+				StepStart = Now;
+				Begin(Current, FX);
+				return true;
+			}
+			UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Finished"));
+			APlayerController* PC = Current->GetFirstPlayerController();
+			if (PC && View.OldView.IsValid()) PC->SetViewTarget(View.OldView.Get());
+			if (View.Camera.IsValid()) View.Camera->Destroy();
+			if (UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>())
+			{
+				Injury->ResetAll();
+			}
+			if (AVDSDestructibleVehicle* Car = PlayerCar(Current))
+			{
+				Car->SetStagingFrozen(false);
+			}
+			FX->ClearAllFX();
+			SetGore(OldGore);
+			SetRoad(OldRoad);
+			if (bQuit)
+			{
+				// The pictures are written in the background.
+				QuitAt = Now + 3.0;
+				return true;
+			}
+			return false;
+		}
+	};
+
+	void RunVDSGoreTest(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		if (!PC || GVDSAutoHeld > 0)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("VDS.GoreTest needs a running game with a player, and no other test running."));
+			return;
+		}
+		TSharedRef<FVDSGoreTest> Test = MakeShared<FVDSGoreTest>();
+		Test->World = World;
+		Test->bQuit = Args.Contains(TEXT("quit"));
+		Test->OldGore = UVDSInjurySubsystem::GoreLevel();
+		Test->LastTime = FPlatformTime::Seconds();
+		Test->WaitStart = Test->LastTime;
+		// Hardly anyone walks beside the motorway, so the test is done on the city road. It is built with the layout,
+		// which may still be the motorway's if the setting has only just been changed.
+		Test->OldRoad = FVDSGoreTest::SetRoad(0);
+		const bool bRebuild = Test->OldRoad != INDEX_NONE;
+		if (bRebuild) PC->ConsoleCommand(TEXT("ke * EnterStagingMode True"));
+		// The game starts on the staging screen, without a car to drive.
+		if (bRebuild || !FVDSGoreTest::PlayerCar(World)) PC->ConsoleCommand(TEXT("ke * LaunchDrivingMode"));
+		Test->View = SetUpVDSTestCamera(World, PC);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Test](float) { return Test->Tick(); }));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs GVDSGoreTestCommand(
+		TEXT("VDS.GoreTest"),
+		TEXT("VDS.GoreTest [quit] shows the blood shapes, bursts and two people struck, with pictures and frame times, then times one view with gore off and full in turn."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunVDSGoreTest));
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSRecordAudioCommand(
 		TEXT("VDS.RecordAudio"),
@@ -749,6 +1404,13 @@ AVDSCrashFXActor::AVDSCrashFXActor()
 	BloodMesh->bVisibleInRayTracing = false;
 	BloodMesh->bUseAsyncCooking = false;
 
+	ScorchMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("ScorchMesh"));
+	ScorchMesh->SetupAttachment(Root);
+	ScorchMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ScorchMesh->SetCastShadow(false);
+	ScorchMesh->bVisibleInRayTracing = false;
+	ScorchMesh->bUseAsyncCooking = false;
+
 	BitsMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("BitsMesh"));
 	BitsMesh->SetupAttachment(Root);
 	BitsMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -756,11 +1418,24 @@ AVDSCrashFXActor::AVDSCrashFXActor()
 	BitsMesh->bVisibleInRayTracing = false;
 	BitsMesh->bUseAsyncCooking = false;
 
+	for (int32 Block = 0; Block < LitterBlocks; ++Block)
+	{
+		const FName LitterName(*FString::Printf(TEXT("LitterMesh_%d"), Block));
+		UProceduralMeshComponent* Mesh = CreateDefaultSubobject<UProceduralMeshComponent>(LitterName);
+		Mesh->SetupAttachment(Root);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetCastShadow(false);
+		Mesh->bVisibleInRayTracing = false;
+		Mesh->bUseAsyncCooking = false;
+		LitterMeshes.Add(Mesh);
+	}
+
 	// The three are separate meshes, which would otherwise be drawn in no fixed order.
 	// Marks lie on the ground, so everything else is drawn over them.
-	SkidMesh->TranslucencySortPriority = -1;
+	SkidMesh->TranslucencySortPriority = -4;
+	ScorchMesh->TranslucencySortPriority = -3;
+	BloodMesh->TranslucencySortPriority = -2;
 	PuddleMesh->TranslucencySortPriority = -1;
-	BloodMesh->TranslucencySortPriority = -1;
 	SmokeMesh->TranslucencySortPriority = 0;
 	FireMesh->TranslucencySortPriority = 1;
 
@@ -771,6 +1446,9 @@ AVDSCrashFXActor::AVDSCrashFXActor()
 	BlastMesh->bVisibleInRayTracing = false;
 	BlastMesh->bUseAsyncCooking = false;
 	BlastMesh->TranslucencySortPriority = 2;
+
+	DrawnFX = CreateDefaultSubobject<UVDSDrawnFX>(TEXT("DrawnFX"));
+	DrawnFX->SetupAttachment(Root);
 
 	// Nothing else is overridden, so the level's own post-process settings stand. These two are switched on by
 	// HoldExposure, only around a flash or an explosion.
@@ -826,6 +1504,7 @@ void AVDSCrashFXActor::ApplyMaterials()
 		return;
 	}
 	bMaterialsApplied = true;
+	DrawnFX->LoadMaterial();
 	const TCHAR* Fallback = TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
 	SparkMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SparkStreak.M_VDS_SparkStreak"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	bSparkStreak = SparkMat != nullptr;
@@ -835,8 +1514,16 @@ void AVDSCrashFXActor::ApplyMaterials()
 	}
 	SmokeMat  = LoadFXMat(TEXT("/Game/Materials/M_VDS_Smoke.M_VDS_Smoke"), Fallback);
 	SkidMat   = LoadFXMat(TEXT("/Game/Materials/M_VDS_SkidMark.M_VDS_SkidMark"), Fallback);
+	// Without it there are no scorch marks.
+	ScorchMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Scorch.M_VDS_Scorch"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	PuddleMat = LoadFXMat(TEXT("/Game/Materials/M_VDS_FluidPuddle.M_VDS_FluidPuddle"), Fallback);
 	FireMat   = LoadFXMat(TEXT("/Game/Materials/M_VDS_Fire.M_VDS_Fire"), Fallback);
+	WetMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_WetPatch.M_VDS_WetPatch"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	const bool bWetPatch = WetMat != nullptr;
+	if (!WetMat)
+	{
+		WetMat = PuddleMat;
+	}
 	// Flipbook materials read two frames from UV0 and UV1 and the blend from UV2.x. Without them the plain ones are used.
 	if (UMaterialInterface* Flip = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SmokeFlip.M_VDS_SmokeFlip"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
@@ -871,6 +1558,8 @@ void AVDSCrashFXActor::ApplyMaterials()
 		if (!bSparkStreak) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_SparkStreak is missing, so the sparks are the thin kind."));
 		if (!bSmokeFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_SmokeFlip is missing, so the smoke is the plain kind."));
 		if (!bFireFlipbook && !bSmokeWithFlames) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_FlameFlip is missing, so the fire is the plain kind."));
+		if (!bWetPatch) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_WetPatch is missing, so puddles are the soft kind."));
+		if (!ScorchMat) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_Scorch is missing, so nothing is scorched."));
 		if (!bBlastFlipbook) UE_LOG(LogTemp, Warning, TEXT("VDS FX: M_VDS_ExplosionFlip is missing, so explosions are made of fireballs."));
 	}
 	BitsMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_CrashBits.M_VDS_CrashBits"), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -882,7 +1571,8 @@ void AVDSCrashFXActor::ApplyMaterials()
 	if (SparksMesh && SparkMat)  SparksMesh->SetMaterial(0, SparkMat);
 	if (SmokeMesh && SmokeMat)   SmokeMesh->SetMaterial(0, SmokeMat);
 	if (SkidMesh && SkidMat)     SkidMesh->SetMaterial(0, SkidMat);
-	if (PuddleMesh && PuddleMat) PuddleMesh->SetMaterial(0, PuddleMat);
+	if (PuddleMesh && WetMat)    PuddleMesh->SetMaterial(0, WetMat);
+	if (ScorchMesh && ScorchMat) ScorchMesh->SetMaterial(0, ScorchMat);
 	if (FireMesh && FireMat)     FireMesh->SetMaterial(0, FireMat);
 	if (BlastMesh && BlastMat)   BlastMesh->SetMaterial(0, BlastMat);
 }
@@ -899,6 +1589,11 @@ void AVDSCrashFXActor::AddSpark(const FVector& Pos, const FVector& Vel, const FL
 	P.Lifetime = FMath::Max(0.08f, Lifetime);
 	P.GroundZ = GroundZ;
 	Sparks.Add(P);
+}
+
+bool AVDSCrashFXActor::HasRoomForTrafficSmoke() const
+{
+	return Smoke.Num() * 3 <= ScaleVDSCount(MaxSmoke);
 }
 
 void AVDSCrashFXActor::AddSmoke(const FVector& Pos, const FVector& Vel, const FLinearColor& Tint, float StartSizeCm, float EndSizeCm, float Lifetime, float Share)
@@ -926,6 +1621,11 @@ void AVDSCrashFXActor::AddSmoke(const FVector& Pos, const FVector& Vel, const FL
 void AVDSCrashFXActor::AddBit(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float SizeCm, float GroundZ)
 {
 	ApplyMaterials();
+	// A full pool makes room from what lies still before it drops anything.
+	if (Bits.Num() >= ScaleVDSCount(MaxBits))
+	{
+		MoveRestingToLitter(0.0f);
+	}
 	TrimVDSPool(Bits, MaxBits, MaxBits / 8);
 	FBitParticle B;
 	B.Pos = Pos;
@@ -935,7 +1635,8 @@ void AVDSCrashFXActor::AddBit(const FVector& Pos, const FVector& Vel, const FLin
 	B.GroundZ = GroundZ;
 	B.Rotation = FRotator(FMath::FRandRange(-180.0f, 180.0f), FMath::FRandRange(-180.0f, 180.0f), FMath::FRandRange(-180.0f, 180.0f));
 	B.Spin = FRotator(FMath::FRandRange(-720.0f, 720.0f), FMath::FRandRange(-360.0f, 360.0f), FMath::FRandRange(-720.0f, 720.0f));
-	B.bGlint = Color.Equals(UVDSCrashFXSubsystem::GlassColour) && FMath::FRand() < 0.35f;
+	B.bGlass = Color.Equals(UVDSCrashFXSubsystem::GlassColour);
+	B.bGlint = B.bGlass && FMath::FRand() < 0.5f;
 	Bits.Add(B);
 	bBitsDirty = true;
 }
@@ -948,9 +1649,9 @@ void AVDSCrashFXActor::AddSkid(const FVector& StartWorld, const FVector& EndWorl
 		return;
 	}
 	FSkidSegment Seg;
-	// Just above the contact, so that marks stay on ramps and slopes.
-	Seg.Start = StartWorld + FVector(0.0f, 0.0f, 1.5f);
-	Seg.End = EndWorld + FVector(0.0f, 0.0f, 1.5f);
+	// Just above the contact, so that marks stay on ramps and slopes, and above the painted lines at 1.7 cm.
+	Seg.Start = StartWorld + FVector(0.0f, 0.0f, 2.0f);
+	Seg.End = EndWorld + FVector(0.0f, 0.0f, 2.0f);
 	const FVector Dir = (Seg.End - Seg.Start).GetSafeNormal2D();
 	if (Dir.IsNearlyZero())
 	{
@@ -989,14 +1690,257 @@ void AVDSCrashFXActor::AddSkid(const FVector& StartWorld, const FVector& EndWorl
 	bSkidsDirty = true;
 }
 
-void AVDSCrashFXActor::AddFluidPuddle(const FVector& WorldPos, const FLinearColor& Tint, float MaxRadiusCm)
+uint32 AVDSCrashFXActor::AddScorch(const FVector& Point, const FVector& Normal, float HalfCm)
 {
 	ApplyMaterials();
+	// Not on a wall.
+	if (!ScorchMat || Normal.Z < 0.5)
+	{
+		return 0;
+	}
+	// Smaller on a slope, so that it does not hang over a ramp's sides.
+	if (Normal.Z < 0.99)
+	{
+		HalfCm = FMath::Min(HalfCm, 150.0f);
+	}
+	for (const FScorchMark& Other : Scorches)
+	{
+		if (Other.HalfCm >= HalfCm && FVector::DistSquared(Other.Center, Point) < FMath::Square(150.0))
+		{
+			return 0;
+		}
+	}
+	FScorchMark Mark;
+	// Clear of the painted lines, whose tops are at 1.7 cm. What lies over what among the marks is set by their
+	// sort priorities, as none of them writes depth.
+	Mark.Center = Point + Normal * 2.2;
+	Mark.Normal = Normal;
+	Mark.HalfCm = HalfCm;
+	Mark.Yaw = FMath::FRandRange(0.0f, 2.0f * PI);
+	Mark.Frame = FMath::RandRange(0, VDSSmokeFlipColumns * VDSSmokeFlipRows - 1);
+	Mark.bMirror = FMath::RandBool();
+	Mark.Id = ++LastScorchId;
+	if (Scorches.Num() < MaxScorches)
+	{
+		Scorches.Add(Mark);
+	}
+	else
+	{
+		Scorches[ScorchWriteIndex] = Mark;
+		ScorchWriteIndex = (ScorchWriteIndex + 1) % MaxScorches;
+	}
+	bScorchDirty = true;
+	bScorchFading = true;
+	return Mark.Id;
+}
+
+bool AVDSCrashFXActor::GrowScorch(uint32 Id, float HalfCm)
+{
+	for (FScorchMark& Mark : Scorches)
+	{
+		if (Mark.Id == Id)
+		{
+			if (Mark.Normal.Z < 0.99)
+			{
+				HalfCm = FMath::Min(HalfCm, 150.0f);
+			}
+			if (HalfCm >= Mark.HalfCm + 1.0f)
+			{
+				Mark.HalfCm = HalfCm;
+				bScorchDirty = true;
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+void AVDSCrashFXActor::AddAftermath(const FVector& Centre, float RadiusCm, bool bOnGround)
+{
+	// A blast near a column that still rises starts that one again, so that a chain does not pile smoke on smoke.
+	const FVector Foot = Centre + FVector(0.0, 0.0, 60.0);
+	FSmokeColumn* Near = SmokeColumns.FindByPredicate([&Foot](const FSmokeColumn& Column)
+	{
+		return FVector::DistSquared(Column.Pos, Foot) < FMath::Square(600.0);
+	});
+	if (Near)
+	{
+		Near->Pos = Foot;
+		Near->Age = 0.0f;
+	}
+	else
+	{
+		if (SmokeColumns.Num() >= MaxSmokeColumns)
+		{
+			int32 Oldest = 0;
+			for (int32 i = 1; i < SmokeColumns.Num(); ++i)
+			{
+				if (SmokeColumns[i].Age > SmokeColumns[Oldest].Age)
+				{
+					Oldest = i;
+				}
+			}
+			SmokeColumns.RemoveAt(Oldest);
+		}
+		FSmokeColumn Column;
+		Column.Pos = Foot;
+		SmokeColumns.Add(Column);
+	}
+	if (!bOnGround)
+	{
+		return;
+	}
+	FHitResult Hit;
+	if (FindGround(Centre, FVector::UpVector, Hit) && IsOpenGround(Hit))
+	{
+		AddScorch(Hit.ImpactPoint, Hit.ImpactNormal, RadiusCm * 0.45f);
+	}
+	const int32 Count = FMath::RandRange(3, 5);
+	for (int32 i = 0; i < Count; ++i)
+	{
+		const float Angle = FMath::FRandRange(0.0f, 2.0f * PI);
+		const float Out = FMath::Sqrt(FMath::FRand()) * RadiusCm * 0.5f;
+		const FVector At = Centre + FVector(FMath::Cos(Angle) * Out, FMath::Sin(Angle) * Out, 100.0f);
+		// From a metre up, for ground that rises. Nothing there, or well above or below the ground under the
+		// blast, such as on top of a barrier's collision box: no fire.
+		if (!FindGround(At, FVector::UpVector, Hit) || FMath::Abs(Hit.ImpactPoint.Z - Centre.Z) > 50.0)
+		{
+			continue;
+		}
+		if (BurnPatches.Num() >= MaxBurnPatches)
+		{
+			BurnPatches.RemoveAt(0);
+		}
+		FBurnPatch Patch;
+		Patch.Pos = Hit.ImpactPoint;
+		Patch.Lifetime = FMath::FRandRange(3.0f, 7.0f);
+		Patch.NextFlame = FMath::FRandRange(0.0f, 0.1f);
+		BurnPatches.Add(Patch);
+	}
+}
+
+void AVDSCrashFXActor::UpdateAftermath(float Dt)
+{
+	if (bScorchFading)
+	{
+		bScorchFading = false;
+		for (FScorchMark& Mark : Scorches)
+		{
+			if (Mark.Age < 0.3f)
+			{
+				Mark.Age += Dt;
+				bScorchDirty = true;
+				bScorchFading = true;
+			}
+		}
+	}
+	if (BurnPatches.Num() > 0)
+	{
+		// They give way to the fires of cars before the pool is full.
+		const int32 FlameRoom = ScaleVDSCount(MaxFire) * 3 / 4;
+		for (FBurnPatch& Patch : BurnPatches)
+		{
+			Patch.Age += Dt;
+			Patch.NextFlame -= Dt;
+			if (Patch.NextFlame > 0.0f)
+			{
+				continue;
+			}
+			// Ten a second, each living half a second: about five at a time.
+			Patch.NextFlame += 0.1f;
+			// Smaller over the last second and a half.
+			const float Size = FMath::Clamp((Patch.Lifetime - Patch.Age) / 1.5f, 0.35f, 1.0f);
+			const FVector At = Patch.Pos + FVector(FMath::FRandRange(-14.0f, 14.0f), FMath::FRandRange(-14.0f, 14.0f), 14.0f * Size);
+			const FVector Rise(FMath::FRandRange(-8.0f, 8.0f), FMath::FRandRange(-8.0f, 8.0f), 30.0f);
+			if (Fire.Num() < FlameRoom && AddFire(At, Rise, 24.0f * Size, 44.0f * Size, FMath::FRandRange(0.45f, 0.55f)))
+			{
+				Fire.Last().bPatch = true;
+			}
+		}
+		BurnPatches.RemoveAll([](const FBurnPatch& Patch) { return Patch.Age >= Patch.Lifetime; });
+	}
+	if (SmokeColumns.Num() > 0)
+	{
+		for (FSmokeColumn& Column : SmokeColumns)
+		{
+			Column.Age += Dt;
+			Column.NextPuff -= Dt;
+			if (Column.NextPuff > 0.0f)
+			{
+				continue;
+			}
+			Column.NextPuff += 0.25f;
+			// Leaves the pool to crashes and fires while it is more than half in use.
+			if (Smoke.Num() * 2 > ScaleVDSCount(MaxSmoke))
+			{
+				continue;
+			}
+			const float Opacity = FMath::Lerp(1.0f, 0.45f, FMath::Clamp(Column.Age / 7.0f, 0.0f, 1.0f));
+			AddSmoke(Column.Pos + FVector(FMath::FRandRange(-35.0f, 35.0f), FMath::FRandRange(-35.0f, 35.0f), 0.0f),
+				FVector(FMath::FRandRange(-20.0f, 20.0f), FMath::FRandRange(-20.0f, 20.0f), 150.0f),
+				FLinearColor(0.07f, 0.07f, 0.08f, Opacity), 120.0f, 450.0f, 3.5f);
+		}
+		SmokeColumns.RemoveAll([](const FSmokeColumn& Column) { return Column.Age >= 7.0f; });
+	}
+}
+
+void AVDSCrashFXActor::RebuildScorchMesh()
+{
+	if (!ScorchMesh)
+	{
+		return;
+	}
+	FVDSQuadBatch& Batch = GetVDSScratchBatch();
+	const FVector2D Plain[4] = { FVector2D(0, 0), FVector2D(1, 0), FVector2D(1, 1), FVector2D(0, 1) };
+	for (const FScorchMark& Mark : Scorches)
+	{
+		// One faint patch over the whole mark and five smaller ones within it, darkest where they overlap. A
+		// single patch is so even that it passes for a shadow.
+		const float Shown = FMath::Clamp(Mark.Age / 0.3f, 0.0f, 1.0f);
+		for (int32 i = 0; i < 6; ++i)
+		{
+			const int32 Lobe = i - 1;
+			const bool bWhole = i == 0;
+			const float Half = Mark.HalfCm * (bWhole ? 1.0f : 0.72f - 0.07f * Lobe);
+			const float Out = bWhole ? 0.0f : Mark.HalfCm * (0.08f + 0.09f * Lobe);
+			const float Bearing = Mark.Yaw + 2.4f * Lobe;
+			const float Turn = bWhole ? Mark.Yaw : Mark.Yaw * 3.0f + 1.7f * Lobe;
+			// Each turned its own way, and lying on the slope of the ground.
+			const FVector Away = FVector::VectorPlaneProject(FVector(FMath::Cos(Bearing), FMath::Sin(Bearing), 0.0f), Mark.Normal);
+			const FVector Along = FVector::VectorPlaneProject(FVector(FMath::Cos(Turn), FMath::Sin(Turn), 0.0f), Mark.Normal).GetSafeNormal();
+			const FVector Centre = Mark.Center + Away * Out;
+			const FVector X = Along * Half;
+			const FVector Y = FVector::CrossProduct(Mark.Normal, Along) * Half;
+			const FLinearColor Colour(0.0f, 0.0f, 0.0f, (bWhole ? 0.45f : 0.42f) * Shown);
+			Batch.Add(Centre - X - Y, Centre + X - Y, Centre + X + Y, Centre - X + Y,
+				Mark.Normal, FProcMeshTangent(Along, false), Colour, Colour);
+			// The whole patch for its round fall-off, and one cell of the smoke sheet for its ragged edge.
+			FVector2D Cell[4];
+			GetVDSFlipUVs((Mark.Frame + i * 11) % (VDSSmokeFlipColumns * VDSSmokeFlipRows), VDSSmokeFlipColumns, VDSSmokeFlipRows, Mark.bMirror, Cell);
+			Batch.AddUVs(Plain, Cell, 0.0f);
+		}
+	}
+	SubmitVDSQuads(ScorchMesh, Batch, ScorchQuads, ScorchMat);
+}
+
+void AVDSCrashFXActor::AddFluidPuddle(const FVector& WorldPos, const FLinearColor& Tint, float MaxRadiusCm)
+{
+	// On the road under the car, which may be a bridge or a ramp.
+	FHitResult Hit;
+	if (!FindGround(WorldPos, FVector::UpVector, Hit) || !IsOpenGround(Hit))
+	{
+		return;
+	}
+	ApplyMaterials();
 	FFluidPuddle P;
-	P.Center = FVector(WorldPos.X, WorldPos.Y, 1.9f);
+	P.Center = Hit.ImpactPoint + Hit.ImpactNormal * 1.9;
+	P.Normal = Hit.ImpactNormal;
 	P.Tint = Tint;
 	P.CurrentRadiusCm = 28.0f;
 	P.MaxRadiusCm = FMath::Max(45.0f, MaxRadiusCm);
+	P.Yaw = FMath::FRandRange(0.0f, 2.0f * PI);
+	P.Frame = FMath::RandRange(0, VDSSmokeFlipColumns * VDSSmokeFlipRows - 1);
+	P.bMirror = FMath::RandBool();
 
 	if (Puddles.Num() < MaxPuddles)
 	{
@@ -1064,7 +2008,7 @@ bool AVDSCrashFXActor::HasRoomForFlame(const FVector& Pos) const
 	for (const FFireParticle& F : Fire)
 	{
 		// Fireballs, which slow, are not a fire's flames.
-		if (F.Drag <= 0.0f && FVector::DistSquared(F.Pos, Pos) < FMath::Square(200.0))
+		if (F.Drag <= 0.0f && !F.bPatch && FVector::DistSquared(F.Pos, Pos) < FMath::Square(200.0))
 		{
 			++Near;
 		}
@@ -1072,9 +2016,14 @@ bool AVDSCrashFXActor::HasRoomForFlame(const FVector& Pos) const
 	return Near < MaxFlamesAFire;
 }
 
-bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm)
+bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm, double GroundZ)
 {
 	ApplyMaterials();
+	DrawnFX->AddExplosion(Pos, RadiusCm);
+	if (DrawnFX->DrawsSmoke())
+	{
+		return true;
+	}
 	if (!bBlastFlipbook)
 	{
 		return false;
@@ -1086,8 +2035,9 @@ bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm)
 		TrimVDSPool(Blasts, MaxBlasts, 1);
 		const bool bMiddle = i == 0;
 		FBlastParticle P;
-		// Low, so that it sits on the ground. The depth fade hides where the ground cuts it.
-		P.Origin = Pos + FVector(0.0f, 0.0f, 20.0f + RadiusCm * 0.12f);
+		// Low, so that it sits on the ground, and not all at one height. The material hides where the ground cuts it.
+		P.Origin = Pos + FVector(0.0f, 0.0f, 20.0f + RadiusCm * (0.12f + FMath::FRandRange(0.0f, 0.12f)));
+		P.GroundZ = GroundZ;
 		if (i == 1 || i == 2)
 		{
 			// The first two thrown run along the ground, roughly opposite ways.
@@ -1110,7 +2060,7 @@ bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm)
 
 void AVDSCrashFXActor::Flash(const FVector& Pos, float Scale, float Seconds)
 {
-	if (Lights.Num() <= FlashLights)
+	if (Lights.Num() <= FlashLights || VDSCrashSkip::Is(VDSCrashSkip::Flash))
 	{
 		return;
 	}
@@ -1140,27 +2090,55 @@ float AVDSCrashFXActor::TraceGroundZ(const FVector& Pos, const FVector& Normal) 
 
 bool AVDSCrashFXActor::FindGroundZ(const FVector& Pos, const FVector& Normal, float& OutZ) const
 {
+	FHitResult Hit;
+	if (!FindGround(Pos, Normal, Hit))
+	{
+		return false;
+	}
+	OutZ = static_cast<float>(Hit.ImpactPoint.Z);
+	return true;
+}
+
+bool AVDSCrashFXActor::FindGround(const FVector& Pos, const FVector& Normal, FHitResult& OutHit, bool bBlood) const
+{
 	if (const UWorld* World = GetWorld())
 	{
-		// Static scenery only: the hulls that people touch on cars are world-dynamic.
-		const FCollisionObjectQueryParams Scenery(ECC_WorldStatic);
+		const UVDSCrashFXSubsystem* FX = bBlood ? World->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
 		// Start just off the surface, then further out if that is still inside the barrier or wall.
 		for (const float Offset : { 6.0f, 46.0f })
 		{
 			const FVector Start = Pos + Normal * Offset;
-			FHitResult Hit;
-			if (!World->LineTraceSingleByObjectType(Hit, Start, Start - FVector(0.0f, 0.0f, 2500.0f), Scenery))
+			const FVector End = Start - FVector(0.0f, 0.0f, 2500.0f);
+			if (!(FX ? FX->TraceBlood(Start, End, OutHit) : UVDSCrashFXSubsystem::TraceScenery(*World, Start, End, OutHit)))
 			{
 				break;
 			}
-			if (!Hit.bStartPenetrating)
+			if (!OutHit.bStartPenetrating)
 			{
-				OutZ = static_cast<float>(Hit.ImpactPoint.Z);
 				return true;
 			}
 		}
 	}
 	return false;
+}
+
+bool AVDSCrashFXActor::IsOpenGround(const FHitResult& Ground, bool bBlood, double ReachCm) const
+{
+	const UWorld* World = GetWorld();
+	const UVDSCrashFXSubsystem* FX = World && bBlood ? World->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
+	const FVector Normal = Ground.ImpactNormal;
+	for (const FVector& Side : { FVector(ReachCm, 0.0, 0.0), FVector(-ReachCm, 0.0, 0.0), FVector(0.0, ReachCm, 0.0), FVector(0.0, -ReachCm, 0.0) })
+	{
+		// Along the surface. A wall or a kerb there is no edge, so anything that is hit will do.
+		const FVector At = Ground.ImpactPoint + FVector::VectorPlaneProject(Side, Normal);
+		FHitResult Hit;
+		if (!World || !(FX ? FX->TraceBlood(At + Normal * 30.0, At - Normal * 25.0, Hit)
+			: UVDSCrashFXSubsystem::TraceScenery(*World, At + Normal * 30.0, At - Normal * 25.0, Hit)))
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 int32 AVDSCrashFXActor::TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5], bool bSides)
@@ -1219,47 +2197,231 @@ void AVDSCrashFXActor::AddLoopReport(const UObject* Source, EVDSSound Kind, cons
 	LoopReports.Add(Report);
 }
 
-void AVDSCrashFXActor::AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm)
+void AVDSCrashFXActor::AddBloodMark(EVDSBloodMark Kind, const FVector& Start, const FVector& End, float RadiusCm, float Alpha, int32 Cell)
 {
 	ApplyMaterials();
-	const FVector2D Delta(End.X - Start.X, End.Y - Start.Y);
-	const bool bPool = Delta.IsNearlyZero();
+	const FVector Delta = End - Start;
+	const bool bSmear = Kind == EVDSBloodMark::Smear || Kind == EVDSBloodMark::TyrePrint;
 	FBloodMark Mark;
-	Mark.Center = (Start + End) * 0.5f + FVector(0.0f, 0.0f, bPool ? 1.6f : 1.4f);
-	if (!bPool)
+	Mark.Kind = Kind;
+	Mark.Center = bSmear ? (Start + End) * 0.5 : Start;
+	// The ground under it, from a little above, as the height given may come from nearby. Beyond the frame's
+	// traces, or over nothing, it lies flat at that height. A pool always has its traces, as there are few and the
+	// height given may be that of a body held up.
+	const bool bPool = Kind == EVDSBloodMark::Pool;
+	// On top of a barrier or at an edge, a large one would hang out over nothing. A shape asked for by number is a test's.
+	const bool bMayHang = RadiusCm > VDSBloodOnEdgeCm && !bSmear && Cell < 0;
+	if (BloodTraceFrame != GFrameCounter)
 	{
-		Mark.Along = Delta.GetSafeNormal();
-		Mark.HalfLengthExtraCm = static_cast<float>(Delta.Size()) * 0.5f;
+		BloodTraceFrame = GFrameCounter;
+		BloodTraces = 0;
 	}
+	FHitResult Hit;
+	if (bPool || BloodTraces < MaxBloodTraces)
+	{
+		++BloodTraces;
+		if (FindGround(Mark.Center + FVector(0.0f, 0.0f, 30.0f), FVector::UpVector, Hit, true))
+		{
+			if (Kind == EVDSBloodMark::TyrePrint && Mark.Center.Z - Hit.ImpactPoint.Z > 20.0)
+			{
+				return; // the wheel is in the air
+			}
+			Mark.Center = Hit.ImpactPoint;
+			Mark.Normal = Hit.ImpactNormal;
+			if (bMayHang)
+			{
+				BloodTraces += 4;
+				constexpr float SmallReachCm = 60.0f;
+				const float Stretch = Kind == EVDSBloodMark::Thrown ? 1.8f : 1.0f; // as it is drawn
+				const float ReachCm = RadiusCm * Stretch;
+				if (IsOpenGround(Hit, true, FMath::Min(ReachCm, SmallReachCm)))
+				{
+					if (ReachCm > SmallReachCm && !IsOpenGround(Hit, true, ReachCm)) RadiusCm = SmallReachCm / Stretch;
+				}
+				else
+				{
+					// From on top of a barrier, a pool runs down to the lower side.
+					FHitResult Lowest;
+					bool bLower = false; // bBlockingHit is not set by TraceBlood
+					for (const FVector& Side : { FVector(80.0, 0.0, 0.0), FVector(-80.0, 0.0, 0.0), FVector(0.0, 80.0, 0.0), FVector(0.0, -80.0, 0.0) })
+					{
+						FHitResult Below;
+						if (bPool && FindGround(Hit.ImpactPoint + Side + FVector(0.0, 0.0, 30.0), FVector::UpVector, Below, true)
+							&& Hit.ImpactPoint.Z - Below.ImpactPoint.Z > 25.0 && Hit.ImpactPoint.Z - Below.ImpactPoint.Z < 250.0
+							&& (!bLower || Below.ImpactPoint.Z < Lowest.ImpactPoint.Z))
+						{
+							Lowest = Below;
+							bLower = true;
+						}
+					}
+					if (bLower)
+					{
+						Mark.Center = Lowest.ImpactPoint;
+						Mark.Normal = Lowest.ImpactNormal;
+					}
+					else
+					{
+						RadiusCm = VDSBloodOnEdgeCm;
+					}
+				}
+			}
+		}
+		else if (bPool)
+		{
+			return; // over nothing
+		}
+	}
+	else if (bMayHang)
+	{
+		RadiusCm = VDSBloodOnEdgeCm;
+	}
+	Mark.Center += Mark.Normal * (bPool ? 2.1 : 2.0);
+
+	FVector Along = FVector::VectorPlaneProject(Delta, Mark.Normal);
+	if (Along.IsNearlyZero())
+	{
+		const float Yaw = FMath::FRandRange(0.0f, 2.0f * PI);
+		Along = FVector::VectorPlaneProject(FVector(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.0f), Mark.Normal);
+	}
+	Mark.Along = Along.GetSafeNormal();
+	Mark.HalfLengthExtraCm = bSmear ? static_cast<float>(Delta.Size()) * 0.5f : 0.0f;
 	Mark.MaxRadiusCm = RadiusCm;
 	Mark.CurrentRadiusCm = bPool ? FMath::Min(6.0f, RadiusCm) : RadiusCm;
-
-	if (BloodMarks.Num() < MaxBloodMarks)
+	Mark.Alpha = FMath::Clamp(Alpha, 0.0f, 1.0f);
+	switch (Kind)
 	{
-		BloodMarks.Add(Mark);
+	case EVDSBloodMark::Pool:   Mark.Cell = 12 + FMath::RandRange(0, 1); break;
+	case EVDSBloodMark::Splat:  Mark.Cell = FMath::RandRange(0, 3); break;
+	case EVDSBloodMark::Thrown: Mark.Cell = 4 + FMath::RandRange(0, 7); break;
+	case EVDSBloodMark::Smear:
+	case EVDSBloodMark::TyrePrint: Mark.Cell = 14 + FMath::RandRange(0, 1); break;
+	}
+	if (Cell >= 0) Mark.Cell = Cell;
+	Mark.bMirror = FMath::RandBool();
+
+	auto AddToRing = [&Mark](TArray<FBloodMark>& Ring, int32& WriteIndex, int32 Limit)
+	{
+		if (Ring.Num() < Limit)
+		{
+			Ring.Reserve(Limit);
+			Ring.Add(Mark);
+			return;
+		}
+		// Drops push out older drops before they push out a pool.
+		for (int32 Try = 0; Try < 32 && Ring[WriteIndex].Kind == EVDSBloodMark::Pool; ++Try)
+		{
+			WriteIndex = (WriteIndex + 1) % Limit;
+		}
+		Ring[WriteIndex] = Mark;
+		WriteIndex = (WriteIndex + 1) % Limit;
+	};
+	// Apart, so that a line of cars through a pool can't push out the pool.
+	if (Kind == EVDSBloodMark::TyrePrint)
+	{
+		AddToRing(TyrePrints, TyrePrintWriteIndex, MaxTyrePrints);
 	}
 	else
 	{
-		BloodMarks[BloodWriteIndex] = Mark;
-		BloodWriteIndex = (BloodWriteIndex + 1) % MaxBloodMarks;
+		AddToRing(BloodMarks, BloodWriteIndex, MaxBloodMarks);
 	}
 	bBloodDirty = true;
+}
+
+void AVDSCrashFXActor::AddBloodDrop(const FVector& Pos, const FVector& Vel, float SizeCm, float GroundZ)
+{
+	if (BloodDrops.Num() >= ScaleVDSCount(MaxBloodDrops))
+	{
+		return;
+	}
+	ApplyMaterials();
+	BloodDrops.Reserve(MaxBloodDrops);
+	FBitParticle B;
+	B.Pos = Pos;
+	B.Vel = Vel;
+	B.Color = VDSBloodDropColour;
+	B.SizeCm = SizeCm;
+	B.GroundZ = GroundZ;
+	B.bBlood = true;
+	BloodDrops.Add(B);
+	bBitsDirty = true;
+}
+
+void AVDSCrashFXActor::UpdateBloodDrops(float Dt)
+{
+	// Those that go are closed up over in place, in order.
+	int32 Kept = 0;
+	for (int32 i = 0; i < BloodDrops.Num(); ++i)
+	{
+		FBitParticle& B = BloodDrops[i];
+		bBitsDirty = true;
+		B.Age += Dt;
+		B.Vel *= 1.0f - FMath::Min(Dt * 0.8f, 0.5f);
+		B.Vel.Z -= 980.0f * Dt;
+		B.Pos += B.Vel * Dt;
+		if (B.Pos.Z <= B.GroundZ + 0.6f && B.Vel.Z <= 0.0f)
+		{
+			const bool bClot = B.SizeCm >= VDSBloodClotCm;
+			if (bClot || ++BloodLandings % 3 == 0)
+			{
+				const FVector Ground(B.Pos.X, B.Pos.Y, B.GroundZ);
+				const FVector Level(B.Vel.X, B.Vel.Y, 0.0f);
+				// Flatter than about 60 degrees from the road, it is thrown on; steeper, it makes a round splat.
+				const bool bThrown = Level.Size() > -B.Vel.Z * 0.6;
+				AddBloodMark(bThrown ? EVDSBloodMark::Thrown : EVDSBloodMark::Splat, Ground,
+					bThrown ? Ground + Level : Ground, bClot ? B.SizeCm * 12.0f : FMath::FRandRange(4.0f, 11.0f));
+			}
+			continue;
+		}
+		if (B.Age >= VDSBloodDropSeconds)
+		{
+			continue;
+		}
+		if (Kept != i)
+		{
+			BloodDrops[Kept] = B;
+		}
+		++Kept;
+	}
+	BloodDrops.SetNum(Kept, EAllowShrinking::No);
+}
+
+void AVDSCrashFXActor::GetBloodPools(TArray<FVector4>& Out) const
+{
+	Out.Reset();
+	for (const FBloodMark& Mark : BloodMarks)
+	{
+		if (Mark.Kind == EVDSBloodMark::Pool && Mark.CurrentRadiusCm >= 20.0f)
+		{
+			Out.Add(FVector4(Mark.Center, Mark.CurrentRadiusCm));
+		}
+	}
 }
 
 void AVDSCrashFXActor::ClearBlood()
 {
 	BloodMarks.Reset();
 	BloodWriteIndex = 0;
+	TyrePrints.Reset();
+	TyrePrintWriteIndex = 0;
 	bBloodDirty = false;
 	BloodQuads = 0;
 	if (BloodMesh) BloodMesh->ClearAllMeshSections();
+	if (BloodDrops.Num() > 0)
+	{
+		BloodDrops.Reset();
+		bBitsDirty = true;
+	}
+	BloodLandings = 0;
+	Smoke.RemoveAll([](const FSmokeParticle& P) { return P.Tint.Equals(VDSBloodMistColour); });
 }
 
 bool AVDSCrashFXActor::IsPointOnPuddle(const FVector& WorldPos) const
 {
 	for (const FFluidPuddle& P : Puddles)
 	{
-		if (FVector::DistSquared2D(WorldPos, P.Center) <= (P.CurrentRadiusCm * P.CurrentRadiusCm))
+		// In three dimensions: a road under a bridge is not wet from above.
+		// The ragged patch covers about 0.6 of the quad's half-width.
+		if (FVector::DistSquared(WorldPos, P.Center) <= FMath::Square(P.CurrentRadiusCm * 0.6f))
 		{
 			return true;
 		}
@@ -1272,9 +2434,27 @@ void AVDSCrashFXActor::ClearAll()
 	Sparks.Reset();
 	Smoke.Reset();
 	Skids.Reset();
+	Scorches.Reset();
+	BurnPatches.Reset();
+	SmokeColumns.Reset();
+	ScorchWriteIndex = 0;
+	ScorchQuads = 0;
+	bScorchDirty = false;
+	bScorchFading = false;
+	if (ScorchMesh) ScorchMesh->ClearAllMeshSections();
 	Puddles.Reset();
 	Fire.Reset();
 	Bits.Reset();
+	for (int32 Block = 0; Block < LitterBlocks; ++Block)
+	{
+		Litter[Block].Reset();
+		LitterQuads[Block] = 0;
+		if (LitterMeshes.IsValidIndex(Block) && LitterMeshes[Block]) LitterMeshes[Block]->ClearAllMeshSections();
+	}
+	LitterBlock = 0;
+	LitterAccum = 0.0f;
+	LitterTracesLeft = LitterTracesPerFrame;
+	LitterTraceFrame = 0;
 	Blasts.Reset();
 	ExposureLeft = 0.0f;
 	if (ExposureSpeeds)
@@ -1312,6 +2492,7 @@ void AVDSCrashFXActor::ClearAll()
 	if (FireMesh) FireMesh->ClearAllMeshSections();
 	if (BitsMesh) BitsMesh->ClearAllMeshSections();
 	if (BlastMesh) BlastMesh->ClearAllMeshSections();
+	DrawnFX->Clear();
 	ClearBlood();
 }
 
@@ -1320,7 +2501,8 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	const double TickStart = FPlatformTime::Seconds();
 	ON_SCOPE_EXIT { GVDSTickSeconds += FPlatformTime::Seconds() - TickStart; };
-	const float Dt = FMath::Clamp(DeltaSeconds, 0.0f, 0.05f);
+	// Keeps time down to ten frames a second.
+	const float Dt = FMath::Clamp(DeltaSeconds, 0.0f, 0.1f);
 	UpdateWarmup(); // this tick group runs after the camera has moved
 
 	// Update sparks with gravity, drag and a bounce off the ground.
@@ -1356,7 +2538,8 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 		B.Age += Dt;
 		if (B.bResting)
 		{
-			bBitsDirty |= B.Age > VDSBitLifeSeconds - VDSBitShrinkSeconds;
+			B.RestAge += Dt;
+			bBitsDirty |= B.bGlass && B.RestAge < 0.3f + Dt; // while its light goes out
 			continue;
 		}
 		bBitsDirty = true;
@@ -1371,7 +2554,11 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 			if (B.Bounces >= 2 || B.Vel.Z > -80.0f)
 			{
 				B.bResting = true;
-				B.Rotation = FRotator(0.0f, B.Rotation.Yaw, 0.0f);
+				// Not quite flat, so that glass sparkles as the camera moves, and lifted so that no corner goes
+				// below the height a flat one lies at.
+				B.Rotation = FRotator(FMath::FRandRange(-12.0f, 12.0f), B.Rotation.Yaw, FMath::FRandRange(-12.0f, 12.0f));
+				B.Pos.Z += FMath::Abs(B.Rotation.RotateVector(FVector(B.SizeCm, 0.0f, 0.0f)).Z)
+					+ FMath::Abs(B.Rotation.RotateVector(FVector(0.0f, B.SizeCm * 0.6f, 0.0f)).Z);
 			}
 			else
 			{
@@ -1382,10 +2569,12 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 			}
 		}
 	}
-	if (Bits.RemoveAll([](const FBitParticle& B) { return B.Age >= VDSBitLifeSeconds; }) > 0)
+	if (Bits.RemoveAll([](const FBitParticle& B) { return !B.bResting && B.Age >= VDSBitLifeSeconds; }) > 0)
 	{
 		bBitsDirty = true;
 	}
+	UpdateBloodDrops(Dt);
+	SettleLitter(Dt); // before the flying ones are rebuilt, so that a piece is never drawn twice or not at all
 
 	// Smoothly spread reflective oil/coolant puddles until settled.
 	for (FFluidPuddle& P : Puddles)
@@ -1399,12 +2588,15 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 
 	for (FBloodMark& Mark : BloodMarks)
 	{
+		// A pool spreads fast at first and then slowly.
 		if (Mark.CurrentRadiusCm < Mark.MaxRadiusCm)
 		{
-			Mark.CurrentRadiusCm = FMath::Min(Mark.MaxRadiusCm, Mark.CurrentRadiusCm + 6.0f * Dt);
+			Mark.CurrentRadiusCm = FMath::Min(Mark.MaxRadiusCm, Mark.CurrentRadiusCm + FMath::Max(30.0f - 0.5f * Mark.CurrentRadiusCm, 5.0f) * Dt);
 			bBloodDirty = true;
 		}
 	}
+
+	UpdateAftermath(Dt);
 
 	// Update rising additive engine-bay fire tongues.
 	for (FFireParticle& F : Fire)
@@ -1428,6 +2620,7 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 		RebuildSmokeMesh();
 		RebuildFireMesh();
 		RebuildBlastMesh();
+		DrawDrawnEffects(Dt);
 		// Fragments that all lie still need no update.
 		if (bBitsDirty)
 		{
@@ -1469,6 +2662,11 @@ void AVDSCrashFXActor::Tick(float DeltaSeconds)
 			RebuildSkidsMesh();
 			bSkidsDirty = false;
 		}
+		if (bScorchDirty)
+		{
+			RebuildScorchMesh();
+			bScorchDirty = false;
+		}
 		if (bPuddlesDirty)
 		{
 			RebuildPuddlesMesh();
@@ -1500,13 +2698,15 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 	const float PixelPerCm = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(FovDegrees, 10.0f, 170.0f) * 0.5f)) / 960.0f;
 
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
+	const bool bDrawn = DrawnFX->GetStyle() != VDS::CrashStyle::Realistic;
 	for (const FSparkParticle& P : Sparks)
 	{
+		if (bDrawn) break;
 		const float AgeFrac = P.Age / P.Lifetime;
 		const float LifeFrac = 1.0f - AgeFrac;
 		const FVector VelDir = P.Vel.GetSafeNormal();
-		// As long as the spark travels while a camera's shutter is open for 1/20 s, or 1/30 s drawn thin.
-		const float TailLen = bSparkStreak ? FMath::Clamp(static_cast<float>(P.Vel.Size()) / 20.0f, 8.0f, 160.0f)
+		// As long as the spark travels while a camera's shutter is open for 1/45 s, or 1/30 s drawn thin.
+		const float TailLen = bSparkStreak ? FMath::Clamp(static_cast<float>(P.Vel.Size()) / 45.0f, 3.0f, 80.0f)
 			: FMath::Clamp(static_cast<float>(P.Vel.Size()) / 30.0f, 6.0f, 130.0f);
 		const FVector Head = P.Pos;
 		const FVector Tail = P.Pos - (VelDir.IsNearlyZero() ? FVector::UpVector : VelDir) * TailLen;
@@ -1514,18 +2714,23 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 		FVector Side = FVector::CrossProduct(VelDir, ToCam).GetSafeNormal();
 		if (Side.IsNearlyZero()) Side = FVector::RightVector;
 		// Temporal anti-aliasing averages away a line only a pixel wide, however bright: the streak material
-		// gets 3 pixels at the head and 2 at the tail. The old one keeps 1.2.
-		const float Pixel = static_cast<float>(FVector::Dist(CamLoc, P.Pos)) * PixelPerCm;
-		const FVector TailSide = Side * (bSparkStreak ? FMath::Max(0.5f, Pixel) : FMath::Max(0.6f * 0.4f, 0.6f * Pixel));
-		Side *= bSparkStreak ? FMath::Max(1.0f, 1.5f * Pixel) : FMath::Max(0.6f, 0.6f * Pixel);
+		// gets 3 pixels at the head and 2 at the tail, each for its own distance. The old one keeps 1.2. A spark is
+		// a speck under a millimetre across, so close to the camera it stays nearly as thin.
+		const float Pixel = static_cast<float>(FVector::Dist(CamLoc, Head)) * PixelPerCm;
+		const float TailPixel = static_cast<float>(FVector::Dist(CamLoc, Tail)) * PixelPerCm;
+		const FVector TailSide = Side * (bSparkStreak ? FMath::Max(0.03f, TailPixel) : FMath::Max(0.03f, 0.6f * TailPixel));
+		Side *= bSparkStreak ? FMath::Max(0.06f, 1.5f * Pixel) : FMath::Max(0.06f, 0.6f * Pixel);
+		// Right at the lens it would still be a bar across the picture.
+		const float Near = FMath::Clamp((static_cast<float>(FMath::PointDistToSegment(CamLoc, Head, Tail)) - 20.0f) / 40.0f, 0.0f, 1.0f);
+		if (Near <= 0.0f) continue;
 
 		// Cools from white through orange to a dull red.
 		const FLinearColor Hot = (AgeFrac < 0.2f)
 			? FMath::Lerp(FLinearColor(1.0f, 0.95f, 0.82f), P.Color, AgeFrac / 0.2f)
 			: FMath::Lerp(P.Color, FLinearColor(0.45f, 0.05f, 0.01f), (AgeFrac - 0.2f) / 0.8f);
 		// The streak material fades by alpha alone, after a full first 40%. The old one fades its colour too.
-		const float Glow = bSparkStreak ? 1.0f : 0.4f + 0.6f * LifeFrac;
-		const float Fade = bSparkStreak ? FMath::Clamp(LifeFrac / 0.6f, 0.0f, 1.0f) : LifeFrac;
+		const float Glow = bSparkStreak ? 0.5f : 0.4f + 0.6f * LifeFrac;
+		const float Fade = Near * (bSparkStreak ? FMath::Clamp(LifeFrac / 0.6f, 0.0f, 1.0f) : LifeFrac);
 		const FLinearColor Col(Hot.R * Glow, Hot.G * Glow, Hot.B * Glow, Fade);
 		const FLinearColor TailCol(Hot.R * Glow * 0.5f, Hot.G * Glow * 0.25f, 0.02f, 0.0f);
 
@@ -1549,20 +2754,22 @@ void AVDSCrashFXActor::RebuildSmokeMesh()
 	const FVector Right = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Y);
 	const FVector Up = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
 	const FVector Facing = -FRotationMatrix(CamRot).GetUnitAxis(EAxis::X);
-	const FVDSFlameView FlameView(CamRot);
+	const FVDSFlameView FlameView(CamLoc, CamRot);
 
 	// Far to near, so that the puffs blend over each other properly. With the combined material the flames
 	// are sorted in among them, numbered after the smoke.
 	SortOrder.Reset();
 	SortDistanceSq.Reset();
+	const bool bDrawn = DrawnFX->DrawsSmoke();
 	for (int32 i = 0; i < Smoke.Num(); ++i)
 	{
-		SortOrder.Add(i);
+		// Only the mist of blood stays realistic in a drawn style.
+		if (!bDrawn || Smoke[i].Tint.Equals(VDSBloodMistColour)) SortOrder.Add(i);
 		SortDistanceSq.Add(FVector::DistSquared(CamLoc, Smoke[i].Pos));
 	}
 	const int32 SmokeNum = Smoke.Num();
 	FlameIndices.Reset();
-	for (int32 i = 0; bSmokeWithFlames && i < Fire.Num(); ++i)
+	for (int32 i = 0; bSmokeWithFlames && !bDrawn && i < Fire.Num(); ++i)
 	{
 		const FFireParticle& F = Fire[i];
 		// Fireballs stay in the fire mesh.
@@ -1588,9 +2795,7 @@ void AVDSCrashFXActor::RebuildSmokeMesh()
 		const float HalfSize = FMath::Lerp(P.StartSizeCm, P.EndSizeCm, FMath::Sqrt(T)) * 0.5f;
 		const float FadeIn = FMath::Clamp(T * 5.0f, 0.0f, 1.0f);
 		const float FadeOut = FMath::Pow(1.0f - T, 1.4f);
-		// A puff that the camera is in or right next to would be drawn over much of the screen: fade it out
-		// from 1.3 of its widths away, and leave it out at about a third of one.
-		const float Near = FMath::Clamp((static_cast<float>(FMath::Sqrt(SortDistanceSq[Index])) / FMath::Max(HalfSize * 2.0f, 1.0f) - 0.35f) / 0.95f, 0.0f, 1.0f);
+		const float Near = NearVDSFade(FMath::Sqrt(SortDistanceSq[Index]), HalfSize * 2.0f);
 		if (Near <= 0.0f)
 		{
 			continue;
@@ -1631,32 +2836,136 @@ void AVDSCrashFXActor::RebuildBitsMesh()
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
 	for (const FBitParticle& B : Bits)
 	{
-		const float Shrink = FMath::Clamp((VDSBitLifeSeconds - B.Age) / VDSBitShrinkSeconds, 0.0f, 1.0f);
-		const float Size = B.SizeCm * Shrink;
-		const FVector Across = B.Rotation.RotateVector(FVector(Size, 0.0f, 0.0f));
-		const FVector Side = B.Rotation.RotateVector(FVector(0.0f, Size * 0.6f, 0.0f));
-		// Lit from above: halfway between its own face, turned upwards, and straight up.
-		const FVector Face = B.Rotation.RotateVector(FVector::UpVector);
-		const bool bFaceDown = Face.Z < 0.0;
-		const FVector Normal = ((bFaceDown ? -Face : Face) + FVector::UpVector).GetSafeNormal();
-		FLinearColor Colour = B.Color;
-		Colour.A = 1.0f;
-		if (B.bGlint && bBitsGlint)
+		float Alpha = 1.0f;
+		if (B.bResting)
 		{
-			// Alpha below one makes the material smoother and shinier.
-			const float Turn = static_cast<float>(FMath::DegreesToRadians(B.Rotation.Pitch + B.Rotation.Roll));
-			Colour.A = 1.0f - FMath::Square(FMath::Square(FMath::Sin(Turn)));
+			Alpha = VDSRestingAlpha(B.bGlint && bBitsGlint);
+			if (B.bGlass && bBitsGlint)
+			{
+				// Its light goes out over a moment.
+				Alpha = FMath::Lerp(VDSGlassAlpha, Alpha, FMath::Clamp(B.RestAge / 0.3f, 0.0f, 1.0f));
+			}
 		}
-		const FVector P0 = B.Pos - Across - Side;
-		const FVector P1 = B.Pos + Across - Side * 0.6f;
-		const FVector P2 = B.Pos + Across * 0.7f + Side;
-		const FVector P3 = B.Pos - Across * 0.8f + Side;
-		// The material is two-sided and turns the normal round on a back face, so the upper side must be the front.
-		Batch.Add(P0, bFaceDown ? P3 : P1, P2, bFaceDown ? P1 : P3, Normal, FProcMeshTangent(1, 0, 0), Colour, Colour);
-		Batch.AddPlainUVs();
+		else if (B.bGlass && bBitsGlint)
+		{
+			// All glass in the air is a little bright, or it would pass for dirt, and some of it flashes as it turns.
+			const float Turn = static_cast<float>(FMath::DegreesToRadians(B.Rotation.Pitch + B.Rotation.Roll));
+			Alpha = VDSGlassAlpha * (B.bGlint ? 1.0f - FMath::Square(FMath::Sin(Turn)) : 1.0f);
+		}
+		AddVDSBitQuad(Batch, B, Alpha);
+	}
+
+	if (BloodDrops.Num() > 0)
+	{
+		FVector CamLoc = FVector::ZeroVector;
+		FRotator CamRot = FRotator::ZeroRotator;
+		GetVDSViewPoint(GetWorld(), CamLoc, CamRot);
+		for (const FBitParticle& B : BloodDrops)
+		{
+			// Drawn out along the way it flies, and turned to the camera.
+			const float Speed = static_cast<float>(B.Vel.Size());
+			const FVector Dir = Speed > 1.0f ? B.Vel / Speed : FVector::UpVector;
+			const FVector ToCam = (CamLoc - B.Pos).GetSafeNormal();
+			FVector Side = FVector::CrossProduct(ToCam, Dir).GetSafeNormal();
+			if (Side.IsNearlyZero()) Side = FVector::RightVector;
+			const FVector Along = Dir * (B.SizeCm * FMath::Clamp(1.0f + Speed / 200.0f, 1.0f, 5.0f));
+			Side *= B.SizeCm * 0.6f;
+			Batch.Add(B.Pos - Along - Side, B.Pos - Along + Side, B.Pos + Along + Side, B.Pos + Along - Side,
+				(ToCam + FVector::UpVector).GetSafeNormal(), FProcMeshTangent(1, 0, 0), B.Color, B.Color);
+			Batch.AddPlainUVs();
+		}
 	}
 
 	SubmitVDSQuads(BitsMesh, Batch, BitQuads, BitsMat);
+}
+
+void AVDSCrashFXActor::SettleLitter(float Dt)
+{
+	LitterAccum += Dt;
+	if (LitterAccum >= 0.25f)
+	{
+		LitterAccum = 0.0f;
+		MoveRestingToLitter(0.5f);
+	}
+}
+
+void AVDSCrashFXActor::MoveRestingToLitter(float MinRestSeconds)
+{
+	// The four-times-a-second pass and a full pool share one frame's traces.
+	if (LitterTraceFrame != GFrameCounter)
+	{
+		LitterTraceFrame = GFrameCounter;
+		LitterTracesLeft = LitterTracesPerFrame;
+	}
+	if (LitterTracesLeft <= 0)
+	{
+		return;
+	}
+	uint32 Changed = 0;
+	bool bRemoved = false;
+	// Those that go are closed up over in place, in order.
+	int32 Kept = 0;
+	for (int32 i = 0; i < Bits.Num(); ++i)
+	{
+		FBitParticle& B = Bits[i];
+		if (LitterTracesLeft <= 0 || !B.bResting || B.RestAge < MinRestSeconds)
+		{
+			if (Kept != i)
+			{
+				Bits[Kept] = B;
+			}
+			++Kept;
+			continue;
+		}
+		--LitterTracesLeft;
+		bRemoved = true;
+		// The ground it landed at was sampled near the impact, and it may have flown well past that: look
+		// straight under it. With nothing there it is dropped.
+		float GroundZ = 0.0f;
+		if (!FindGroundZ(B.Pos, FVector::UpVector, GroundZ))
+		{
+			continue;
+		}
+		B.Pos.Z += GroundZ - B.GroundZ;
+		B.GroundZ = GroundZ;
+		if (Litter[LitterBlock].Num() >= LitterBlockPieces)
+		{
+			LitterBlock = (LitterBlock + 1) % LitterBlocks;
+			Litter[LitterBlock].Reset();
+		}
+		Litter[LitterBlock].Add(B);
+		Changed |= 1u << LitterBlock;
+	}
+	if (!bRemoved)
+	{
+		return;
+	}
+	Bits.SetNum(Kept);
+	bBitsDirty = true;
+	for (int32 Block = 0; Block < LitterBlocks; ++Block)
+	{
+		if (Changed & (1u << Block))
+		{
+			RebuildLitterBlock(Block);
+		}
+	}
+}
+
+void AVDSCrashFXActor::RebuildLitterBlock(int32 Block)
+{
+	UProceduralMeshComponent* Mesh = LitterMeshes.IsValidIndex(Block) ? LitterMeshes[Block].Get() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	FVDSQuadBatch& Batch = GetVDSScratchBatch();
+	for (const FBitParticle& B : Litter[Block])
+	{
+		AddVDSBitQuad(Batch, B, VDSRestingAlpha(B.bGlint && bBitsGlint));
+	}
+	SubmitVDSQuads(Mesh, Batch, LitterQuads[Block], BitsMat);
+	// Unreal measures this to the edge of the block's bounds.
+	Mesh->SetCullDistance(VDSLitterDrawCm);
 }
 
 void AVDSCrashFXActor::UpdateLights(float DeltaSeconds)
@@ -1667,21 +2976,23 @@ void AVDSCrashFXActor::UpdateLights(float DeltaSeconds)
 	}
 	for (int32 i = 0; i < FlashLights; ++i)
 	{
-		if (FlashLeft[i] <= 0.0f || !Lights[i])
+		if (!Lights[i])
 		{
 			continue;
 		}
-		FlashLeft[i] -= DeltaSeconds;
 		if (FlashLeft[i] <= 0.0f)
 		{
-			Lights[i]->SetVisibility(false);
+			if (Lights[i]->IsVisible())
+			{
+				Lights[i]->SetVisibility(false);
+			}
+			continue;
 		}
-		else
-		{
-			// A flash falls off evenly; a longer glow with the square of what is left.
-			const float Left = FlashLeft[i] / FlashSeconds[i];
-			Lights[i]->SetIntensity(VDSFlashCandelas * FlashScale[i] * (FlashSeconds[i] > VDSFlashSeconds ? Left * Left : Left));
-		}
+		// A flash falls off evenly; a longer glow with the square of what is left. Counted down only after it is
+		// set, so that the first frame shows all of it, however long the frame.
+		const float Left = FlashLeft[i] / FlashSeconds[i];
+		Lights[i]->SetIntensity(VDSFlashCandelas * FlashScale[i] * (FlashSeconds[i] > VDSFlashSeconds ? Left * Left : Left));
+		FlashLeft[i] -= DeltaSeconds;
 	}
 
 	UPointLightComponent* FireLight = Lights[FlashLights];
@@ -1698,7 +3009,7 @@ void AVDSCrashFXActor::UpdateLights(float DeltaSeconds)
 	for (const FFireParticle& F : Fire)
 	{
 		const double DistSq = FVector::DistSquared(CamLoc, F.Pos);
-		if (DistSq < NearestSq)
+		if (!F.bPatch && DistSq < NearestSq)
 		{
 			NearestSq = DistSq;
 			Nearest = &F;
@@ -1714,7 +3025,11 @@ void AVDSCrashFXActor::UpdateLights(float DeltaSeconds)
 		? FMath::VInterpTo(FireLight->GetComponentLocation(), Target, DeltaSeconds, 6.0f)
 		: Target);
 	const float Flicker = FMath::PerlinNoise1D(static_cast<float>(World->GetTimeSeconds()) * 9.0f);
-	FireLight->SetIntensity(VDSFireCandelas * (1.0f + 0.3f * Flicker));
+	// It casts no shadow, so a burning car against the player's own would light the dashboard and bonnet through the
+	// bodywork, and white, from that close. From 4 m in it dims with the cube of the distance, which keeps what it
+	// lights in between about as bright.
+	const float Near = FMath::Min(static_cast<float>(FVector::Dist(CamLoc, FireLight->GetComponentLocation())) / VDSFireLightFullCm, 1.0f);
+	FireLight->SetIntensity(VDSFireCandelas * Near * Near * Near * (1.0f + 0.3f * Flicker));
 	FireLight->SetVisibility(true);
 }
 
@@ -1801,24 +3116,48 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 			}
 		}
 	}
-	// New noises take free voices. A voice that is still fading out is free a moment later.
+	// New noises take free voices or, with none free, the quietest of those fading out.
 	for (int32 r = 0; r < LoopReports.Num(); ++r)
 	{
-		for (int32 v = 0; !bReportTaken[r] && v < MaxLoopVoices; ++v)
+		if (bReportTaken[r])
 		{
-			if (!Voices[v].bInUse && LoopComps[v])
+			continue;
+		}
+		int32 Best = INDEX_NONE;
+		for (int32 v = 0; v < MaxLoopVoices; ++v)
+		{
+			if (ReportOfVoice[v] != INDEX_NONE || !LoopComps[v])
 			{
-				Voices[v].bInUse = true;
-				Voices[v].Owner = LoopReports[r].Owner;
-				Voices[v].Kind = LoopReports[r].Kind;
-				Voices[v].Volume = 0.0f;
-				Voices[v].bKept = false;
-				Voices[v].Shot = 0;
-				LoopComps[v]->SetSound(FX->GetSound(LoopReports[r].Kind));
-				ReportOfVoice[v] = r;
-				bReportTaken[r] = true;
+				continue;
+			}
+			if (!Voices[v].bInUse)
+			{
+				Best = v;
+				break;
+			}
+			if (Best == INDEX_NONE || Voices[v].Volume < Voices[Best].Volume)
+			{
+				Best = v;
 			}
 		}
+		if (Best == INDEX_NONE)
+		{
+			break;
+		}
+		FLoopVoice& Voice = Voices[Best];
+		if (Voice.bInUse)
+		{
+			LoopComps[Best]->Stop();
+		}
+		Voice.bInUse = true;
+		Voice.Owner = LoopReports[r].Owner;
+		Voice.Kind = LoopReports[r].Kind;
+		Voice.Volume = 0.0f;
+		Voice.bKept = false;
+		Voice.Shot = 0;
+		LoopComps[Best]->SetSound(FX->GetSound(LoopReports[r].Kind));
+		ReportOfVoice[Best] = r;
+		bReportTaken[r] = true;
 	}
 
 	for (int32 v = 0; v < MaxLoopVoices; ++v)
@@ -1851,6 +3190,7 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 				Shift = Voice.Doppler.Update(GameDeltaSeconds, SourceM, ListenerM);
 			}
 			const bool bNewShot = R.Shot != 0 && R.Shot != Voice.Shot;
+			const float Setting = VDSEffectsVolume();
 			if (bNewShot)
 			{
 				// A one-off sound keeps its attack: no ramp.
@@ -1865,12 +3205,17 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 			}
 			Comp->SetWorldLocation(R.Pos);
 			Comp->SetPitchMultiplier(R.Pitch * Shift);
-			Comp->SetVolumeMultiplier(FMath::Max(Voice.Volume, 0.001f));
-			if (R.Shot != 0 ? bNewShot : !Comp->IsPlaying()) Comp->Play();
+			Comp->SetVolumeMultiplier(FMath::Max(Voice.Volume * Setting, 0.001f));
+			if (R.Shot != 0 ? bNewShot && Setting > 0.0f : !Comp->IsPlaying()) Comp->Play();
 		}
 		else
 		{
-			Voice.Volume -= RealDeltaSeconds / 0.15f;
+			// The same time from any volume. A fixed step would end a quiet voice in a frame or two.
+			if (bWasKept)
+			{
+				Voice.FadeRate = Voice.Volume / VDSLoopFadeSeconds;
+			}
+			Voice.Volume -= Voice.FadeRate * RealDeltaSeconds;
 			if (Voice.Volume <= 0.001f)
 			{
 				Comp->Stop();
@@ -1879,7 +3224,7 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 			}
 			else
 			{
-				Comp->SetVolumeMultiplier(Voice.Volume);
+				Comp->SetVolumeMultiplier(FMath::Max(Voice.Volume * VDSEffectsVolume(), 0.001f));
 			}
 		}
 	}
@@ -1943,10 +3288,10 @@ void AVDSCrashFXActor::UpdateWarmup()
 			Tris.Add(Base); Tris.Add(Base + 3); Tris.Add(Base + 2);
 		}
 
-		// Blood is drawn with the puddle material. Only what is loaded already is drawn.
-		UMaterialInterface* const Materials[] = { SparkMat.Get(), SmokeMat.Get(), SmokeApartMat.Get(), FireMat.Get(), BlastMat.Get(),
-			BitsMat.Get(), SkidMat.Get(), PuddleMat.Get(), FX->GetCrackedGlassMaterial(), FX->GetAlloyMaterial(),
-			FX->GetRubberMaterial(), FX->GetVertexColorMaterial() };
+		// Only what is loaded already is drawn. Blood stains are decals, which can't be drawn here.
+		UMaterialInterface* const Materials[] = { SparkMat.Get(), SmokeMat.Get(), SmokeApartMat.Get(), FireMat.Get(), BlastMat.Get(), DrawnFX->GetDrawnMaterial(),
+			BitsMat.Get(), SkidMat.Get(), ScorchMat.Get(), PuddleMat.Get(), WetMat.Get(), FX->GetCrackedGlassMaterial(), FX->GetAlloyMaterial(),
+			FX->GetRubberMaterial(), FX->GetVertexColorMaterial(), FX->GetBloodMarkMaterial() };
 		int32 Section = 0;
 		for (UMaterialInterface* Material : Materials)
 		{
@@ -1980,6 +3325,16 @@ void AVDSCrashFXActor::UpdateWarmup()
 	FRotator CamRot = FRotator::ZeroRotator;
 	GetVDSViewPoint(World, CamLoc, CamRot);
 	WarmupMesh->SetWorldLocation(CamLoc + CamRot.Vector() * 300.0);
+}
+
+void AVDSCrashFXActor::RestartWarmup()
+{
+	if (WarmupMesh)
+	{
+		WarmupMesh->DestroyComponent();
+		WarmupMesh = nullptr;
+	}
+	bWarmedUp = false;
 }
 
 void AVDSCrashFXActor::UpdateSoundSpeed()
@@ -2030,16 +3385,22 @@ void AVDSCrashFXActor::RebuildPuddlesMesh()
 	}
 
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
+	const FVector2D Plain[4] = { FVector2D(0, 0), FVector2D(1, 0), FVector2D(1, 1), FVector2D(0, 1) };
 	for (const FFluidPuddle& P : Puddles)
 	{
 		const float R = P.CurrentRadiusCm;
-		Batch.Add(P.Center + FVector(-R, -R, 0.0f), P.Center + FVector(R, -R, 0.0f),
-			P.Center + FVector(R, R, 0.0f), P.Center + FVector(-R, R, 0.0f),
-			FVector::UpVector, FProcMeshTangent(1, 0, 0), P.Tint, P.Tint);
-		Batch.AddPlainUVs();
+		const FVector Along = FVector::VectorPlaneProject(FVector(FMath::Cos(P.Yaw), FMath::Sin(P.Yaw), 0.0f), P.Normal).GetSafeNormal();
+		const FVector X = Along * R;
+		const FVector Y = FVector::CrossProduct(P.Normal, Along) * R;
+		Batch.Add(P.Center - X - Y, P.Center + X - Y, P.Center + X + Y, P.Center - X + Y,
+			P.Normal, FProcMeshTangent(Along, false), P.Tint, P.Tint);
+		// The whole patch in UV0, and in UV1 one cell of the smoke sheet, which the old material does not read.
+		FVector2D Cell[4];
+		GetVDSFlipUVs(P.Frame, VDSSmokeFlipColumns, VDSSmokeFlipRows, P.bMirror, Cell);
+		Batch.AddUVs(Plain, Cell, 0.0f);
 	}
 
-	SubmitVDSQuads(PuddleMesh, Batch, PuddleQuads, PuddleMat);
+	SubmitVDSQuads(PuddleMesh, Batch, PuddleQuads, WetMat);
 }
 
 void AVDSCrashFXActor::RebuildBloodMesh()
@@ -2049,19 +3410,38 @@ void AVDSCrashFXActor::RebuildBloodMesh()
 		return;
 	}
 
+	const UVDSCrashFXSubsystem* FX = GetWorld() ? GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
+	UMaterialInterface* SheetMat = FX ? FX->GetBloodMarkMaterial() : nullptr;
 	FVDSQuadBatch& Batch = GetVDSScratchBatch();
-	const FLinearColor Blood(0.09f, 0.002f, 0.002f, 0.92f);
-	for (const FBloodMark& Mark : BloodMarks)
+	const int32 Marks = BloodMarks.Num();
+	for (int32 Index = 0; Index < Marks + TyrePrints.Num(); ++Index)
 	{
+		const FBloodMark& Mark = Index < Marks ? BloodMarks[Index] : TyrePrints[Index - Marks];
 		const float R = Mark.CurrentRadiusCm;
-		const FVector X = FVector(Mark.Along.X, Mark.Along.Y, 0.0f) * (R + Mark.HalfLengthExtraCm);
-		const FVector Y = FVector(-Mark.Along.Y, Mark.Along.X, 0.0f) * R;
+		const float Length = Mark.Kind == EVDSBloodMark::Thrown ? R * 1.8f : R + Mark.HalfLengthExtraCm;
+		const FVector X = Mark.Along * Length;
+		const FVector Y = FVector::CrossProduct(Mark.Normal, Mark.Along) * R;
+		// The new material takes its colour from the sheet and only alpha from here.
+		const FLinearColor Blood(0.09f, 0.002f, 0.002f, SheetMat ? Mark.Alpha : 0.92f * Mark.Alpha);
 		Batch.Add(Mark.Center - X - Y, Mark.Center + X - Y, Mark.Center + X + Y, Mark.Center - X + Y,
-			FVector::UpVector, FProcMeshTangent(1, 0, 0), Blood, Blood);
-		Batch.AddPlainUVs();
+			Mark.Normal, FProcMeshTangent(Mark.Along, false), Blood, Blood);
+		if (!SheetMat)
+		{
+			Batch.AddPlainUVs();
+			continue;
+		}
+		FVector2D UVs[4];
+		GetVDSFlipUVs(Mark.Cell, VDSBloodColumns, VDSBloodRows, false, UVs);
+		// Mirrored across only, so that thrown drops and smears keep their direction.
+		if (Mark.bMirror)
+		{
+			Swap(UVs[0], UVs[3]);
+			Swap(UVs[1], UVs[2]);
+		}
+		Batch.AddUVs(UVs, UVs, 0.0f);
 	}
 
-	SubmitVDSQuads(BloodMesh, Batch, BloodQuads, PuddleMat);
+	SubmitVDSQuads(BloodMesh, Batch, BloodQuads, SheetMat ? SheetMat : PuddleMat.Get());
 }
 
 void AVDSCrashFXActor::RebuildFireMesh()
@@ -2074,7 +3454,7 @@ void AVDSCrashFXActor::RebuildFireMesh()
 	FVector CamLoc = FVector::ZeroVector;
 	FRotator CamRot = FRotator::ZeroRotator;
 	GetVDSViewPoint(GetWorld(), CamLoc, CamRot);
-	const FVDSFlameView View(CamRot);
+	const FVDSFlameView View(CamLoc, CamRot);
 	const FVector Up = FRotationMatrix(CamRot).GetUnitAxis(EAxis::Z);
 
 	// Far to near, as the flames are translucent and cover one another. With the combined material only the
@@ -2084,7 +3464,7 @@ void AVDSCrashFXActor::RebuildFireMesh()
 	for (int32 i = 0; i < Fire.Num(); ++i)
 	{
 		SortDistanceSq.Add(FVector::DistSquared(CamLoc, Fire[i].Pos));
-		if (!bSmokeWithFlames || Fire[i].Drag > 0.0f)
+		if (!DrawnFX->DrawsSmoke() && (!bSmokeWithFlames || Fire[i].Drag > 0.0f))
 		{
 			SortOrder.Add(i);
 		}
@@ -2116,6 +3496,7 @@ void AVDSCrashFXActor::RebuildFireMesh()
 		Col.G *= Brightness;
 		Col.B *= Brightness;
 		const float HalfSize = FMath::Lerp(F.StartSizeCm, F.EndSizeCm, FMath::Sqrt(T)) * 0.5f;
+		Col *= NearVDSFade(FVector::Dist(CamLoc, F.Pos), HalfSize * 2.0f);
 		const FVector Across = (View.Right * Cos + Up * Sin) * HalfSize;
 		const FVector Upward = (Up * Cos - View.Right * Sin) * HalfSize;
 		Batch.Add(F.Pos - Across - Upward, F.Pos + Across - Upward, F.Pos + Across + Upward, F.Pos - Across + Upward,
@@ -2124,6 +3505,71 @@ void AVDSCrashFXActor::RebuildFireMesh()
 	}
 
 	SubmitVDSQuads(FireMesh, Batch, FireQuads, FireMat);
+}
+
+void AVDSCrashFXActor::DrawDrawnEffects(float DeltaSeconds)
+{
+	DrawnFX->Puffs.clear();
+	DrawnFX->Sparks.clear();
+	FVector CamLoc = FVector::ZeroVector;
+	FRotator CamRot = FRotator::ZeroRotator;
+	GetVDSViewPoint(GetWorld(), CamLoc, CamRot);
+	const auto ToCore = [](const FVector& Place)
+	{
+		return VDS::Vec3(static_cast<float>(Place.X), static_cast<float>(Place.Y), static_cast<float>(Place.Z));
+	};
+
+	if (DrawnFX->DrawsSmoke())
+	{
+		SortOrder.Reset();
+		SortDistanceSq.Reset();
+		const int32 SmokeNum = Smoke.Num();
+		for (const FSmokeParticle& P : Smoke) SortDistanceSq.Add(FVector::DistSquared(CamLoc, P.Pos));
+		for (const FFireParticle& F : Fire) SortDistanceSq.Add(FVector::DistSquared(CamLoc, F.Pos));
+		for (int32 i = 0; i < SortDistanceSq.Num(); ++i)
+		{
+			if (i >= SmokeNum || !Smoke[i].Tint.Equals(VDSBloodMistColour)) SortOrder.Add(i);
+		}
+		SortOrder.Sort([this](int32 A, int32 B) { return SortDistanceSq[A] > SortDistanceSq[B]; });
+		for (const int32 Index : SortOrder)
+		{
+			VDS::DrawnPuff Puff;
+			if (Index < SmokeNum)
+			{
+				const FSmokeParticle& P = Smoke[Index];
+				Puff.Age = P.Age / P.Lifetime;
+				Puff.RadiusCm = FMath::Lerp(P.StartSizeCm, P.EndSizeCm, FMath::Sqrt(Puff.Age)) * 0.5f;
+				Puff.Place = ToCore(P.Pos);
+				Puff.Alpha = P.Tint.A;
+				Puff.Light = FMath::Clamp((P.Tint.GetLuminance() - 0.08f) / 0.5f, 0.0f, 1.0f);
+				Puff.Seed = FMath::Frac(P.Rotation * 3.7f);
+			}
+			else
+			{
+				const FFireParticle& F = Fire[Index - SmokeNum];
+				Puff.Age = F.Age / F.Lifetime;
+				Puff.RadiusCm = FMath::Lerp(F.StartSizeCm, F.EndSizeCm, FMath::Sqrt(Puff.Age)) * 0.5f;
+				Puff.Place = ToCore(F.Pos);
+				Puff.Seed = FMath::Frac(F.Rotation * 53.0f);
+				Puff.bFlame = true;
+			}
+			DrawnFX->Puffs.push_back(Puff);
+		}
+	}
+	if (DrawnFX->GetStyle() != VDS::CrashStyle::Realistic)
+	{
+		for (const FSparkParticle& P : Sparks)
+		{
+			VDS::DrawnSpark Spark;
+			Spark.Head = ToCore(P.Pos);
+			Spark.Tail = ToCore(P.Pos - P.Vel.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector) * FMath::Clamp(P.Vel.Size() / 20.0, 8.0, 160.0));
+			Spark.Age = P.Age / P.Lifetime;
+			Spark.Seed = FMath::Frac(P.Lifetime * 91.0f);
+			DrawnFX->Sparks.push_back(Spark);
+		}
+	}
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	DrawnFX->Draw(DeltaSeconds, CamLoc, CamRot, PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetFOVAngle() : 90.0f);
 }
 
 void AVDSCrashFXActor::RebuildBlastMesh()
@@ -2188,9 +3634,74 @@ void AVDSCrashFXActor::RebuildBlastMesh()
 		GetVDSFlipUVs(Whole, VDSBlastFlipColumns, VDSBlastFlipRows, P.bMirror, UVsA);
 		GetVDSFlipUVs(FMath::Min(Whole + 1, LastFrame), VDSBlastFlipColumns, VDSBlastFlipRows, P.bMirror, UVsB);
 		Batch.AddUVs(UVsA, UVsB, FMath::Clamp(Frame - static_cast<float>(Whole), 0.0f, 1.0f));
+		// UV2.y is each corner's height above the ground in metres here. Kept small, as UVs are stored in half
+		// precision: anything well above the fade is the same to the material.
+		const int32 First = Batch.UV2.Num() - 4;
+		for (int32 k = 0; k < 4; ++k)
+		{
+			Batch.UV2[First + k].Y = FMath::Clamp((Batch.Verts[Batch.Verts.Num() - 4 + k].Z - P.GroundZ) * 0.01, -100.0, 100.0);
+		}
 	}
 
 	SubmitVDSQuads(BlastMesh, Batch, BlastQuads, BlastMat);
+}
+
+bool UVDSCrashFXSubsystem::TraceScenery(const UWorld& World, const FVector& Start, const FVector& End, FHitResult& OutHit)
+{
+	// By object type, as the hulls that people touch on cars are world-dynamic. Such a trace ignores what a
+	// component blocks, so that is checked here: the wheels run on what blocks visibility.
+	TArray<FHitResult> Hits;
+	World.LineTraceMultiByObjectType(Hits, Start, End, FCollisionObjectQueryParams(ECC_WorldStatic));
+	for (const FHitResult& Hit : Hits)
+	{
+		const UPrimitiveComponent* Component = Hit.GetComponent();
+		if (Component && Component->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Block)
+		{
+			OutHit = Hit;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UVDSCrashFXSubsystem::TraceBlood(const FVector& Start, const FVector& End, FHitResult& OutHit) const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+	// People, cars and loose pieces are of other object types.
+	TArray<FHitResult> Hits;
+	World->LineTraceMultiByObjectType(Hits, Start, End, FCollisionObjectQueryParams(ECC_WorldStatic));
+	for (const FHitResult& Hit : Hits)
+	{
+		const UPrimitiveComponent* Component = Hit.GetComponent();
+		if (!Component)
+		{
+			continue;
+		}
+		if (Component->GetCollisionResponseToChannel(ECC_Visibility) != ECR_Block)
+		{
+			if (Component->GetCollisionResponseToChannel(ECC_VDSPerson) != ECR_Block)
+			{
+				continue;
+			}
+			if (Component->ComponentHasTag(VDSFootwayTag))
+			{
+				// The arena draws a footway no further than 4.2 m past the carriageway, and none across a joining road.
+				const bool bNear = Hit.ImpactPoint.Y < 0.0;
+				const double Past = bNear ? -Hit.ImpactPoint.Y - VDS::Road::HalfW : Hit.ImpactPoint.Y - VDS::Road::FarMaxY;
+				if (Past > 420.0 || (bNear && Hit.ImpactPoint.X > FootwayGapMinX && Hit.ImpactPoint.X < FootwayGapMaxX))
+				{
+					continue;
+				}
+			}
+		}
+		OutHit = Hit;
+		return true;
+	}
+	return false;
 }
 
 AVDSCrashFXActor* UVDSCrashFXSubsystem::GetOrCreateFXActor()
@@ -2270,6 +3781,39 @@ void UVDSCrashFXSubsystem::PreloadAssets()
 	VertexColorPBRMat = LoadFXMat(TEXT("/Game/Materials/M_VDS_VertexColorPBR.M_VDS_VertexColorPBR"), Fallback);
 }
 
+void UVDSCrashFXSubsystem::EnsureBloodLoaded()
+{
+	if (bBloodLoaded || !UVDSInjurySubsystem::IsGoreEnabled())
+	{
+		return;
+	}
+	bBloodLoaded = true;
+	BloodMarkMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_BloodMark.M_VDS_BloodMark"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	BloodStainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_BloodStain.M_VDS_BloodStain"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!BloodMarkMat || !BloodStainMat)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("VDS FX: the blood materials are missing, so blood is plain. Run tools/assets/crash_fx/import_crash_fx.py."));
+	}
+	if (!BloodStainMat)
+	{
+		BloodStainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_BloodDecal.M_VDS_BloodDecal"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
+	if (FXActor.IsValid())
+	{
+		FXActor->RestartWarmup();
+	}
+}
+
+bool UVDSCrashFXSubsystem::IsTestRunning()
+{
+	return GVDSAutoHeld > 0;
+}
+
+float UVDSCrashFXSubsystem::EffectsScale()
+{
+	return GetVDSUserScale();
+}
+
 void UVDSCrashFXSubsystem::EnsureAudioLoaded()
 {
 	if (bAudioLoaded)
@@ -2319,6 +3863,7 @@ void UVDSCrashFXSubsystem::LoadSoundBanks()
 		{ TEXT("SteamHiss"), nullptr },
 		{ TEXT("HotMetal"), nullptr },
 		{ TEXT("HornStuck"), nullptr },
+		{ TEXT("BodyHit"), nullptr },
 	};
 	static_assert(UE_ARRAY_COUNT(Names) == static_cast<int32>(EVDSSound::Count), "One name for each EVDSSound");
 
@@ -2359,6 +3904,7 @@ void UVDSCrashFXSubsystem::LoadSoundBanks()
 	{
 		TEXT("CountdownTick"), TEXT("BlastReady"), TEXT("TargetHit"), TEXT("ResultNone"),
 		TEXT("ResultBronze"), TEXT("ResultSilver"), TEXT("ResultGold"), TEXT("ResultPlatinum"),
+		TEXT("MenuMove"), TEXT("MenuSelect"), TEXT("MenuBack"), TEXT("ScoreTick"), TEXT("MedalLand"), TEXT("AimWon"),
 	};
 	static_assert(UE_ARRAY_COUNT(CueNames) == static_cast<int32>(EVDSUICue::Count), "One name for each EVDSUICue");
 	UICues.Reset();
@@ -2452,7 +3998,9 @@ void UVDSCrashFXSubsystem::PlayPicked(USoundBase* Sound, const FVector& WorldPos
 	{
 		return;
 	}
-	UGameplayStatics::PlaySoundAtLocation(World, Sound, WorldPos, FRotator::ZeroRotator, Volume, Pitch, 0.0f,
+	const float Heard = Volume * VDSEffectsVolume();
+	if (Heard <= 0.0f) return;
+	UGameplayStatics::PlaySoundAtLocation(World, Sound, WorldPos, FRotator::ZeroRotator, Heard, Pitch, 0.0f,
 		bSmall ? SmallAttenuation.Get() : ImpactAttenuation.Get(),
 		bGroan ? GroanConcurrency.Get() : (bSmall ? SmallConcurrency.Get() : ImpactConcurrency.Get()));
 }
@@ -2558,19 +4106,46 @@ void UVDSCrashFXSubsystem::SpawnSparkBurst(const FVector& WorldPos, const FVecto
 	const int32 Spawned = VDS::ThinnedCount(Count, ShareAt(WorldPos) * GetVDSFXScale());
 	if (Spawned <= 0) return;
 	const FVector Norm = ImpactNormal.IsNearlyZero() ? FVector::UpVector : ImpactNormal.GetSafeNormal();
-	const float GroundZ = Actor->TraceGroundZ(WorldPos, Norm);
+	EmitSparks(*Actor, WorldPos, Norm, BaseVel, Count, Spawned, SpeedScale, Actor->TraceGroundZ(WorldPos, Norm));
+}
+
+void UVDSCrashFXSubsystem::SpawnRubSparks(const FVector& WorldPos, const FVector& ImpactNormal, const FVector& Slide, const FVector& OtherVel, int32 Count)
+{
+	AVDSCrashFXActor* Actor = GetOrCreateFXActor();
+	if (!Actor) return;
+	const int32 Spawned = VDS::ThinnedCount(Count, ShareAt(WorldPos) * GetVDSFXScale());
+	if (Spawned <= 0) return;
+	const FVector Norm = ImpactNormal.IsNearlyZero() ? FVector::UpVector : ImpactNormal.GetSafeNormal();
+	EmitSparks(*Actor, WorldPos, Norm, Slide, Count, Spawned, 1.0f, Actor->TraceGroundZ(WorldPos, Norm), OtherVel);
+}
+
+void UVDSCrashFXSubsystem::SpawnScrapeSparks(const FVector& OnGround, const FVector& Normal, const FVector& CarVel, int32 Count)
+{
+	AVDSCrashFXActor* Actor = GetOrCreateFXActor();
+	if (!Actor) return;
+	const int32 Spawned = VDS::ThinnedCount(Count, ShareAt(OnGround) * GetVDSFXScale());
+	if (Spawned <= 0) return;
+	const FVector Norm = Normal.IsNearlyZero() ? FVector::UpVector : Normal.GetSafeNormal();
+	EmitSparks(*Actor, OnGround, Norm, CarVel, Count, Spawned, 0.65f, static_cast<float>(OnGround.Z));
+}
+
+void UVDSCrashFXSubsystem::EmitSparks(AVDSCrashFXActor& Actor, const FVector& WorldPos, const FVector& Norm, const FVector& BaseVel,
+	int32 Count, int32 Spawned, float SpeedScale, float GroundZ, const FVector& OtherVel)
+{
+	const FVector Along = FVector::VectorPlaneProject(BaseVel, Norm);
 	for (int32 i = 0; i < Spawned; ++i)
 	{
+		// Torn off by the rubbing, so they fly on along the surface the way the metal slid, each slower than it, and
+		// only a little off it.
 		const FVector RandDir = FMath::VRandCone(Norm + FVector(0.0f, 0.0f, 0.35f), FMath::DegreesToRadians(72.0f));
-		const float Speed = FMath::FRandRange(380.0f, 1280.0f) * SpeedScale;
-		const FVector Vel = BaseVel * 0.25f + RandDir * Speed;
+		const FVector Vel = OtherVel + Along * FMath::FRandRange(0.25f, 0.75f) + RandDir * (FMath::FRandRange(120.0f, 600.0f) * SpeedScale);
 		const FLinearColor Col = (i % 3 == 0)
 			? FLinearColor(1.0f, 0.72f, 0.30f, 1.0f)
 			: FLinearColor(1.0f, 0.50f, 0.10f, 1.0f);
 		// A heavy burst leaves a few embers that skitter on.
-		const bool bLong = Count >= 20 && i % 8 == 0;
+		const bool bLong = Count >= 10 && i % 8 == 0;
 		const float Life = bLong ? FMath::FRandRange(1.0f, 1.8f) : FMath::FRandRange(0.22f, 0.62f);
-		Actor->AddSpark(WorldPos + Norm * 6.0f, Vel, Col, Life, GroundZ);
+		Actor.AddSpark(WorldPos + Norm * 6.0f, Vel, Col, Life, GroundZ);
 	}
 }
 
@@ -2632,10 +4207,11 @@ void UVDSCrashFXSubsystem::SpawnExplosion(const FVector& Pos, float RadiusCm)
 	const TGuardValue<bool> Full(bFullEffects, true);
 	const float Radius = FMath::Max(100.0f, RadiusCm);
 	float GroundZ = static_cast<float>(Pos.Z);
-	Actor->FindGroundZ(Pos, FVector::UpVector, GroundZ);
+	const bool bFound = Actor->FindGroundZ(Pos, FVector::UpVector, GroundZ);
 	// One that goes off at drum or bonnet height still burns from the ground up.
-	const float BaseZ = Pos.Z - GroundZ < 200.0 ? GroundZ : static_cast<float>(Pos.Z);
-	if (!Actor->AddBlast(FVector(Pos.X, Pos.Y, BaseZ), Radius))
+	const bool bOnGround = bFound && Pos.Z - GroundZ < 200.0;
+	const float BaseZ = bOnGround ? GroundZ : static_cast<float>(Pos.Z);
+	if (!Actor->AddBlast(FVector(Pos.X, Pos.Y, BaseZ), Radius, bFound ? GroundZ : -1.0e6))
 	{
 		for (int32 i = 0; i < 16; ++i)
 		{
@@ -2653,12 +4229,13 @@ void UVDSCrashFXSubsystem::SpawnExplosion(const FVector& Pos, float RadiusCm)
 			FLinearColor(0.42f, 0.36f, 0.30f, 0.6f), 70.0f, Radius * 0.55f, FMath::FRandRange(1.2f, 2.2f));
 	}
 	const FVector Above = Pos + FVector(0.0f, 0.0f, 40.0f);
-	SpawnSparkBurst(Above, FVector::UpVector, FVector::ZeroVector, 50, 1.4f);
+	SpawnSparkBurst(Above, FVector::UpVector, FVector::ZeroVector, 24, 2.5f);
 	SpawnBits(Above, FVector::ZeroVector, FVector::UpVector, 70, FLinearColor(0.03f, 0.028f, 0.025f), 2.5f, 8.0f, Radius * 1.5f);
 	// The glow of the fireball on the road first, then the flash, so that the flash does not take the glow's light.
 	// Flash() raises the light by VDSFlashLiftCm.
 	Actor->Flash(FVector(Pos.X, Pos.Y, BaseZ + Radius * 0.35f - VDSFlashLiftCm), 0.6f, 0.9f);
 	Actor->Flash(Above, 4.0f);
+	Actor->AddAftermath(FVector(Pos.X, Pos.Y, BaseZ), Radius, bOnGround);
 
 	if (APlayerController* PC = World->GetFirstPlayerController())
 	{
@@ -2686,6 +4263,39 @@ void UVDSCrashFXSubsystem::SpawnSmokePuff(const FVector& WorldPos, const FVector
 	}
 }
 
+uint32 UVDSCrashFXSubsystem::SpawnScorch(const FVector& Above, float HalfCm)
+{
+	AVDSCrashFXActor* Actor = GetOrCreateFXActor();
+	FHitResult Hit;
+	if (!Actor || !Actor->FindGround(Above, FVector::UpVector, Hit) || Above.Z - Hit.ImpactPoint.Z > 200.0
+		|| !Actor->IsOpenGround(Hit))
+	{
+		return 0;
+	}
+	return Actor->AddScorch(Hit.ImpactPoint, Hit.ImpactNormal, HalfCm);
+}
+
+bool UVDSCrashFXSubsystem::GrowScorch(uint32 Id, float HalfCm)
+{
+	return FXActor.IsValid() && FXActor->GrowScorch(Id, HalfCm);
+}
+
+void UVDSCrashFXSubsystem::SpawnTrafficSmoke(const FVector& WorldPos)
+{
+	const UWorld* World = GetWorld();
+	AVDSCrashFXActor* Actor = GetOrCreateFXActor();
+	if (!World || !Actor || !Actor->HasRoomForTrafficSmoke()) return;
+	const double Now = World->GetTimeSeconds();
+	if (Now - TrafficSmokeStart >= 0.12 || Now < TrafficSmokeStart)
+	{
+		TrafficSmokeStart = Now;
+		TrafficSmokePuffs = 0;
+	}
+	if (TrafficSmokePuffs >= 4) return;
+	++TrafficSmokePuffs;
+	SpawnSmokePuff(WorldPos, FVector(0.0f, 0.0f, 65.0f), FLinearColor(0.84f, 0.84f, 0.86f, 0.42f), 26.0f, 115.0f, 0.95f);
+}
+
 void UVDSCrashFXSubsystem::AddSkidSegment(const FVector& StartWorld, const FVector& EndWorld, float WidthCm, float Alpha)
 {
 	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
@@ -2702,12 +4312,80 @@ void UVDSCrashFXSubsystem::SpawnFluidPuddle(const FVector& WorldPos, const FLine
 	}
 }
 
-void UVDSCrashFXSubsystem::AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm)
+void UVDSCrashFXSubsystem::SpawnBloodBurst(const FVector& Pos, const FVector& Dir, const FVector& BaseVel, float Amount01, float SpeedScale, bool bClots)
 {
+	const int32 Level = UVDSInjurySubsystem::GoreLevel();
+	AVDSCrashFXActor* Actor = Level > 0 ? GetOrCreateFXActor() : nullptr;
+	if (!Actor) return;
+	EnsureBloodLoaded();
+
+	const float Amount = FMath::Clamp(Amount01, 0.0f, 1.0f);
+	const float Count = Level >= 2 ? FMath::Lerp(12.0f, 60.0f, Amount) : FMath::Lerp(6.0f, 24.0f, Amount);
+	const int32 Spawned = VDS::ThinnedCount(FMath::RoundToInt32(Count), ShareAt(Pos) * GetVDSFXScale());
+	if (Spawned <= 0) return;
+	const FVector Along = (Dir.GetSafeNormal() + FVector(0.0f, 0.0f, 0.4f)).GetSafeNormal();
+	FHitResult Ground;
+	const float GroundZ = Actor->FindGround(Pos, FVector::UpVector, Ground, true) ? static_cast<float>(Ground.ImpactPoint.Z) : 0.0f;
+	for (int32 i = 0; i < Spawned; ++i)
+	{
+		const FVector Out = FMath::VRandCone(Along, FMath::DegreesToRadians(50.0f));
+		const FVector Vel = BaseVel * FMath::FRandRange(0.4f, 0.9f) + Out * (FMath::FRandRange(150.0f, 600.0f) * SpeedScale);
+		Actor->AddBloodDrop(Pos + FMath::VRand() * 8.0f, Vel, FMath::FRandRange(0.6f, 1.6f), GroundZ);
+	}
+	// A few clots, which mark the road where it can be seen from the car.
+	const float ClotCount = !bClots ? 0.0f : FMath::Lerp(1.0f, Level >= 2 ? 9.0f : 3.0f, Amount);
+	const int32 Clots = VDS::ThinnedCount(FMath::RoundToInt32(ClotCount), ShareAt(Pos) * GetVDSFXScale());
+	for (int32 i = 0; i < Clots; ++i)
+	{
+		const FVector Out = FMath::VRandCone(Along, FMath::DegreesToRadians(40.0f));
+		const FVector Vel = BaseVel * FMath::FRandRange(0.3f, 0.8f) + Out * (FMath::FRandRange(120.0f, 400.0f) * SpeedScale);
+		Actor->AddBloodDrop(Pos, Vel, FMath::FRandRange(VDSBloodClotCm, 3.4f), GroundZ);
+	}
+	const int32 Puffs = FMath::RandRange(2, 4);
+	for (int32 i = 0; i < Puffs; ++i)
+	{
+		SpawnSmokePuff(Pos + FMath::VRand() * 15.0f, Along * (120.0f * SpeedScale) + BaseVel * 0.2f, VDSBloodMistColour, 12.0f, 70.0f, 0.45f);
+	}
+}
+
+void UVDSCrashFXSubsystem::SpawnBloodDrip(const FVector& Pos, const FVector& Vel, float GroundZ)
+{
+	if (!UVDSInjurySubsystem::IsGoreEnabled()) return;
 	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
 	{
-		Actor->AddBloodMark(Start, End, RadiusCm);
+		Actor->AddBloodDrop(Pos, Vel, FMath::FRandRange(0.6f, 1.4f), GroundZ);
 	}
+}
+
+void UVDSCrashFXSubsystem::GetBloodCounts(int32& OutDrops, int32& OutMarks) const
+{
+	OutDrops = FXActor.IsValid() ? FXActor->GetBloodDropCount() : 0;
+	OutMarks = FXActor.IsValid() ? FXActor->GetBloodMarkCount() : 0;
+}
+
+void UVDSCrashFXSubsystem::AddBloodMark(EVDSBloodMark Kind, const FVector& Start, const FVector& End, float RadiusCm, float Alpha, int32 Cell)
+{
+	if (!UVDSInjurySubsystem::IsGoreEnabled()) return;
+	EnsureBloodLoaded();
+	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
+	{
+		Actor->AddBloodMark(Kind, Start, End, RadiusCm, Alpha, Cell);
+	}
+}
+
+void UVDSCrashFXSubsystem::GetBloodPools(TArray<FVector4>& Out) const
+{
+	Out.Reset();
+	if (FXActor.IsValid())
+	{
+		FXActor->GetBloodPools(Out);
+	}
+}
+
+void UVDSCrashFXSubsystem::PlayBodyHit(const FVector& WorldPos, float SpeedMps)
+{
+	const float Volume = FMath::Clamp(0.3f + SpeedMps * 0.05f, 0.3f, 1.0f);
+	PlayPicked(PickSound(EVDSSound::BodyHit), WorldPos, Volume, FMath::FRandRange(0.9f, 1.1f), true);
 }
 
 void UVDSCrashFXSubsystem::ClearBlood()
@@ -2739,6 +4417,14 @@ void UVDSCrashFXSubsystem::PlayTyreBlowoutSound(const FVector& WorldPos)
 	PlayPicked(PickSound(EVDSSound::TyreBlowout), WorldPos, 1.05f, FMath::FRandRange(0.92f, 1.12f), false);
 }
 
+void UVDSCrashFXSubsystem::RaiseDrawnImpact(const FVector& WorldPos, float ImpactDeltaVMps)
+{
+	if (FXActor.IsValid() && FXActor->DrawnFX)
+	{
+		FXActor->DrawnFX->RaiseImpact(WorldPos, ImpactDeltaVMps);
+	}
+}
+
 void UVDSCrashFXSubsystem::PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps, bool bScenery)
 {
 	UWorld* World = GetWorld();
@@ -2751,6 +4437,10 @@ void UVDSCrashFXSubsystem::PlayCrashSound(const FVector& WorldPos, float ImpactD
 	if (!CrashBudget.Accept(World->GetRealTimeSeconds(), Loudness))
 	{
 		return;
+	}
+	if (AVDSCrashFXActor* Actor = GetOrCreateFXActor())
+	{
+		Actor->DrawnFX->AddImpact(WorldPos, ImpactDeltaVMps);
 	}
 
 	for (int32 i = 0; i < Mix.Count; ++i)
@@ -2857,7 +4547,9 @@ void UVDSCrashFXSubsystem::PlayUICue(EVDSUICue Cue)
 	const int32 Index = static_cast<int32>(Cue);
 	if (UICues.IsValidIndex(Index) && UICues[Index])
 	{
-		UGameplayStatics::PlaySound2D(World, UICues[Index]);
+		// Over 0.64, the default setting squared, so that the cues are as loud as before at that setting.
+		const float Volume = VDSInterfaceVolume() / 0.64f;
+		if (Volume > 0.0f) UGameplayStatics::PlaySound2D(World, UICues[Index], Volume);
 	}
 }
 
@@ -2870,6 +4562,8 @@ void UVDSCrashFXSubsystem::ClearAllFX()
 	Horns.Reset();
 	TickingCars.Reset();
 	RecentGlass.Reset();
+	TrafficSmokeStart = 0.0;
+	TrafficSmokePuffs = 0;
 	if (FXActor.IsValid())
 	{
 		FXActor->ClearAll();

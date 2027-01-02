@@ -22,7 +22,12 @@ Run headless via:
 
 import json
 import os
+import sys
+
 import unreal
+
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "look"))
+from surface_nodes import OUTPUT, SAMPLER, by_quality, compile_material, custom, expr, link, number, output, texture, world_noise
 
 PROJECT_DIR = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
 MAT_DEST = "/Game/Materials"
@@ -101,100 +106,110 @@ def ensure_dir(content_path: str):
         EDITOR_LIB.make_directory(content_path)
 
 
-def create_or_reset_material(mat_name: str):
-    dest_path = f"{MAT_DEST}/{mat_name}"
+def create_or_reset_material(mat_name: str, folder: str = MAT_DEST):
+    dest_path = f"{folder}/{mat_name}"
     if EDITOR_LIB.does_asset_exist(dest_path):
         mat = unreal.load_asset(dest_path)
         if mat:
             MAT_LIB.delete_all_material_expressions(mat)
             return mat
     factory = unreal.MaterialFactoryNew()
-    return ASSET_TOOLS.create_asset(mat_name, MAT_DEST, unreal.Material, factory)
+    return ASSET_TOOLS.create_asset(mat_name, folder, unreal.Material, factory)
 
 
 def make_expr(mat, expr_class, x=0, y=0):
     return MAT_LIB.create_material_expression(mat, expr_class, x, y)
 
 
-def finalize_material(mat, mat_name: str):
+def finalize_material(mat, mat_name: str, folder: str = MAT_DEST):
     MAT_LIB.layout_material_expressions(mat)
-    MAT_LIB.recompile_material(mat)
-    dest_path = f"{MAT_DEST}/{mat_name}"
+    compile_material(mat)
+    dest_path = f"{folder}/{mat_name}"
     ok = EDITOR_LIB.save_asset(dest_path, only_if_is_dirty=False)
     unreal.log(f"[VDSWorld] Saved material {dest_path}: {ok}")
     return ok
 
 
-def build_asphalt_with_wetness():
-    """Upgrade M_VDS_Asphalt with a runtime Wetness scalar parameter (DX11 SM5 + DX12 SM6 safe)."""
-    diff_tex = unreal.load_asset(f"{TEX_DEST}/T_Asphalt_BaseColor")
-    norm_tex = unreal.load_asset(f"{TEX_DEST}/T_Asphalt_Normal")
-    rough_tex = unreal.load_asset(f"{TEX_DEST}/T_Asphalt_Roughness")
-    if not (diff_tex and norm_tex and rough_tex):
-        unreal.log_warning("[VDSWorld] Missing T_Asphalt_* textures; skipping M_VDS_Asphalt upgrade.")
-        return False
+def build_asphalt_with_wetness(name="M_VDS_Asphalt", folder=MAT_DEST, maps=f"{TEX_DEST}/T_Asphalt",
+                               dry=(0.28, 0.29, 0.32), wetted=(0.13, 0.14, 0.16), wear=None, tiles=1.0):
+    """The road: worn and patchy when dry, with puddles that mirror what stands over them when wet.
 
-    mat = create_or_reset_material("M_VDS_Asphalt")
+    Wetness runs from 0 to 1. MirrorTexture and MirrorStrength are set by UVDSWorldLook, which draws the scene
+    upside down from under the road; at strength 0 puddles are left to the engine's own reflections.
+    At Low effects the road has no noise, and so no puddles: it is evenly wet.
+    maps is where the four textures' names start, dry and wetted colour them, and wear makes a node that gives how
+    much darker (x) and smoother (y) traffic has made each place. tiles repeats the textures more often.
+    """
+    names = ("BaseColor", "Normal", "Roughness", "AO")
+    diff_tex, norm_tex, rough_tex, ao_tex = (unreal.load_asset(f"{maps}_{kind}") for kind in names)
+    if not (diff_tex and norm_tex and rough_tex and ao_tex):
+        raise RuntimeError(f"[VDSWorld] Missing {maps}_* textures: import them first (tools/assets/look or tools/assets/uk_motorway).")
+
+    P = unreal.MaterialProperty
+    mat = create_or_reset_material(name, folder)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    # One-sided: the mirror looks up at the road from below and has to see past it.
     mat.set_editor_property("two_sided", False)
 
-    uv = make_expr(mat, unreal.MaterialExpressionTextureCoordinate, -1000, 0)
-    uv.set_editor_property("u_tiling", 1.0)
-    uv.set_editor_property("v_tiling", 1.0)
+    uv = expr(mat, "TextureCoordinate", -1400, 0, u_tiling=tiles, v_tiling=tiles)
+    near_uv = expr(mat, "TextureCoordinate", -1400, 200, u_tiling=5.3, v_tiling=5.3)
+    wet = expr(mat, "ScalarParameter", -1400, 400, parameter_name="Wetness", default_value=0.0)
+    mirror_strength = expr(mat, "ScalarParameter", -1400, 500, parameter_name="MirrorStrength", default_value=0.0)
+    diff = texture(mat, diff_tex, SAMPLER.SAMPLERTYPE_COLOR, uv, -1000, -300)
+    norm = texture(mat, norm_tex, SAMPLER.SAMPLERTYPE_NORMAL, uv, -1000, 0)
+    flat = expr(mat, "Constant3Vector", -1000, 260, constant=unreal.LinearColor(0.0, 0.0, 1.0, 1.0))
+    near_norm = by_quality(mat, (texture(mat, norm_tex, SAMPLER.SAMPLERTYPE_NORMAL, near_uv, -1000, 200), "RGB"), flat, flat, -800, 200)
+    rough = texture(mat, rough_tex, SAMPLER.SAMPLERTYPE_MASKS, uv, -1000, 400)
+    hollows = (texture(mat, ao_tex, SAMPLER.SAMPLERTYPE_MASKS, uv, -1000, 600), "R")
+    occlusion = by_quality(mat, hollows, hollows, number(mat, 1.0, -1000, 700), -800, 600)
+    depth = expr(mat, "PixelDepth", -1000, 800)
+    # Patches are drawn out along the road, as wear and standing water are.
+    patches = world_noise(mat, 420.0, -1000, 1000, stretch=(0.4, 1.0, 1.0))
+    grit = world_noise(mat, 55.0, -1000, 1200)
 
-    wetness = make_expr(mat, unreal.MaterialExpressionScalarParameter, -900, 320)
-    wetness.set_editor_property("parameter_name", "Wetness")
-    wetness.set_editor_property("default_value", 0.0)
+    puddle = custom(mat, "Puddle", OUTPUT.CMOT_FLOAT1, """
+float Water = saturate((Wet - 0.3) / 0.5);
+float Height = Patches * 0.5 + 0.5 + Grit * 0.06;
+return Water * smoothstep(0.84 - 0.26 * Water, 0.90 - 0.26 * Water, Height);""",
+                    {"Wet": wet, "Patches": patches, "Grit": grit}, -600, 900)
+    worn = {"Worn": wear(mat, patches)} if wear else {}
+    base = custom(mat, "Colour", OUTPUT.CMOT_FLOAT3, f"""
+float3 Tint = lerp(float3{dry}, float3{wetted}, Wet);
+return Map * Tint * (1.0 + 0.16 * Patches + 0.07 * Grit) * (1.0 - 0.35 * Puddle){" * (1.0 - Worn.x)" if wear else ""};""",
+                  {"Map": (diff, "RGB"), "Wet": wet, "Patches": patches, "Grit": grit, "Puddle": puddle, **worn}, -300, -300)
+    output(base, P.MP_BASE_COLOR)
+    surface = custom(mat, "Normal", OUTPUT.CMOT_FLOAT3, """
+float Close = saturate(1.0 - Depth / 1500.0);
+float3 N = normalize(float3(Map.xy + Near.xy * 0.6 * Close, Map.z));
+return normalize(lerp(N, float3(0.0, 0.0, 1.0), Puddle * 0.97));""",
+                     {"Map": (norm, "RGB"), "Near": near_norm, "Depth": depth, "Puddle": puddle}, -300, 0)
+    output(surface, P.MP_NORMAL)
+    roughness = custom(mat, "Roughness", OUTPUT.CMOT_FLOAT1, f"""
+float Dry = Map * (1.0 - 0.12 * Patches + 0.05 * Grit){" * (1.0 - Worn.y)" if wear else ""};
+return clamp(lerp(lerp(Dry, 0.16, Wet), 0.03, Puddle), 0.03, 1.0);""",
+                       {"Map": (rough, "R"), "Wet": wet, "Patches": patches, "Grit": grit, "Puddle": puddle, **worn}, -300, 300)
+    output(roughness, P.MP_ROUGHNESS)
+    output(custom(mat, "Occlusion", OUTPUT.CMOT_FLOAT1, "return lerp(Map, 1.0, Puddle);",
+                  {"Map": occlusion, "Puddle": puddle}, -300, 600), P.MP_AMBIENT_OCCLUSION)
+    # Where the mirror supplies the reflection, the engine's own is taken away.
+    output(custom(mat, "Specular", OUTPUT.CMOT_FLOAT1, "return lerp(0.48, 0.85, Wet) * (1.0 - Puddle * saturate(Mirror));",
+                  {"Wet": wet, "Puddle": puddle, "Mirror": mirror_strength}, -300, 800), P.MP_SPECULAR)
 
-    diff = make_expr(mat, unreal.MaterialExpressionTextureSample, -680, -260)
-    diff.set_editor_property("texture", diff_tex)
-    diff.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
-    MAT_LIB.connect_material_expressions(uv, "", diff, "UVs")
+    screen = expr(mat, "ScreenPosition", -1000, 1400)
+    mirror_uv = custom(mat, "Mirror place", OUTPUT.CMOT_FLOAT2,
+                       "return saturate(float2(Screen.x, 1.0 - Screen.y) + Grit * 0.0015);",
+                       {"Screen": (screen, "ViewportUV"), "Grit": grit}, -700, 1400)
+    mirror = expr(mat, "TextureSampleParameter2D", -450, 1400, parameter_name="MirrorTexture",
+                  texture=unreal.load_asset("/Engine/EngineResources/Black"), sampler_type=SAMPLER.SAMPLERTYPE_COLOR)
+    link(mirror_uv, mirror, "UVs")
+    # How much water reflects at this angle (Schlick's rule, 2% from straight above).
+    output(custom(mat, "Mirror", OUTPUT.CMOT_FLOAT3, """
+float Share = 0.02 + 0.98 * pow(1.0 - saturate(Eye.z), 5.0);
+return min(Map, 1000.0) * Share * Puddle * Mirror;""",
+                  {"Map": (mirror, "RGB"), "Eye": expr(mat, "CameraVectorWS", -700, 1600), "Puddle": puddle,
+                   "Mirror": mirror_strength}, -150, 1400), P.MP_EMISSIVE_COLOR)
 
-    dry_tint = make_expr(mat, unreal.MaterialExpressionConstant3Vector, -680, -480)
-    dry_tint.set_editor_property("constant", unreal.LinearColor(0.28, 0.29, 0.32, 1.0))
-    wet_tint = make_expr(mat, unreal.MaterialExpressionConstant3Vector, -680, -380)
-    wet_tint.set_editor_property("constant", unreal.LinearColor(0.13, 0.14, 0.16, 1.0))
-    tint_lerp = make_expr(mat, unreal.MaterialExpressionLinearInterpolate, -420, -420)
-    MAT_LIB.connect_material_expressions(dry_tint, "", tint_lerp, "A")
-    MAT_LIB.connect_material_expressions(wet_tint, "", tint_lerp, "B")
-    MAT_LIB.connect_material_expressions(wetness, "", tint_lerp, "Alpha")
-
-    base_mul = make_expr(mat, unreal.MaterialExpressionMultiply, -200, -260)
-    MAT_LIB.connect_material_expressions(diff, "RGB", base_mul, "A")
-    MAT_LIB.connect_material_expressions(tint_lerp, "", base_mul, "B")
-    MAT_LIB.connect_material_property(base_mul, "", unreal.MaterialProperty.MP_BASE_COLOR)
-
-    norm = make_expr(mat, unreal.MaterialExpressionTextureSample, -680, 180)
-    norm.set_editor_property("texture", norm_tex)
-    norm.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-    MAT_LIB.connect_material_expressions(uv, "", norm, "UVs")
-    MAT_LIB.connect_material_property(norm, "RGB", unreal.MaterialProperty.MP_NORMAL)
-
-    rough = make_expr(mat, unreal.MaterialExpressionTextureSample, -680, -20)
-    rough.set_editor_property("texture", rough_tex)
-    rough.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
-    MAT_LIB.connect_material_expressions(uv, "", rough, "UVs")
-
-    wet_rough = make_expr(mat, unreal.MaterialExpressionConstant, -460, 80)
-    wet_rough.set_editor_property("r", 0.16)
-    rough_lerp = make_expr(mat, unreal.MaterialExpressionLinearInterpolate, -240, 0)
-    MAT_LIB.connect_material_expressions(rough, "R", rough_lerp, "A")
-    MAT_LIB.connect_material_expressions(wet_rough, "", rough_lerp, "B")
-    MAT_LIB.connect_material_expressions(wetness, "", rough_lerp, "Alpha")
-    MAT_LIB.connect_material_property(rough_lerp, "", unreal.MaterialProperty.MP_ROUGHNESS)
-
-    dry_spec = make_expr(mat, unreal.MaterialExpressionConstant, -460, 380)
-    dry_spec.set_editor_property("r", 0.48)
-    wet_spec = make_expr(mat, unreal.MaterialExpressionConstant, -460, 460)
-    wet_spec.set_editor_property("r", 0.85)
-    spec_lerp = make_expr(mat, unreal.MaterialExpressionLinearInterpolate, -240, 380)
-    MAT_LIB.connect_material_expressions(dry_spec, "", spec_lerp, "A")
-    MAT_LIB.connect_material_expressions(wet_spec, "", spec_lerp, "B")
-    MAT_LIB.connect_material_expressions(wetness, "", spec_lerp, "Alpha")
-    MAT_LIB.connect_material_property(spec_lerp, "", unreal.MaterialProperty.MP_SPECULAR)
-
-    return finalize_material(mat, "M_VDS_Asphalt")
+    return finalize_material(mat, name, folder)
 
 
 def build_sidewalk_material():
@@ -223,7 +238,13 @@ def build_sidewalk_material():
     mul = make_expr(mat, unreal.MaterialExpressionMultiply, -280, -240)
     MAT_LIB.connect_material_expressions(diff, "RGB", mul, "A")
     MAT_LIB.connect_material_expressions(tint, "", mul, "B")
-    MAT_LIB.connect_material_property(mul, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    grime = world_noise(mat, 260.0, -600, 500)
+    output(custom(mat, "Grime", OUTPUT.CMOT_FLOAT3, "return Map * (1.0 + 0.16 * Grime);",
+                  {"Map": mul, "Grime": grime}, -100, -240), unreal.MaterialProperty.MP_BASE_COLOR)
+    ao_tex = unreal.load_asset(f"{TEX_DEST}/T_Concrete_AO")
+    if ao_tex:
+        hollows = (texture(mat, ao_tex, SAMPLER.SAMPLERTYPE_MASKS, uv, -600, 700), "R")
+        output(by_quality(mat, hollows, hollows, number(mat, 1.0, -600, 800), -300, 700), unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
 
     norm = make_expr(mat, unreal.MaterialExpressionTextureSample, -600, 180)
     norm.set_editor_property("texture", norm_tex)
@@ -244,10 +265,23 @@ def build_sidewalk_material():
     return finalize_material(mat, "M_VDS_Sidewalk")
 
 
+def skin_profile():
+    path = f"{MAT_DEST}/SP_VDS_Skin"
+    profile = unreal.load_asset(path) if EDITOR_LIB.does_asset_exist(path) else None
+    if not profile:
+        # The engine's own defaults for a new profile are measured human skin.
+        profile = ASSET_TOOLS.create_asset("SP_VDS_Skin", MAT_DEST, unreal.SubsurfaceProfile, unreal.SubsurfaceProfileFactory())
+    if not profile or not EDITOR_LIB.save_asset(path, only_if_is_dirty=False):
+        raise RuntimeError(f"[VDSWorld] Could not make {path}")
+    return profile
+
+
 def build_skin_tone_material():
     """Lightweight matte-satin skin-tone PBR material for LOD-light crowd/driver heads."""
     mat = create_or_reset_material("M_VDS_SkinTone")
-    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    # Light enters skin, scatters and comes out redder nearby.
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_SUBSURFACE_PROFILE)
+    mat.set_editor_property("subsurface_profile", skin_profile())
 
     col = make_expr(mat, unreal.MaterialExpressionVectorParameter, -450, -120)
     col.set_editor_property("parameter_name", "SkinColor")

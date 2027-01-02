@@ -56,4 +56,9 @@ struct FVDSModeBot : FVDSModeBotGroup
 	float SteerTarget = 0.0f;
 	float SteerWait = 0.0f;
 	float BlastAt = -1.0f;
+	int32 CleanShots = 0; // pictures taken in this run for -VDSModeBotClean
+	// Driving along the road, rather than straight on from the start. Ends with a fresh car.
+	bool bOnRoad = false;
+	VDS::BotRoadState Road;
+	float HeldSeconds = 0.0f; // throttle on and not moving
 };

@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
 #include "VDSPauseMenu.h"
-#include "VDSChallengeSubsystem.h"
 #include "VDSDLSSStatus.h"
-#include "VDSHighwayArena.h"
+#include "VDSMenuStyle.h"
 #include "VDSSandboxPlayerController.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/PackageName.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/Paths.h"
 #include "Brushes/SlateDynamicImageBrush.h"
@@ -21,43 +21,23 @@
 
 namespace
 {
-	// The HUD's colours.
-	const FLinearColor DimColour(0.0f, 0.0f, 0.0f, 0.55f);
-	const FLinearColor PanelColour(0.04f, 0.05f, 0.08f, 0.94f);
-	const FLinearColor TitleColour(0.98f, 0.62f, 0.14f);
-	const FLinearColor SelectedColour(0.45f, 0.96f, 0.62f);
-	const FLinearColor SelectedBack(0.45f, 0.96f, 0.62f, 0.14f);
-	const FLinearColor WarningColour(1.0f, 0.72f, 0.36f);
-	const FLinearColor TextColour(0.88f, 0.90f, 0.94f);
-	const FLinearColor DisabledColour(0.30f, 0.32f, 0.36f);
+	// References, as the style's colours are not set up until the program runs.
+	const FLinearColor& DimColour = VDSMenuStyle::Board;
+	const FLinearColor& PanelColour = VDSMenuStyle::Ink;
+	const FLinearColor& TitleColour = VDSMenuStyle::Yellow;
+	const FLinearColor& SelectedColour = VDSMenuStyle::Yellow;
+	const FLinearColor& SelectedBack = VDSMenuStyle::InkLight;
+	const FLinearColor& WarningColour = VDSMenuStyle::Amber;
+	const FLinearColor& TextColour = VDSMenuStyle::White;
+	const FLinearColor& DisabledColour = VDSMenuStyle::Line;
 
 	constexpr int32 TitleSize = 34;
 	constexpr int32 RowSize = 20;
 	constexpr int32 HintSize = 16;
 	constexpr double ConfirmSeconds = 15.0;
 
-	const TCHAR* const VehicleNames[] = { TEXT("Car"), TEXT("SUV"), TEXT("Van"), TEXT("Bus"), TEXT("Lorry"), TEXT("Destructible SUV") };
-	const TCHAR* const WeatherNames[] = { TEXT("Clear"), TEXT("Overcast"), TEXT("Rain"), TEXT("Fog") };
-	const TCHAR* const TimeNames[] = { TEXT("Noon"), TEXT("Golden hour"), TEXT("Dusk"), TEXT("Midnight") };
-	const TCHAR* const CameraNames[] = { TEXT("First person"), TEXT("Third person"), TEXT("Exterior orbit") };
-	const TCHAR* const PeopleNames[] = { TEXT("Pavements and bridges"), TEXT("Also hard shoulders"), TEXT("Also crossing the road") };
+	const TCHAR* const CrashStyleNames[] = { TEXT("Realistic"), TEXT("Marker"), TEXT("Spray Paint"), TEXT("Chalk and Tape") };
 	const TCHAR* const QualityNames[] = { TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic"), TEXT("Cinematic") };
-
-	// Spelled out here: packaged builds drop the enums' display names.
-	const TCHAR* PresetLabel(EVDSCrashPreset Preset)
-	{
-		switch (Preset)
-		{
-		case EVDSCrashPreset::JunctionTBone: return TEXT("Junction T-Bone");
-		case EVDSCrashPreset::SlipRoadMerge: return TEXT("Slip-road merge");
-		case EVDSCrashPreset::HighwayPileup15: return TEXT("Highway pile-up");
-		case EVDSCrashPreset::RushHourGridlock30: return TEXT("Rush-hour gridlock");
-		case EVDSCrashPreset::OncomingHeadOn40: return TEXT("Head-on contraflow");
-		case EVDSCrashPreset::MegaConvoyRamps55: return TEXT("Mega convoy and ramps");
-		case EVDSCrashPreset::StressPileup100: return TEXT("Stress pile-up");
-		default: return TEXT("Custom");
-		}
-	}
 
 	int32 Wrap(int32 Index, int32 Count)
 	{
@@ -83,6 +63,12 @@ namespace
 		return CVar ? CVar->GetInt() : Fallback;
 	}
 
+	float CVarFloat(const TCHAR* Name, float Fallback)
+	{
+		const IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(Name);
+		return CVar ? CVar->GetFloat() : Fallback;
+	}
+
 	void SetCVarInt(const TCHAR* Name, int32 Value)
 	{
 		if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(Name))
@@ -91,9 +77,11 @@ namespace
 		}
 	}
 
+	/** The menu's lettering; Size is in points at 1080p, as before. */
 	FSlateFontInfo MenuFont(const ANSICHAR* Face, int32 Size)
 	{
-		return FCoreStyle::GetDefaultFontStyle(Face, Size);
+		const bool bBold = FCStringAnsi::Strcmp(Face, "Bold") == 0;
+		return VDSMenuStyle::Font(bBold ? VDSMenuStyle::EFace::Bold : VDSMenuStyle::EFace::SemiBold, Size * 1.6f);
 	}
 
 	FIntPoint DesktopResolution()
@@ -106,6 +94,12 @@ namespace
 void SVDSPauseMenu::Construct(const FArguments& InArgs)
 {
 	Owner = InArgs._Owner;
+	Page = InArgs._Start;
+	if (Page == EPage::Graphics)
+	{
+		Applied = VDSGraphics::Read();
+		Draft = Applied;
+	}
 	const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
 
 	ChildSlot
@@ -137,7 +131,6 @@ void SVDSPauseMenu::Construct(const FArguments& InArgs)
 						{
 							switch (Modal)
 							{
-							case EModal::Quit: return FText::FromString(TEXT("Quit to desktop?"));
 							case EModal::Unapplied: return FText::FromString(TEXT("Apply your changes?"));
 							case EModal::Countdown: return FText::FromString(FString::Printf(TEXT("Keep this display? Reverting in %d"),
 								FMath::Max(0, FMath::CeilToInt32(CountdownEnd - FPlatformTime::Seconds()))));
@@ -145,11 +138,9 @@ void SVDSPauseMenu::Construct(const FArguments& InArgs)
 							}
 							switch (Page)
 							{
-							case EPage::GameSetup: return FText::FromString(TEXT("GAME SETUP"));
-							case EPage::Graphics: return FText::FromString(TEXT("GRAPHICS"));
 							case EPage::Controls: return FText::FromString(TEXT("CONTROLS"));
 							case EPage::Credits: return FText::FromString(TEXT("CREDITS"));
-							default: return FText::FromString(TEXT("PAUSED"));
+							default: return FText::FromString(TEXT("GRAPHICS"));
 							}
 						})
 					]
@@ -162,17 +153,9 @@ void SVDSPauseMenu::Construct(const FArguments& InArgs)
 						SNew(STextBlock)
 						.Font(MenuFont("Regular", HintSize))
 						.AutoWrapText(true)
-						.ColorAndOpacity_Lambda([this]()
-						{
-							const bool bWarn = Page == EPage::GameSetup && Owner.IsValid() && !Owner->PendingSetup.IsEmpty();
-							return FSlateColor(bWarn ? WarningColour : TextColour);
-						})
+						.ColorAndOpacity(TextColour)
 						.Text_Lambda([this]()
 						{
-							if (Page == EPage::GameSetup && Owner.IsValid() && !Owner->PendingSetup.IsEmpty())
-							{
-								return FText::FromString(TEXT("Restarts the crash when you resume"));
-							}
 							return FText::FromString(Rows.IsValidIndex(Selected) ? Rows[Selected].Hint : FString());
 						})
 					]
@@ -180,8 +163,8 @@ void SVDSPauseMenu::Construct(const FArguments& InArgs)
 					[
 						SNew(STextBlock)
 						.Font(MenuFont("Regular", HintSize))
-						.ColorAndOpacity(FLinearColor(0.55f, 0.60f, 0.70f))
-						.Text(FText::FromString(TEXT("Up/Down: move   Left/Right: change   Enter/A: select   Esc/B: back   P/Start: close")))
+						.ColorAndOpacity(VDSMenuStyle::Muted)
+						.Text(FText::FromString(TEXT("Up/Down: move   Left/Right: change   Enter/A: select   Esc/B: back")))
 					]
 				]
 			]
@@ -224,11 +207,9 @@ void SVDSPauseMenu::ShowPage(int32 SelectRow)
 	Rows.Reset();
 	PressedRow = INDEX_NONE;
 	if (Modal != EModal::None) BuildModalRows();
-	else if (Page == EPage::GameSetup) BuildSetupRows();
-	else if (Page == EPage::Graphics) BuildGraphicsRows();
 	else if (Page == EPage::Controls) BuildControlsRows();
 	else if (Page == EPage::Credits) BuildCreditsRows();
-	else BuildMainRows();
+	else BuildGraphicsRows();
 
 	Scroll->ClearChildren();
 	Scroll->ScrollToStart();
@@ -318,171 +299,6 @@ TSharedRef<SWidget> SVDSPauseMenu::MakeRowWidget(int32 Index)
 	return Widget;
 }
 
-void SVDSPauseMenu::BuildMainRows()
-{
-	const bool bStaging = Owner.IsValid() && Owner->bInStagingMode;
-	// No arena during replay playback, so there is nothing to restart or set up.
-	const bool bHasArena = Owner.IsValid() && Owner->GetArena();
-
-	AddAction(TEXT("Resume"), TEXT(""), [this]() { Close(EVDSMenuExit::Resume); });
-	AddAction(bStaging ? TEXT("Restore layout") : TEXT("Restart crash"), TEXT("Puts your staged vehicles and props back"),
-		[this]() { Close(EVDSMenuExit::Restart); })
-		.Enabled = [bHasArena]() { return bHasArena; };
-	AddAction(TEXT("Back to staging"), TEXT("Rebuild the layout and place more"), [this]() { Close(EVDSMenuExit::Staging); })
-		.Enabled = [bStaging, bHasArena]() { return bHasArena && !bStaging; };
-	AddAction(TEXT("Game setup"), TEXT("Layout, vehicle, weather, traffic and more"), [this]() { OpenPage(EPage::GameSetup); })
-		.Enabled = [bHasArena]() { return bHasArena; };
-	AddAction(TEXT("Graphics"), TEXT("Display and quality settings"), [this]() { OpenPage(EPage::Graphics); });
-	AddAction(TEXT("Controls"), TEXT("Keyboard, mouse and gamepad"), [this]() { OpenPage(EPage::Controls); });
-	AddAction(TEXT("Credits"), TEXT("Who made what, and the licences"), [this]() { OpenPage(EPage::Credits); });
-	AddAction(TEXT("Quit to desktop"), TEXT(""), [this]() { Ask(EModal::Quit, EAfter::Stay); });
-}
-
-int32 SVDSPauseMenu::ShownRoadPeople() const
-{
-	const int32 Value = Owner.IsValid() && Owner->PendingSetup.RoadPeople.IsSet()
-		? Owner->PendingSetup.RoadPeople.GetValue() : CVarInt(TEXT("vds.RoadPeople"), 1);
-	return FMath::Clamp(Value, 0, 2);
-}
-
-void SVDSPauseMenu::BuildSetupRows()
-{
-	AVDSSandboxPlayerController* PC = Owner.Get();
-	AVDSHighwayArena* Arena = PC ? PC->GetArena() : nullptr;
-	if (!Arena)
-	{
-		AddAction(TEXT("Back"), TEXT(""), [this]() { Back(); });
-		return;
-	}
-	const TWeakObjectPtr<AVDSHighwayArena> WeakArena(Arena);
-
-	// Mode, layout, vehicle and people need a rebuild, so they are held until the menu closes.
-	const auto ShownMode = [this]()
-	{
-		return Owner->PendingSetup.Mode.Get(Owner->GetChallengeMode());
-	};
-	const auto ShownPreset = [this, WeakArena, ShownMode]()
-	{
-		return UVDSChallengeSubsystem::GetSupportedPreset(ShownMode(), Owner->PendingSetup.Preset.Get(WeakArena->ActivePreset));
-	};
-	AddSelector(TEXT("Mode"), TEXT("Changing the mode discards the objects you placed"),
-		[ShownMode]() { return FString(UVDSChallengeSubsystem::GetModeName(ShownMode())); },
-		[this, ShownMode](int32 Direction)
-		{
-			const VDS::ChallengeMode Next = static_cast<VDS::ChallengeMode>(Wrap(static_cast<int32>(ShownMode()) + Direction, VDS::ChallengeModeCount));
-			Owner->PendingSetup.Mode.Reset();
-			if (Next != Owner->GetChallengeMode()) Owner->PendingSetup.Mode = Next;
-		});
-	AddSelector(TEXT("Crash layout"), TEXT("Changing the layout discards the objects you placed"),
-		[ShownPreset]() { return FString(PresetLabel(ShownPreset())); },
-		[this, WeakArena, ShownMode, ShownPreset](int32 Direction)
-		{
-			const TConstArrayView<EVDSCrashPreset> Presets = AVDSSandboxPlayerController::PresetOrder();
-			int32 Index = Presets.Find(ShownPreset());
-			do
-			{
-				Index = Wrap(Index + Direction, Presets.Num());
-			}
-			while (!VDS::ModeSupportsLayout(ShownMode(), Index));
-			const EVDSCrashPreset Next = Presets[Index];
-			Owner->PendingSetup.Preset.Reset();
-			if (Next != WeakArena->ActivePreset) Owner->PendingSetup.Preset = Next;
-		});
-
-	// The traffic settings of the layout shown above. Speed applies at once; a new number needs a rebuild.
-	const auto ShownTraffic = [WeakArena, ShownPreset]() { return WeakArena->GetLayoutSettings(ShownPreset()); };
-	const auto SetTraffic = [this, WeakArena, ShownPreset](const VDS::LayoutSettings& Settings, bool bSaveBoth)
-	{
-		WeakArena->SetLayoutSettings(ShownPreset(), Settings, true, bSaveBoth);
-		Owner->PendingSetup.bRelayout = Owner->bInStagingMode ? WeakArena->NeedsRelayout() : WeakArena->IsVehicleCountPending();
-	};
-	AddSelector(TEXT("Traffic speed"), TEXT("Speed of this layout's fastest traffic"),
-		[ShownTraffic]() { return FString::Printf(TEXT("%.0f km/h"), ShownTraffic().SpeedKmh); },
-		[ShownTraffic, SetTraffic](int32 Direction)
-		{
-			VDS::LayoutSettings Settings = ShownTraffic();
-			Settings.SpeedKmh = VDS::StepTrafficSpeed(Settings.SpeedKmh, Direction);
-			SetTraffic(Settings, false);
-		});
-	AddSelector(TEXT("Vehicles"), TEXT("Other vehicles in this layout; takes effect when the crash is rebuilt"),
-		[ShownTraffic]() { return FString::Printf(TEXT("%d"), ShownTraffic().Vehicles); },
-		[ShownTraffic, SetTraffic, ShownPreset](int32 Direction)
-		{
-			VDS::LayoutSettings Settings = ShownTraffic();
-			Settings.Vehicles = VDS::StepVehicleCount(UVDSChallengeSubsystem::GetLayoutIndex(ShownPreset()), Settings.Vehicles, Direction);
-			SetTraffic(Settings, false);
-		});
-	AddAction(TEXT("Standard traffic"), TEXT("Restores this layout's standard speed and number"), [SetTraffic, ShownPreset]()
-	{
-		SetTraffic(VDS::GetStandardSettings(UVDSChallengeSubsystem::GetLayoutIndex(ShownPreset())), true);
-	});
-
-	const auto ShownHero = [this, WeakArena]()
-	{
-		return Owner->PendingSetup.HeroChoice.Get(WeakArena->GetHeroChoice());
-	};
-	AddSelector(TEXT("Your vehicle"), TEXT("The vehicle you drive"),
-		[ShownHero]() { return FString(VehicleNames[FMath::Clamp(ShownHero(), 0, 5)]); },
-		[this, WeakArena, ShownHero](int32 Direction)
-		{
-			const int32 Next = Wrap(ShownHero() + Direction, AVDSHighwayArena::GetHeroChoiceCount());
-			Owner->PendingSetup.HeroChoice.Reset();
-			if (Next != WeakArena->GetHeroChoice()) Owner->PendingSetup.HeroChoice = Next;
-		});
-
-	AddSelector(TEXT("Weather"), TEXT("Changes the light and the road grip"),
-		[WeakArena]() { return FString(WeatherNames[FMath::Clamp(static_cast<int32>(WeakArena->ActiveWeather), 0, 3)]); },
-		[WeakArena](int32 Direction)
-		{
-			WeakArena->ApplyWeather(static_cast<EVDSWeatherCondition>(Wrap(static_cast<int32>(WeakArena->ActiveWeather) + Direction, 4)));
-		});
-
-	AddSelector(TEXT("Time of day"), TEXT(""),
-		[WeakArena]() { return FString(TimeNames[FMath::Clamp(static_cast<int32>(WeakArena->ActiveTimeOfDay), 0, 3)]); },
-		[WeakArena](int32 Direction)
-		{
-			WeakArena->ApplyTimeOfDay(static_cast<EVDSTimeOfDay>(Wrap(static_cast<int32>(WeakArena->ActiveTimeOfDay) + Direction, 4)));
-		});
-
-	AddSelector(TEXT("Automatic slow motion"), TEXT("Slows time on a heavy impact"),
-		[this]() { return FString(Owner->bAutoImpactSlowMo ? TEXT("On") : TEXT("Off")); },
-		[this](int32)
-		{
-			Owner->ToggleAutoSlowMo();
-			Owner->SaveGameplayChoices(ShownRoadPeople());
-		});
-
-	AddSelector(TEXT("Camera"), TEXT("Used when you drive"),
-		[this]() { return FString(CameraNames[FMath::Clamp(static_cast<int32>(Owner->PreferredCamera), 0, 2)]); },
-		[this](int32 Direction)
-		{
-			Owner->SetPreferredCamera(static_cast<EVDSCameraMode>(Wrap(static_cast<int32>(Owner->PreferredCamera) + Direction, 3)));
-			Owner->SaveGameplayChoices(ShownRoadPeople());
-		});
-
-	AddSelector(TEXT("Gore"), TEXT("Blood and dismemberment"),
-		[]() { return FString(CVarInt(TEXT("vds.Gore"), 1) != 0 ? TEXT("On") : TEXT("Off")); },
-		[this](int32)
-		{
-			SetCVarInt(TEXT("vds.Gore"), CVarInt(TEXT("vds.Gore"), 1) != 0 ? 0 : 1);
-			Owner->SaveGameplayChoices(ShownRoadPeople());
-		});
-
-	AddSelector(TEXT("People near the road"), TEXT("Takes effect when the crash is rebuilt"),
-		[this]() { return FString(PeopleNames[ShownRoadPeople()]); },
-		[this](int32 Direction)
-		{
-			const int32 Next = Wrap(ShownRoadPeople() + Direction, 3);
-			Owner->PendingSetup.RoadPeople.Reset();
-			if (Next != CVarInt(TEXT("vds.RoadPeople"), 1)) Owner->PendingSetup.RoadPeople = Next;
-			Owner->SaveGameplayChoices(Next);
-		});
-
-	AddAction(TEXT("Apply and restart"), TEXT("Rebuilds the crash and returns to the game"), [this]() { Close(EVDSMenuExit::Resume); })
-		.Enabled = [this]() { return Owner.IsValid() && !Owner->PendingSetup.IsEmpty(); };
-	AddAction(TEXT("Back"), TEXT(""), [this]() { Back(); });
-}
-
 TArray<FIntPoint> SVDSPauseMenu::Resolutions() const
 {
 	TArray<FIntPoint> List;
@@ -544,6 +360,44 @@ void SVDSPauseMenu::StepWindowMode(int32 Direction)
 
 void SVDSPauseMenu::BuildGraphicsRows()
 {
+	// The parts of the look that no quality level controls. These need no Apply.
+	auto SaveLook = []()
+	{
+		UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
+		Settings->MotionBlur = CVarFloat(TEXT("vds.MotionBlur"), 0.35f);
+		Settings->ColourGrade = CVarFloat(TEXT("vds.ColourGrade"), 1.0f);
+		Settings->bPhotographedSky = CVarInt(TEXT("vds.HDRISky"), 1) != 0;
+		Settings->bVibrantColours = CVarInt(TEXT("vds.Style"), 1) != 0;
+		Settings->CrashStyle = CVarInt(TEXT("vds.CrashStyle"), 0);
+		Settings->bMotorwayRoad = CVarInt(TEXT("vds.UKMotorway"), 1) != 0;
+		Settings->PuddleMirror = CVarInt(TEXT("vds.PlanarReflections"), 0);
+		Settings->bLookChosen = true;
+		VDSGraphics::Save();
+	};
+	AddText(EKind::Header, TEXT("Look"));
+	AddSelector(TEXT("Colours"), TEXT("Vibrant: Heatwave at noon and Afterglow at golden hour. Traffic is repainted at the next restart"),
+		[]() { return FString(CVarInt(TEXT("vds.Style"), 1) != 0 ? TEXT("Vibrant") : TEXT("Natural")); },
+		[SaveLook](int32)
+		{
+			SetCVarInt(TEXT("vds.Style"), CVarInt(TEXT("vds.Style"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+	AddSelector(TEXT("Scenery"), TEXT("What stands beside the road. Changes when you next start or restart a drive"),
+		[]() { return FString(CVarInt(TEXT("vds.UKMotorway"), 1) != 0 ? TEXT("M1 motorway") : TEXT("City")); },
+		[SaveLook](int32)
+		{
+			SetCVarInt(TEXT("vds.UKMotorway"), CVarInt(TEXT("vds.UKMotorway"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+	AddSelector(TEXT("Crash effects"), TEXT("Changes at once; how smoke, fire, sparks and impacts are drawn"),
+		[]() { return FString(CrashStyleNames[FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3)]); },
+		[SaveLook](int32 Direction)
+		{
+			SetCVarInt(TEXT("vds.CrashStyle"), Wrap(FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3) + Direction, 4));
+			SaveLook();
+		});
+
+	AddText(EKind::Header, TEXT("Screen and quality"));
 	AddSelector(TEXT("Overall preset"), TEXT("Sets all the quality rows below"),
 		[this]()
 		{
@@ -615,6 +469,52 @@ void SVDSPauseMenu::BuildGraphicsRows()
 			[this]() { return FString(Draft.bRayTracing ? TEXT("On") : TEXT("Off")); },
 			[this](int32) { Draft.bRayTracing = !Draft.bRayTracing; });
 	}
+
+	auto AddStrength = [this, SaveLook](const TCHAR* Label, const TCHAR* Hint, const TCHAR* CVar, float Low, float Medium, float High)
+	{
+		AddSelector(Label, Hint,
+			[CVar, Low, Medium]()
+			{
+				const float Strength = CVarFloat(CVar, 0.0f);
+				return FString(Strength <= 0.0f ? TEXT("Off") : Strength < 0.5f * (Low + Medium) ? TEXT("Low")
+					: Strength <= Medium + 0.01f ? TEXT("Medium") : TEXT("High"));
+			},
+			[SaveLook, CVar, Low, Medium, High](int32 Direction)
+			{
+				if (IConsoleVariable* Strength = IConsoleManager::Get().FindConsoleVariable(CVar))
+				{
+					// In hundredths, as StepValue takes numbers less than a half apart for the same.
+					Strength->Set(StepValue({ 0.0f, 100.0f * Low, 100.0f * Medium, 100.0f * High }, Strength->GetFloat() * 100.0f, Direction) / 100.0f, ECVF_SetByConsole);
+					SaveLook();
+				}
+			});
+	};
+	AddStrength(TEXT("Motion blur"), TEXT("Changes at once; needs Post-processing at Medium or higher"), TEXT("vds.MotionBlur"), 0.2f, 0.35f, 0.6f);
+	AddStrength(TEXT("Colour grade"), TEXT("Changes at once; a tint for each time of day and weather"), TEXT("vds.ColourGrade"), 0.35f, 0.7f, 1.0f);
+	AddSelector(TEXT("Sky"), TEXT("Changes at once; a computed sky has clouds from Effects at Medium"),
+		[]()
+		{
+			// The photographs aren't in Git, so a build can lack them.
+			static const bool bHasPhotographs = FPackageName::DoesPackageExist(TEXT("/Game/Skies/MI_VDS_Sky_Noon"));
+			if (!bHasPhotographs) return FString(TEXT("Computed (no photographs in this version)"));
+			return FString(CVarInt(TEXT("vds.HDRISky"), 1) != 0 ? TEXT("Photographed") : TEXT("Computed"));
+		},
+		[SaveLook](int32)
+		{
+			SetCVarInt(TEXT("vds.HDRISky"), CVarInt(TEXT("vds.HDRISky"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+	AddSelector(TEXT("Puddle mirror"), TEXT("Draws the scene twice in rain, so it is slow; needs Effects at Medium or higher"),
+		[]()
+		{
+			const int32 Level = FMath::Clamp(CVarInt(TEXT("vds.PlanarReflections"), 0), 0, 3);
+			return FString(Level == 0 ? TEXT("Off") : QualityNames[Level - 1]);
+		},
+		[SaveLook](int32 Direction)
+		{
+			SetCVarInt(TEXT("vds.PlanarReflections"), Wrap(FMath::Clamp(CVarInt(TEXT("vds.PlanarReflections"), 0), 0, 3) + Direction, 4));
+			SaveLook();
+		});
 
 	AddSelector(TEXT("FPS counter"), TEXT("Shown when you resume; no need to apply"),
 		[]() { return FString(UVDSPlayerSettings::Get()->bShowFps ? TEXT("On") : TEXT("Off")); },
@@ -689,15 +589,19 @@ void SVDSPauseMenu::BuildCreditsRows()
 	AddText(EKind::Header, TEXT("Game"));
 	AddText(EKind::Info, TEXT("Pileup Lab"), TEXT("(c) 2026 Hector Fitch"));
 	AddText(EKind::Info, TEXT("Sound effects"),
-		TEXT("Made for this game, partly from Freesound recordings (CC0) by squareal, magnuswaker, SamsterBirdies, felix.blume, unfa, mgamabile, RutgerMuller, BehanSean, audible-edge and romanholtwick"));
+		TEXT("Made for this game, partly from Freesound recordings (CC0) by squareal, magnuswaker, SamsterBirdies, felix.blume, unfa, mgamabile, RutgerMuller, BehanSean, audible-edge, romanholtwick, SamuelGremaud and flood-mix"));
 	AddText(EKind::Info, TEXT("Smoke and fire pictures"), TEXT("Unity Labs Paris, VFX image sequences (CC0)"));
+	AddText(EKind::Info, TEXT("Music"), TEXT("Abstraction (Tallbeard Studios), CC0"));
+	AddText(EKind::Info, TEXT("Places along the M1"), TEXT("Map data (c) OpenStreetMap contributors, Open Database License"));
+	AddText(EKind::Info, TEXT("Lettering"), TEXT("Barlow Condensed, copyright 2017 The Barlow Project Authors, SIL Open Font License 1.1"));
 	AddText(EKind::Header, TEXT("Epic Games and Fab"));
 	AddText(EKind::Info, TEXT("Unreal Engine"),
-		TEXT("Pileup Lab uses Unreal(R) Engine. Unreal(R) is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere. Unreal(R) Engine, Copyright 1998 - 2026, Epic Games, Inc. All rights reserved."));
+		TEXT("Pileup Lab uses Unreal\u00AE Engine. Unreal\u00AE is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere. Unreal\u00AE Engine, Copyright 1998 \u2013 2027, Epic Games, Inc. All rights reserved."));
 	AddText(EKind::Info, TEXT("City Sample Vehicles, Buildings and Crowd"), TEXT("Epic Games, Fab UE-Only licence"));
-	AddText(EKind::Info, TEXT("Anim Starter Pack, Substrate Materials"), TEXT("From Fab, used under Fab's licence"));
+	AddText(EKind::Info, TEXT("Anim Starter Pack"), TEXT("From Fab, used under Fab's licence"));
+	AddText(EKind::Info, TEXT("M1 road surface, barriers and wild grass"), TEXT("Quixel Megascans, from Fab, used under Fab's licence"));
 	AddText(EKind::Header, TEXT("Other licences"));
-	AddText(EKind::Info, TEXT("Poly Haven textures"), TEXT("CC0 1.0 (public domain)"));
+	AddText(EKind::Info, TEXT("Poly Haven textures and plants"), TEXT("CC0 1.0 (public domain)"));
 	if (Status.bNeuralPlugin)
 	{
 		AddText(EKind::Info, TEXT("DLSS5ForUE5 (parts, modified)"), TEXT("Copyright (c) 2026 Praveen Kumar. MIT licence."));
@@ -719,41 +623,27 @@ void SVDSPauseMenu::BuildControlsRows()
 		{ TEXT("Space"), TEXT("Handbrake") },
 		{ TEXT("Mouse"), TEXT("Look around") },
 		{ TEXT("C"), TEXT("Change camera") },
-		{ TEXT("V"), TEXT("Spectator camera") },
-		{ TEXT("N"), TEXT("Runaway convoy wave") },
-		{ TEXT("T"), TEXT("Slow motion") },
-		{ TEXT("K"), TEXT("Automatic slow motion on or off") },
-		{ TEXT("R"), TEXT("Reset the crash, or retry the run") },
 		{ TEXT("B"), TEXT("Blast, or fresh car in Rush Hour") },
-		{ TEXT("Setup"), nullptr },
-		{ TEXT("Enter / F1 / Tab"), TEXT("Switch between staging and driving") },
-		{ TEXT("M"), TEXT("Next game mode") },
-		{ TEXT("G"), TEXT("Next crash layout") },
-		{ TEXT("H"), TEXT("Next vehicle for you") },
-		{ TEXT("E"), TEXT("Next weather") },
-		{ TEXT("L"), TEXT("Next time of day") },
-		{ TEXT("[ and ]"), TEXT("Traffic speed") },
-		{ TEXT(", and ."), TEXT("Fewer or more vehicles (staging)") },
-		{ TEXT("Staging and spectator"), nullptr },
-		{ TEXT("W A S D, mouse"), TEXT("Fly and look") },
-		{ TEXT("Space / Left Ctrl"), TEXT("Up / down") },
-		{ TEXT("Left Shift"), TEXT("Fly fast") },
-		{ TEXT("1 to 8"), TEXT("Choose what to place (staging)") },
-		{ TEXT("Left / right mouse"), TEXT("Place / delete (staging)") },
-		{ TEXT("Wheel, Q, Z"), TEXT("Rotate (staging)") },
-		{ TEXT("Files and menu"), nullptr },
-		{ TEXT("F5 / F9"), TEXT("Save (staging) / load the scene") },
-		{ TEXT("F6 / F7"), TEXT("Record / play a replay") },
-		{ TEXT("Esc / P"), TEXT("Pause menu") },
+		{ TEXT("R"), TEXT("Drive again") },
+		{ TEXT("Esc / P"), TEXT("Pause") },
+		{ TEXT("Building"), nullptr },
+		{ TEXT("W A S D"), TEXT("Move the view") },
+		{ TEXT("Middle mouse and drag"), TEXT("Look around") },
+		{ TEXT("Left / right mouse"), TEXT("Place / take away") },
+		{ TEXT("Wheel, Q, Z"), TEXT("Turn") },
+		{ TEXT("1 to 8"), TEXT("Choose what to place") },
 		{ TEXT("Gamepad"), nullptr },
 		{ TEXT("Right / left trigger"), TEXT("Accelerate / brake") },
 		{ TEXT("Left stick"), TEXT("Steer; press for nitro") },
+		{ TEXT("Right stick"), TEXT("Look around") },
 		{ TEXT("A"), TEXT("Handbrake") },
-		{ TEXT("B"), TEXT("Spectator camera") },
 		{ TEXT("X"), TEXT("Blast, or fresh car in Rush Hour") },
 		{ TEXT("Y"), TEXT("Change camera") },
-		{ TEXT("View / Back"), TEXT("Switch between staging and driving") },
-		{ TEXT("Start / Menu"), TEXT("Pause menu") },
+		{ TEXT("Start / Menu"), TEXT("Pause") },
+		{ TEXT("Gamepad, building"), nullptr },
+		{ TEXT("Left stick, A, X"), TEXT("Move the pointer, place, take away") },
+		{ TEXT("Shoulder buttons"), TEXT("Turn") },
+		{ TEXT("D-pad"), TEXT("Move along the tray") },
 	};
 	for (const auto& Line : Controls)
 	{
@@ -767,10 +657,6 @@ void SVDSPauseMenu::BuildModalRows()
 {
 	switch (Modal)
 	{
-	case EModal::Quit:
-		AddAction(TEXT("No, keep playing"), TEXT(""), [this]() { Back(); });
-		AddAction(TEXT("Yes, quit"), TEXT(""), [this]() { Close(EVDSMenuExit::Quit); });
-		break;
 	case EModal::Unapplied:
 		AddAction(TEXT("Apply"), TEXT(""), [this]() { Modal = EModal::None; ApplyGraphics(After); });
 		AddAction(TEXT("Discard"), TEXT(""), [this]() { Modal = EModal::None; Draft = Applied; Finish(After); });
@@ -831,17 +717,6 @@ void SVDSPauseMenu::ActivateSelected()
 	}
 }
 
-void SVDSPauseMenu::OpenPage(EPage NewPage)
-{
-	Page = NewPage;
-	if (Page == EPage::Graphics)
-	{
-		Applied = VDSGraphics::Read();
-		Draft = Applied;
-	}
-	ShowPage();
-}
-
 void SVDSPauseMenu::Ask(EModal NewModal, EAfter NewAfter)
 {
 	Modal = NewModal;
@@ -851,17 +726,9 @@ void SVDSPauseMenu::Ask(EModal NewModal, EAfter NewAfter)
 
 void SVDSPauseMenu::Finish(EAfter Next)
 {
-	if (Next == EAfter::Close)
+	if (Next != EAfter::Stay)
 	{
-		Close(EVDSMenuExit::Resume);
-		return;
-	}
-	if (Next == EAfter::Back)
-	{
-		// Land on the Main page entry we came from.
-		const int32 Row = Page == EPage::GameSetup ? 3 : Page == EPage::Graphics ? 4 : Page == EPage::Controls ? 5 : 6;
-		Page = EPage::Main;
-		ShowPage(Row);
+		Close();
 		return;
 	}
 	ShowPage(Selected);
@@ -878,17 +745,13 @@ void SVDSPauseMenu::Back()
 		Modal = EModal::None;
 		ShowPage();
 	}
-	else if (Page == EPage::Main)
-	{
-		Close(EVDSMenuExit::Resume);
-	}
 	else if (Page == EPage::Graphics && IsGraphicsDirty())
 	{
 		Ask(EModal::Unapplied, EAfter::Back);
 	}
 	else
 	{
-		Finish(EAfter::Back);
+		Close();
 	}
 }
 
@@ -904,15 +767,15 @@ void SVDSPauseMenu::RequestClose()
 	}
 	else
 	{
-		Close(EVDSMenuExit::Resume);
+		Close();
 	}
 }
 
-void SVDSPauseMenu::Close(EVDSMenuExit Action)
+void SVDSPauseMenu::Close()
 {
 	if (AVDSSandboxPlayerController* PC = Owner.Get())
 	{
-		PC->ClosePauseMenu(Action); // removes this widget
+		PC->CloseSettingsPage(); // removes this widget
 	}
 }
 

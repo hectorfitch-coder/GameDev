@@ -81,6 +81,11 @@ namespace VDS
 	{
 	public:
 		void Reset(const BodyProfile& InProfile);
+		/**
+		 * Below 1 limbs come off at lower speeds and loads, from 0.4. Injury levels stay as they are, so deaths and
+		 * scores don't depend on the gore setting. Kept over Reset.
+		 */
+		void SetSeverEase(float Ease);
 		/** Returns the AIS of the region afterwards. A region never improves. */
 		uint8_t ApplyImpact(const RegionImpact& Impact);
 		/** A belted occupant: the car's own velocity change, plus how far the cabin was pushed in. */
@@ -96,12 +101,14 @@ namespace VDS
 
 	private:
 		void Raise(BodyRegion Region, uint8_t Ais, float Metric, float PeakG, float PeakForceN);
-		void Sever(BodyRegion Region);
+		/** bRaise is false for a limb that only comes off because of the sever ease: the injury level stays. */
+		void Sever(BodyRegion Region, bool bRaise);
 		void ApplyCrush(const RegionImpact& Impact);
 
 		BodyProfile Profile;
 		RegionInjury Regions[RegionCount];
 		uint32_t PendingCuts = 0;
 		uint32_t DoneCuts = 0;
+		float SeverEase = 1.0f;
 	};
 }

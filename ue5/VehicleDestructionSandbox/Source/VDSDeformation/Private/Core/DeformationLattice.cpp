@@ -4,6 +4,15 @@
 
 namespace VDS
 {
+	// Set from US government crash tests (NHTSA): 0.61 m for a Honda CR-V into a wall at 56 km/h, 0.26 to 0.40 m for cars
+	// hit from behind at 80 km/h and 0.23 m for a Tesla Model 3 hit in the side at 62 km/h. Nothing came off in those tests.
+	// The game's contact pushes are 1.3 times the real ones, which is allowed for here.
+	static constexpr float CrushPerSpeed = 0.017f; // metres for each m/s a node takes, at stiffness 1
+	static constexpr float SideSoftness = 3.0f;    // doors give way far more easily than the cell takes a push lengthways
+	static constexpr float CrashFadeSeconds = 0.5f; // how fast a crash's load fades once the pushing stops
+	static constexpr float BumperYieldMps = 1.45f; // US bumper rule (49 CFR 581): no harm at 4 km/h
+	static constexpr float PanelYieldMps = 0.45f;
+
 	namespace
 	{
 		const char* const kCategoryNames[] = { "Car", "SUV", "Van", "Bus", "Lorry" };
@@ -41,6 +50,25 @@ namespace VDS
 		}
 		if (bOk) *bOk = false;
 		return VehicleCategory::Car;
+	}
+
+	float GetLatchRatio(DetachablePartId Part)
+	{
+		switch (Part)
+		{
+		case DetachablePartId::DoorFrontLeft:
+		case DetachablePartId::DoorFrontRight:
+		case DetachablePartId::DoorRearLeft:
+		case DetachablePartId::DoorRearRight:
+			return DoorLatchRatio;
+		case DetachablePartId::Bonnet:
+		case DetachablePartId::BootLid:
+		case DetachablePartId::FrontBumper:
+		case DetachablePartId::RearBumper:
+			return BonnetLatchRatio;
+		default:
+			return 0.0f;
+		}
 	}
 
 	const char* DetachablePartName(DetachablePartId Part)
@@ -81,7 +109,7 @@ namespace VDS
 			S.SafetyCellStiffness = 2.25f;
 			S.ChassisRailStiffness = 2.85f;
 			S.MaxCrushFraction = 0.30f;
-			S.DetachImpulseScale = 1.25f;
+			S.DetachImpulseScale = 1.55f;
 			break;
 		case VehicleCategory::Van:
 			S.DimensionsMeters = { 2.10f, 2.35f, 5.60f };
@@ -92,7 +120,7 @@ namespace VDS
 			S.SafetyCellStiffness = 2.10f;
 			S.ChassisRailStiffness = 2.95f;
 			S.MaxCrushFraction = 0.28f;
-			S.DetachImpulseScale = 1.35f;
+			S.DetachImpulseScale = 2.00f;
 			break;
 		case VehicleCategory::Bus:
 			S.DimensionsMeters = { 2.55f, 3.20f, 12.00f };
@@ -103,7 +131,7 @@ namespace VDS
 			S.SafetyCellStiffness = 2.60f;
 			S.ChassisRailStiffness = 3.80f;
 			S.MaxCrushFraction = 0.22f;
-			S.DetachImpulseScale = 2.20f;
+			S.DetachImpulseScale = 5.50f;
 			break;
 		case VehicleCategory::Lorry:
 			S.DimensionsMeters = { 2.55f, 3.70f, 16.50f };
@@ -114,7 +142,7 @@ namespace VDS
 			S.SafetyCellStiffness = 2.85f;
 			S.ChassisRailStiffness = 4.60f;
 			S.MaxCrushFraction = 0.20f;
-			S.DetachImpulseScale = 2.60f;
+			S.DetachImpulseScale = 9.70f;
 			break;
 		}
 		return S;
@@ -214,20 +242,20 @@ namespace VDS
 			Slot.bDetached = false;
 		};
 
-		SetPart(DetachablePartId::FrontBumper,     { 0.0f,     -H.y * 0.45f,  H.z },         8500.0f);
-		SetPart(DetachablePartId::RearBumper,      { 0.0f,     -H.y * 0.45f, -H.z },         9500.0f);
-		SetPart(DetachablePartId::Bonnet,          { 0.0f,      H.y * 0.25f,  H.z * 0.72f }, 12000.0f);
-		SetPart(DetachablePartId::DoorFrontLeft,   { -H.x,      0.0f,         H.z * 0.22f }, 14500.0f);
-		SetPart(DetachablePartId::DoorFrontRight,  {  H.x,      0.0f,         H.z * 0.22f }, 14500.0f);
-		SetPart(DetachablePartId::DoorRearLeft,    { -H.x,      0.0f,        -H.z * 0.28f }, 15500.0f);
-		SetPart(DetachablePartId::DoorRearRight,   {  H.x,      0.0f,        -H.z * 0.28f }, 15500.0f);
-		SetPart(DetachablePartId::WheelFrontLeft,  { -H.x * 0.92f, -H.y * 0.70f,  H.z * 0.62f }, 22000.0f);
-		SetPart(DetachablePartId::WheelFrontRight, {  H.x * 0.92f, -H.y * 0.70f,  H.z * 0.62f }, 22000.0f);
-		SetPart(DetachablePartId::WheelRearLeft,   { -H.x * 0.92f, -H.y * 0.70f, -H.z * 0.60f }, 24000.0f);
-		SetPart(DetachablePartId::WheelRearRight,  {  H.x * 0.92f, -H.y * 0.70f, -H.z * 0.60f }, 24000.0f);
-		SetPart(DetachablePartId::BootLid,         { 0.0f,      H.y * 0.25f, -H.z * 0.80f }, 13500.0f);
-		SetPart(DetachablePartId::WingFrontLeft,   { -H.x * 0.95f, H.y * 0.05f, H.z * 0.62f }, 17000.0f);
-		SetPart(DetachablePartId::WingFrontRight,  {  H.x * 0.95f, H.y * 0.05f, H.z * 0.62f }, 17000.0f);
+		SetPart(DetachablePartId::FrontBumper,     { 0.0f,     -H.y * 0.45f,  H.z },         32000.0f);
+		SetPart(DetachablePartId::RearBumper,      { 0.0f,     -H.y * 0.45f, -H.z },         21500.0f);
+		SetPart(DetachablePartId::Bonnet,          { 0.0f,      H.y * 0.25f,  H.z * 0.72f }, 29000.0f);
+		SetPart(DetachablePartId::DoorFrontLeft,   { -H.x,      0.0f,         H.z * 0.22f }, 18500.0f);
+		SetPart(DetachablePartId::DoorFrontRight,  {  H.x,      0.0f,         H.z * 0.22f }, 18500.0f);
+		SetPart(DetachablePartId::DoorRearLeft,    { -H.x,      0.0f,        -H.z * 0.28f }, 18500.0f);
+		SetPart(DetachablePartId::DoorRearRight,   {  H.x,      0.0f,        -H.z * 0.28f }, 18500.0f);
+		SetPart(DetachablePartId::WheelFrontLeft,  { -H.x * 0.92f, -H.y * 0.70f,  H.z * 0.62f }, 36000.0f);
+		SetPart(DetachablePartId::WheelFrontRight, {  H.x * 0.92f, -H.y * 0.70f,  H.z * 0.62f }, 36000.0f);
+		SetPart(DetachablePartId::WheelRearLeft,   { -H.x * 0.92f, -H.y * 0.70f, -H.z * 0.60f }, 36000.0f);
+		SetPart(DetachablePartId::WheelRearRight,  {  H.x * 0.92f, -H.y * 0.70f, -H.z * 0.60f }, 36000.0f);
+		SetPart(DetachablePartId::BootLid,         { 0.0f,      H.y * 0.25f, -H.z * 0.80f }, 19000.0f);
+		SetPart(DetachablePartId::WingFrontLeft,   { -H.x * 0.95f, H.y * 0.05f, H.z * 0.62f }, 30000.0f);
+		SetPart(DetachablePartId::WingFrontRight,  {  H.x * 0.95f, H.y * 0.05f, H.z * 0.62f }, 30000.0f);
 
 		auto SetGlass = [&](GlassPaneId Id, Vec3 Centre, float Threshold)
 		{
@@ -238,8 +266,11 @@ namespace VDS
 			Slot.bShattered = false;
 		};
 
-		SetGlass(GlassPaneId::Windscreen, { 0.0f,  H.y * 0.55f,  H.z * 0.36f }, 7500.0f);
-		SetGlass(GlassPaneId::RearWindow, { 0.0f,  H.y * 0.55f, -H.z * 0.44f }, 8000.0f);
+		// From NHTSA tests: a 56 km/h wall leaves only small cracks in the windscreen and breaks no other window, being hit from
+		// behind at 80 km/h shatters the rear window, and a 62 km/h side hit breaks side windows. None for buses and lorries.
+		const bool bHeavy = Spec.Category == VehicleCategory::Bus || Spec.Category == VehicleCategory::Lorry;
+		SetGlass(GlassPaneId::Windscreen, { 0.0f,  H.y * 0.55f,  H.z * 0.36f }, bHeavy ? 7500.0f : 21800.0f);
+		SetGlass(GlassPaneId::RearWindow, { 0.0f,  H.y * 0.55f, -H.z * 0.44f }, bHeavy ? 8000.0f : 10400.0f);
 		SetGlass(GlassPaneId::SideLeft,   { -H.x * 0.95f, H.y * 0.45f, 0.0f },  6500.0f);
 		SetGlass(GlassPaneId::SideRight,  {  H.x * 0.95f, H.y * 0.45f, 0.0f },  6500.0f);
 	}
@@ -321,27 +352,65 @@ namespace VDS
 		OutMax = MaxV;
 	}
 
+	void DeformationLattice::FadeCrash(float Keep)
+	{
+		for (LatticeNode& Node : Nodes)
+		{
+			// What fades from this crash joins the earlier ones, so no crush is forgotten.
+			Node.PastSpeedSq += Node.CrashSpeed * Node.CrashSpeed * (1.0f - Keep * Keep);
+			Node.CrashSpeed *= Keep;
+		}
+		for (PartSlot& Slot : Parts)
+		{
+			const float Faded = Slot.CrashLoad * Keep;
+			const float Harmless = 0.5f * Slot.BreakThreshold;
+			Slot.Weakening += std::max(0.0f, Slot.CrashLoad - Harmless) - std::max(0.0f, Faded - Harmless);
+			Slot.CrashLoad = Faded;
+		}
+		for (GlassSlot& Slot : Glass)
+		{
+			Slot.AccumulatedStress *= Keep;
+		}
+		CrashDeltaV *= Keep;
+	}
+
 	ImpactResult DeformationLattice::ApplyImpact(const ImpactEvent& Event)
 	{
 		ImpactResult Result;
-		if (Event.ImpulseNs <= 1.0f)
+		if (!(Event.ImpulseNs > 1.0f && Event.ImpulseNs < 1e9f) || !std::isfinite(Event.TimeSeconds)) // also turns away NaN
 		{
 			return Result;
 		}
 
-		const Vec3 Dir = Normalized(Event.LocalDirection, { 0.0f, 0.0f, -1.0f });
+		Vec3 Dir = Normalized(Event.LocalDirection, { 0.0f, 0.0f, -1.0f });
+		// A hit can only push metal in. The engine reports some contacts with the push the wrong way round.
+		const Vec3 Outward = {
+			2.0f * Event.LocalPoint.x / std::max(Spec.DimensionsMeters.x, 0.1f),
+			2.0f * Event.LocalPoint.y / std::max(Spec.DimensionsMeters.y, 0.1f),
+			2.0f * Event.LocalPoint.z / std::max(Spec.DimensionsMeters.z, 0.1f)
+		};
+		if (Dot(Dir, Outward) > 0.35f)
+		{
+			Dir = Dir * -1.0f;
+		}
 		const float Radius = std::max(Event.ContactRadius, 0.25f);
 		const float RadiusSq = Radius * Radius;
 		const float EffectiveMass = std::max(Spec.MassKg, 250.0f);
 		const float DeltaV = Event.ImpulseNs / EffectiveMass; // m/s equivalent
 
-		// Ignore tiny scrapes below plastic yield threshold (0.45 m/s).
-		if (DeltaV < 0.45f)
+		// Contacts close together add up as one crash, however many steps it was split into. Ones far apart are separate.
+		const float SinceLast = Event.TimeSeconds - LastContactSeconds;
+		if (SinceLast != 0.0f)
 		{
-			return Result;
+			FadeCrash(SinceLast > 0.0f ? std::exp(-SinceLast / CrashFadeSeconds) : 0.0f);
+			LastContactSeconds = Event.TimeSeconds;
 		}
 
-		const float YieldDeltaV = DeltaV - 0.45f;
+		// Bodywork springs back from the first part of a crash.
+		const float Yield = std::fabs(Dir.z) > 0.7f ? BumperYieldMps : PanelYieldMps;
+		const float YieldBefore = std::max(0.0f, CrashDeltaV - Yield);
+		CrashDeltaV += DeltaV;
+		const float YieldDeltaV = std::max(0.0f, CrashDeltaV - Yield) - YieldBefore;
 		const Vec3 MaxDispAxis = {
 			Spec.DimensionsMeters.x * Spec.MaxCrushFraction,
 			Spec.DimensionsMeters.y * Spec.MaxCrushFraction,
@@ -353,6 +422,7 @@ namespace VDS
 
 		for (LatticeNode& Node : Nodes)
 		{
+			if (YieldDeltaV <= 0.0f) break; // no dent, but the fixings and glass below still feel it
 			const Vec3 Offset = Node.RestLocalPos - Event.LocalPoint;
 			const float DistSq = LengthSq(Offset);
 			if (DistSq > RadiusSq)
@@ -360,12 +430,19 @@ namespace VDS
 				continue;
 			}
 
-			const float Dist = std::sqrt(DistSq);
-			const float Falloff = 1.0f - (Dist / Radius);
+			// Whatever was hit pushes the inner half of the contact patch back evenly, so a wall flattens the nose
+			// instead of leaving a cone. Further out, and deeper into the car, the push fades away.
+			const float Depth = Dot(Offset, Dir);
+			const float Across = std::sqrt(std::max(0.0f, DistSq - Depth * Depth));
+			const float Outside = std::max(0.0f, Across - 0.5f * Radius) * 2.0f;
+			const float Falloff = std::max(0.0f, 1.0f - std::sqrt(Outside * Outside + Depth * Depth) / Radius);
 			const float SmoothFalloff = Falloff * Falloff * (3.0f - 2.0f * Falloff);
 
-			// Strain hardening: already-compressed nodes progressively resist further crush.
-			const float HardeningFactor = 1.0f / (1.0f + 2.8f * Node.PlasticStrain);
+			// A car's front resists in step with how far it is crushed, so crush grows with speed within one crash, and a
+			// later crash starts from the energy already taken: two equal hits crush 1.41 times as far as one, not twice.
+			const float SpeedBefore = std::sqrt(Node.PastSpeedSq + Node.CrashSpeed * Node.CrashSpeed);
+			Node.CrashSpeed += YieldDeltaV * SmoothFalloff;
+			const float SpeedAdded = std::sqrt(Node.PastSpeedSq + Node.CrashSpeed * Node.CrashSpeed) - SpeedBefore;
 
 			// Normalised node coords for progressive buckling & roof-crush compliance.
 			const float Uz = (Node.RestLocalPos.z + Spec.DimensionsMeters.z * 0.5f) / std::max(Spec.DimensionsMeters.z, 1e-4f);
@@ -374,9 +451,9 @@ namespace VDS
 			// Roof-crush compliance on rollover/top-down hits so inverted cars cave in pillars realistically.
 			const float EffectiveStiffness = (Dir.y < -0.45f && Uy >= 0.65f)
 				? std::max(0.55f, Node.Stiffness * 0.55f)
-				: Node.Stiffness;
+				: Lerp(Node.Stiffness, std::max(Node.Stiffness, Spec.SafetyCellStiffness) / SideSoftness, Dir.x * Dir.x);
 
-			const float RawCrush = (YieldDeltaV * 0.085f * SmoothFalloff * HardeningFactor) / EffectiveStiffness;
+			const float RawCrush = (SpeedAdded * CrushPerSpeed) / EffectiveStiffness;
 
 			if (RawCrush <= 1e-5f)
 			{
@@ -409,7 +486,7 @@ namespace VDS
 			{
 				Node.Displacement = NewDisp;
 				const float DispMag = Length(Node.Displacement);
-				const float NewStrain = Clamp(DispMag / std::max(MaxTotalDisp * 0.45f, 0.25f), 0.0f, 1.0f);
+				const float NewStrain = Clamp(DispMag / std::max(MaxTotalDisp * 0.22f, 0.25f), 0.0f, 1.0f);
 				const float DeltaStrain = std::max(0.0f, NewStrain - Node.PlasticStrain);
 				Node.PlasticStrain = NewStrain;
 
@@ -429,9 +506,11 @@ namespace VDS
 
 			const float Dist = Length(Slot.LocalAnchor - Event.LocalPoint);
 			const float Weight = (Dist < StressRadius) ? (1.0f - 0.65f * (Dist / StressRadius)) : 0.08f;
-			Slot.AccumulatedStress += Event.ImpulseNs * Weight;
+			// A fixing holds or gives on the hardest single crash. Knocks under half its limit leave nothing behind.
+			Slot.CrashLoad += Event.ImpulseNs * Weight;
+			Slot.AccumulatedStress = std::max(Slot.AccumulatedStress, Slot.CrashLoad + Slot.Weakening);
 
-			if (Slot.AccumulatedStress >= Slot.BreakThreshold)
+			if (Slot.CrashLoad + Slot.Weakening >= Slot.BreakThreshold)
 			{
 				Slot.bDetached = true;
 				DetachedPartEvent Ev;
@@ -441,6 +520,15 @@ namespace VDS
 				Ev.ImpulseVelocity = Dir * -Clamp(DeltaV * 0.35f, 0.5f, 5.0f) + Vec3(0.0f, 0.8f, 0.0f);
 				Ev.TimeSeconds = Event.TimeSeconds;
 				Result.DetachedParts.push_back(Ev);
+			}
+			else if (!Slot.bLoose)
+			{
+				const float Latch = GetLatchRatio(static_cast<DetachablePartId>(i));
+				if (Latch > 0.0f && Slot.AccumulatedStress >= Latch * Slot.BreakThreshold)
+				{
+					Slot.bLoose = true;
+					Result.LoosenedParts.push_back(static_cast<DetachablePartId>(i));
+				}
 			}
 		}
 
@@ -453,7 +541,29 @@ namespace VDS
 
 			const float Dist = Length(Slot.LocalCentre - Event.LocalPoint);
 			const float Weight = (Dist < GlassRadius) ? (1.0f - 0.55f * (Dist / GlassRadius)) : 0.25f;
-			Slot.AccumulatedStress += Event.ImpulseNs * Weight;
+			float Facing = 1.0f;
+			if (Spec.Category != VehicleCategory::Bus && Spec.Category != VehicleCategory::Lorry)
+			{
+				// A push along the glass hardly loads it: a wall crash leaves the side windows whole, a side hit spares the windscreen.
+				const bool bSide = i == static_cast<size_t>(GlassPaneId::SideLeft) || i == static_cast<size_t>(GlassPaneId::SideRight);
+				const float Square = bSide ? Dir.x * Dir.x : std::fabs(Dir.z); // glancing hits hardly load the sides
+				Facing = std::max(0.25f, Square);
+				if (bSide && Dir.x * Slot.LocalCentre.x > 0.0f)
+				{
+					Facing *= 1.0f - 0.5f * std::fabs(Dir.x); // the far side feels about half of a side hit
+				}
+				if (std::fabs(Outward.y) > 0.7f && std::fabs(Dir.y) > 0.6f)
+				{
+					Facing = std::max(Facing, std::fabs(Dir.y)); // landing on the roof or the underside
+				}
+				if (Outward.y > 0.7f && Dir.y < -0.5f)
+				{
+					// A roof pushed down bends the frame round the glass, a windscreen's most of all.
+					const float Roof = bSide ? 1.0f : i == static_cast<size_t>(GlassPaneId::Windscreen) ? 2.9f : 1.3f;
+					Facing = std::max(Facing, Roof * Clamp((-Dir.y - 0.5f) / 0.2f, 0.0f, 1.0f));
+				}
+			}
+			Slot.AccumulatedStress += Event.ImpulseNs * Weight * Facing; // in this crash: glass holds or breaks, it does not wear
 
 			if (Slot.AccumulatedStress >= Slot.ShatterThreshold)
 			{
@@ -583,10 +693,15 @@ namespace VDS
 		{
 			Node.Displacement = { 0.0f, 0.0f, 0.0f };
 			Node.PlasticStrain = 0.0f;
+			Node.CrashSpeed = 0.0f;
+			Node.PastSpeedSq = 0.0f;
 		}
 		for (PartSlot& Slot : Parts)
 		{
 			Slot.AccumulatedStress = 0.0f;
+			Slot.CrashLoad = 0.0f;
+			Slot.Weakening = 0.0f;
+			Slot.bLoose = false;
 			Slot.bDetached = false;
 		}
 		for (GlassSlot& Slot : Glass)
@@ -596,6 +711,7 @@ namespace VDS
 		}
 		TotalDamageRatio = 0.0f;
 		MaxDisplacementMeters = 0.0f;
+		CrashDeltaV = 0.0f;
 		bDirty = false;
 	}
 
