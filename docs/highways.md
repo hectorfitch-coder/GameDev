@@ -100,6 +100,7 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
   - **Fresh car:** it starts where the first one did, far behind the traffic sent after that one. So up to eight vehicles are put back, one a frame, where the layout has its traffic at the start,
     those first that reach the junction about when the player does (3.5 s). Places with less than 35 m of room, or with an old wreck between them and the junction, are left out. Vehicles already on their way count towards the eight.
     Until the car is on the main road, more come from 120 m behind it, up to 14 on the way at once, so that a player who waits has traffic too.
+    With few or slow vehicles the gaps are longer: with 12 at 40 km/h on the slip road, 11 s for a player who waits (calculated, not measured in the game).
   - What a wreck scored stays; its injuries leave the injury panel. Within 120 m of the road's west end none can come from behind. The rule is in `Core/TrafficFeed`.
 - **Free play on the motorway** (Highway Pile-up and Rush-Hour Gridlock, where all four lanes go one way) has traffic that keeps coming too, and that looks where it is going:
   - **Sending:** as in Rush Hour, but from 400 m when it comes from ahead, every 1.25 s at most, into a lane that is also open just past the player if there is one.
