@@ -647,8 +647,12 @@ def build_wet_patch(mat, smoke_texture):
 
 
 # Blood where it is thin and where it is thick.
-BLOOD_THIN = (0.14, 0.006, 0.004)
-BLOOD_THICK = (0.030, 0.001, 0.001)
+# The Physically Based database (https://physicallybased.info) gives blood the colour (0.644, 0.003, 0.005), for light
+# that goes through a thin layer, and a refractive index of 1.35. Here it lies on a grey road that returns about a
+# third of the light; the thick colour is for three times the layer.
+BLOOD_THIN = (0.215, 0.001, 0.0017)
+BLOOD_THICK = (0.09, 0.0005, 0.0005)
+BLOOD_SPECULAR = 0.28  # that index: ((1.35 - 1) / (1.35 + 1)) ** 2 / 0.08
 
 
 def blood_look(mat, texture, coords, strength, strength_out):
@@ -677,8 +681,9 @@ def build_blood_mark(mat, sheet):
     setup(mat, unreal.MaterialShadingModel.MSM_DEFAULT_LIT, unreal.BlendMode.BLEND_TRANSLUCENT)
     set_prop(mat, ("translucency_lighting_mode",),
              unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
-    output(constant(mat, 0.16, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
-    output(constant(mat, 0.5, -400, -120), OUT, unreal.MaterialProperty.MP_SPECULAR)
+    # Smoother than this, it mirrors so much blue sky that it looks purple.
+    output(constant(mat, 0.3, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+    output(constant(mat, BLOOD_SPECULAR, -400, -120), OUT, unreal.MaterialProperty.MP_SPECULAR)
     vc = node(mat, unreal.MaterialExpressionVertexColor, -300, 200)
     blood_look(mat, sheet, uv(mat, 0, -1100, 0), vc, ALPHA)
 
@@ -686,9 +691,11 @@ def build_blood_mark(mat, sheet):
 def build_blood_stain(mat, sheet):
     """Blood on cars, walls and clothing: a deferred decal. The C++ picks the cell through the decal's colour,
     R its column / 4 and G its row / 4, and A is its strength."""
-    set_prop(mat, ("material_domain",), unreal.MaterialDomain.MD_DEFERRED_DECAL)
+    # The blend first: an opaque decal does not compile.
     set_prop(mat, ("blend_mode",), unreal.BlendMode.BLEND_TRANSLUCENT)
-    output(constant(mat, 0.25, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+    set_prop(mat, ("material_domain",), unreal.MaterialDomain.MD_DEFERRED_DECAL)
+    output(constant(mat, 0.3, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+    output(constant(mat, BLOOD_SPECULAR, -400, -120), OUT, unreal.MaterialProperty.MP_SPECULAR)
     picked = node(mat, unreal.MaterialExpressionDecalColor, -1300, 200)
     corner = node(mat, unreal.MaterialExpressionComponentMask, -1150, 200, r=True, g=True, b=False, a=False)
     link(picked, OUT, corner, ("", "Input"))
