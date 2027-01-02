@@ -104,8 +104,8 @@ namespace VDS
 
 	/**
 	 * The player has a fresh car at the start, which the traffic sent after the last one has left behind: the next vehicle to
-	 * put back where the layout has its traffic when it starts. Spots holds those places, in any order. Ask until it gives
-	 * none, all within a moment of the change of car, which hides it. MeetX is where the player gets to the traffic.
+	 * put back where the layout has its traffic when it starts. Spots holds those places, in any order. Ask every frame
+	 * until it gives none: the change of car hides it only for a moment. MeetX is where the player gets to the traffic.
 	 */
 	VDS_CORE_API FeedStep PlanFreshTraffic(const std::vector<FeedVehicle>& Vehicles, const std::vector<FeedSpot>& Spots,
 		float MeetX, float TrafficSpeedMps, int MaxVehicles);

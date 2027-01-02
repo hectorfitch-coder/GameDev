@@ -308,6 +308,8 @@ private:
 	/** True once Rush Hour's player is on the main road or in the crash: then traffic is sent after them instead. */
 	bool IsFeedingTraffic();
 	void FeedTraffic();
+	/** Puts traffic back near the start for a fresh car: one vehicle a frame, so that making them doesn't hold up one frame. */
+	void SendFreshTraffic();
 	/** True in free play on a one-way road: traffic keeps coming past the player, and drives with an eye on what is ahead. */
 	/** Whether this layout is one where traffic keeps coming, in the mode and with the settings as they are. */
 	bool WantsFlowingTraffic(EVDSCrashPreset Preset) const;

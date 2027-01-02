@@ -1218,7 +1218,6 @@ void AVDSHighwayArena::FeedTraffic()
 	VDS::FeedStep Step;
 	if (FreshTrafficLeft > 0)
 	{
-		// One a frame, so that making several does not hold up one frame.
 		std::vector<VDS::FeedSpot> Spots;
 		for (const FVDSStagedVehicleDef* Def : Kinds) Spots.push_back({ static_cast<float>(Def->Location.X), static_cast<float>(Def->Location.Y) });
 		Step = VDS::PlanFreshTraffic(Vehicles, Spots, ActivePreset == EVDSCrashPreset::SlipRoadMerge ? MergeX : SideRoadCentreX, StagedTrafficSpeedMps, MaxVehicles);
@@ -1280,6 +1279,21 @@ void AVDSHighwayArena::FeedTraffic()
 	{
 		UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] %s traffic %d at %.1f s: kind %d, %.0f m from the player, %.1f m/s, %d vehicles"),
 			bFlowing ? TEXT("Motorway") : TEXT("Rush Hour"), FedCount, bFlowing ? Now : Challenge->GetRun().GetElapsed(), static_cast<int32>(Step.What), (Step.X - PlayerVehicle->GetActorLocation().X) / 100.0, Step.SpeedMps, SpawnedVehicles.Num());
+	}
+}
+
+void AVDSHighwayArena::SendFreshTraffic()
+{
+	const int32 Before = FreshTrafficLeft;
+	if (Before > 0 && !bIsStagingFrozen && IsFeedingTraffic()) FeedTraffic();
+	// Not asked again when it did nothing, as once time is up.
+	if (FreshTrafficLeft < Before && FreshTrafficLeft > 0)
+	{
+		GetWorldTimerManager().SetTimerForNextTick(this, &AVDSHighwayArena::SendFreshTraffic);
+	}
+	else
+	{
+		FreshTrafficLeft = 0;
 	}
 }
 
@@ -3295,7 +3309,11 @@ AVDSDestructibleVehicle* AVDSHighwayArena::ReplacePlayerVehicle(const FVector& L
 	if (UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>()) Scoring->ForgetVehicle(PlayerVehicle->GetUniqueID());
 	UpdateVehicleHeadlights();
 	// What was sent after the last car is far from the start by now.
-	if (bFeeding) FreshTrafficLeft = VDS::FreshTrafficVehicles;
+	if (bFeeding)
+	{
+		FreshTrafficLeft = VDS::FreshTrafficVehicles;
+		GetWorldTimerManager().SetTimerForNextTick(this, &AVDSHighwayArena::SendFreshTraffic);
+	}
 	return PlayerVehicle.Get();
 }
 
