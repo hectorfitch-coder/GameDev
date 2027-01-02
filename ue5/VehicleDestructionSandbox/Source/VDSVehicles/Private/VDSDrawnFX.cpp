@@ -22,6 +22,7 @@ namespace
 	constexpr float OutlineMovedCmS = 120.0f;
 	/** A wreck that has crept this far is marked afresh. */
 	constexpr double OutlineFollowCm = 50.0;
+	constexpr float OutlineFollowDegrees = 8.0f;
 	constexpr double OutlineRangeCm = 12000.0;
 	constexpr double OutlineRoomCm = 35.0;
 	/** Each takes four traces, so a pile-up that comes to rest at once is marked over several checks. */
@@ -122,6 +123,15 @@ bool UVDSDrawnFX::FindCorners(const AVDSDestructibleVehicle& Car, VDS::Vec3 (&Ou
 
 void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 {
+	// Every frame, as a struck car is metres away a quarter of a second later.
+	for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
+	{
+		if (!It->bYieldedToPhysics || !It->bAIControlled || Wrecks.Contains(*It)) continue;
+		FWreck& Struck = Wrecks.Add(*It);
+		Struck.StruckAt = It->GetActorLocation();
+		Struck.Id = It->GetUniqueID();
+	}
+
 	OutlineWait += DeltaSeconds;
 	if (OutlineWait < OutlineEverySeconds) return;
 	const float Waited = OutlineWait;
@@ -142,12 +152,8 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 		if (!It->bYieldedToPhysics || !It->bAIControlled) continue;
 		const FVector Place = It->GetActorLocation();
 		FWreck* Wreck = Wrecks.Find(*It);
-		if (!Wreck)
-		{
-			Wreck = &Wrecks.Add(*It);
-			Wreck->StruckAt = Place;
-			Wreck->Id = It->GetUniqueID();
-		}
+		if (!Wreck) continue;
+		const float Yaw = static_cast<float>(It->GetActorRotation().Yaw);
 		if (It->GetVelocity().SizeSquared() > FMath::Square(Wreck->bMarked ? OutlineMovedCmS : OutlineStillCmS))
 		{
 			Wreck->StillSeconds = 0.0f;
@@ -159,13 +165,15 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 			continue;
 		}
 		Wreck->StillSeconds += Waited;
-		const bool bWhereMarked = Wreck->bMarked && FVector::DistSquared(Place, Wreck->MarkedAt) < FMath::Square(OutlineFollowCm);
+		const bool bWhereMarked = Wreck->bMarked && FVector::DistSquared(Place, Wreck->MarkedAt) < FMath::Square(OutlineFollowCm)
+			&& FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, Wreck->MarkedYaw)) < OutlineFollowDegrees;
 		if (bWhereMarked || Wreck->StillSeconds < OutlineStillSeconds || FVector::DistSquared(Place, Eye) > FMath::Square(OutlineRangeCm)) continue;
 		if (Traced >= OutlinesPerCheck) continue;
 		++Traced;
 		// Marked even without ground, so that it isn't traced again and again.
 		Wreck->bMarked = true;
 		Wreck->MarkedAt = Place;
+		Wreck->MarkedYaw = Yaw;
 		VDS::Vec3 Corners[4];
 		if (FindCorners(**It, Corners))
 		{

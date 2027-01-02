@@ -42,7 +42,7 @@ public:
 	void Draw(float DeltaSeconds, const FVector& Eye, const FRotator& Turn, float FovDegrees);
 
 private:
-	/** Looks for wrecks that have come to rest, four times a second. */
+	/** Notes where each car was struck, and four times a second looks for wrecks that have come to rest. */
 	void UpdateOutlines(float DeltaSeconds, const FVector& Eye);
 	bool FindCorners(const AVDSDestructibleVehicle& Car, VDS::Vec3 (&Out)[4]) const;
 	void Submit();
@@ -53,6 +53,7 @@ private:
 		FVector MarkedAt = FVector::ZeroVector;
 		/** The car's id, still needed to rub its outline out once the car is gone. */
 		uint32 Id = 0;
+		float MarkedYaw = 0.0f;
 		float StillSeconds = 0.0f;
 		bool bMarked = false;
 	};

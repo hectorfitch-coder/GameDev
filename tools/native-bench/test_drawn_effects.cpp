@@ -93,6 +93,28 @@ int main()
 	Repeated.Update(0.4f);
 	Check(Build(Repeated, CrashStyle::SprayPaint).size() <= One, "A second hit in the same place takes the number over");
 
+	// 20, a soft 5, then 12 that shares the soft one's burst: one number, not two.
+	VDS::DrawnEffects Mixed;
+	VDS::DrawnEffects Alone;
+	Mixed.AddImpact({}, 20.0f);
+	Mixed.Update(0.4f);
+	Mixed.AddImpact({}, 5.0f);
+	Mixed.Update(0.05f);
+	Mixed.AddImpact({}, 12.0f);
+	Mixed.Update(0.6f);
+	Alone.AddImpact({}, 12.0f);
+	Alone.Update(0.65f);
+	Check(Build(Mixed, CrashStyle::SprayPaint).size() == Build(Alone, CrashStyle::SprayPaint).size(), "Hits that share a burst show one number");
+
+	// Both are at the largest size, but 31 m/s is 112 km/h and has a digit more than 90.
+	VDS::DrawnEffects Harder;
+	Harder.AddImpact({}, 25.0f);
+	const std::size_t Two = Build(Harder, CrashStyle::SprayPaint).size();
+	Harder.AddImpact({}, 31.0f);
+	VDS::DrawnEffects Hardest;
+	Hardest.AddImpact({}, 31.0f);
+	Check(Two != Build(Hardest, CrashStyle::SprayPaint).size() && Build(Harder, CrashStyle::SprayPaint).size() == Build(Hardest, CrashStyle::SprayPaint).size(), "The number is the hardest hit's");
+
 	const VDS::DrawnEffects None;
 	Check(Build(None, CrashStyle::SprayPaint, 0, 5).size() == 5 && Build(None, CrashStyle::SprayPaint, 0, 400).size() <= 60, "A few sparks are all drawn, and a shower is thinned");
 

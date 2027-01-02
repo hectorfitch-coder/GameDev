@@ -117,6 +117,8 @@ namespace VDS
 			float RadiusCm = 100.0f;
 			float Age = 0.0f;
 			float Seed = 0.0f;
+			/** How hard the hit was, as the size stops growing. */
+			float Strength = 0.0f;
 			bool bExplosion = false;
 			std::string Label;
 		};
@@ -127,7 +129,7 @@ namespace VDS
 			float SlidMetres = 0.0f;
 		};
 
-		void AddBurst(const Vec3& Place, float RadiusCm, std::string Label, bool bExplosion);
+		void AddBurst(const Vec3& Place, float RadiusCm, std::string Label, float Strength, bool bExplosion);
 
 		std::vector<Burst> Bursts;
 		std::vector<Outline> Outlines;

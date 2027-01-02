@@ -194,33 +194,45 @@ namespace VDS
 		Outlines.clear();
 	}
 
-	void DrawnEffects::AddBurst(const Vec3& Place, float RadiusCm, std::string Label, bool bExplosion)
+	void DrawnEffects::AddBurst(const Vec3& Place, float RadiusCm, std::string Label, float Strength, bool bExplosion)
 	{
+		// Only the newest number, as two in one place can't be read.
+		const auto ClearLabelsNear = [this](const Vec3& Where, const Burst* Keep)
+		{
+			for (Burst& Other : Bursts)
+			{
+				if (&Other != Keep && LengthSq(Other.Place - Where) < 350.0f * 350.0f) Other.Label.clear();
+			}
+		};
 		for (Burst& Old : Bursts)
 		{
 			// One crash is many contacts: they share a burst, which only the hardest sets.
 			if (Old.bExplosion == bExplosion && Old.Age < 0.35f && LengthSq(Old.Place - Place) < 350.0f * 350.0f)
 			{
-				if (RadiusCm > Old.RadiusCm)
+				if (Strength > Old.Strength)
 				{
+					Old.Strength = Strength;
 					Old.RadiusCm = RadiusCm;
-					if (!Label.empty()) Old.Label = std::move(Label);
+					if (!Label.empty())
+					{
+						Old.Label = std::move(Label);
+						ClearLabelsNear(Old.Place, &Old);
+					}
 				}
 				return;
 			}
 		}
-		if (!Label.empty())
+		if (!Label.empty()) ClearLabelsNear(Place, nullptr);
+		if (static_cast<int>(Bursts.size()) >= MaxBursts)
 		{
-			// Only the newest number, as two in one place can't be read.
-			for (Burst& Old : Bursts)
-			{
-				if (LengthSq(Old.Place - Place) < 350.0f * 350.0f) Old.Label.clear();
-			}
+			// Explosions last longer and are seen from further off, so the oldest hit goes first.
+			const auto Hit = std::find_if(Bursts.begin(), Bursts.end(), [](const Burst& Each) { return !Each.bExplosion; });
+			Bursts.erase(Hit != Bursts.end() ? Hit : Bursts.begin());
 		}
-		if (static_cast<int>(Bursts.size()) >= MaxBursts) Bursts.erase(Bursts.begin());
 		Burst New;
 		New.Place = Place;
 		New.RadiusCm = RadiusCm;
+		New.Strength = Strength;
 		New.Seed = Pick(0.37f, static_cast<int>(++Count % 4096u));
 		New.Label = std::move(Label);
 		New.bExplosion = bExplosion;
@@ -230,12 +242,12 @@ namespace VDS
 	void DrawnEffects::AddImpact(const Vec3& Place, float DeltaVMps)
 	{
 		if (!(DeltaVMps >= MinBurstMps)) return;
-		AddBurst(Place, Clamp(40.0f + 9.0f * DeltaVMps, 70.0f, 260.0f), DeltaVMps >= MinLabelMps ? Rounded(DeltaVMps * 3.6f, "km/h") : std::string(), false);
+		AddBurst(Place, Clamp(40.0f + 9.0f * DeltaVMps, 70.0f, 260.0f), DeltaVMps >= MinLabelMps ? Rounded(DeltaVMps * 3.6f, "km/h") : std::string(), DeltaVMps, false);
 	}
 
 	void DrawnEffects::AddExplosion(const Vec3& Place, float RadiusCm)
 	{
-		AddBurst(Place, Clamp(RadiusCm * 0.8f, 200.0f, 900.0f), {}, true);
+		AddBurst(Place, Clamp(RadiusCm * 0.8f, 200.0f, 900.0f), {}, RadiusCm, true);
 	}
 
 	bool DrawnEffects::OutlineWreck(std::uint64_t Id, const Vec3 (&Corners)[4], float SlidMetres)
@@ -444,7 +456,8 @@ namespace VDS
 			for (int i = 0; i < Rays; ++i)
 			{
 				const float Angle = TwoPi * (static_cast<float>(i) + 0.7f * Pick(Each.Seed, 20 + i)) / static_cast<float>(Rays);
-				const Vec3 Way = View.Right * std::cos(Angle) + View.Up * std::sin(Angle);
+				// Upwards only, as those below would be cut off by the road.
+				const Vec3 Way = View.Right * std::cos(Angle) + View.Up * std::fabs(std::sin(Angle));
 				const float Near = Each.RadiusCm * (bChalk ? 0.25f + 0.5f * T : 1.05f + 0.7f * T);
 				const float Far = Near + Each.RadiusCm * (0.2f + 0.45f * Pick(Each.Seed, 50 + i)) * std::min(1.0f, 2.2f * (1.0f - T));
 				const float Width = std::max(0.055f * Each.RadiusCm, (bChalk ? 6.0f : 4.0f) * Draw.PixelAt(Each.Place)) * (1.0f - 0.6f * T);
@@ -500,6 +513,10 @@ namespace VDS
 			const Vec3 Seen = Place - View.Place;
 			const float Highest = 0.85f * 540.0f * View.PixelPerCm * Dot(Seen, View.Forward) - 2.5f * Unit;
 			Place = Place - View.Up * std::max(0.0f, Dot(Seen, View.Up) - Highest);
+			// And inside its sides.
+			const float Widest = std::max(0.0f, 0.95f * 960.0f * View.PixelPerCm * Dot(Seen, View.Forward) - 0.5f * LetterStep * Unit * static_cast<float>(Each.Label.size()));
+			const float Across = Dot(Seen, View.Right);
+			Place = Place + View.Right * (Clamp(Across, -Widest, Widest) - Across);
 			// Dark under light, so that it reads over sky, smoke and sparks alike.
 			Write(Draw, Each.Label, Place, Right, Up, 1.6f * Unit, bSpray ? Plum : Black, Alpha, Each.Seed, false);
 			Write(Draw, Each.Label, Place, Right, Up, 0.7f * Unit, bSpray ? Lime : Yellow, Alpha, Each.Seed, false);
