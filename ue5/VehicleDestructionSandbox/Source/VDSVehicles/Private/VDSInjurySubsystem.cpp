@@ -331,11 +331,12 @@ void UVDSInjurySubsystem::BloodFromStrike(AVDSDestructibleVehicle* Vehicle, cons
 		return;
 	}
 	FX->SpawnBloodBurst(Point, Normal, Velocity, FMath::Lerp(0.15f, 1.0f, HitShare(ClosingMps)));
-	const int32 Count = CanSever() ? FMath::RandRange(2, 3) : 1;
+	const int32 Count = CanSever() ? FMath::RandRange(3, 4) : 1;
 	for (int32 i = 0; i < Count; ++i)
 	{
 		const FVector Off = i == 0 ? FVector::ZeroVector : FVector::VectorPlaneProject(FMath::VRand() * 35.0f, Normal);
-		AddCarStain(Vehicle, Point + Off, Normal, Velocity, ClosingMps);
+		// The first has a body to it, and the rest may be fine spatter.
+		AddCarStain(Vehicle, Point + Off, Normal, Velocity, ClosingMps, i == 0 ? 4 + FMath::RandRange(0, 3) : -1);
 	}
 }
 
@@ -346,7 +347,7 @@ void UVDSInjurySubsystem::AddCarStain(AVDSDestructibleVehicle* Vehicle, const FV
 	{
 		// A thrown shape, its tail along the way the car is going.
 		AddStain(Vehicle->ChassisBox, NAME_None, Point, DecalFacing(Normal, Travel),
-			FMath::Lerp(18.0f, 55.0f, HitShare(SpeedMps)) * 0.5f, 35.0f, Cell >= 0 ? Cell : 4 + FMath::RandRange(0, 7));
+			FMath::Lerp(18.0f, 55.0f, HitShare(SpeedMps)) * (CanSever() ? 0.8f : 0.5f), 35.0f, Cell >= 0 ? Cell : 4 + FMath::RandRange(0, 7));
 	}
 }
 

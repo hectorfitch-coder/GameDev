@@ -72,7 +72,7 @@ namespace
 		return bTest;
 	}
 
-	/** Puts the player's car 40 m behind the nearest other vehicle at 25 m/s, so that it drives into it. */
+	/** Puts the player's car 40 m behind the nearest other vehicle, closing on it at 25 m/s. */
 	void DriveVDSIntoNearest(UWorld& World)
 	{
 		const APlayerController* PC = World.GetFirstPlayerController();
@@ -95,7 +95,10 @@ namespace
 		FVector At = Nearest->GetActorLocation() - Yaw.Vector() * 4000.0;
 		At.Z = Car->GetActorLocation().Z;
 		Car->SetStagingFrozen(false);
-		Car->ResetVehicle(FTransform(Yaw, At), 25.0f, Car->VehicleCategory, false);
+		// Traffic drives on, and the car has nobody on its throttle.
+		const float AheadMps = FMath::Max(static_cast<float>(FVector::DotProduct(Nearest->GetVelocity(), Yaw.Vector())) * 0.01f, 0.0f);
+		UE_LOG(LogTemp, Display, TEXT("[VDSMusicTest] Closing at 25 m/s on %s, which does %.0f m/s"), *Nearest->GetName(), AheadMps);
+		Car->ResetVehicle(FTransform(Yaw, At), AheadMps + 25.0f, Car->VehicleCategory, false);
 	}
 
 	/** VDS.MusicTest [quit]: menu music for 10 s, driving for 10 s, a crash, 15 s of what follows it, then results for 15 s. */

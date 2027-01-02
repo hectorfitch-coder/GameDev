@@ -448,6 +448,8 @@
 
 - `vds.Gore`: 0 no blood, 1 blood (still the default), 2 more of it, and limbs come off, more easily than before. The same blow does the same injury at every level, though at 2 a body that has lost a limb can fall differently. The pause menu still offers only 0 and 1, so 2 is set in the console.
 - Bursts of drops that land and leave marks, ground marks from a sheet of 16 shapes, stains on cars, walls, clothing and drivers, tyre prints through pools, spurting stumps, bleeding limbs, some movement after landing, and a body-hit sound.
+- Strikes also throw clots that leave large marks, a person held up on a car or barrier bleeds onto the road below, and pools spread fast at first. Stains on cars are larger at Full.
+- Flames fade out close to the camera, and the light of a fire dims, because it casts no shadow and would light the dashboard through the bodywork.
 - `VDS.GoreTest [quit]` shows the shapes, both levels, two people struck and two stains on the car, with pictures and frame times. It then times one view with gore off and full in turn, for the game thread, render thread and card.
 - Blood stains are a fixed set made before play and used again, and the cut ends of limbs are loaded beforehand, so a hit makes no material and loads nothing.
 - Sparks are fewer and thinner. A square hit throws 5 at most instead of up to 48, a fast slide up to 18, and metal that scrapes the road still throws the most. They fly along the way the metal slid, and stay hair-thin close to the camera.

@@ -979,7 +979,7 @@ void UVDSRagdollComponent::Update(float DeltaTime)
 			ApplyJointState();
 		}
 	}
-	UpdateBlood();
+	UpdateBlood(DeltaTime);
 	RecordBodyVelocities();
 
 	const FBodyInstance* Root = ProbeCount > 0 ? Body->GetBodyInstance(ProbeName[0]) : nullptr;
@@ -1005,7 +1005,7 @@ void UVDSRagdollComponent::Update(float DeltaTime)
 	}
 }
 
-void UVDSRagdollComponent::UpdateBlood()
+void UVDSRagdollComponent::UpdateBlood(float DeltaTime)
 {
 	if (ProbeCount == 0 || Injuries.MaxAis() < 2 || !UVDSInjurySubsystem::IsGoreEnabled())
 	{
@@ -1021,6 +1021,7 @@ void UVDSRagdollComponent::UpdateBlood()
 	const bool bOnGround = Pelvis.Z - GroundZ < 45.0;
 	const float Speed = static_cast<float>(Root->GetUnrealWorldVelocity().Size());
 	const FVector Mark(Pelvis.X, Pelvis.Y, GroundZ);
+	SlowSeconds = Speed < 30.0f ? SlowSeconds + DeltaTime : 0.0f;
 	if (bOnGround && Speed > 50.0f)
 	{
 		const double Dist = bHasSmearPos ? FVector::Dist(Mark, LastSmearPos) : 0.0;
@@ -1035,11 +1036,14 @@ void UVDSRagdollComponent::UpdateBlood()
 			LastSmearPos = Mark;
 		}
 	}
-	else if (bOnGround && Speed < 30.0f && !bPoolPlaced)
+	// One held up on a car or a barrier drips onto what is below.
+	else if (SlowSeconds > (bOnGround ? 0.0f : 0.3f) && PoolCount < MaxPools
+		&& (PoolCount == 0 || FVector::DistSquared2D(Pelvis, LastPoolPos) > FMath::Square(150.0)))
 	{
-		bPoolPlaced = true;
-		// Under the worst-hurt part.
-		FVector Under = Mark;
+		++PoolCount;
+		LastPoolPos = Pelvis;
+		// Under the worst-hurt part. The ground below is found when the pool is added.
+		FVector Under = Pelvis;
 		uint8 Worst = 0;
 		for (int32 i = 0; i < ProbeCount; ++i)
 		{
@@ -1048,9 +1052,10 @@ void UVDSRagdollComponent::UpdateBlood()
 			{
 				Worst = Ais;
 				const FVector Part = Body->GetBoneTransform(ProbeBone[i]).GetLocation();
-				Under = FVector(Part.X, Part.Y, GroundZ);
+				Under = Part;
 			}
 		}
+		if (bOnGround) Under.Z = GroundZ;
 		const float Scale = UVDSInjurySubsystem::CanSever() ? 1.4f : 1.0f;
 		Subsystem->AddBlood(Under, (15.0f + 12.0f * Injuries.MaxAis()) * Scale);
 	}
