@@ -30,7 +30,7 @@ Please check that every car is there and painted. [Say whether the cars have bee
 
 **Optional: the speed test**
 
-Double-click `Speed-Test.bat` and leave the PC alone. It should take four to five minutes. [Say where it has run to the end.] The game closes by itself and a folder opens. Send back the newest text file and the pictures with the same number in their names. They are in `VehicleDestructionSandbox\Saved\SpeedTest`, inside the `Pileup-Lab-DLSS` folder, and show which settings cost the most on your card.
+Double-click `Speed-Test.bat` and leave the PC alone. Allow ten to fifteen minutes. [Say where it has run to the end.] The game closes by itself and a folder opens. Send back the newest text file and the pictures with the same number in their names. They are in `VehicleDestructionSandbox\Saved\SpeedTest`, inside the `Pileup-Lab-DLSS` folder, and show which settings cost the most on your card.
 
 If it crashes partway, please send the text file anyway. It names the step it had reached.
 

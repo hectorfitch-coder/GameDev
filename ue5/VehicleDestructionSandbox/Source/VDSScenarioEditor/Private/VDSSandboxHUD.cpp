@@ -19,6 +19,8 @@
 #include "ShaderPipelineCache.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/App.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 namespace
 {
@@ -148,7 +150,8 @@ void AVDSSandboxHUD::DrawHUD()
 
 	// --- The marked vehicle: a pointer over it, or an arrow at the screen's edge ---
 	const AVDSDestructibleVehicle* Marked = bMode ? Challenge->GetMarkedVehicle() : nullptr;
-	if (PC && Marked && Challenge->GetRun().IsRunning() && !Challenge->GetRun().IsTargetWrecked())
+	static const bool bClean = FParse::Param(FCommandLine::Get(), TEXT("VDSModeBotClean")); // pictures for the title
+	if (PC && Marked && !bClean && Challenge->GetRun().IsRunning() && !Challenge->GetRun().IsTargetWrecked())
 	{
 		FTransform BodyTransform;
 		FVector BodyHalf;
