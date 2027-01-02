@@ -237,3 +237,7 @@ The owner approved publishing tested combined builds as pre-releases overnight, 
 ## 2027-01-01 — Midnight sky brightness
 
 - **The clear midnight sky is set to 0.0010.** At 0.0008 stars were hard to see; at 0.0013 auto exposure made the near road almost twice as bright as in the old look (41 against 22).
+
+## 2027-01-01 — Link to Microsoft's Visual C++ installer, don't ship it
+
+Its licence isn't settled, so the launchers check the version themselves and give Microsoft's link. `tools/dlss/LICENSING.md` says how to include it later.

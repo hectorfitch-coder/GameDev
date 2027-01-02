@@ -596,9 +596,9 @@ void SVDSPauseMenu::BuildCreditsRows()
 	AddText(EKind::Info, TEXT("Lettering"), TEXT("Barlow Condensed, copyright 2017 The Barlow Project Authors, SIL Open Font License 1.1"));
 	AddText(EKind::Header, TEXT("Epic Games and Fab"));
 	AddText(EKind::Info, TEXT("Unreal Engine"),
-		TEXT("Pileup Lab uses Unreal(R) Engine. Unreal(R) is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere. Unreal(R) Engine, Copyright 1998 - 2026, Epic Games, Inc. All rights reserved."));
+		TEXT("Pileup Lab uses Unreal\u00AE Engine. Unreal\u00AE is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere. Unreal\u00AE Engine, Copyright 1998 \u2013 2027, Epic Games, Inc. All rights reserved."));
 	AddText(EKind::Info, TEXT("City Sample Vehicles, Buildings and Crowd"), TEXT("Epic Games, Fab UE-Only licence"));
-	AddText(EKind::Info, TEXT("Anim Starter Pack, Substrate Materials"), TEXT("From Fab, used under Fab's licence"));
+	AddText(EKind::Info, TEXT("Anim Starter Pack"), TEXT("From Fab, used under Fab's licence"));
 	AddText(EKind::Info, TEXT("M1 road surface, barriers and wild grass"), TEXT("Quixel Megascans, from Fab, used under Fab's licence"));
 	AddText(EKind::Header, TEXT("Other licences"));
 	AddText(EKind::Info, TEXT("Poly Haven textures and plants"), TEXT("CC0 1.0 (public domain)"));

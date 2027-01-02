@@ -512,3 +512,18 @@
 - **Layout check:** 21 of 21 pass with `vds.UKMotorway` at 1 and at 0.
 - **Speed, one run each, average (worst) ms a frame and draw calls:** 30 cars standing: M1 19.0 (29), 1312 calls; older city road 44.7 (75), 1974. Crash into them: M1 26.9 (174), 1529; city road 33.4 (158), 1933. About a minute of Rush Hour at the T-junction with the `human` test driver, seed 3: M1 29.5 (215), 823; city road 29.9 (349), 1014. The crashes and drives don't play out the same each time.
 - **Correction to the first run:** its "Low" speed figures were not at Low. View distance, global illumination, reflections, textures, effects and shading were at Medium, and foliage at its highest, from a settings file that uncooked projects share. See [handover.md](handover.md).
+
+## 2027-01-01 (Launchers check the Visual C++ version; not packaged yet)
+
+- `dlss-suv-test-5` did not start on a fresh Windows PC with an RTX card: it needs the Microsoft Visual C++ Redistributable 14.50.35719 or later. Version 14.44 was too old and 14.52 worked.
+- `Play-Pileup-Lab-DLSS.bat` now checks the version first. If it is missing or older, it says what is needed, what it found and where to get it, then waits for a key. The Safe launcher and `Speed-Test.bat` use the same check. If the version can't be read, it warns and starts the game.
+- `Test-VcCheck.ps1` tries the check on made-up versions. Microsoft's installer is not in the package, because its licence isn't settled.
+- `tools/dlss/RELEASE-NOTES-TEMPLATE.md` holds the lasting parts of the release notes.
+- The `dlss-suv-test-5` release page now gives the requirement and Microsoft's link. Its files are unchanged.
+
+## 2027-01-01 (Terms for players; not packaged yet)
+
+- `PLAYER-TERMS.txt` goes in the top folder of the DLSS download. `Build-DLSS.ps1` stops if it is missing. The release notes template refers to it.
+- The Unreal Engine credit uses Epic's exact wording with the year 2027, in the game and in `THIRD-PARTY-NOTICES.txt`. The credits no longer list Substrate Materials, which the game does not contain. The game needs compiling for this.
+- The DLSS build gets a start-up picture with the game's name, NVIDIA's logo and a short notice. `tools/dlss/Make-Splash.ps1` draws it during packaging, which stops if it is missing.
+- `docs/dependencies-and-licenses.md` lists the MetaHuman parts.

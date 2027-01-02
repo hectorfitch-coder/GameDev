@@ -9,8 +9,8 @@ DLSS5ForUE5 (parts, modified)
 Copyright (c) 2026 Praveen Kumar. MIT licence (DLSS5ForUE5-MIT-LICENSE.txt).
 
 Unreal Engine
-Pileup Lab uses Unreal(R) Engine. Unreal(R) is a trademark or registered trademark of Epic Games, Inc.
-in the United States of America and elsewhere. Unreal(R) Engine, Copyright 1998 - 2026, Epic Games, Inc.
+Pileup Lab uses Unreal® Engine. Unreal® is a trademark or registered trademark of Epic Games, Inc.
+in the United States of America and elsewhere. Unreal® Engine, Copyright 1998 – 2027, Epic Games, Inc.
 All rights reserved.
 
 Terms for the NVIDIA files

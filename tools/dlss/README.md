@@ -18,6 +18,9 @@ If cars are missing or look wrong, start `Play-Pileup-Lab-DLSS-Safe.bat` instead
 In game: **F8** switches DLSS, frame generation and Reflex together; **F10** asks for Neural Rendering.
 The top-left card says what is really on, or why not. `-slno` on the command line turns Streamline off.
 
+Needs the Microsoft Visual C++ Redistributable (x64) 14.50.35719 or later: https://aka.ms/vc14/vc_redist.x64.exe. The launchers
+check this and say what to do if it is missing or older. They install nothing. `tools\build-check\Test-VcCheck.ps1` tests the check.
+
 Needs Windows 10 20H1 or later, NVIDIA driver 536.99 or later, and hardware GPU scheduling on for frame
 generation (which also needs the window to have focus).
 
@@ -25,4 +28,4 @@ generation (which also needs the window to have focus).
 feature name and parameters. The HUD says it is waiting for NVIDIA's release. Do not add a
 `nvngx_dlssnr.dll` from anywhere else.
 
-Licence and shipping rules: `LICENSING.md`.
+Licence and shipping rules: `LICENSING.md`. Start release notes from `RELEASE-NOTES-TEMPLATE.md`.

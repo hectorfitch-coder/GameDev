@@ -34,6 +34,10 @@ foreach ($Name in 'Noon', 'GoldenHour', 'Afterglow', 'Dusk', 'Midnight', 'Overca
     if (-not (Test-Path -LiteralPath $Sky)) { throw "Photographed skies missing: $Sky. Run tools\assets\look\build_look_assets.py, or copy Content\Skies from a checkout that has it." }
 }
 
+# The terms for players go in the top folder of the download, next to the launchers.
+$Terms = Join-Path $PSScriptRoot 'PLAYER-TERMS.txt'
+if (-not (Test-Path -LiteralPath $Terms)) { throw "The player terms are missing: $Terms." }
+
 $Plugins = 'DLSS', 'StreamlineCore', 'StreamlineDLSSG', 'StreamlineReflex', 'StreamlineNGXCommon', 'VDSNeuralRendering'
 $Final = Join-Path $Root "dist\$OutputName"
 $Archive = "$Final.partial" # gets its real name as the last step, so a failed build never looks finished
@@ -94,6 +98,10 @@ Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') $Licences -Force
 Copy-Item (Join-Path $NeuralPlugin 'LICENSE') (Join-Path $Licences 'DLSS5ForUE5-MIT-LICENSE.txt') -Force
 Copy-Item (Join-Path $NeuralPlugin 'NOTICE.md') (Join-Path $Licences 'DLSS5ForUE5-NOTICE.md') -Force
 
+$PackedTerms = Join-Path $Exe.DirectoryName 'PLAYER-TERMS.txt'
+Copy-Item -LiteralPath $Terms $PackedTerms -Force
+if (-not (Test-Path -LiteralPath $PackedTerms) -or (Get-Item -LiteralPath $PackedTerms).Length -eq 0) { throw "The player terms are not in the package: $PackedTerms." }
+
 $Paks = Get-ChildItem -LiteralPath $Archive -Recurse -Directory -Filter 'Paks' |
     Where-Object { $_.Parent.Parent.Name -eq 'VehicleDestructionSandbox' } | Select-Object -First 1
 if (-not $Paks) { throw "Packaged Content\Paks not found under $Archive." }
@@ -101,6 +109,11 @@ $LogoDir = Join-Path $Paks.Parent.FullName 'NVIDIA'
 New-Item -ItemType Directory -Force $LogoDir | Out-Null
 Copy-Item -LiteralPath $Logo $LogoDir -Force
 if (-not (Test-Path -LiteralPath (Join-Path $LogoDir 'nvidia_logo.png'))) { throw "NVIDIA logo was not staged into $LogoDir." }
+
+# The start-up picture. It holds NVIDIA's logo, so it is made here from that file and is not in Git or in the normal build.
+$Splash = Join-Path $Paks.Parent.FullName 'Splash\Splash.bmp'
+& (Join-Path $PSScriptRoot 'Make-Splash.ps1') -Logo $Logo -Out $Splash
+if (-not (Test-Path -LiteralPath $Splash) -or (Get-Item -LiteralPath $Splash).Length -lt 2MB) { throw "The start-up picture is not in the package: $Splash." }
 
 # The launchers and the speed test go next to the exe, so a copy of that folder starts on another PC.
 Copy-Item (Join-Path $Root 'Play-Pileup-Lab-DLSS.bat'), (Join-Path $Root 'Play-Pileup-Lab-DLSS-Safe.bat'), (Join-Path $Root 'Speed-Test.bat') $Exe.DirectoryName -Force
