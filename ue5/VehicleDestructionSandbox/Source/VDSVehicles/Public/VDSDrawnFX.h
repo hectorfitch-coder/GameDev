@@ -50,6 +50,9 @@ private:
 	struct FWreck
 	{
 		FVector StruckAt = FVector::ZeroVector;
+		FVector MarkedAt = FVector::ZeroVector;
+		/** The car's id, still needed to rub its outline out once the car is gone. */
+		uint32 Id = 0;
 		float StillSeconds = 0.0f;
 		bool bMarked = false;
 	};

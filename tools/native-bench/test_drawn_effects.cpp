@@ -76,6 +76,23 @@ int main()
 	Check(Build(VDS::DrawnEffects(), CrashStyle::ChalkAndTape, 5).empty(), "Chalk leaves the smoke realistic");
 	Check(!Build(VDS::DrawnEffects(), CrashStyle::Marker, 5).empty(), "Marker draws the smoke");
 
+	std::vector<VDS::DrawnPuff> Engine(1);
+	Engine[0].Place = View().Place + View().Forward * 120.0f;
+	Engine[0].RadiusCm = 60.0f;
+	Engine[0].Age = 0.4f;
+	Engine[0].bFlame = true;
+	std::vector<VDS::DrawnQuad> Burning;
+	VDS::DrawnEffects().Build(CrashStyle::Marker, View(), Engine, {}, Burning);
+	Check(!Burning.empty(), "A burning engine shows from the driver's seat");
+
+	VDS::DrawnEffects Repeated;
+	Repeated.AddImpact({}, 20.0f);
+	Repeated.Update(0.4f);
+	const std::size_t One = Build(Repeated, CrashStyle::SprayPaint).size();
+	Repeated.AddImpact({}, 20.0f);
+	Repeated.Update(0.4f);
+	Check(Build(Repeated, CrashStyle::SprayPaint).size() <= One, "A second hit in the same place takes the number over");
+
 	const VDS::DrawnEffects None;
 	Check(Build(None, CrashStyle::SprayPaint, 0, 5).size() == 5 && Build(None, CrashStyle::SprayPaint, 0, 400).size() <= 60, "A few sparks are all drawn, and a shower is thinned");
 

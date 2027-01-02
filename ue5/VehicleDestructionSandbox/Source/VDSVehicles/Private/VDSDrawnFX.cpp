@@ -20,6 +20,8 @@ namespace
 	/** Wrecks creep for seconds before they stop. Marked below the first speed, and rubbed out above the second. */
 	constexpr float OutlineStillCmS = 60.0f;
 	constexpr float OutlineMovedCmS = 120.0f;
+	/** A wreck that has crept this far is marked afresh. */
+	constexpr double OutlineFollowCm = 50.0;
 	constexpr double OutlineRangeCm = 12000.0;
 	constexpr double OutlineRoomCm = 35.0;
 	/** Each takes four traces, so a pile-up that comes to rest at once is marked over several checks. */
@@ -127,19 +129,24 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 
 	for (auto It = Wrecks.CreateIterator(); It; ++It)
 	{
-		if (!It.Key().IsValid()) It.RemoveCurrent();
+		const AVDSDestructibleVehicle* Car = It.Key().Get();
+		// The player's own car is marked as struck after a light touch, and then drives on.
+		if (Car && Car->bAIControlled) continue;
+		Effects.RemoveOutline(It.Value().Id);
+		It.RemoveCurrent();
 	}
 	int32 Traced = 0;
 	for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
 	{
 		// The ones that were hit and no longer drive.
-		if (!It->bYieldedToPhysics) continue;
+		if (!It->bYieldedToPhysics || !It->bAIControlled) continue;
 		const FVector Place = It->GetActorLocation();
 		FWreck* Wreck = Wrecks.Find(*It);
 		if (!Wreck)
 		{
 			Wreck = &Wrecks.Add(*It);
 			Wreck->StruckAt = Place;
+			Wreck->Id = It->GetUniqueID();
 		}
 		if (It->GetVelocity().SizeSquared() > FMath::Square(Wreck->bMarked ? OutlineMovedCmS : OutlineStillCmS))
 		{
@@ -152,15 +159,21 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 			continue;
 		}
 		Wreck->StillSeconds += Waited;
-		if (Wreck->bMarked || Wreck->StillSeconds < OutlineStillSeconds || FVector::DistSquared(Place, Eye) > FMath::Square(OutlineRangeCm)) continue;
+		const bool bWhereMarked = Wreck->bMarked && FVector::DistSquared(Place, Wreck->MarkedAt) < FMath::Square(OutlineFollowCm);
+		if (bWhereMarked || Wreck->StillSeconds < OutlineStillSeconds || FVector::DistSquared(Place, Eye) > FMath::Square(OutlineRangeCm)) continue;
 		if (Traced >= OutlinesPerCheck) continue;
 		++Traced;
 		// Marked even without ground, so that it isn't traced again and again.
 		Wreck->bMarked = true;
+		Wreck->MarkedAt = Place;
 		VDS::Vec3 Corners[4];
 		if (FindCorners(**It, Corners))
 		{
 			Effects.OutlineWreck(It->GetUniqueID(), Corners, static_cast<float>(FVector::Dist2D(Place, Wreck->StruckAt) * 0.01));
+		}
+		else
+		{
+			Effects.RemoveOutline(Wreck->Id);
 		}
 	}
 }

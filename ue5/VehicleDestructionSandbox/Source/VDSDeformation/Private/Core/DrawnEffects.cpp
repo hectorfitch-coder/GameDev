@@ -209,6 +209,14 @@ namespace VDS
 				return;
 			}
 		}
+		if (!Label.empty())
+		{
+			// Only the newest number, as two in one place can't be read.
+			for (Burst& Old : Bursts)
+			{
+				if (LengthSq(Old.Place - Place) < 350.0f * 350.0f) Old.Label.clear();
+			}
+		}
 		if (static_cast<int>(Bursts.size()) >= MaxBursts) Bursts.erase(Bursts.begin());
 		Burst New;
 		New.Place = Place;
@@ -311,7 +319,10 @@ namespace VDS
 					// Flat ink can't fade through grey without looking like smoke: it shrinks away instead.
 					const float Shrink = Puff.Age < 0.65f ? 1.0f : std::sqrt(std::max(0.0f, (1.0f - Puff.Age) / 0.35f));
 					const float Full = Puff.RadiusCm * (Puff.bFlame ? 0.75f : 0.62f) * Shrink * std::min(1.0f, 0.35f + Puff.Age * 9.0f);
-					const float Radius = Full * NearSize(Length(Puff.Place - View.Place) - Full);
+					const float Distance = Length(Puff.Place - View.Place);
+					// A burning engine is only a metre or so from the driver: its flames stay, at a size that leaves the road in view.
+					const float Radius = Puff.bFlame ? std::min(Full, 0.12f * Distance)
+						: std::max(Full * NearSize(Distance - Full), std::min(Full, 0.04f * Distance));
 					if (Radius < 2.0f || Puff.Alpha < 0.04f) continue;
 					const float Alpha = Clamp(Puff.Alpha * 8.0f, 0.0f, 1.0f) * (bSpray ? 0.9f : 1.0f);
 					const float Edge = Clamp(3.5f * Draw.PixelAt(Puff.Place), 1.5f, 0.3f * Radius + 2.0f);
@@ -354,8 +365,8 @@ namespace VDS
 		{
 			const float Distance = std::max(1.0f, Length(Each.Place - View.Place));
 			const float Radius = std::min(Each.RadiusCm, 0.35f * Distance); // never the whole picture
-			const Vec3 Lifted = Each.Place + Vec3{ 0.0f, 0.0f, 0.35f * Radius };
-			const float Share = Clamp(1.0f - 1.5f * Radius / Distance, 0.5f, 1.0f);
+			const Vec3 Lifted = Each.Place + Vec3{ 0.0f, 0.0f, 0.6f * Radius };
+			const float Share = Clamp(1.0f - Radius / Distance, 0.5f, 1.0f);
 			return Front{ View.Place + (Lifted - View.Place) * Share, Radius * Share };
 		};
 
@@ -380,7 +391,7 @@ namespace VDS
 					// Over the ground, where the lower half of a ball would be.
 					const Vec3 Way = View.Right * std::cos(Angle) + View.Up * (0.25f + 0.75f * std::fabs(std::sin(Angle)));
 					// They burn out and go one after another.
-					const float Own = Clamp(T * (0.85f + 0.5f * Pick(Each.Seed, 110 + i)), 0.0f, 1.0f);
+					const float Own = Clamp(T * (1.0f + 0.5f * Pick(Each.Seed, 110 + i)), 0.0f, 1.0f);
 					const float Size = Each.RadiusCm * (0.30f + 0.16f * Pick(Each.Seed, 130 + i)) * std::min(1.0f, 0.4f + 8.0f * T)
 						* (Own < 0.6f ? 1.0f : std::sqrt((1.0f - Own) / 0.4f));
 					if (Size < 4.0f) continue;
@@ -484,7 +495,11 @@ namespace VDS
 			const float Alpha = Clamp((1.0f - T) * 4.0f, 0.0f, 1.0f);
 			const Vec3 Right = (View.Right * 0.985f + View.Up * 0.17f) * Unit;
 			const Vec3 Up = (View.Up * 0.985f - View.Right * 0.17f) * Unit;
-			const Vec3 Place = Each.Place + View.Up * (Each.RadiusCm * 1.55f + 45.0f * Pixel);
+			Vec3 Place = Each.Place + View.Up * (Each.RadiusCm * 1.55f + 45.0f * Pixel);
+			// Kept under the top edge of a 1080-line picture.
+			const Vec3 Seen = Place - View.Place;
+			const float Highest = 0.85f * 540.0f * View.PixelPerCm * Dot(Seen, View.Forward) - 2.5f * Unit;
+			Place = Place - View.Up * std::max(0.0f, Dot(Seen, View.Up) - Highest);
 			// Dark under light, so that it reads over sky, smoke and sparks alike.
 			Write(Draw, Each.Label, Place, Right, Up, 1.6f * Unit, bSpray ? Plum : Black, Alpha, Each.Seed, false);
 			Write(Draw, Each.Label, Place, Right, Up, 0.7f * Unit, bSpray ? Lime : Yellow, Alpha, Each.Seed, false);
