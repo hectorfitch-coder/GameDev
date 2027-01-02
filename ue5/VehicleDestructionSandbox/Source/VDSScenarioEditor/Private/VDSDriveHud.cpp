@@ -426,8 +426,12 @@ void SVDSDriveHud::Update(const AVDSSandboxPlayerController* PC, UWorld* World, 
 	UpdateRun(bRun ? Challenge : nullptr, Arena, DeltaSeconds);
 	UpdateBanner();
 	UpdateFeed();
+	AVDSDestructibleVehicle* Car = Arena ? Arena->GetPlayerVehicle() : nullptr;
+	// A car at rest on its side or roof stays there: 1.5 s, so that one still rolling isn't meant.
+	const bool bTipped = Car && Car->GetActorUpVector().Z < 0.5 && Car->GetSpeedKmh() < 5.0f;
+	TippedFor = bTipped ? TippedFor + DeltaSeconds : 0.0f;
 	UpdatePrompt(PC, bRun ? Challenge : nullptr);
-	UpdateCar(Arena ? Arena->GetPlayerVehicle() : nullptr);
+	UpdateCar(Car);
 	UpdateExtras(PC, World, Arena, !bMode, DeltaSeconds);
 }
 
@@ -614,7 +618,7 @@ void SVDSDriveHud::UpdatePrompt(const AVDSSandboxPlayerController* PC, const UVD
 	}
 
 	int32 Prompt = 0; // 1 blast, 2 fresh car
-	int32 Hint = 0;   // 1 spectator, 2 nothing scores
+	int32 Hint = 0;   // 1 spectator, 2 nothing scores, 3 car on its side in a run, 4 the same in Free Drive
 	if (PC && PC->bInSpectatorMode) Hint = 1;
 	if (Challenge)
 	{
@@ -626,8 +630,11 @@ void SVDSDriveHud::UpdatePrompt(const AVDSSandboxPlayerController* PC, const UVD
 			else if (Run.CanTakeFreshCar()) Prompt = 2;
 			// Said beside the prompt too: a blast or a fresh car is there to start the scoring again.
 			if (Hint == 0 && Spec.ChainSeconds > 0.0f && (Run.IsInvolved() || Prompt != 0) && !Run.IsChainLive()) Hint = 2;
+			// Rush Hour has its fresh car for this.
+			if (Hint == 0 && Spec.ChainSeconds <= 0.0f && TippedFor >= 1.5f) Hint = 3;
 		}
 	}
+	else if (Hint == 0 && TippedFor >= 1.5f) Hint = 4;
 
 	Show(PromptPanel, Prompt != 0);
 	if (Prompt != 0)
@@ -636,9 +643,13 @@ void SVDSDriveHud::UpdatePrompt(const AVDSSandboxPlayerController* PC, const UVD
 		if (Changed(PromptKey, Prompt)) Say(PromptText, Prompt == 1 ? TEXT("BLAST READY") : TEXT("FRESH CAR"));
 	}
 	Show(HintPanel, Hint != 0);
-	if (Hint != 0 && Changed(HintKey, Hint))
+	if (Hint != 0 && Changed(HintKey, Hint * 10 + Device))
 	{
-		Say(HintText, Hint == 1 ? TEXT("Looking around  |  Esc: menu, then Back to the car") : TEXT("Not scoring: hit another vehicle"));
+		const TCHAR* const KeyLines[] = { TEXT("Looking around  |  Esc: menu, then Back to the car"), TEXT("Not scoring: hit another vehicle"),
+			TEXT("Car stuck, but other crashes still count  |  R: drive again"), TEXT("Car stuck  |  R: drive again") };
+		const TCHAR* const PadLines[] = { TEXT("Looking around  |  Start: menu, then Back to the car"), KeyLines[1],
+			TEXT("Car stuck, but other crashes still count  |  Start: menu, to drive again"), TEXT("Car stuck  |  Start: menu, to drive again") };
+		Say(HintText, (Device == 2 ? PadLines : KeyLines)[Hint - 1]);
 	}
 }
 

@@ -99,7 +99,7 @@ game is paused behind it, except in Build. `SVDSPauseMenu` stays for Graphics, C
 
 ## Keys
 
-Driving keeps: steer, accelerate, brake, handbrake, nitro, blast or fresh car (B, X on a pad), look around, camera (C, Y on a pad), pause (Esc, P, Start) and restart (R).
+Driving keeps: steer, accelerate, brake, handbrake, nitro, blast or fresh car (B, X on a pad), look around, camera (C, Y on a pad), pause (Esc, P, Start) and restart (R). A car left on its side or roof for 1.5 s brings up a line that says how to start again, except in Rush Hour, which offers a fresh car.
 Every other key that changed a setting is gone; the same choice is in a menu. F8 and F10 stay for DLSS, as they are in the published notes.
 
 - **Pad:** the right stick looks around. In Build the left stick moves the pointer, A places, X takes away, the shoulder buttons turn the piece, and the D-pad moves along the tray.

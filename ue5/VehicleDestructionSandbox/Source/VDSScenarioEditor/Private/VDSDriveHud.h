@@ -122,6 +122,7 @@ private:
 	float BarShown[BarCount] = { -1.0f, -1.0f, -1.0f, -1.0f };
 	float ChainShown = -1.0f;
 
+	float TippedFor = 0.0f; // how long the car has lain on its side or roof
 	int32 Device = 0; // last used: 0 not known, 1 keyboard, 2 gamepad
 	float SlowWait = 0.0f;
 	float FpsSeconds = 0.0f;
