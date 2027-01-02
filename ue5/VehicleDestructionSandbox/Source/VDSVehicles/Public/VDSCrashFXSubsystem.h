@@ -48,7 +48,25 @@ enum class EVDSSound : uint8
 	SteamHiss,
 	HotMetal,
 	HornStuck,
+	BodyHit,
 	Count
+};
+
+/** What a mark of blood on the road is, which picks its shape from the blood sheet. */
+/** On the colliders under the footways, which are wider than what is drawn. */
+inline const TCHAR* const VDSFootwayTag = TEXT("VDSFootway");
+
+enum class EVDSBloodMark : uint8
+{
+	/** Round, and grows. */
+	Pool,
+	Splat,
+	/** Longer the way it was thrown, from Start towards End. */
+	Thrown,
+	/** From Start to End. */
+	Smear,
+	/** A smear left by a wheel. */
+	TyrePrint,
 };
 
 /** Interface sounds, /Game/Audio/UI_<Name>. */
@@ -62,6 +80,13 @@ enum class EVDSUICue : uint8
 	ResultSilver,
 	ResultGold,
 	ResultPlatinum,
+	MenuMove,
+	MenuSelect,
+	MenuBack,
+	/** Plays often, so it is quiet. */
+	ScoreTick,
+	MedalLand,
+	AimWon,
 	Count
 };
 
@@ -132,9 +157,18 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
 	TArray<TObjectPtr<UPointLightComponent>> Lights;
 
-	/** A pool when Start equals End, otherwise a smear between them. Kept apart from puddles so cars do not skid on it. */
-	void AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm);
+	/** Blood on the ground under Start. Kept apart from puddles so cars do not skid on it. Cell -1 picks one. */
+	void AddBloodMark(EVDSBloodMark Kind, const FVector& Start, const FVector& End, float RadiusCm, float Alpha = 1.0f, int32 Cell = -1);
+	/** A drop in the air. Left out when there are enough, so that it never pushes anything else out. */
+	void AddBloodDrop(const FVector& Pos, const FVector& Vel, float SizeCm, float GroundZ);
+	/** Drops, marks and mist. */
 	void ClearBlood();
+	/** The middles of the pools that a tyre picks blood up from, each with its radius in W. */
+	void GetBloodPools(TArray<FVector4>& Out) const;
+	int32 GetBloodDropCount() const { return BloodDrops.Num(); }
+	int32 GetBloodMarkCount() const { return BloodMarks.Num() + TyrePrints.Num(); }
+	/** Draws the materials unseen again, as one has been loaded since. */
+	void RestartWarmup();
 
 	void AddSpark(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float Lifetime, float GroundZ = 0.0f);
 	void AddBit(const FVector& Pos, const FVector& Vel, const FLinearColor& Color, float SizeCm, float GroundZ);
@@ -156,7 +190,7 @@ public:
 	/** What stays after an explosion: a column of smoke, and on the ground a scorch mark and small fires. */
 	void AddAftermath(const FVector& Centre, float RadiusCm, bool bOnGround);
 	/** The static scenery below a point whose surface faces Normal. */
-	bool FindGround(const FVector& Pos, const FVector& Normal, FHitResult& OutHit) const;
+	bool FindGround(const FVector& Pos, const FVector& Normal, FHitResult& OutHit, bool bBlood = false) const;
 	/** Whether the ground goes on for 60 cm to every side, so that a mark there would not hang over an edge. */
 	bool IsOpenGround(const FHitResult& Ground) const;
 	/** The ground below a burst and at four points round it. Returns how many were filled in, 1 or 5. */
@@ -229,10 +263,16 @@ private:
 	struct FBloodMark
 	{
 		FVector Center = FVector::ZeroVector;
-		FVector2D Along = FVector2D(1.0f, 0.0f);
+		FVector Normal = FVector::UpVector;
+		/** In the ground's plane. */
+		FVector Along = FVector::ForwardVector;
 		float HalfLengthExtraCm = 0.0f;
 		float CurrentRadiusCm = 6.0f;
 		float MaxRadiusCm = 20.0f;
+		float Alpha = 1.0f;
+		int32 Cell = 0;
+		EVDSBloodMark Kind = EVDSBloodMark::Splat;
+		bool bMirror = false;
 	};
 
 	struct FFireParticle
@@ -313,6 +353,8 @@ private:
 		bool bGlass = false;
 		/** Glass that catches the light as it tumbles. */
 		bool bGlint = false;
+		/** A drop of blood, which is drawn along its flight and does not bounce. */
+		bool bBlood = false;
 	};
 
 	struct FLoopReport
@@ -354,6 +396,8 @@ private:
 	void RebuildPuddlesMesh();
 	void RebuildFireMesh();
 	void RebuildBloodMesh();
+	/** Flies the drops of blood, and leaves a mark where some of them land. */
+	void UpdateBloodDrops(float Dt);
 	void RebuildBitsMesh();
 	/** Moves what has lain still for half a second to the litter, four times a second at most. */
 	void SettleLitter(float Dt);
@@ -373,7 +417,11 @@ private:
 	 */
 	void UpdateWarmup();
 
-	static constexpr int32 MaxBloodMarks = 120;
+	static constexpr int32 MaxBloodMarks = 256;
+	static constexpr int32 MaxTyrePrints = 96;
+	static constexpr int32 MaxBloodDrops = 220;
+	/** Traces a frame for the ground under new marks. */
+	static constexpr int32 MaxBloodTraces = 8;
 
 	static constexpr int32 MaxSparks = 600;
 	static constexpr int32 MaxSmoke = 200;
@@ -408,6 +456,13 @@ private:
 	TArray<FFluidPuddle> Puddles;
 	TArray<FFireParticle> Fire;
 	TArray<FBloodMark> BloodMarks;
+	TArray<FBloodMark> TyrePrints;
+	int32 TyrePrintWriteIndex = 0;
+	/** Apart from Bits, so that blood is never in the litter and never takes a fragment's place. */
+	TArray<FBitParticle> BloodDrops;
+	uint64 BloodTraceFrame = 0;
+	int32 BloodTraces = 0;
+	int32 BloodLandings = 0;
 	TArray<FBitParticle> Bits;
 	TArray<FBitParticle> Litter[LitterBlocks];
 	int32 LitterQuads[LitterBlocks] = {};
@@ -522,6 +577,10 @@ public:
 
 	/** The first static scenery from Start to End that cars run on. The boxes that only people walk on don't count. */
 	static bool TraceScenery(const UWorld& World, const FVector& Start, const FVector& End, FHitResult& OutHit);
+	/** As TraceScenery, and also what only people stand on: footways and bridge decks, where they are drawn. */
+	bool TraceBlood(const FVector& Start, const FVector& End, FHitResult& OutHit) const;
+	/** Where the near footway is not drawn, for a side or slip road. Equal ends for none. */
+	void SetFootwayGap(double MinX, double MaxX) { FootwayGapMinX = MinX; FootwayGapMaxX = MaxX; }
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
 	void SpawnSparkBurst(
@@ -630,8 +689,29 @@ public:
 	USoundBase* PickSound(EVDSSound Kind);
 	USoundAttenuation* GetLoopAttenuation() const { return LoopAttenuation; }
 
-	void AddBloodMark(const FVector& Start, const FVector& End, float RadiusCm);
+	/** Drops thrown along Dir from a wound, and a red mist. Amount01 is how bad. */
+	void SpawnBloodBurst(const FVector& Pos, const FVector& Dir, const FVector& BaseVel, float Amount01, float SpeedScale = 1.0f);
+	/** One drop falling from something bleeding. */
+	void SpawnBloodDrip(const FVector& Pos, const FVector& Vel, float GroundZ);
+	void AddBloodMark(EVDSBloodMark Kind, const FVector& Start, const FVector& End, float RadiusCm, float Alpha = 1.0f, int32 Cell = -1);
 	void ClearBlood();
+	/** Drops in the air and marks on the ground, for the gore test. */
+	void GetBloodCounts(int32& OutDrops, int32& OutMarks) const;
+	void GetBloodPools(TArray<FVector4>& Out) const;
+
+	/** Loads the blood materials, the first time gore is on. Off never loads them. */
+	void EnsureBloodLoaded();
+	UMaterialInterface* GetBloodMarkMaterial() const { return BloodMarkMat; }
+	/** The decal for blood on cars, walls and people. Null if none is installed. */
+	UMaterialInterface* GetBloodStainMaterial() { EnsureBloodLoaded(); return BloodStainMat; }
+	UMaterialInterface* GetLoadedBloodStainMaterial() const { return BloodStainMat; }
+	/** VDS.FXScale, held to its range. */
+	static float EffectsScale();
+	/** VDS.FXTest or VDS.GoreTest is under way. */
+	static bool IsTestRunning();
+
+	/** A body struck, by a car or by what it lands on. */
+	void PlayBodyHit(const FVector& WorldPos, float SpeedMps);
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
 	void ClearAllFX();
@@ -669,6 +749,8 @@ private:
 	bool GetView(FVector& OutLocation, FVector& OutForward) const;
 	/** The share of a burst or puff to make here: see VDS::EffectShare. */
 	float ShareAt(const FVector& WorldPos) const;
+	double FootwayGapMinX = 0.0;
+	double FootwayGapMaxX = 0.0;
 	/** The sparks of one burst, already thinned to Spawned, over ground at this height. */
 	void EmitSparks(AVDSCrashFXActor& Actor, const FVector& WorldPos, const FVector& Norm, const FVector& BaseVel, int32 Count,
 		int32 Spawned, float SpeedScale, float GroundZ);
@@ -726,6 +808,14 @@ private:
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> VertexColorPBRMat;
 
+	/** M_VDS_BloodMark. Null leaves the marks to the puddle material. */
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> BloodMarkMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> BloodStainMat;
+
+	bool bBloodLoaded = false;
 	bool bAudioLoaded = false;
 	bool bAssetsPreloaded = false;
 	VDS::VoiceBudget CrashBudget;

@@ -1,5 +1,6 @@
 """Runs import_crash_fx.py against a fake `unreal` module that records calls. Plain asserts."""
 
+import json
 import os
 import runpy
 import sys
@@ -36,12 +37,17 @@ class Obj:
 class Fake:
     """Faults: refuse(source, out, target, pin) -> bool, and sets of asset paths for import and save."""
 
-    def __init__(self, refuse=None, no_import=(), no_save=(), existing=()):
+    def __init__(self, refuse=None, no_import=(), no_save=(), existing=(), decal_outputs=("", "RGB", "A")):
         self.refuse = refuse or (lambda *a: False)
+        # DecalColor alone refuses an output name it does not have.
+        self.decal_outputs = set(decal_outputs)
         self.no_import, self.no_save = set(no_import), set(no_save)
         self.assets = {p: Obj("Old", p) for p in existing}
-        self.saved, self.errors, self.links, self.reset = [], [], [], []
+        self.saved, self.errors, self.links, self.reset, self.logged = [], [], [], [], []
         self.module = self._module()
+
+    def unknown(self, source, out):
+        return source.kind == "DecalColor" and out not in self.decal_outputs
 
     def _module(self):
         fake = self
@@ -75,14 +81,14 @@ class Fake:
 
             @staticmethod
             def connect_material_expressions(source, out, target, pin):
-                if fake.refuse(source, out, target, pin):
+                if fake.unknown(source, out) or fake.refuse(source, out, target, pin):
                     return False
                 fake.links.append((source, out, target, pin))
                 return True
 
             @staticmethod
             def connect_material_property(source, out, prop):
-                if fake.refuse(source, out, None, prop):
+                if fake.unknown(source, out) or fake.refuse(source, out, None, prop):
                     return False
                 fake.links.append((source, out, None, prop))
                 return True
@@ -106,7 +112,7 @@ class Fake:
         m.AssetImportTask = Task
         m.MaterialEditingLibrary, m.EditorAssetLibrary = MatLib, EditorLib
         m.load_asset = lambda p: fake.assets.get(p)
-        m.log = m.log_warning = lambda s: None
+        m.log = m.log_warning = fake.logged.append
         m.log_error = fake.errors.append
         m.LinearColor = lambda *a: a
         m.Material, m.MaterialFactoryNew = "Material", lambda: None
@@ -160,9 +166,9 @@ def value(links, node, pin, inputs):
         return tuple(props["constant"][:3])
     if kind == "TextureCoordinate":
         return inputs["uv"][props["coordinate_index"]]
-    if kind in ("TextureSample", "VertexColor"):
-        colour = inputs["sheet" if kind == "TextureSample" else "vertex"]
-        return colour[3:] if pin == "A" else colour[:3]
+    if kind in ("TextureSample", "VertexColor", "DecalColor"):
+        colour = inputs[{"TextureSample": "sheet", "VertexColor": "vertex", "DecalColor": "decal"}[kind]]
+        return colour[3:] if pin in ("A", "Alpha", "a") else colour[:3]
     if kind == "ComponentMask":
         return tuple(v for v, name in zip(of("", "Input"), "rgb") if props[name])
     if kind == "LinearInterpolate":
@@ -244,10 +250,73 @@ def check_looks(links, materials):
             assert close(found, (0.7 * smoothstep((inside - 0.6 * (1.0 - sheet_alpha)) / 0.35),)), (u, v, sheet_alpha, found)
 
 
+def check_blood(links, mark, stain):
+    """The blood materials: colour and opacity by thickness, and the cell that a decal's colour picks."""
+    thin, thick = (0.14, 0.006, 0.004), (0.030, 0.001, 0.001)
+    assert result(links, mark, "MP_ROUGHNESS", {}) == (0.16,) and result(links, mark, "MP_SPECULAR", {}) == (0.5,)
+    assert result(links, stain, "MP_ROUGHNESS", {}) == (0.25,)
+    for t in (0.0, 0.08, 0.2, 0.5, 0.75, 1.0):
+        inputs = dict(sheet=(t, t, t, t), vertex=(1.0, 1.0, 1.0, 0.8), decal=(0.5, 0.75, 0.0, 0.8),
+                      uv={0: (0.25, 0.5)})
+        colour = tuple(a + (b - a) * t for a, b in zip(thin, thick))
+        opacity = (smoothstep((t - 0.08) / 0.42) * 0.8 * 0.95,)
+        for material in (mark, stain):
+            assert close(result(links, material, "MP_BASE_COLOR", inputs), colour), (material, t)
+            assert close(result(links, material, "MP_OPACITY", inputs), opacity), (material, t)
+    for material, wanted in ((mark, (0.25, 0.5)), (stain, (0.5625, 0.875))):
+        (source, out), = [(s, o) for s, o, target, p in links
+                          if target is not None and target.path == material and target.kind == "TextureSample"]
+        assert close(value(links, source, out, dict(uv={0: (0.25, 0.5)}, decal=(0.5, 0.75, 0.0, 1.0))), wanted), material
+
+
+def check_music(root):
+    folder = os.path.join(root, "music")
+    os.environ["VDS_FX_MUSIC"], os.environ["VDS_FX_ONLY"] = folder, "Music"
+    # No folder, then no tracks in the list: nothing is done, and it says so.
+    none = Fake()
+    assert none.run() is None and not none.saved and any("No music" in m for m in none.logged)
+    os.makedirs(folder)
+    listing = os.path.join(folder, "MUSIC.json")
+
+    def write(*tracks):
+        with open(listing, "w", encoding="utf-8") as f:
+            json.dump({"tracks": list(tracks)}, f)
+
+    write()
+    empty = Fake()
+    assert empty.run() is None and not empty.saved and any("No music" in m for m in empty.logged)
+
+    track = dict(file="a b.ogg", asset="MUS_Drive_06", title="T", artist="A", licence="CC0", url="u", gain_db=-6.0)
+    # A listed file that has not arrived is passed over.
+    write(track)
+    absent = Fake()
+    assert absent.run() is None and not absent.saved and any("MUS_Drive_06" in m for m in absent.logged)
+
+    touch(folder, "a b.ogg")
+    good = Fake()
+    assert good.run() is None and good.saved == ["/Game/Audio/Music/MUS_Drive_06"], good.saved
+    props = good.assets["/Game/Audio/Music/MUS_Drive_06"].props
+    assert props["looping"] is True and props["compression_quality"] == 60
+    assert props["loading_behavior"] == "SoundWaveLoadingBehavior.LOAD_ON_DEMAND"
+    assert abs(props["volume"] - 10.0 ** -0.3) < 1e-9
+
+    for wrong in (dict(track, asset="MUS_Drive_07"), dict(track, licence=""), {k: v for k, v in track.items() if k != "gain_db"}):
+        write(wrong)
+        bad = Fake()
+        assert bad.run() is not None and not bad.saved, wrong
+    write(track)
+    assert Fake(no_import=["/Game/Audio/Music/MUS_Drive_06"]).run() is not None
+    with open(listing, "w") as f:
+        f.write("{")
+    assert Fake().run() is not None
+    del os.environ["VDS_FX_ONLY"]
+    os.environ["VDS_FX_MUSIC"] = os.path.join(root, "nowhere")
+
+
 def main():
     s = script_names()
     loops, shots, cues = s["LOOP_BANKS"], s["ONE_SHOT_BANKS"], s["UI_CUES"]
-    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip", "SmokeFlameFlip", "SparkStreak", "Scorch", "WetPatch")]
+    materials = [f"/Game/Materials/M_VDS_{n}" for n in ("SmokeFlip", "FlameFlip", "CrashBits", "SkidMark", "ExplosionFlip", "SmokeFlameFlip", "SparkStreak", "Scorch", "WetPatch", "BloodMark", "BloodStain")]
 
     with tempfile.TemporaryDirectory() as root:
         wavs, tex = os.path.join(root, "wavs"), os.path.join(root, "tex")
@@ -264,7 +333,10 @@ def main():
         touch(tex, "Flame02-light_16x4.tga")
         touch(tex, "Explosion00_5x5.tga")
         touch(tex, "Explosion01-nofire_5x5.tga")
+        os.makedirs(os.path.join(tex, "generated"))
+        touch(os.path.join(tex, "generated"), "blood_sheet.png")
         os.environ["VDS_FX_WAVS"], os.environ["VDS_FX_TEXTURES"] = wavs, tex
+        check_music(root)
 
         # A clean run, over materials that already exist.
         good = Fake(existing=materials)
@@ -281,6 +353,15 @@ def main():
             assert props["never_stream"] is True
             assert props["srgb"] and props["max_texture_size"] == 2048
             assert props["address_x"] == props["address_y"] == "TextureAddress.TA_CLAMP"
+        sheet = "/Game/Textures/T_VDS_BloodSheet"
+        props = good.assets[sheet].props
+        assert not props["srgb"] and props["compression_settings"] == "TextureCompressionSettings.TC_MASKS"
+        assert props["address_x"] == props["address_y"] == "TextureAddress.TA_CLAMP" and props["never_stream"] is True
+        assert good.assets[materials[9]].props["translucency_lighting_mode"].endswith("TLM_SURFACE_PER_PIXEL_LIGHTING")
+        assert good.assets[materials[9]].props["blend_mode"] == "BlendMode.BLEND_TRANSLUCENT"
+        assert good.assets[materials[10]].props["material_domain"] == "MaterialDomain.MD_DEFERRED_DECAL"
+        assert good.assets[materials[10]].props["blend_mode"] == "BlendMode.BLEND_TRANSLUCENT"
+        check_blood(good.links, materials[9], materials[10])
         for path in (materials[0], materials[5]):
             props = good.assets[path].props
             assert props["translucency_lighting_mode"].endswith("PER_VERTEX_NON_DIRECTIONAL")
@@ -350,6 +431,16 @@ def main():
         alt = Fake(refuse=lambda a, o, t, p: p in ("UVs", "Opacity"))
         assert alt.run() is None
 
+        # Each spelling of DecalColor's alpha is tried, and with none of them the material is not saved.
+        for name in ("Alpha", "a"):
+            other = Fake(decal_outputs=("", name))
+            assert other.run() is None, name
+            assert [o for s, o, _, _ in other.links if s.kind == "DecalColor" and o] == [name]
+        none = Fake(decal_outputs=("",), existing=materials)
+        message = str(none.run())
+        assert "DecalColor" in message and "['A', 'Alpha', 'a']" in message, message
+        assert materials[10] not in none.saved and materials[9] in none.saved
+
         # A failed import is not hidden by the asset from an earlier run.
         for path in ("/Game/Audio/SFX_Crunch_01", "/Game/Textures/T_VDS_FlameFlip"):
             bad = Fake(no_import=[path], existing=[path])
@@ -364,12 +455,20 @@ def main():
         few = Fake(existing=materials)
         assert few.run() is None and not few.reset
         assert set(few.saved) == {f"/Game/Audio/SFX_{n}" for n in ("Crunch_01", "Crunch_02", "WindLoop_01")}, few.saved
+        # Interface sounds go by their whole name.
+        os.environ["VDS_FX_ONLY"] = "UI_MenuMove,UI_TargetHit,WindLoop"
+        few = Fake(existing=materials)
+        assert few.run() is None and not few.reset
+        assert set(few.saved) == {f"/Game/Audio/{n}" for n in ("UI_MenuMove", "UI_TargetHit", "SFX_WindLoop_01")}, few.saved
+        os.environ["VDS_FX_ONLY"] = "MenuMove"
+        assert "MenuMove" in str(Fake(existing=materials).run())
         # The textures and their materials alone, which need no sounds.
         os.environ["VDS_FX_ONLY"] = "Flipbooks"
         os.environ["VDS_FX_WAVS"] = os.path.join(root, "nowhere")
         books = Fake(existing=materials)
         assert books.run() is None
-        flip_materials = [materials[0], materials[1], materials[2], materials[4], materials[5], materials[7], materials[8]]
+        flip_materials = [materials[i] for i in (0, 1, 2, 4, 5, 7, 8, 9, 10)]
+        textures.append(sheet)
         assert sorted(books.saved) == sorted(textures + flip_materials), books.saved
         assert sorted(books.reset) == sorted(flip_materials)
         os.environ["VDS_FX_WAVS"] = wavs

@@ -541,6 +541,16 @@ def synth_grit(rng, variant):
                   lambda: normalise(noise(rng, n_of(0.014), 500.0, 3000.0)) * decay(n_of(0.014), 0.003))
 
 
+def synth_bodyhit(rng, variant):
+    """A person struck: a dull low thud and a short soft crunch, with no ring and little high up."""
+    n = n_of(0.36)
+    thud = sweep(n, 140.0 - 18 * variant, 70.0, 30.0) * decay(n, 0.055, 0.003)
+    flesh = normalise(noise(rng, n, 70.0, 420.0, 2)) * decay(n, 0.045, 0.002) * 0.7
+    crunch = grains(rng, n, 14 + 3 * variant, 0.004, 0.07,
+                    lambda: normalise(noise(rng, n_of(0.012), 300.0, 2200.0, 2)) * decay(n_of(0.012), 0.003, 0.001))
+    return thud + flesh + normalise(crunch) * 0.35 * decay(n, 0.09)
+
+
 def synth_wind(rng, _variant):
     """Air rushing past: soft broad noise with slow gusts and no tones."""
     period = n_of(3.5)
@@ -639,6 +649,26 @@ def synth_ui(rng, cue):
         notes += [(0.55 + 0.11 * k, name, 0.22, 0.2, 1.8)
                   for k, name in enumerate(("A6", "D6", "F#6", "A6", "D6", "A6", "F#6"))]
         return phrase(rng, 2.45, notes)
+    if cue == "MenuMove":
+        n = n_of(0.09)
+        return modal(rng, n, [(NOTES["D5"], 1.0, 0.016), (NOTES["D5"] * 2.76, 0.25, 0.006)], 0.0)
+    if cue == "MenuSelect":
+        return phrase(rng, 0.3, [(0.0, "A4", 0.8, 0.05, 0.6), (0.055, "D5", 1.0, 0.07, 0.8)])
+    if cue == "MenuBack":
+        return phrase(rng, 0.3, [(0.0, "D5", 0.8, 0.05, 0.5), (0.055, "A4", 1.0, 0.07, 0.5)])
+    if cue == "ScoreTick":
+        n = n_of(0.05)
+        return modal(rng, n, [(NOTES["A5"], 1.0, 0.008), (NOTES["A5"] * 2.76, 0.2, 0.003)], 0.0)
+    if cue == "MedalLand":
+        # A heavy disc set down on wood: the knock, its weight, and a little ring.
+        n = n_of(0.6)
+        weight = sweep(n, 150.0, 62.0, 22.0) * decay(n, 0.09, 0.002)
+        knock = normalise(noise(rng, n, 250.0, 1800.0, 2)) * decay(n, 0.012, 0.0005)
+        ring = phrase(rng, 0.6, [(0.0, "D5", 1.0, 0.1, 1.4), (0.0, "A5", 0.5, 0.08, 1.4)])
+        return normalise(weight) + knock * 0.5 + normalise(ring) * 0.22
+    if cue == "AimWon":
+        return phrase(rng, 0.9, [(0.0, "D5", 0.8, 0.14, 1.1), (0.08, "A5", 0.9, 0.16, 1.1),
+                                 (0.16, "D6", 1.0, 0.28, 1.2)])
     raise RecipeError(f"no interface cue called {cue}")
 
 
@@ -647,7 +677,7 @@ SYNTHS = {
     "fire": synth_fire, "road": synth_road, "panel": synth_panel, "wheel": synth_wheel,
     "debris": synth_debris, "thud": synth_thud, "grit": synth_grit,
     "wind": synth_wind, "rumble": synth_rumble,
-    "hotmetal": synth_hotmetal, "horn": synth_horn,
+    "hotmetal": synth_hotmetal, "horn": synth_horn, "bodyhit": synth_bodyhit,
     "truck_idle": lambda rng, _v: synth_truck(rng, 600.0, 4.0),
     "truck_high": lambda rng, _v: synth_truck(rng, 1900.0, 4.0),
 }
@@ -670,7 +700,7 @@ def jobs_from(recipes):
                              engine=info.get("engine")))
     for cue, info in recipes["ui"]["cues"].items():
         jobs.append(dict(name=UI_PREFIX + cue, bank=cue, variant=0, layers=info["layers"],
-                         loudness=recipes["ui"]["loudness"], loop=False, engine=None,
+                         loudness=info.get("loudness", recipes["ui"]["loudness"]), loop=False, engine=None,
                          max_seconds=info.get("max_seconds")))
     return jobs
 

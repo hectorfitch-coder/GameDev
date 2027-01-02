@@ -47,11 +47,17 @@ public:
 
 	bool IsStanding() const { return State == EState::Standing; }
 	bool IsActive() const { return State == EState::Active; }
+	/** Moving about after landing. */
+	bool IsTwitching() const { return TwitchSeconds > 0.0f; }
+	/** Come to rest: with gore off they would be frozen now, and they count as frozen to whatever hits them. */
+	bool IsResting() const { return bAtRest && State == EState::Active; }
 	/** False for a short time after being struck, so that one blow is not counted every frame. */
 	bool CanBeStruck() const;
 	FVector GetCentre() const;
 	float GetMassKg() const { return Profile.MassKg; }
 	int32 GetLimbsLost() const { return LimbsLost; }
+	/** Whether this part has come off, at its own cut or one above it. */
+	bool HasLostLimb(VDS::BodyRegion Region) const;
 	const VDS::InjuryModel& GetInjuries() const { return Injuries; }
 
 protected:
@@ -75,6 +81,13 @@ private:
 	void ApplyInjuryChanges();
 	void SeverLimb(VDS::LimbCut Cut);
 	void UpdateBlood();
+	/** The sound and the blood of what HandleBodyHit queued. */
+	void UseContacts();
+	/** Each lost limb's stump spurts a few times, weaker each time, also once the body lies frozen. */
+	void PulseStumps(float DeltaTime);
+	void UpdateTwitch(float DeltaTime);
+	/** Freezes someone at rest, so that a new blow meets them as it does with gore off. */
+	void EndRest();
 	UVDSInjurySubsystem* GetInjurySubsystem() const;
 
 	UPROPERTY()
@@ -105,6 +118,41 @@ private:
 	TWeakObjectPtr<const AVDSDestructibleVehicle> ProbeVehicle[MaxProbes];
 	uint8 ProbeWheels[MaxProbes];
 	TArray<FVector> BodyVelocity; // indexed as Body->Bodies
+
+	/** A blow after the first, kept for Update: nothing may be made inside the physics callback. */
+	struct FContact
+	{
+		FVector Point = FVector::ZeroVector;
+		FVector Normal = FVector::UpVector;
+		TWeakObjectPtr<UPrimitiveComponent> Other;
+		float SpeedMps = 0.0f;
+	};
+	static constexpr int32 MaxContacts = 4;
+	FContact Contacts[MaxContacts];
+	int32 ContactCount = 0;
+
+	struct FStump
+	{
+		/** The bone that is left, and the cut and the way out of it in that bone's space. */
+		int32 Bone = INDEX_NONE;
+		FVector Offset = FVector::ZeroVector;
+		FVector Direction = FVector::UpVector;
+		int32 PulsesLeft = 0;
+		float Wait = 0.0f;
+	};
+	static constexpr int32 MaxStumps = 4;
+	FStump Stumps[MaxStumps];
+	int32 StumpCount = 0;
+
+	double LastHitSoundTime = -100.0;
+	double LastMarkTime = -100.0;
+	FVector LastMarkPos = FVector::ZeroVector;
+	float TwitchSeconds = 0.0f;
+	float TwitchWait = 0.0f;
+	int32 TwitchesLeft = 0;
+	bool bAtRest = false;
+	bool bTwitchDecided = false;
+	bool bTwitchWeak = false;
 
 	uint8 DecalAis[VDS::RegionCount];
 	uint32 SeveredMask = 0; // bit per VDS::LimbCut
