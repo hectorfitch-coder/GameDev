@@ -97,6 +97,7 @@ Copy-Item (Join-Path $Root 'ue5\VehicleDestructionSandbox\Plugins\NVIDIA\DLSS\So
 Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') $Licences -Force
 Copy-Item (Join-Path $NeuralPlugin 'LICENSE') (Join-Path $Licences 'DLSS5ForUE5-MIT-LICENSE.txt') -Force
 Copy-Item (Join-Path $NeuralPlugin 'NOTICE.md') (Join-Path $Licences 'DLSS5ForUE5-NOTICE.md') -Force
+Copy-Item (Join-Path $Root 'ue5\VehicleDestructionSandbox\Content\UI\Fonts\OFL.txt') (Join-Path $Licences 'BarlowCondensed-OFL.txt') -Force
 
 $PackedTerms = Join-Path $Exe.DirectoryName 'PLAYER-TERMS.txt'
 Copy-Item -LiteralPath $Terms $PackedTerms -Force

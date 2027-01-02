@@ -13,6 +13,16 @@ Pileup Lab uses Unreal® Engine. Unreal® is a trademark or registered trademark
 in the United States of America and elsewhere. Unreal® Engine, Copyright 1998 – 2027, Epic Games, Inc.
 All rights reserved.
 
+Barlow Condensed (the lettering)
+Copyright 2017 The Barlow Project Authors. SIL Open Font License 1.1 (BarlowCondensed-OFL.txt).
+
+OpenStreetMap (places along the M1)
+Map data (c) OpenStreetMap contributors, available under the Open Database License 1.0:
+https://www.openstreetmap.org/copyright
+
+Quixel Megascans (M1 road surface, barriers and wild grass)
+From Fab, used under Fab's Standard License.
+
 Terms for the NVIDIA files
 The NVIDIA files in this build are licensed only for use as part of this game. You may not copy them into
 other software, redistribute them on their own, reverse engineer, modify or bypass any limitation in them,

@@ -16,7 +16,7 @@ before giving the build to anyone.
 - `VehicleDestructionSandbox/Content/Splash/Splash.bmp`, the start-up picture with the same logo (made by `Make-Splash.ps1`, DLSS build only).
 - `PLAYER-TERMS.txt`, next to the exe (added by `Build-DLSS.ps1`): the terms for players.
 - `Licences/` (added by `Build-DLSS.ps1`): NVIDIA's licence text, `THIRD-PARTY-NOTICES.txt`,
-  the DLSS5ForUE5 MIT licence and notice.
+  the DLSS5ForUE5 MIT licence and notice, and the Barlow Condensed font's licence.
 
 ## Do not ship or commit
 
