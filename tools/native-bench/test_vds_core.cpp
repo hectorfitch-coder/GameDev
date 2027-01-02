@@ -2650,6 +2650,24 @@ namespace
 			}
 		}
 
+		// A jam nobody looks at does not stop the rest for good, on any graphics level.
+		std::mt19937 Jams(7);
+		float Quietest = 0.0f;
+		for (int Case = 0; Case < 36; ++Case)
+		{
+			std::vector<VDS::FlowVehicle> Lying;
+			for (int i = 0; i < Case % 4; ++i)
+			{
+				Lying.push_back(LyingAt(std::uniform_real_distribution<float>(-2000.0f, 5000.0f)(Jams), VDS::Road::LaneY[(Case + i) % 4]));
+			}
+			const int Layout = Case % 2 == 0 ? VDS::Layouts::Pileup : VDS::Layouts::Gridlock;
+			const VDS::LayoutSettings Standard = VDS::GetStandardSettings(Layout);
+			const FlowResult R = RunFlow(Layout, Standard.Vehicles, Standard.SpeedKmh, 0.0f, -180.0f, 0.0f, Lying, 0.15f, 240.0f, 1.0f, false, Case / 12);
+			Quietest = std::max(Quietest, R.LongestQuiet);
+		}
+		std::cout << "  the longest with nothing sent, in 36 runs of four minutes: " << Quietest << " s\n";
+		Check(Quietest < 40.0f, "Motorway traffic keeps coming for four minutes at every graphics level");
+
 		// With lanes opened for it, a layout is still sound at any number and speed.
 		bool bSound = true;
 		for (const int Layout : { VDS::Layouts::Pileup, VDS::Layouts::Gridlock })

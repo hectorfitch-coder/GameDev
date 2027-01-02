@@ -151,7 +151,9 @@ namespace VDS
 		{
 			const float Away = (V.X - PlayerX) * Side;
 			if (Away <= 0.0f || Away > FeedFarthestCm + FeedClearCm || V.bFixed) continue;
-			OnTheWay += IsArriving(V) ? 1.0f : V.bQueued ? Rules.QueuedShare : 0.0f;
+			// One that is stuck out of view doesn't count, or a jam behind the player would stop the traffic for good.
+			const bool bWaits = V.bQueued && (V.bInView || V.StandingSec < FeedStuckSec);
+			OnTheWay += IsArriving(V) ? 1.0f : bWaits ? Rules.QueuedShare : 0.0f;
 		}
 		if (OnTheWay >= static_cast<float>(Rules.OnTheWay)) return Step;
 

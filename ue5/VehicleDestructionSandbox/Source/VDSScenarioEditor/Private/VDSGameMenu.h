@@ -86,6 +86,7 @@ private:
 	/** A frame shown while the tile has the focus. */
 	void FocusFrame(int32 Index, float X, float Y, float W, float H, float Thick, const FLinearColor& Colour);
 	void Stripes(float X, float Y, float W, float H);
+	void TopBand();
 	int32 AddTile(float X, float Y, float W, float H, const FString& Key, const FString& Hint, TFunction<void()> Act, bool bEnabled = true);
 	/** A square choice with a picture, or large lettering, and a name. */
 	int32 Tile(float X, float Y, float W, float H, const FString& Key, const FString& Hint, const FString& Icon, const FString& Big,

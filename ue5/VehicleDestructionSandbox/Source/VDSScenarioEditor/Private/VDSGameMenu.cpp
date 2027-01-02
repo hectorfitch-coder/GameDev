@@ -374,6 +374,13 @@ void SVDSGameMenu::Stripes(float X, float Y, float W, float H)
 	Put(X, Y, W, H, VDSMenuStyle::Stripes());
 }
 
+void SVDSGameMenu::TopBand()
+{
+	// Past the page at the top and sides, for windows that aren't 16:9.
+	Fill(-760.0f, -300.0f, 2800.0f, 300.0f, VDSMenuStyle::Ink);
+	Stripes(-760.0f, 0.0f, 2800.0f, 12.0f);
+}
+
 int32 SVDSGameMenu::AddTile(float X, float Y, float W, float H, const FString& Key, const FString& Hint, TFunction<void()> Act, bool bEnabled)
 {
 	FTile& Added = Tiles.AddDefaulted_GetRef();
@@ -486,7 +493,7 @@ void SVDSGameMenu::RankBar(float X, float Y, float W, int32 Points, const FLinea
 void SVDSGameMenu::BuildFirstStart()
 {
 	using namespace VDSGameMenuParts;
-	Stripes(0.0f, 0.0f, 1280.0f, 12.0f);
+	TopBand();
 	Into = ELayer::FromBelow;
 	Title(140.0f, 120.0f, 1000.0f, TEXT("How much blood?"), 64.0f, Style::White);
 	static const TCHAR* const Names[] = { TEXT("Off"), TEXT("Low"), TEXT("Full") };
@@ -547,7 +554,7 @@ void SVDSGameMenu::BuildTitle()
 
 	Into = ELayer::FromRight;
 	const int32 Points = UVDSChallengeSubsystem::GetAllPoints();
-	Fill(930.0f, 0.0f, 350.0f, 250.0f, Style::Paper);
+	Fill(930.0f, -240.0f, 1110.0f, 490.0f, Style::Paper);
 	Write(954.0f, 18.0f, 300.0f, 24.0f, TEXT("YOUR RANK"), 18.0f, Style::Ink);
 	Title(954.0f, 44.0f, 310.0f, UTF8_TO_TCHAR(VDS::GetRankName(VDS::GetRank(Points))), 42.0f, Style::Ink);
 	Put(954.0f, 104.0f, 310.0f, 66.0f,
@@ -578,7 +585,7 @@ void SVDSGameMenu::BuildJobs()
 	const VDS::ChallengeSpec Spec = SpecOfJob(Chosen);
 	const bool bSetPiece = Job.Mode == VDS::ChallengeMode::SetPiece;
 
-	Stripes(0.0f, 0.0f, 1280.0f, 12.0f);
+	TopBand();
 	Into = ELayer::FromLeft;
 	Title(44.0f, 30.0f, 700.0f, TEXT("Job board"), 54.0f, Style::White);
 
@@ -649,7 +656,7 @@ void SVDSGameMenu::BuildJobs()
 	}
 
 	Into = ELayer::FromRight;
-	Fill(932.0f, 12.0f, 348.0f, 664.0f, Style::Ink);
+	Fill(932.0f, 12.0f, 1108.0f, 664.0f, Style::Ink);
 	Write(954.0f, 28.0f, 310.0f, 24.0f, FString(UVDSChallengeSubsystem::GetModeName(Job.Mode)).ToUpper(), 19.0f, Style::Yellow);
 	Title(954.0f, 52.0f, 320.0f, Roads[Job.Layout], 30.0f, Style::White);
 	Write(954.0f, 98.0f, 300.0f, 70.0f, UVDSChallengeSubsystem::GetModeGoal(Spec), 19.0f, Style::White);
@@ -704,7 +711,7 @@ void SVDSGameMenu::BuildSetup()
 	};
 	const auto Key = [](const TCHAR* Row, int32 i) { return FString::Printf(TEXT("%s%d"), Row, i); };
 
-	Stripes(0.0f, 0.0f, 1280.0f, 12.0f);
+	TopBand();
 	Into = ELayer::FromLeft;
 	Title(44.0f, 28.0f, 700.0f, bFree ? TEXT("Free drive") : TEXT("Set up"), 54.0f, Style::White);
 
@@ -764,7 +771,7 @@ void SVDSGameMenu::BuildSetup()
 	}
 
 	Into = ELayer::FromRight;
-	Fill(932.0f, 12.0f, 348.0f, 664.0f, Style::Ink);
+	Fill(932.0f, 12.0f, 1108.0f, 664.0f, Style::Ink);
 	Sign(962.0f, 38.0f, 288.0f, 166.0f);
 	Picture(1026.0f, 50.0f, 160.0f, 93.0f, FString::Printf(TEXT("Icons/Road%d"), Setup.Layout), Style::White);
 	Write(966.0f, 160.0f, 280.0f, 36.0f, Roads[Setup.Layout], 28.0f, Style::White, 1);
@@ -959,7 +966,7 @@ void SVDSGameMenu::BuildResults()
 	}
 
 	Into = ELayer::FromRight;
-	Fill(856.0f, 34.0f, 424.0f, 388.0f, Style::Ink);
+	Fill(856.0f, 34.0f, 1184.0f, 388.0f, Style::Ink);
 	Put(876.0f, 54.0f, 113.0f, 100.0f, Style::Medal(bStandard ? Medal : 0, 100.0f));
 	Write(1008.0f, 52.0f, 260.0f, 26.0f, bStandard ? TEXT("MEDAL") : TEXT("CUSTOM TRAFFIC"), 20.0f, Style::Yellow);
 	Title(1008.0f, 74.0f, 268.0f, !bStandard ? TEXT("Unrated") : Medal > 0 ? UVDSChallengeSubsystem::GetMedalName(Medal) : TEXT("No medal"), 44.0f, Style::White);
@@ -1078,7 +1085,7 @@ void SVDSGameMenu::BuildPause()
 
 	if (!bArena) return;
 	Into = ELayer::FromRight;
-	Fill(810.0f, 70.0f, 470.0f, 530.0f, Style::Ink);
+	Fill(810.0f, 70.0f, 1230.0f, 530.0f, Style::Ink);
 	Write(838.0f, 86.0f, 440.0f, 32.0f, TEXT("CHANGE IT NOW, NO RESTART"), 24.0f, Style::Yellow);
 	const auto Row = [this, PC](int32 Number, const TCHAR* Name, const TCHAR* Key, int32 FVDSRunSetup::*Member,
 		TConstArrayView<const TCHAR*> Names, const TCHAR* Icons, float W)
@@ -1109,7 +1116,7 @@ void SVDSGameMenu::BuildOptions()
 	using namespace VDSGameMenuParts;
 	AVDSSandboxPlayerController* PC = Owner.Get();
 	UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
-	Stripes(0.0f, 0.0f, 1280.0f, 12.0f);
+	TopBand();
 	Into = ELayer::FromLeft;
 	Title(44.0f, 28.0f, 700.0f, TEXT("Options"), 54.0f, Style::White);
 
@@ -1210,7 +1217,7 @@ void SVDSGameMenu::BuildOptions()
 	}
 
 	Into = ELayer::FromRight;
-	Fill(870.0f, 12.0f, 410.0f, 664.0f, Style::Ink);
+	Fill(870.0f, 12.0f, 1170.0f, 664.0f, Style::Ink);
 	const auto Page = [this](float Top, const TCHAR* Key, const TCHAR* Name, const TCHAR* Hint, EVDSSettingsPage Start)
 	{
 		Button(930.0f, Top, 290.0f, 56.0f, Key, Hint, Name, Style::InkLight, Style::White, 26.0f,
@@ -1226,7 +1233,7 @@ void SVDSGameMenu::BuildOptions()
 void SVDSGameMenu::BuildEnterCode()
 {
 	using namespace VDSGameMenuParts;
-	Stripes(0.0f, 0.0f, 1280.0f, 12.0f);
+	TopBand();
 	Into = ELayer::FromLeft;
 	Title(44.0f, 28.0f, 700.0f, TEXT("Beat a code"), 54.0f, Style::White);
 
