@@ -1195,6 +1195,16 @@ bool AVDSHighwayArena::IsFeedingTraffic()
 	return bFeeding;
 }
 
+/** A car used again: no blood on it, and nobody in it hurt. */
+static void ClearVDSBlood(AVDSDestructibleVehicle& Vehicle)
+{
+	if (UVDSInjurySubsystem* Injury = Vehicle.GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		TInlineComponentArray<UVDSDriverMeshComponent*> Drivers(&Vehicle);
+		for (UVDSDriverMeshComponent* Driver : Drivers) Injury->ForgetDriver(Driver);
+	}
+}
+
 void AVDSHighwayArena::FeedTraffic()
 {
 	UVDSChallengeSubsystem* Challenge = GetWorld()->GetSubsystem<UVDSChallengeSubsystem>();
@@ -1317,6 +1327,7 @@ void AVDSHighwayArena::FeedTraffic()
 		V->ChassisBox->SetPhysicsLinearVelocity(FVector(V->TargetCruiseSpeedMps * 100.0f, 0.0f, 0.0f));
 		StoppedAtEnd.Remove(V);
 		if (bFlowing) AddFlowState(V, Step.SpeedMps);
+		ClearVDSBlood(*V);
 		Challenge->ForgetVehicle(V->GetUniqueID()); // as new to the player as one just made
 	}
 	else
@@ -3239,11 +3250,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::ReplacePlayerVehicle(const FVector& L
 	// The old one first: the destructible SUV changes how physics runs when it is made and when it goes.
 	if (AVDSDestructibleVehicle* Old = PlayerVehicle.Get())
 	{
-		if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
-		{
-			TInlineComponentArray<UVDSDriverMeshComponent*> Drivers(Old);
-			for (UVDSDriverMeshComponent* Driver : Drivers) Injury->ForgetDriver(Driver);
-		}
+		ClearVDSBlood(*Old);
 		SpawnedVehicles.Remove(Old);
 		StoppedAtEnd.Remove(Old);
 		Old->Destroy();

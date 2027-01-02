@@ -4,7 +4,7 @@
 
 - Everything but driving is now chosen in menus (`docs/menus.md`): first start, title, job board, setup, build, results, pause, options and codes to beat, all in one widget (`SVDSGameMenu`), by mouse, keys or pad. The old menu is kept for Graphics, Controls and Credits.
 - The keys that changed settings are gone. `-VDSMenu=<screen>` opens one screen; `-VDSMenuShots` saves a picture of each to `Saved/MenuShots` and quits.
-- Gore is saved as off, low or full, and volumes are saved where the game has them. Menu sounds and music are hooks only.
+- Gore is saved as off, low or full, and volumes are saved where the game has them. Menus have music and sounds.
 - Not yet compiled in Unreal. The native tests pass.
 
 ## Music, volume settings and the hush before impact (test 7)
