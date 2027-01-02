@@ -240,8 +240,8 @@ namespace VDS
 		if (!Label.empty() && !TakesNumber(Place, Strength, nullptr)) Label.clear();
 		if (static_cast<int>(Bursts.size()) >= MaxBursts)
 		{
-			// Explosions last longer and are seen from further off, so the oldest hit goes first.
-			const auto Hit = std::find_if(Bursts.begin(), Bursts.end(), [](const Burst& Each) { return !Each.bExplosion; });
+			// Explosions last longer and are seen from further off, and the number is there to be read: the oldest other hit goes.
+			const auto Hit = std::find_if(Bursts.begin(), Bursts.end(), [](const Burst& Each) { return !Each.bExplosion && Each.Label.empty(); });
 			Bursts.erase(Hit != Bursts.end() ? Hit : Bursts.begin());
 		}
 		Burst New;
@@ -354,11 +354,11 @@ namespace VDS
 					const float Full = Puff.RadiusCm * (Puff.bFlame ? 0.75f : 0.62f) * Shrink * std::min(1.0f, 0.35f + Puff.Age * 9.0f);
 					const float Distance = Length(Puff.Place - View.Place);
 					// A burning engine is only a metre or so from the driver: its flames stay, at a size that leaves the road in view.
-					// Smoke thins out near the camera. Only shrunk, it would be a scatter of balls.
+					// Smoke thins out near the camera: fast, as each puff is three cards deep. Only shrunk, it would be a scatter of balls.
 					const float Near = Puff.bFlame ? 1.0f : NearSize(Distance - Full);
 					const float Radius = Puff.bFlame ? std::min(Full, 0.12f * Distance) : Full * (0.6f + 0.4f * Near);
-					if (Radius < 2.0f || Puff.Alpha < 0.04f || Near < 0.02f) continue;
-					const float Alpha = Near * Clamp(Puff.Alpha * 8.0f, 0.0f, 1.0f) * (bSpray ? 0.9f : 1.0f);
+					if (Radius < 2.0f || Puff.Alpha < 0.04f || Near < 0.2f) continue;
+					const float Alpha = Near * Near * Near * Clamp(Puff.Alpha * 8.0f, 0.0f, 1.0f) * (bSpray ? 0.9f : 1.0f);
 					const float Edge = Clamp(3.5f * Draw.PixelAt(Puff.Place), 1.5f, 0.3f * Radius + 2.0f);
 					const DrawnShape Shape = Puff.bFlame ? DrawnShape::Flame : DrawnShape::Disc;
 					const float Tall = Puff.bFlame ? 1.5f : 1.0f;

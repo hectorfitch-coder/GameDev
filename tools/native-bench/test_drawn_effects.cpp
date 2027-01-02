@@ -130,6 +130,13 @@ int main()
 	Hardest.Update(0.65f);
 	Check(Build(Apart, CrashStyle::SprayPaint).size() == Build(Hardest, CrashStyle::SprayPaint).size(), "The picture shows one number");
 
+	// A pile-up of more hits than there are bursts keeps the number of the hardest.
+	VDS::DrawnEffects Pile;
+	Pile.AddImpact({}, 31.0f);
+	for (int i = 1; i <= 20; ++i) Pile.AddImpact({ 0.0f, 400.0f * static_cast<float>(i % 9 + 1), 200.0f * static_cast<float>(i) }, 12.0f);
+	Pile.Update(0.65f);
+	Check(Build(Pile, CrashStyle::SprayPaint).size() == Build(Hardest, CrashStyle::SprayPaint).size(), "A pile-up keeps the hardest number");
+
 	// An explosion near the camera: its puffs stay low enough to be in the picture.
 	VDS::DrawnEffects Blast;
 	Blast.AddExplosion({}, 900.0f);

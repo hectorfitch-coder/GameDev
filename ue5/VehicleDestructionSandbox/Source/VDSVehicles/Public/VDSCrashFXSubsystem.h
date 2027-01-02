@@ -638,9 +638,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "VDS|FX")
 	bool IsPointOnFluidPuddle(const FVector& WorldPos) const;
 
-	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
 	/** Shows a harder contact in the drawn burst that is already up, as the sound and effect limits leave most out. */
 	void RaiseDrawnImpact(const FVector& WorldPos, float ImpactDeltaVMps);
+
+	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")
 	void PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps, bool bScenery = false);
 
 	UFUNCTION(BlueprintCallable, Category = "VDS|Audio")

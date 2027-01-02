@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
 #include "VDSSpeedTest.h"
+#include "VDSCrashProp.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxGameMode.h"
@@ -468,6 +469,8 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 				StyleCrashes.Way = Car->GetActorForwardVector();
 				if (StyleCrashes.bSide)
 				{
+					// Nothing between the car, which is wider this way, and the queue.
+					for (TActorIterator<AVDSCrashProp> Prop(GetWorld()); Prop; ++Prop) Prop->Destroy();
 					Car->SetActorRotation(Car->GetActorRotation() + FRotator(0.0, 90.0, 0.0), ETeleportType::TeleportPhysics);
 				}
 			}
@@ -534,6 +537,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			FVector Velocity = StyleCrashes.bSide ? StyleCrashes.Way * SideCrashSpeedCmS : Car->GetActorForwardVector() * CrashSpeedCmS;
 			Velocity.Z = Car->ChassisBox->GetPhysicsLinearVelocity().Z;
 			Car->ChassisBox->SetPhysicsLinearVelocity(Velocity);
+			if (StyleCrashes.bSide) Car->ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector); // or its tyres tip it over
 		}
 		if (Elapsed > CrashSeconds + (bStyles && bPictures && !StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index + 1) ? 8.0 : 0.0) && Samples.Num() >= MinSamples)
 		{
