@@ -402,6 +402,19 @@ namespace
 		}
 		Baseline = Lowered;
 	}
+
+	/**
+	 * Textures in use load in full and stay, in place of streaming their detail in and out. On a laptop without ray
+	 * tracing, streaming let go of over 1 GB during the first crash and held one frame for 170 to 250 ms. This ignores
+	 * r.Streaming.PoolSize, so cards with ray tracing, which run much higher settings, keep streaming until measured.
+	 */
+	void LoadUsedTexturesFully()
+	{
+		if (GIsEditor || GRHISupportsRayTracing) return;
+		IConsoleVariable* CVar = FindCVar(TEXT("r.Streaming.FullyLoadUsedTextures"));
+		if (CVar && !SetFromConsole(CVar)) CVar->Set(1, ECVF_SetByCode);
+		UE_LOG(LogTemp, Log, TEXT("VDS: used textures load in full: %d"), CVar ? CVar->GetInt() : -1);
+	}
 }
 
 namespace VDSGraphics
@@ -483,6 +496,7 @@ namespace VDSGraphics
 		{
 			LowerDefaults();
 		}
+		if (bFirst) LoadUsedTexturesFully(); // in test runs too: they measure what players get
 		ApplyAntiAliasingMethod(Read().Levels.AntiAliasingQuality);
 		static bool bPreExitBound = false;
 		if (!bPreExitBound)
