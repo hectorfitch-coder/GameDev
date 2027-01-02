@@ -1038,7 +1038,7 @@ void UVDSRagdollComponent::UpdateBlood(float DeltaTime)
 	}
 	// One held up on a car or a barrier drips onto what is below.
 	else if (SlowSeconds > (bOnGround ? 0.0f : 0.3f) && PoolCount < MaxPools
-		&& (PoolCount == 0 || FVector::DistSquared2D(Pelvis, LastPoolPos) > FMath::Square(150.0)))
+		&& (PoolCount == 0 || FVector::DistSquared(Pelvis, LastPoolPos) > FMath::Square(150.0)))
 	{
 		++PoolCount;
 		LastPoolPos = Pelvis;
