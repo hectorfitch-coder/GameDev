@@ -3612,6 +3612,7 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 	Look.Weather = ActiveWeather;
 	Look.Wetness = AsphaltWetness;
 	Look.Sun = SunLight.IsValid() ? Cast<UDirectionalLightComponent>(SunLight->GetLightComponent()) : nullptr;
+	Look.SkyLight = SkyLight.IsValid() ? SkyLight->GetLightComponent() : nullptr;
 	Look.Clouds = VolumetricCloud.Get();
 	Look.RoadLamps = GantryLights;
 	Look.Roads = { AsphaltMID };

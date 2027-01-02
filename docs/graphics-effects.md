@@ -21,6 +21,9 @@ moves every effect except the four with a row of their own.
 **Puddle mirror is off by default.** It draws the scene a second time in rain. Without it, puddles use the engine's own
 reflections.
 
+`vds.GroundLight` (0 to 4) adds the light that the sunlit ground sends up into the shade, where Lumen is off. It is 0 by
+default, because it hasn't been compiled or seen in the game yet.
+
 ## What they cost
 
 Measured at `145b888` on the laptop, DX11, uncooked, 1280 x 720 at 75% scale, effects at Epic. Average frame in ms. Use them
