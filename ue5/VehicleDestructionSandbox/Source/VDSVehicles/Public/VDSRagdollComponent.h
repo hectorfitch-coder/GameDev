@@ -80,7 +80,7 @@ private:
 	void ApplyJointState();
 	void ApplyInjuryChanges();
 	void SeverLimb(VDS::LimbCut Cut);
-	void UpdateBlood();
+	void UpdateBlood(float DeltaTime);
 	/** The sound and the blood of what HandleBodyHit queued. */
 	void UseContacts();
 	/** Each lost limb's stump spurts a few times, weaker each time, also once the body lies frozen. */
@@ -160,7 +160,11 @@ private:
 	bool bHasSpine05 = false;
 	bool bInjuryPending = false;
 	bool bGivenUp = false;
-	bool bPoolPlaced = false;
+	/** Pools under this body: another if it is moved on, up to MaxPools. */
+	static constexpr int32 MaxPools = 3;
+	int32 PoolCount = 0;
+	FVector LastPoolPos = FVector::ZeroVector;
+	float SlowSeconds = 0.0f;
 	float ActiveSeconds = 0.0f;
 	float StillSeconds = 0.0f;
 	float ToneSeconds = 0.0f;

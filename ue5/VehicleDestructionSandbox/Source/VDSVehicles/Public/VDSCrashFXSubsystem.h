@@ -192,7 +192,7 @@ public:
 	/** The static scenery below a point whose surface faces Normal. */
 	bool FindGround(const FVector& Pos, const FVector& Normal, FHitResult& OutHit, bool bBlood = false) const;
 	/** Whether the ground goes on for 60 cm to every side, so that a mark there would not hang over an edge. */
-	bool IsOpenGround(const FHitResult& Ground) const;
+	bool IsOpenGround(const FHitResult& Ground, bool bBlood = false, double ReachCm = 60.0) const;
 	/** The ground below a burst and at four points round it. Returns how many were filled in, 1 or 5. */
 	int32 TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5], bool bSides);
 	void AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch, bool bDoppler, uint32 Shot);
@@ -590,6 +590,9 @@ public:
 		int32 Count = 24,
 		float SpeedScale = 1.0f);
 
+	/** Sparks where two things rub: Slide is how the first moves over the other, and OtherVel how that one moves. */
+	void SpawnRubSparks(const FVector& WorldPos, const FVector& ImpactNormal, const FVector& Slide, const FVector& OtherVel, int32 Count);
+
 	UFUNCTION(BlueprintCallable, Category = "VDS|FX")
 	void SpawnSmokePuff(
 		const FVector& WorldPos,
@@ -690,7 +693,7 @@ public:
 	USoundAttenuation* GetLoopAttenuation() const { return LoopAttenuation; }
 
 	/** Drops thrown along Dir from a wound, and a red mist. Amount01 is how bad. */
-	void SpawnBloodBurst(const FVector& Pos, const FVector& Dir, const FVector& BaseVel, float Amount01, float SpeedScale = 1.0f);
+	void SpawnBloodBurst(const FVector& Pos, const FVector& Dir, const FVector& BaseVel, float Amount01, float SpeedScale = 1.0f, bool bClots = true);
 	/** One drop falling from something bleeding. */
 	void SpawnBloodDrip(const FVector& Pos, const FVector& Vel, float GroundZ);
 	void AddBloodMark(EVDSBloodMark Kind, const FVector& Start, const FVector& End, float RadiusCm, float Alpha = 1.0f, int32 Cell = -1);
@@ -753,7 +756,7 @@ private:
 	double FootwayGapMaxX = 0.0;
 	/** The sparks of one burst, already thinned to Spawned, over ground at this height. */
 	void EmitSparks(AVDSCrashFXActor& Actor, const FVector& WorldPos, const FVector& Norm, const FVector& BaseVel, int32 Count,
-		int32 Spawned, float SpeedScale, float GroundZ);
+		int32 Spawned, float SpeedScale, float GroundZ, const FVector& OtherVel = FVector::ZeroVector);
 
 	mutable FVector ViewLocation = FVector::ZeroVector;
 	mutable FVector ViewForward = FVector::ForwardVector;
