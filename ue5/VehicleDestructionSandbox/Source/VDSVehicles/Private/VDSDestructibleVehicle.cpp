@@ -2633,6 +2633,8 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 	const float BaseLateralGrip = (bHandbrake ? 2.1f : 8.2f) * FMath::Clamp(RoadFrictionMultiplier, 0.25f, 1.25f);
 	const float EffectiveSteer = FMath::Clamp(SteerInput + SteeringBias, -1.0f, 1.0f);
 
+	const bool bWreck = bAIControlled && bYieldedToPhysics;
+
 	// Traffic keeps the simple tyres: its lane keeping is tuned to them.
 	const bool bNewHandling = !bAIControlled && CVarVDSHandling.GetValueOnGameThread() != 0;
 	if (!bNewHandling) WheelSteerDeg = EffectiveSteer * 26.0f;
@@ -2680,7 +2682,11 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 			const float VelAlongUp = FVector::DotProduct(PointVel, Hit.ImpactNormal) / FVector::DotProduct(Up, Hit.ImpactNormal);
 			const float NextVel = (VelAlongUp + SuspDt * (Compression * SpringK - Gravity)) / SuspDenominator;
 			const float SpringForce = Mass * 0.25f * FMath::Max(0.0f, (NextVel - VelAlongUp) / SuspDt + Gravity);
-			ChassisBox->AddForceAtLocation(Up * SpringForce, AnchorWorld);
+			// A wreck leans on its crushed corners. Pushing along its own Up would then drive it along the road, so push along the road's.
+			// Steeper than 20 degrees, the wheel is on something other than road, or the wreck is on its way over: leave those alone.
+			const double Level = FVector::DotProduct(Up, Hit.ImpactNormal);
+			const FVector Push = (bWreck && Level > 0.94) ? FVector(Hit.ImpactNormal * Level) : Up;
+			ChassisBox->AddForceAtLocation(Push * SpringForce, AnchorWorld);
 
 			// Hydroplaning on spreading oil/coolant puddles + blown-tyre bare-rim grip loss.
 			const bool bOnPuddle = FX && FX->IsPointOnFluidPuddle(Hit.ImpactPoint);
@@ -2730,6 +2736,14 @@ void AVDSDestructibleVehicle::UpdateSuspensionAndDrive(float DeltaSeconds)
 			{
 				const float BrakeForce = -ForwardSpeedCm * (Mass * 0.25f) * 3.5f;
 				ChassisBox->AddForceAtLocation(Fwd * BrakeForce, AnchorWorld);
+			}
+			else if (bWreck)
+			{
+				// Nobody drives a wreck: it rolls to a stop like a real car, sooner on bent wheels, and then stays put.
+				const float Grip = FMath::Abs(ForwardSpeedCm) < 50.0f ? 0.3f : 0.015f + 0.05f * WheelDamage[i];
+				// Physics answers a step or more late, so stopping it within one short frame would rock the car for ever.
+				const float Slowing = FMath::Clamp(-0.5f * ForwardSpeedCm / FMath::Max(SuspDt, 1.0f / 30.0f), -Grip * Gravity, Grip * Gravity);
+				ChassisBox->AddForceAtLocation(Fwd * (Slowing * Mass * 0.25f), AnchorWorld);
 			}
 
 			// Emit dark asphalt skid marks + tyre smoke on high slip or locked wheels.
