@@ -363,7 +363,7 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 		if (!Bot.bOnRoad && bMayFollow && FMath::Abs(RoadY) < VDS::Road::HalfW)
 		{
 			// This car's own crash: the run is under way before a fresh car has met anything.
-			Bot.bOnRoad = (bRushHour && Vehicle->GetDamagePercent() > 0.0f) 
+			Bot.bOnRoad = (bRushHour && Vehicle->GetDamagePercent() > 0.0f)
 				|| (!bUsePlan && (Bot.HeldSeconds > 1.0f || VDS::HasCrossedJunction(Run.GetSpec().Layout, RoadY)));
 		}
 		if (Bot.bOnRoad && bMayFollow && Vehicle->ChassisBox)

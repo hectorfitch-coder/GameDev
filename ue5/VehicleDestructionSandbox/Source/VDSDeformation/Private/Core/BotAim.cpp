@@ -243,10 +243,10 @@ namespace VDS
 		{
 			State.BackSeconds = std::max(0.0f, State.BackSeconds - Seconds);
 			State.BackedCm += std::max(0.0f, -Car.SpeedCm) * Seconds;
-			// Far enough back and round, or the tail nearly at a barrier.
+			// Far enough back, or still well across the road with the tail nearly at a barrier.
 			const float TailY = Car.Y - std::sin(Yaw * BotDegToRad) * Half.X;
 			const bool bTailOut = TailY * std::sin(Yaw * BotDegToRad) < 0.0f && std::fabs(TailY) > Road::HalfW - 150.0f;
-			if (Car.SpeedCm < -StuckSpeedCm && ((std::fabs(Yaw) < 25.0f && State.BackedCm > BackAtLeastCm) || bTailOut)) State.BackSeconds = 0.0f;
+			if (Car.SpeedCm < -StuckSpeedCm && (std::fabs(Yaw) < 25.0f ? State.BackedCm > BackAtLeastCm : bTailOut)) State.BackSeconds = 0.0f;
 			// Backwards the wheels turn the car the other way.
 			return { std::clamp(Yaw / 20.0f, -1.0f, 1.0f), -1.0f };
 		}
@@ -273,9 +273,9 @@ namespace VDS
 		Line.Friction = Friction;
 		if (std::fabs(Yaw) > 40.0f) TopSpeed = SharpTurnSpeedCm;
 
-		// Wrecks and props this side of what it goes after.
+		// Wrecks and props it could reach.
 		std::vector<const BotObject*> Near;
-		const float Reach = std::min(Nearest, std::max(4000.0f, std::fabs(Car.SpeedCm) * RouteSeconds + 1000.0f));
+		const float Reach = std::max(4000.0f, std::fabs(Car.SpeedCm) * RouteSeconds + 1000.0f);
 		for (const BotObject& Object : Objects)
 		{
 			const float Ahead = Object.Box.X - Car.X;

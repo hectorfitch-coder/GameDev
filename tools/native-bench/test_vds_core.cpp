@@ -2403,6 +2403,27 @@ namespace
 				Past += DriveOnRoad(Layouts::TBone, ++Seed, true, false, &Place, { Wreck }).EndX > 22000.0f ? 1 : 0;
 			}
 		}
+		// On the hard shoulder as well, touching one.
+		for (const float Y : { -880.0f, -860.0f, 860.0f, 880.0f })
+		{
+			for (float Yaw = -6.0f; Yaw <= 6.0f; Yaw += 3.0f)
+			{
+				const LayoutBox Place{ 20000.0f, Y, Yaw, {} };
+				++Tries;
+				Past += DriveOnRoad(Layouts::TBone, ++Seed, true, false, &Place, { { 20325.0f, Y, 90.0f, { 225.0f, 92.0f } } }).EndX > 22000.0f ? 1 : 0;
+			}
+		}
+		// A vehicle ahead does not hide a wreck beyond it.
+		{
+			const BotCar Car{ 20000.0f, Road::LaneY[1], 0.0f, 0.0f, 2500.0f };
+			const Size2 Body{ 225.0f, 92.0f };
+			std::vector<BotObject> Objects{ { { 21000.0f, Road::LaneY[1] + 20.0f, 0.0f, Body }, 3500.0f, 0.0f, true } };
+			BotRoadState Before, After;
+			const BotControls Free = FollowRoad(Car, Body, Objects, 0.85f, 0.03f, Before);
+			Objects.push_back({ { 23500.0f, Road::LaneY[1], 90.0f, Body }, 0.0f, 0.0f, false });
+			const BotControls Wreck = FollowRoad(Car, Body, Objects, 0.85f, 0.03f, After);
+			Check(Wreck.Throttle < Free.Throttle - 0.5f || std::fabs(Wreck.Steer - Free.Steer) > 0.2f, "It sees a wreck beyond the vehicle it goes after");
+		}
 		// Two pairs side by side, one after the other, and two lorries with a gap between lanes.
 		int Groups = 0, GroupTries = 0;
 		for (const float LaneY : Road::LaneY)
