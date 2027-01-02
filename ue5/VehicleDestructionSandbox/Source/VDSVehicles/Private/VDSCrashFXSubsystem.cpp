@@ -4241,6 +4241,14 @@ void UVDSCrashFXSubsystem::PlayTyreBlowoutSound(const FVector& WorldPos)
 	PlayPicked(PickSound(EVDSSound::TyreBlowout), WorldPos, 1.05f, FMath::FRandRange(0.92f, 1.12f), false);
 }
 
+void UVDSCrashFXSubsystem::RaiseDrawnImpact(const FVector& WorldPos, float ImpactDeltaVMps)
+{
+	if (FXActor.IsValid() && FXActor->DrawnFX)
+	{
+		FXActor->DrawnFX->RaiseImpact(WorldPos, ImpactDeltaVMps);
+	}
+}
+
 void UVDSCrashFXSubsystem::PlayCrashSound(const FVector& WorldPos, float ImpactDeltaVMps, bool bScenery)
 {
 	UWorld* World = GetWorld();

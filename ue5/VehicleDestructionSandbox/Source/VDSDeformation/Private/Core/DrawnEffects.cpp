@@ -186,6 +186,16 @@ namespace VDS
 			std::snprintf(Text, sizeof(Text), "%d %s", static_cast<int>(std::lround(Value)), Unit);
 			return Text;
 		}
+
+		float ImpactRadius(float DeltaVMps)
+		{
+			return Clamp(40.0f + 9.0f * DeltaVMps, 70.0f, 260.0f);
+		}
+
+		std::string ImpactLabel(float DeltaVMps)
+		{
+			return DeltaVMps >= DrawnEffects::MinLabelMps ? Rounded(DeltaVMps * 3.6f, "km/h") : std::string();
+		}
 	}
 
 	void DrawnEffects::Clear()
@@ -194,34 +204,37 @@ namespace VDS
 		Outlines.clear();
 	}
 
-	void DrawnEffects::AddBurst(const Vec3& Place, float RadiusCm, std::string Label, float Strength, bool bExplosion)
+	void DrawnEffects::ClearLabelsNear(const Vec3& Place, const Burst* Keep)
 	{
-		// Only the newest number, as two in one place can't be read.
-		const auto ClearLabelsNear = [this](const Vec3& Where, const Burst* Keep)
+		for (Burst& Other : Bursts)
 		{
-			for (Burst& Other : Bursts)
-			{
-				if (&Other != Keep && LengthSq(Other.Place - Where) < 350.0f * 350.0f) Other.Label.clear();
-			}
-		};
+			if (&Other != Keep && LengthSq(Other.Place - Place) < 350.0f * 350.0f) Other.Label.clear();
+		}
+	}
+
+	bool DrawnEffects::RaiseBurst(const Vec3& Place, float RadiusCm, const std::string& Label, float Strength, bool bExplosion)
+	{
 		for (Burst& Old : Bursts)
 		{
-			// One crash is many contacts: they share a burst, which only the hardest sets.
-			if (Old.bExplosion == bExplosion && Old.Age < 0.35f && LengthSq(Old.Place - Place) < 350.0f * 350.0f)
+			if (Old.bExplosion != bExplosion || Old.Age >= 0.35f || LengthSq(Old.Place - Place) >= 350.0f * 350.0f) continue;
+			if (Strength > Old.Strength)
 			{
-				if (Strength > Old.Strength)
+				Old.Strength = Strength;
+				Old.RadiusCm = RadiusCm;
+				if (!Label.empty())
 				{
-					Old.Strength = Strength;
-					Old.RadiusCm = RadiusCm;
-					if (!Label.empty())
-					{
-						Old.Label = std::move(Label);
-						ClearLabelsNear(Old.Place, &Old);
-					}
+					Old.Label = Label;
+					ClearLabelsNear(Old.Place, &Old);
 				}
-				return;
 			}
+			return true;
 		}
+		return false;
+	}
+
+	void DrawnEffects::AddBurst(const Vec3& Place, float RadiusCm, std::string Label, float Strength, bool bExplosion)
+	{
+		if (RaiseBurst(Place, RadiusCm, Label, Strength, bExplosion)) return;
 		if (!Label.empty()) ClearLabelsNear(Place, nullptr);
 		if (static_cast<int>(Bursts.size()) >= MaxBursts)
 		{
@@ -242,7 +255,13 @@ namespace VDS
 	void DrawnEffects::AddImpact(const Vec3& Place, float DeltaVMps)
 	{
 		if (!(DeltaVMps >= MinBurstMps)) return;
-		AddBurst(Place, Clamp(40.0f + 9.0f * DeltaVMps, 70.0f, 260.0f), DeltaVMps >= MinLabelMps ? Rounded(DeltaVMps * 3.6f, "km/h") : std::string(), DeltaVMps, false);
+		AddBurst(Place, ImpactRadius(DeltaVMps), ImpactLabel(DeltaVMps), DeltaVMps, false);
+	}
+
+	void DrawnEffects::RaiseImpact(const Vec3& Place, float DeltaVMps)
+	{
+		if (Bursts.empty() || !(DeltaVMps >= MinBurstMps)) return;
+		RaiseBurst(Place, ImpactRadius(DeltaVMps), ImpactLabel(DeltaVMps), DeltaVMps, false);
 	}
 
 	void DrawnEffects::AddExplosion(const Vec3& Place, float RadiusCm)
@@ -502,7 +521,9 @@ namespace VDS
 			Each.RadiusCm = At.RadiusCm;
 			const float T = Each.Age / LabelSeconds;
 			// The same size on screen at any distance, as it is there to be read.
-			const float Pixel = Draw.PixelAt(Each.Place);
+			const float Ahead = Dot(Each.Place - View.Place, View.Forward);
+			if (Ahead < 12.0f) continue;
+			const float Pixel = Ahead * View.PixelPerCm;
 			if (Pixel > 12.0f) continue; // about 115 m
 			const float Unit = 10.0f * Pixel * (T < 0.06f ? 0.5f + 10.0f * T : 1.0f);
 			const float Alpha = Clamp((1.0f - T) * 4.0f, 0.0f, 1.0f);

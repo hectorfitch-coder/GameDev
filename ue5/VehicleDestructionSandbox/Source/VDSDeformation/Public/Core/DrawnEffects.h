@@ -89,6 +89,8 @@ namespace VDS
 
 		VDS_CORE_API void Clear();
 		VDS_CORE_API void AddImpact(const Vec3& Place, float DeltaVMps);
+		/** A contact too soon after another to show on its own: it only makes a fresh burst nearby bigger. */
+		VDS_CORE_API void RaiseImpact(const Vec3& Place, float DeltaVMps);
 		VDS_CORE_API void AddExplosion(const Vec3& Place, float RadiusCm);
 
 		/**
@@ -130,6 +132,10 @@ namespace VDS
 		};
 
 		void AddBurst(const Vec3& Place, float RadiusCm, std::string Label, float Strength, bool bExplosion);
+		/** One crash is many contacts: they share a burst, which only the hardest sets. False if there is none to share. */
+		bool RaiseBurst(const Vec3& Place, float RadiusCm, const std::string& Label, float Strength, bool bExplosion);
+		/** Only the newest number stays, as two in one place can't be read. */
+		void ClearLabelsNear(const Vec3& Place, const Burst* Keep);
 
 		std::vector<Burst> Bursts;
 		std::vector<Outline> Outlines;

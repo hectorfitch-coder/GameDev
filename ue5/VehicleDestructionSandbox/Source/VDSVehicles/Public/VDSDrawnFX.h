@@ -31,6 +31,7 @@ public:
 	bool DrawsSmoke() const { return VDS::DrawnEffects::DrawsSmoke(GetStyle()); }
 
 	void AddImpact(const FVector& Place, float DeltaVMps);
+	void RaiseImpact(const FVector& Place, float DeltaVMps);
 	void AddExplosion(const FVector& Place, float RadiusCm);
 	void Clear();
 

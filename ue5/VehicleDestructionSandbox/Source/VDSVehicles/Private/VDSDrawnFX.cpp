@@ -74,6 +74,11 @@ void UVDSDrawnFX::AddImpact(const FVector& Place, float DeltaVMps)
 	if (GetStyle() != VDS::CrashStyle::Realistic) Effects.AddImpact(VDSDrawnToCore(Place), DeltaVMps);
 }
 
+void UVDSDrawnFX::RaiseImpact(const FVector& Place, float DeltaVMps)
+{
+	if (GetStyle() != VDS::CrashStyle::Realistic) Effects.RaiseImpact(VDSDrawnToCore(Place), DeltaVMps);
+}
+
 void UVDSDrawnFX::AddExplosion(const FVector& Place, float RadiusCm)
 {
 	if (GetStyle() != VDS::CrashStyle::Realistic) Effects.AddExplosion(VDSDrawnToCore(Place), RadiusCm);

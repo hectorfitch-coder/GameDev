@@ -115,6 +115,29 @@ int main()
 	Hardest.AddImpact({}, 31.0f);
 	Check(Two != Build(Hardest, CrashStyle::SprayPaint).size() && Build(Harder, CrashStyle::SprayPaint).size() == Build(Hardest, CrashStyle::SprayPaint).size(), "The number is the hardest hit's");
 
+	VDS::DrawnEffects Raised;
+	Raised.RaiseImpact({}, 20.0f);
+	Check(Build(Raised, CrashStyle::SprayPaint).empty(), "A left-out contact starts no burst");
+	Raised.AddImpact({}, 12.0f);
+	Raised.RaiseImpact({}, 31.0f);
+	Check(Build(Raised, CrashStyle::SprayPaint).size() == Build(Hardest, CrashStyle::SprayPaint).size(), "But it raises the one there");
+
+	// A door hit beside the driver: the number keeps its size and stays in the picture.
+	VDS::DrawnEffects Beside;
+	Beside.AddImpact(View().Place + View().Forward * 25.0f - View().Right * 90.0f - View().Up * 60.0f, 31.0f);
+	Beside.Update(0.65f);
+	bool bInside = true;
+	for (const VDS::DrawnQuad& Quad : Build(Beside, CrashStyle::SprayPaint))
+	{
+		for (const VDS::Vec3& Corner : Quad.Corner)
+		{
+			const VDS::Vec3 Seen = Corner - View().Place;
+			const float Ahead = VDS::Dot(Seen, View().Forward) * View().PixelPerCm;
+			bInside = bInside && std::fabs(VDS::Dot(Seen, View().Right)) < 1000.0f * Ahead && std::fabs(VDS::Dot(Seen, View().Up)) < 560.0f * Ahead;
+		}
+	}
+	Check(bInside, "A number beside the camera stays in the picture");
+
 	const VDS::DrawnEffects None;
 	Check(Build(None, CrashStyle::SprayPaint, 0, 5).size() == 5 && Build(None, CrashStyle::SprayPaint, 0, 400).size() <= 60, "A few sparks are all drawn, and a shower is thinned");
 
