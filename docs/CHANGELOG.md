@@ -467,7 +467,7 @@
 - Seen in the game on 2 January (DX11, laptop) at `03e3f3a`. In the same crash the game thread took up to 0.20 ms more than Realistic, and whole frames 3.2% at most, which is about the size of the noise.
 - Since then: bursts move towards the camera, as Niagara's Camera Offset does, so the road no longer cuts them off. Explosions are clusters of separate puffs that turn from fire to soot. The speed has a dark edge and stands above the burst. Chalk outlines appear while wrecks still creep, follow them, go when the wreck is removed, and leave out the player's own car. Seen in the game at 5b82e6e.
 - Seen in the game at a79fc20: explosions stand on the ground, one number at a time (the hardest hit's) on a dark plate, smoke thins out near the camera, chalk outlines round wrecks, and an engine fire and a side hit from the driver's seat. Spray paint added 0.11 ms to the game thread. `-VDSSpeedTestView=driver`, `fire` or `side` with `-VDSSpeedTestStyles` shows the crash from there.
-- A wreck that still creeps is outlined afresh after every 50 cm.
+- Known: some wrecks are outlined again every 1 to 5 seconds. The code does this only for one that has moved 50 cm or turned 8 degrees since, so they are not at rest. The log now says which.
 - Not yet compiled or seen: less purple in Afterglow's shade, and chalk corners over a barrier laid at road height.
 
 ## 2027-01-01 (More gore, on three levels)

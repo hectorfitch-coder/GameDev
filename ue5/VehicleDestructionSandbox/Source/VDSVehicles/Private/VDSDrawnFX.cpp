@@ -182,14 +182,17 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 		if (bWhereMarked || Wreck->StillSeconds < OutlineStillSeconds || FVector::DistSquared(Place, Eye) > FMath::Square(OutlineRangeCm)) continue;
 		if (Traced >= OutlinesPerCheck) continue;
 		++Traced;
+		const double Moved = Wreck->bMarked ? FVector::Dist(Place, Wreck->MarkedAt) : 0.0;
+		const float Turned = Wreck->bMarked ? FMath::FindDeltaAngleDegrees(Wreck->MarkedYaw, Yaw) : 0.0f;
 		// Marked even without ground, so that it isn't traced again and again.
 		Wreck->bMarked = true;
 		Wreck->MarkedAt = Place;
 		Wreck->MarkedYaw = Yaw;
 		VDS::Vec3 Corners[4];
 		const bool bGround = FindCorners(**It, Corners);
-		UE_LOG(LogTemp, Log, TEXT("[VDSDrawnFX] %s outlined %.2f s after it stopped, heights %.0f %.0f %.0f %.0f, car at %.0f"), *It->GetName(), Wreck->StillSeconds,
-			Corners[0].z, Corners[1].z, Corners[2].z, Corners[3].z, Place.Z);
+		UE_LOG(LogTemp, Log, TEXT("[VDSDrawnFX] %s outlined %.2f s after it stopped, heights %.0f %.0f %.0f %.0f, car at %.0f, %.0f cm/s, moved %.0f cm and turned %.0f degrees since the last one"), *It->GetName(), Wreck->StillSeconds,
+			Corners[0].z, Corners[1].z, Corners[2].z, Corners[3].z, Place.Z,
+			It->GetVelocity().Size(), Moved, Turned);
 		if (bGround)
 		{
 			Effects.OutlineWreck(It->GetUniqueID(), Corners, static_cast<float>(FVector::Dist2D(Place, Wreck->StruckAt) * 0.01));
