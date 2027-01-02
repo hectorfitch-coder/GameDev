@@ -2,11 +2,13 @@
 
 #include "VDSSpeedTest.h"
 #include "VDSCrashSkip.h"
+#include "VDSDebrisPiece.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxGameMode.h"
 #include "VDSSandboxPlayerController.h"
 #include "VDSScoringSubsystem.h"
+#include "VDSSettledMeshComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
@@ -28,6 +30,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "RenderTimer.h"
 #include "RenderUtils.h"
 #include "RHIGlobals.h"
@@ -119,6 +122,11 @@ namespace
 		// Unreal's own Cinematic in the two settings that cost most, as in test 5. DefaultScalability.ini has our values. Keep
 		// it after the other Cinematic rows: once set by name, these no longer follow the quality level.
 		{ TEXT("Cinematic for films, view and light"), TEXT("r.ViewDistanceScale 10; r.Lumen.ScreenProbeGather.DownsampleFactor 8; r.Lumen.ScreenProbeGather.TracingOctahedronResolution 16") },
+		// Against "Every car its own mesh, settled": what casting shadows in one piece saves. Run the two
+		// next to each other, more than once (-VDSSpeedTestRows=42,51).
+		{ TEXT("Settled, a shadow for each part"),    TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0; vds.SettledMeshes 2"), true },
+		// Against "Maximum, third time", without Nanite: what the simpler meshes for distance save (-VDSSpeedTestRows=40,52).
+		{ TEXT("Cars in full detail far away"),       TEXT("vds.CarDistanceLevels 0"), true },
 		// Last, so that the rows above keep their numbers. Compare with the new look at the same time of day.
 		// The traffic keeps the paint it was given: for a picture of that too, start the game with vds.Style 0.
 		{ TEXT("Natural colours, golden hour"),       TEXT("vds.ForceTime 1; vds.ForceWeather 0; vds.Style 0"), false, true },
@@ -135,6 +143,10 @@ namespace
 	constexpr int32 MinSamples = 20;       // for slow PCs, where five seconds hold few frames
 	constexpr int32 MinSettleFrames = 15;
 	constexpr float CrashSpeedCmS = 3300.0f; // 119 km/h
+	constexpr float FilmFromCm = 1500.0f;
+	constexpr int32 FilmFramesAfterHit = 20;
+	constexpr int32 FilmEveryFrames = 3;
+	constexpr double RehitRunUpCm = 1500.0;
 
 	float Percentile(TArray<float> Values, float Share)
 	{
@@ -268,6 +280,7 @@ void UVDSSpeedTestSubsystem::BeginCrash(AVDSSandboxPlayerController& Player)
 {
 	Samples.Reset();
 	HitSample = INDEX_NONE;
+	HitCar.Reset();
 	StepStarted = FPlatformTime::Seconds();
 	StepFrames = 0;
 	StreamingSeen.Reset();
@@ -319,6 +332,35 @@ void UVDSSpeedTestSubsystem::AddLongestFrames()
 	}
 }
 
+void UVDSSpeedTestSubsystem::StartCsv(const FString& Name)
+{
+#if CSV_PROFILER
+	static const bool bWanted = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestCsv"));
+	FCsvProfiler* Profiler = FCsvProfiler::Get();
+	if (!bWanted || Profiler->IsCapturing()) return;
+	const FString File = RunFile(TEXT("-") + Name + TEXT(".csv"));
+	Profiler->BeginCapture(-1, FPaths::GetPath(File), FPaths::GetCleanFilename(File));
+	bCsvOn = true;
+	bCsvStopping = false;
+#endif
+}
+
+bool UVDSSpeedTestSubsystem::StopCsv()
+{
+#if CSV_PROFILER
+	if (!bCsvOn) return false;
+	if (!bCsvStopping)
+	{
+		FCsvProfiler::Get()->EndCapture();
+		bCsvStopping = true;
+		return true;
+	}
+	if (FCsvProfiler::Get()->IsCapturing() || FCsvProfiler::Get()->IsWritingFile()) return true;
+	bCsvOn = false;
+#endif
+	return false;
+}
+
 bool UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
 {
 	if (!FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestShot"))) return false;
@@ -326,20 +368,9 @@ bool UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
 	return true;
 }
 
-void UVDSSpeedTestSubsystem::SetCloseView(AVDSSandboxPlayerController& Player, bool bClose)
+AVDSDestructibleVehicle* UVDSSpeedTestSubsystem::FindNearestTraffic(const FVector& From) const
 {
-	if (bClose == CloseCamera.IsValid()) return;
-	if (!bClose)
-	{
-		Player.SetViewTarget(Player.GetPawn());
-		CloseCamera->Destroy();
-		CloseCamera.Reset();
-		return;
-	}
-	FVector From;
-	FRotator Unused;
-	Player.GetPlayerViewPoint(From, Unused);
-	const AVDSDestructibleVehicle* Nearest = nullptr;
+	AVDSDestructibleVehicle* Nearest = nullptr;
 	for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
 	{
 		if (It->bAIControlled && (!Nearest || FVector::DistSquared(It->GetActorLocation(), From) < FVector::DistSquared(Nearest->GetActorLocation(), From)))
@@ -347,18 +378,144 @@ void UVDSSpeedTestSubsystem::SetCloseView(AVDSSandboxPlayerController& Player, b
 			Nearest = *It;
 		}
 	}
+	return Nearest;
+}
+
+void UVDSSpeedTestSubsystem::SetUsualView(AVDSSandboxPlayerController& Player)
+{
+	if (!CloseCamera.IsValid()) return;
+	Player.SetViewTarget(Player.GetPawn());
+	CloseCamera->Destroy();
+	CloseCamera.Reset();
+}
+
+void UVDSSpeedTestSubsystem::SetCarView(AVDSSandboxPlayerController& Player, float DistanceCm)
+{
+	// The pawn's own eyes, not the current view, so that every picture of every row is of the same car from the same side.
+	FVector From;
+	FRotator Unused;
+	if (const APawn* Pawn = Player.GetPawn()) Pawn->GetActorEyesViewPoint(From, Unused);
+	else Player.GetPlayerViewPoint(From, Unused);
+	const AVDSDestructibleVehicle* Nearest = FindNearestTraffic(From);
 	if (!Nearest) return;
+	SetUsualView(Player);
+
 	// Through the windscreen at the driver, from above the bonnet.
-	const FVector Eye = Nearest->GetActorTransform().TransformPositionNoScale(FVector(290.0f, 50.0f, 110.0f));
-	const FVector Target = Nearest->GetActorTransform().TransformPositionNoScale(FVector(-10.0f, -30.0f, 5.0f));
+	FVector Eye = Nearest->GetActorTransform().TransformPositionNoScale(FVector(290.0f, 50.0f, 110.0f));
+	FVector Target = Nearest->GetActorTransform().TransformPositionNoScale(FVector(-10.0f, -30.0f, 5.0f));
+	if (DistanceCm > 0.0f)
+	{
+		Target = Nearest->GetActorLocation();
+		const FVector Back = (From - Target).GetSafeNormal2D();
+		const double Up = FMath::Max(150.0, DistanceCm * 0.25);
+		Eye = Target + Back * FMath::Sqrt(FMath::Max(0.0, FMath::Square(static_cast<double>(DistanceCm)) - Up * Up)) + FVector(0.0, 0.0, Up);
+	}
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	CloseCamera = GetWorld()->SpawnActor<ACameraActor>(Eye, (Target - Eye).Rotation(), Params);
 	if (CloseCamera.IsValid())
 	{
 		CloseCamera->GetCameraComponent()->bConstrainAspectRatio = false;
-		CloseCamera->GetCameraComponent()->SetFieldOfView(65.0f);
+		CloseCamera->GetCameraComponent()->SetFieldOfView(DistanceCm > 0.0f ? 90.0f : 65.0f);
 		Player.SetViewTarget(CloseCamera.Get());
+	}
+}
+
+void UVDSSpeedTestSubsystem::EndCrash(AVDSSandboxPlayerController& Player)
+{
+	RestoreCVars();
+	if (++CrashIndex < CrashSkips.Num())
+	{
+		BeginCrash(Player);
+		return;
+	}
+	WriteReport(true);
+	TakeShot(TEXT("Crash"));
+	Step = EStep::Exit;
+	StepStarted = FPlatformTime::Seconds();
+	StepFrames = 0;
+}
+
+void UVDSSpeedTestSubsystem::TickRehit(AVDSSandboxPlayerController& Player, double Elapsed)
+{
+	constexpr double MinRestSeconds = 2.0;
+	constexpr double MaxRestSeconds = 12.0;
+	constexpr double MaxHoldSeconds = 2.0;
+	constexpr double DriveSeconds = 6.0;
+	constexpr int32 SavedFrames = 6; // a picture is saved a few frames after it is asked for
+	AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player.GetPawn());
+	if (!Car || !HitCar.IsValid())
+	{
+		Lines.Add(TEXT("  second hit: the player's car or the wreck is gone"));
+		EndCrash(Player);
+		return;
+	}
+	const auto IsSettled = [this]()
+	{
+		const UVDSSettledMeshComponent* Body = Cast<UVDSSettledMeshComponent>(HitCar->BodyMesh);
+		return Body && Body->IsSettled();
+	};
+	const auto Describe = [this, &IsSettled]()
+	{
+		int32 Pieces = 0;
+		for (TActorIterator<AVDSDebrisPiece> It(GetWorld()); It; ++It) ++Pieces;
+		return FString::Printf(TEXT("damage %.1f%%, %d loose parts in the whole scene (at most 300 are kept), body %s"), HitCar->GetDamagePercent(), Pieces, IsSettled() ? TEXT("settled") : TEXT("not settled"));
+	};
+	const auto NextPhase = [this](ERehit Phase)
+	{
+		RehitPhase = Phase;
+		StepStarted = FPlatformTime::Seconds();
+		StepFrames = 0;
+	};
+
+	switch (RehitPhase)
+	{
+	case ERehit::Rest:
+		if (Elapsed > MinRestSeconds && (IsSettled() || Elapsed > MaxRestSeconds))
+		{
+			RehitBefore = Describe();
+			TakeShot(TEXT("Rehit-before"));
+			NextPhase(ERehit::Place);
+		}
+		break;
+
+	case ERehit::Place:
+		if (StepFrames >= SavedFrames)
+		{
+			FVector Back = HitCar->GetActorLocation() - CrashStart.GetRotation().GetForwardVector() * RehitRunUpCm;
+			Back.Z = CrashStart.GetLocation().Z;
+			Car->SetActorLocationAndRotation(Back, CrashStart.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+			Car->ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+			RehitNearestCm = RehitRunUpCm;
+			NextPhase(ERehit::Drive);
+		}
+		break;
+
+	case ERehit::Drive:
+	{
+		const double ApartCm = FVector::Dist2D(Car->GetActorLocation(), HitCar->GetActorLocation());
+		RehitNearestCm = FMath::Min(RehitNearestCm, ApartCm);
+		// Held at one speed until the noses touch, as in the first crash.
+		if (Elapsed < MaxHoldSeconds && RehitNearestCm > 480.0)
+		{
+			FVector Velocity = CrashStart.GetRotation().GetForwardVector() * CrashSpeedCmS;
+			Velocity.Z = Car->ChassisBox->GetPhysicsLinearVelocity().Z;
+			Car->ChassisBox->SetPhysicsLinearVelocity(Velocity);
+		}
+		if (Elapsed > DriveSeconds)
+		{
+			Lines.Add(TEXT("  before the second hit: ") + RehitBefore);
+			Lines.Add(TEXT("  after the second hit:  ") + Describe());
+			Lines.Add(FString::Printf(TEXT("  the two cars' centres came within %.1f m%s"), RehitNearestCm / 100.0, RehitNearestCm > 600.0 ? TEXT(": they did not meet, so this shows nothing") : TEXT("")));
+			TakeShot(TEXT("Rehit-after"));
+			NextPhase(ERehit::Saved);
+		}
+		break;
+	}
+
+	case ERehit::Saved:
+		if (StepFrames >= SavedFrames) EndCrash(Player);
+		break;
 	}
 }
 
@@ -388,7 +545,8 @@ void UVDSSpeedTestSubsystem::LogStreaming(double Elapsed, float FrameMs)
 void UVDSSpeedTestSubsystem::EndRow()
 {
 	AddResult(TestRows[Row].Name);
-	if (FCString::Strstr(TestRows[Row].Commands, TEXT("vds.IntactMeshes"))) bSceneIsCurrent = false; // its cars stay its own
+	// Its cars stay as they were made.
+	if (FCString::Strstr(TestRows[Row].Commands, TEXT("vds.IntactMeshes")) || FCString::Strstr(TestRows[Row].Commands, TEXT("vds.CarDistanceLevels"))) bSceneIsCurrent = false;
 	RestoreCVars(); // the report lists the settings, so they go back before the next one is written
 }
 
@@ -436,6 +594,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	if (TestStarted <= 0.0) TestStarted = Now;
 	if (Now - TestStarted > MaxTestSeconds && Step < EStep::Exit)
 	{
+		StopCsv();
 		Lines.Add(TEXT("Stopped early: the test took too long. It was on this step: ") + CurrentStep);
 		RestoreCVars();
 		WriteReport(true);
@@ -459,6 +618,16 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			TArray<FString> Parts;
 			RowList.ParseIntoArray(Parts, TEXT(","));
 			for (const FString& Part : Parts) CrashSkips.Add(FCString::Atoi(*Part));
+		}
+		if (FParse::Value(FCommandLine::Get(), TEXT("VDSSpeedTestDistances="), RowList, false))
+		{
+			TArray<FString> Parts;
+			RowList.ParseIntoArray(Parts, TEXT(","));
+			for (const FString& Part : Parts)
+			{
+				const float Metres = FCString::Atof(*Part);
+				if (Metres > 0.0f) ShotDistancesCm.Add(Metres * 100.0f);
+			}
 		}
 		// The same speed of time for everyone, and no keys: a click would place another car.
 		Player->bAutoImpactSlowMo = false;
@@ -501,10 +670,15 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	{
 		// In a full run, only the rows where the picture can show a fault.
 		const bool bWorthAShot = WantedRows.Num() > 0 || TestRows[Row].bCloseUp || TestRows[Row].bRebuild;
-		const int32 WantedShots = bWorthAShot ? (TestRows[Row].bCloseUp ? 2 : 1) : 0;
+		const int32 FirstDistanceShot = bWorthAShot ? (TestRows[Row].bCloseUp ? 2 : 1) : 0;
+		const int32 WantedShots = FirstDistanceShot + (bWorthAShot ? ShotDistancesCm.Num() : 0);
+		const int32 Distance = ShotsTaken - FirstDistanceShot; // below zero before those pictures
+		const bool bDistanceShot = bWorthAShot && ShotDistancesCm.IsValidIndex(Distance);
 		if (StepFrames == 3) // the picture just asked for is taken by now
 		{
-			SetCloseView(*Player, ShotsTaken > 0 && ShotsTaken < WantedShots);
+			if (bDistanceShot) SetCarView(*Player, ShotDistancesCm[Distance]);
+			else if (ShotsTaken > 0 && ShotsTaken < FirstDistanceShot) SetCarView(*Player, 0.0f);
+			else SetUsualView(*Player);
 		}
 		const bool bOwnMeshes = ShotsTaken == 0 && FCString::Strstr(TestRows[Row].Commands, TEXT("vds.IntactMeshes 0")) != nullptr;
 		const auto ForcesLight = [](int32 Index) { return Index >= 0 && FCString::Strstr(TestRows[Index].Commands, TEXT("vds.Force")) != nullptr; };
@@ -515,13 +689,14 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			StepStarted = Now;
 			StepFrames = 0;
 			const FString ShotName = FString::Printf(TEXT("Row%02d-%s%s"), Row, *FPaths::MakeValidFileName(FString(TestRows[Row].Name).Replace(TEXT(" "), TEXT("-"))),
-				ShotsTaken > 0 ? TEXT("-close") : TEXT(""));
+				bDistanceShot ? *FString::Printf(TEXT("-dist%03d"), FMath::RoundToInt32(ShotDistancesCm[Distance] / 100.0f)) : (ShotsTaken > 0 ? TEXT("-close") : TEXT("")));
 			if (ShotsTaken < WantedShots && TakeShot(ShotName))
 			{
 				++ShotsTaken; // settle once more: saving a picture takes time
 				break;
 			}
 			Step = EStep::Measure;
+			StartCsv(FString::Printf(TEXT("Row%02d"), Row));
 		}
 		break;
 	}
@@ -530,6 +705,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		Samples.Add(Sample);
 		if (Elapsed > MeasureSeconds && Samples.Num() >= MinSamples)
 		{
+			if (StopCsv()) break; // or the file would hold the work for the next step
 			EndRow();
 			BeginRow(*Player);
 		}
@@ -548,9 +724,11 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			if (AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn()))
 			{
 				Car->SetCameraMode(EVDSCameraMode::ThirdPerson); // whatever view this player prefers
+				CrashStart = Car->GetActorTransform();
 			}
 			Step = EStep::Crash;
 			StepStarted = Now;
+			StartCsv(FString::Printf(TEXT("Crash%d"), CrashIndex));
 		}
 		break;
 
@@ -560,8 +738,21 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		LogStreaming(Elapsed, FrameMs);
 		const UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
 		const int32 Damaged = Scoring ? Scoring->GetDamageTelemetry().VehiclesDamaged : 0;
-		if (Damaged > 0 && HitSample == INDEX_NONE) HitSample = Samples.Num() - 1;
 		AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn());
+		if (Damaged > 0 && HitSample == INDEX_NONE)
+		{
+			HitSample = Samples.Num() - 1;
+			if (Car) HitCar = FindNearestTraffic(Car->GetActorLocation());
+		}
+		static const bool bFilm = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestFilm"));
+		if (bFilm && Car && Samples.Num() % FilmEveryFrames == 0 && (HitSample == INDEX_NONE || Samples.Num() - HitSample <= FilmFramesAfterHit))
+		{
+			const AVDSDestructibleVehicle* Next = FindNearestTraffic(Car->GetActorLocation());
+			if (HitSample != INDEX_NONE || (Next && FVector::Dist(Next->GetActorLocation(), Car->GetActorLocation()) < FilmFromCm))
+			{
+				TakeShot(FString::Printf(TEXT("Film%d-%04d"), CrashIndex, Samples.Num()));
+			}
+		}
 		if (Car && Damaged == 0 && Elapsed < 4.0)
 		{
 			// Held at one speed until the first hit, so that every PC measures the same crash.
@@ -571,6 +762,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		}
 		if (Elapsed > CrashSeconds && Samples.Num() >= MinSamples)
 		{
+			if (StopCsv()) break; // or the file would hold the work for the next step
 			AddResult(*CurrentStep);
 			Lines.Add(FString::Printf(TEXT("Vehicles damaged in the crash: %d"), Damaged));
 			AddLongestFrames();
@@ -578,20 +770,23 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			{
 				IStreamingManager::Get().GetRenderAssetStreamingManager().PauseRenderAssetStreaming(false);
 			}
-			RestoreCVars();
-			if (++CrashIndex < CrashSkips.Num())
+			static const bool bRehit = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestRehit"));
+			if (bRehit && CrashIndex == 0 && HitCar.IsValid())
 			{
-				BeginCrash(*Player);
+				RehitPhase = ERehit::Rest;
+				StepStarted = Now;
+				StepFrames = 0;
+				Step = EStep::Rehit;
 				break;
 			}
-			WriteReport(true);
-			TakeShot(TEXT("Crash"));
-			Step = EStep::Exit;
-			StepStarted = Now;
-			StepFrames = 0;
+			EndCrash(*Player);
 		}
 		break;
 	}
+
+	case EStep::Rehit:
+		TickRehit(*Player, Elapsed);
+		break;
 
 	case EStep::Exit: // the picture is saved a few frames after it is asked for
 		if (Elapsed > 1.5 && StepFrames > 5)

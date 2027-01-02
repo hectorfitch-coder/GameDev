@@ -58,7 +58,11 @@ static TAutoConsoleVariable<int32> CVarVDSHungParts(
 	TEXT("vds.HungParts"), 24,
 	TEXT("How many doors, bonnets, boot lids and bumpers may hang from damaged cars at once. 0: they stay shut until they come off."));
 
-// -VDSOldCars, from Play-Pileup-Lab-DLSS-Safe.bat: both settings above count as 0 for the whole run.
+static TAutoConsoleVariable<int32> CVarVDSCarDistanceLevels(
+	TEXT("vds.CarDistanceLevels"), 1,
+	TEXT("1: undamaged cars use their simpler meshes far away, where tools/assets/add_car_lods.py has made them. 0: full detail at any distance. Nanite ignores this. Read when a car is configured."));
+
+// -VDSOldCars, from Play-Pileup-Lab-DLSS-Safe.bat: vds.IntactMeshes and vds.TrimTraffic count as 0 for the whole run.
 static bool UseOldCars()
 {
 	static const bool bOldCars = FParse::Param(FCommandLine::Get(), TEXT("VDSOldCars"));
@@ -1446,6 +1450,7 @@ void AVDSDestructibleVehicle::ShowIntactBody()
 		FVector(ImportedUniformScale));
 
 	IntactBody->SetStaticMesh(BodyAsset);
+	IntactBody->SetForcedLodModel(CVarVDSCarDistanceLevels.GetValueOnGameThread() != 0 ? 0 : 1); // 0 is by distance, 1 is LOD 0
 	IntactBody->EmptyOverrideMaterials();
 	if (!bFixedLivery)
 	{
@@ -1576,6 +1581,7 @@ bool AVDSDestructibleVehicle::ShowIntactWheel(int32 WheelIndex)
 	const FQuat Turn = (WheelIndex % 2 == 1) ? FRotator(0.0f, 180.0f, 0.0f).Quaternion() : FQuat::Identity;
 	UStaticMeshComponent* Wheel = IntactWheels[WheelIndex];
 	Wheel->SetStaticMesh(WheelAsset);
+	Wheel->SetForcedLodModel(CVarVDSCarDistanceLevels.GetValueOnGameThread() != 0 ? 0 : 1);
 	Wheel->SetRelativeTransform(FTransform(Turn,
 		Turn.RotateVector(WheelAsset->GetBoundingBox().GetCenter()) * -ImportedUniformScale,
 		FVector(ImportedUniformScale)));
