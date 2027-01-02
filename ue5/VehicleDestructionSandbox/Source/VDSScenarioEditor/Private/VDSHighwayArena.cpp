@@ -422,6 +422,9 @@ namespace
 static TAutoConsoleVariable<int32> CVarVDSHighwayTraffic(
 	TEXT("vds.HighwayTraffic"), 1,
 	TEXT("Traffic that keeps coming, brakes and queues, in free play on the one-way motorway layouts. 0: off. 1: on, except in test runs. 2: always."));
+static TAutoConsoleVariable<int32> CVarVDSHighwayTrafficLevel(
+	TEXT("vds.HighwayTrafficLevel"), -1,
+	TEXT("How much of that traffic there is, 0 to 2. -1: as the View distance setting, where Low has the least."));
 static TAutoConsoleVariable<float> CVarVDSLateDrivers(
 	TEXT("vds.LateDrivers"), 0.15f,
 	TEXT("The share of that traffic that brakes too late for a crash, 0 to 1. Applies to vehicles sent from then on."));
@@ -1198,7 +1201,7 @@ void AVDSHighwayArena::FeedTraffic()
 		Entry.X = static_cast<float>(Location.X);
 		Entry.Y = static_cast<float>(Location.Y);
 		Entry.SpeedMps = static_cast<float>(V->ChassisBox->GetPhysicsLinearVelocity().Size()) * 0.01f;
-		const FFlowState* Flow = FindFlowState(V);
+		FFlowState* Flow = FindFlowState(V);
 		const float CruiseMps = Flow ? Flow->WantedMps : V->TargetCruiseSpeedMps;
 		// Traffic that changes lane slowly turns further.
 		const bool bDriving = V->bAIControlled && !V->bYieldedToPhysics && CruiseMps > 0.1f
@@ -1219,6 +1222,13 @@ void AVDSHighwayArena::FeedTraffic()
 		{
 			const FVector Point = Body.TransformPositionNoScale(FVector((Corner & 1) ? Half.X : -Half.X, (Corner & 2) ? Half.Y : -Half.Y, (Corner & 4) ? Half.Z : -Half.Z));
 			Entry.bInView = FVector::DotProduct((Point - ViewLocation).GetSafeNormal(), ViewDirection) > 0.5;
+		}
+		if (Flow)
+		{
+			// A glance away is not enough to have them go.
+			if (Entry.bInView) Flow->SeenAt = Now;
+			Entry.bInView = Now - Flow->SeenAt < VDS::FeedLookAwaySec;
+			Entry.StandingSec = Flow->StandingSec;
 		}
 		const double Yaw = FMath::DegreesToRadians(Body.Rotator().Yaw);
 		Entry.HalfAcrossCm = static_cast<float>(FMath::Abs(FMath::Sin(Yaw)) * Half.X + FMath::Abs(FMath::Cos(Yaw)) * Half.Y);
@@ -1246,7 +1256,16 @@ void AVDSHighwayArena::FeedTraffic()
 
 	int MaxVehicles = Kinds.Num() + VDS::FeedExtraVehicles;
 	VDS::FeedRules Rules;
-	if (bFlowing) Rules = VDS::GetHighwayFeedRules(Kinds.Num(), MaxVehicles);
+	if (bFlowing)
+	{
+		int32 Level = CVarVDSHighwayTrafficLevel.GetValueOnGameThread();
+		if (Level < 0)
+		{
+			static const IConsoleVariable* ViewDistance = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.ViewDistanceQuality"));
+			Level = ViewDistance ? ViewDistance->GetInt() : 2;
+		}
+		Rules = VDS::GetHighwayFeedRules(Kinds.Num(), MaxVehicles, Level);
+	}
 	const VDS::FeedStep Step = VDS::PlanTrafficFeed(Vehicles, static_cast<float>(PlayerVehicle->GetActorLocation().X),
 		static_cast<float>(PlayerVehicle->ChassisBox->GetPhysicsLinearVelocity().X) * 0.01f, StagedTrafficSpeedMps,
 		MaxVehicles, FedCount, static_cast<float>(ViewLocation.X), Now - FedAt >= (bFlowing ? VDS::HighwayFeedIntervalSec : VDS::FeedIntervalSec), Rules);
@@ -1353,6 +1372,7 @@ AVDSHighwayArena::FFlowState& AVDSHighwayArena::AddFlowState(AVDSDestructibleVeh
 	State.WantedMps = WantedMps;
 	State.bLate = FMath::Frac(0.618034 * ++FlowDrivers) < CVarVDSLateDrivers.GetValueOnGameThread();
 	State.bPlans = FMath::Abs(Vehicle->GetActorRotation().Yaw) <= 35.0 && FMath::Abs(Vehicle->GetActorLocation().Y) <= HighwayHalfW;
+	State.SeenAt = GetWorld()->GetTimeSeconds();
 	return FlowStates.Add(Vehicle, State);
 }
 
@@ -1457,6 +1477,7 @@ void AVDSHighwayArena::FlowTraffic()
 		const VDS::FlowOrder& Order = Orders[i];
 		FFlowState& Flow = FlowStates[V];
 		Flow.SinceChangeSec = Order.bChangesLane ? 0.0f : Flow.SinceChangeSec + VDS::FlowStepSec;
+		Flow.StandingSec = Vehicles[i].SpeedMps < VDS::FlowStandingMps ? Flow.StandingSec + VDS::FlowStepSec : 0.0f;
 		V->LaneCenterYCm = Order.LaneY;
 		V->SetDesiredHeading(Order.HeadingDeg, V->GetActorLocation());
 		// One that waits is let go to sleep, so it has to be woken.
@@ -1469,6 +1490,17 @@ void AVDSHighwayArena::FlowTraffic()
 	if (IsTestRun() && ++FlowTicks % TicksPerReport == 0)
 	{
 		UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena] Motorway traffic: %d driving, %d of them standing, %d vehicles"), Driving, Standing, SpawnedVehicles.Num());
+		// What stands near the player, and why it might.
+		const FVector From = PlayerVehicle.IsValid() ? PlayerVehicle->GetActorLocation() : FVector::ZeroVector;
+		for (int32 i = 0; i < static_cast<int32>(Vehicles.size()); ++i)
+		{
+			const VDS::FlowVehicle& Each = Vehicles[i];
+			if (Each.bPlayer || FMath::Abs(Each.X - From.X) > 4000.0 || Each.SpeedMps >= VDS::FlowStandingMps) continue;
+			UE_LOG(LogTemp, Display, TEXT("[VDSHighwayArena]   near, standing: %s %d, %.0f m ahead, across %.0f, lane %.0f, half length %.0f, for %.0f s, wants %.1f m/s, damage %.0f%%"),
+				Each.bProp ? TEXT("object") : Each.bDrives ? TEXT("traffic") : TEXT("wreck"), i < Traffic.Num() ? static_cast<int32>(Traffic[i]->VehicleCategory) : -1,
+				(Each.X - From.X) / 100.0, Each.Y, Each.LaneY, Each.HalfAlongCm, Each.bDrives ? FlowStates[Traffic[i]].StandingSec : 0.0f, Each.WantedMps,
+				i < Traffic.Num() ? Traffic[i]->GetDamagePercent() : 0.0f);
+		}
 	}
 }
 

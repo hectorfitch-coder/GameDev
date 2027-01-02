@@ -29,6 +29,8 @@ namespace VDSMenuRun
 	// In the order of VDS::MenuScreen, for -VDSMenu= and the names of the pictures.
 	const TCHAR* const ScreenNames[VDS::MenuScreenCount] = { TEXT("firststart"), TEXT("title"), TEXT("jobs"), TEXT("setup"),
 		TEXT("build"), TEXT("drive"), TEXT("results"), TEXT("pause"), TEXT("options"), TEXT("entercode") };
+	// The settings pages, pictured after the screens, in the order of EVDSSettingsPage.
+	const TCHAR* const PageNames[] = { TEXT("graphics"), TEXT("controls"), TEXT("credits") };
 	constexpr float ResultsDelaySec = 1.5f;
 	constexpr float RollingStartKmh = 60.0f;
 
@@ -220,7 +222,8 @@ void AVDSSandboxPlayerController::TickMenus(float RealDt)
 		{
 			// Long enough for the panels to slide in, the total to count up and textures to arrive.
 			if (ShotSeconds < 2.0f || ShotFrames < 10) return;
-			const FString File = FPaths::ProjectSavedDir() / TEXT("MenuShots") / FString::Printf(TEXT("%02d-%s.png"), ShotIndex, VDSMenuRun::ScreenNames[ShotIndex]);
+			const TCHAR* const Name = ShotIndex < VDS::MenuScreenCount ? VDSMenuRun::ScreenNames[ShotIndex] : VDSMenuRun::PageNames[ShotIndex - VDS::MenuScreenCount];
+			const FString File = FPaths::ProjectSavedDir() / TEXT("MenuShots") / FString::Printf(TEXT("%02d-%s.png"), ShotIndex, Name);
 			UE_LOG(LogTemp, Display, TEXT("[VDSMenu] Picture %s"), *File);
 			FScreenshotRequest::RequestScreenshot(File, true, false);
 			bShotTaken = true;
@@ -229,7 +232,7 @@ void AVDSSandboxPlayerController::TickMenus(float RealDt)
 			return;
 		}
 		if (ShotIndex >= 0 && (ShotSeconds < 0.7f || ShotFrames < 3)) return;
-		if (++ShotIndex >= VDS::MenuScreenCount)
+		if (++ShotIndex >= VDS::MenuScreenCount + static_cast<int32>(UE_ARRAY_COUNT(VDSMenuRun::PageNames)))
 		{
 			bMenuShots = false;
 			bMenus = false;
@@ -239,7 +242,14 @@ void AVDSSandboxPlayerController::TickMenus(float RealDt)
 		ShotSeconds = 0.0f;
 		ShotFrames = 0;
 		bShotTaken = false;
-		OpenMenuAt(static_cast<VDS::MenuScreen>(ShotIndex));
+		if (ShotIndex < VDS::MenuScreenCount)
+		{
+			OpenMenuAt(static_cast<VDS::MenuScreen>(ShotIndex));
+			return;
+		}
+		if (ShotIndex == VDS::MenuScreenCount) OpenMenuAt(VDS::MenuScreen::Options);
+		RemovePauseMenuWidget();
+		OpenSettingsPage(static_cast<EVDSSettingsPage>(ShotIndex - VDS::MenuScreenCount));
 		return;
 	}
 

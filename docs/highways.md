@@ -99,8 +99,16 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
   - **Blocked lanes:** when old wrecks block all four lanes, those 30 m or more off and out of view, or 200 m or more off, are taken out of one lane. Nothing the player placed is ever taken away.
   - What a wreck scored stays; its injuries leave the injury panel. Within 120 m of the road's west end none can come from behind. The rule is in `Core/TrafficFeed`.
 - **Free play on the motorway** (Highway Pile-up and Rush-Hour Gridlock, where all four lanes go one way) has traffic that keeps coming too, and that looks where it is going:
-  - **Sending:** as in Rush Hour, but from 400 m when it comes from ahead, every 1.25 s at most, with up to eight on the way. No more than six are added to the layout's own, and up to 40 in all once wrecks can't go.
-    Traffic left more than 150 m behind and out of view is used again first. A wreck goes only out of view and 80 m off (30 m when there is no other way), or 200 m off.
+  - **Sending:** as in Rush Hour, but from 400 m when it comes from ahead, every 1.25 s at most, into a lane that is also open just past the player if there is one.
+  - **How many** goes by the View distance setting, because each car in view costs (`vds.HighwayTrafficLevel` overrides it):
+
+    | | Low | Medium | High and above |
+    |---|---|---|---|
+    | On the way at once | 4, and those that queue count | 6, and those that queue count half | 8 |
+    | Added to the layout's own | none | 3 | 6, and up to 40 in all once wrecks can't go |
+    | Come up from behind from | 140 m | 180 m | 220 m |
+  - **Used again first:** traffic left more than 50 m behind and out of view for 2 s, or 220 m behind even in view (150 m on Low). When there is no room for a new one, also one that has stood for 10 s, 25 m or more off and out of view.
+    A wreck goes only out of view and 80 m off (30 m when there is no other way), or 200 m off.
   - **Distance:** each keeps a speed from which it can still stop behind what is ahead of it: 4 m short of a vehicle, 14 m short of a wreck or object. In the wet it allows for less grip.
   - **Lanes:** one held up changes to a lane that lets it go faster, if nobody there has to brake hard for it. If every lane is blocked they queue, and go on when there is room.
     Buses and lorries turn slowly, so they look for another lane 45 m sooner, and change only at 8 m/s or more with 45 m in hand. One that has had to stop behind a wreck stays there.

@@ -19,6 +19,7 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
 #include "Widgets/Layout/SScaleBox.h"
+#include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
@@ -193,6 +194,7 @@ void SVDSGameMenu::Construct(const FArguments& InArgs)
 					+ SOverlay::Slot()[Layers[1].ToSharedRef()]
 					+ SOverlay::Slot()[Layers[2].ToSharedRef()]
 					+ SOverlay::Slot()[Layers[3].ToSharedRef()]
+					+ SOverlay::Slot()[Layers[4].ToSharedRef()]
 				]
 			]
 		]
@@ -511,8 +513,9 @@ void SVDSGameMenu::BuildTitle()
 {
 	using namespace VDSGameMenuParts;
 	Into = ELayer::FromLeft;
-	Put(-80.0f, -10.0f, 600.0f, 740.0f, Style::Slant(Style::Box(Style::Ink)));
-	Put(520.0f, -10.0f, 16.0f, 740.0f, Style::Slant(Style::Stripes()));
+	// Past the page at the top, left and bottom, for windows that aren't 16:9.
+	Put(-760.0f, -240.0f, 1280.0f, 1200.0f, Style::Slant(Style::Box(Style::Ink)));
+	Put(520.0f, -240.0f, 16.0f, 1200.0f, Style::Slant(Style::Stripes()));
 	Title(44.0f, 26.0f, 440.0f, TEXT("Pileup"), 104.0f, Style::White);
 	Put(48.0f, 142.0f, 130.0f, 66.0f, Style::Slant(Style::Box(Style::Yellow)));
 	Title(66.0f, 140.0f, 110.0f, TEXT("Lab"), 58.0f, Style::Ink);
@@ -547,8 +550,22 @@ void SVDSGameMenu::BuildTitle()
 	Fill(930.0f, 0.0f, 350.0f, 250.0f, Style::Paper);
 	Write(954.0f, 18.0f, 300.0f, 24.0f, TEXT("YOUR RANK"), 18.0f, Style::Ink);
 	Title(954.0f, 44.0f, 310.0f, UTF8_TO_TCHAR(VDS::GetRankName(VDS::GetRank(Points))), 42.0f, Style::Ink);
-	Write(954.0f, 104.0f, 90.0f, 66.0f, FString::FromInt(Points), 54.0f, Style::Ink);
-	Write(1046.0f, 132.0f, 220.0f, 28.0f, FString::Printf(TEXT("of %d points"), VDS::MaxPoints), 20.0f, Style::Ink);
+	Put(954.0f, 104.0f, 310.0f, 66.0f,
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top)
+		[
+			SNew(STextBlock)
+			.Font(Style::Font(Style::EFace::Bold, 54.0f))
+			.ColorAndOpacity(Style::Ink)
+			.Text(FText::FromString(FString::FromInt(Points)))
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(FMargin(8.0f, 28.0f, 0.0f, 0.0f))
+		[
+			SNew(STextBlock)
+			.Font(Style::Font(Style::EFace::Bold, 20.0f))
+			.ColorAndOpacity(Style::Ink)
+			.Text(FText::FromString(FString::Printf(TEXT("of %d points"), VDS::MaxPoints)))
+		]);
 	RankBar(954.0f, 180.0f, 300.0f, Points, Style::Ink);
 }
 
@@ -615,7 +632,7 @@ void SVDSGameMenu::BuildJobs()
 		Sign(X, Y, 196.0f, 156.0f);
 		if (i == Chosen) Frame(X - 11.0f, Y - 11.0f, 218.0f, 178.0f, 5.0f, Style::Yellow);
 		Picture(X + 48.0f, Y + 10.0f, 100.0f, 58.0f, FString::Printf(TEXT("Icons/Road%d"), Each.Layout), Style::White);
-		Write(X + 4.0f, Y + 74.0f, 188.0f, 52.0f, Roads[Each.Layout], 21.0f, Style::White, 1);
+		Write(X + 4.0f, Y + 74.0f, 188.0f, 52.0f, Roads[Each.Layout], 20.0f, Style::White, 1);
 		Put(X + 20.0f, Y + 118.0f, 34.0f, 30.0f, Style::Medal(VDS::MedalForScore(SpecOfJob(i), BestOfJob(i)), 30.0f));
 		const int32 Aims = AimsOfJob(i);
 		for (int32 a = 0; a < VDS::JobAimCount; ++a)
@@ -814,14 +831,14 @@ void SVDSGameMenu::BuildTray()
 		]);
 
 	Into = ELayer::FromBelow;
-	Fill(0.0f, TrayY, 1280.0f, 150.0f, Style::Ink);
-	Fill(0.0f, TrayY, 1280.0f, 4.0f, Style::Yellow);
+	Fill(-760.0f, TrayY, 2800.0f, 150.0f, Style::Ink);
+	Fill(-760.0f, TrayY, 2800.0f, 4.0f, Style::Yellow);
 	for (int32 i = 0; i < 8; ++i)
 	{
 		const int32 Cost = VDS::SetPieceCost(i);
 		const FString Icon = i < 5 ? FString::Printf(TEXT("Icons/Car%d"), i) : FString::Printf(TEXT("Icons/Piece%d"), i - 5);
 		const int32 Index = Tile(44.0f + 97.0f * i, 542.0f, 88.0f, 104.0f, FString::Printf(TEXT("piece%d"), i),
-			bSetPiece ? FString::Printf(TEXT("%s: %d credits"), Pieces[i], Cost) : FString(Pieces[i]), Icon, FString(),
+			bSetPiece ? FString::Printf(TEXT("%s: %d %s"), Pieces[i], Cost, Cost == 1 ? TEXT("credit") : TEXT("credits")) : FString(Pieces[i]), Icon, FString(),
 			bSetPiece ? FString::Printf(TEXT("%s %d"), Pieces[i], Cost) : FString(Pieces[i]), i == Brush, [this, i]()
 			{
 				if (!Owner.IsValid()) return;
@@ -972,7 +989,7 @@ void SVDSGameMenu::BuildResults()
 		? FString::Printf(TEXT("%d points, +%d"), Points, Points - PC->PointsBefore)
 		: FString::Printf(TEXT("%d points"), Points), 21.0f, Points > PC->PointsBefore ? Style::Yellow : Style::White, 2);
 	RankBar(876.0f, 314.0f, 384.0f, Points, Style::Muted);
-	if (bCounts && bCrashed && Job >= 0)
+	if (bCounts && bCrashed && Job >= 0 && Score >= 1.0)
 	{
 		const std::string Made = VDS::MakeCode(Job, Score);
 		Write(876.0f, 378.0f, 150.0f, 28.0f, TEXT("Code to beat"), 19.0f, Style::Muted);
@@ -1002,8 +1019,9 @@ void SVDSGameMenu::BuildPause()
 	const bool bFree = bArena && PC->GetChallengeMode() == VDS::ChallengeMode::FreePlay;
 
 	Into = ELayer::FromLeft;
-	Put(-80.0f, -10.0f, 600.0f, 740.0f, Style::Slant(Style::Box(Style::Ink)));
-	Put(520.0f, -10.0f, 16.0f, 740.0f, Style::Slant(Style::Stripes()));
+	// Past the page at the top, left and bottom, for windows that aren't 16:9.
+	Put(-760.0f, -240.0f, 1280.0f, 1200.0f, Style::Slant(Style::Box(Style::Ink)));
+	Put(520.0f, -240.0f, 16.0f, 1200.0f, Style::Slant(Style::Stripes()));
 	Title(44.0f, 30.0f, 420.0f, TEXT("Paused"), 74.0f, Style::White);
 	if (bArena)
 	{
@@ -1265,12 +1283,13 @@ void SVDSGameMenu::BuildEnterCode()
 void SVDSGameMenu::BuildFooter()
 {
 	using namespace VDSGameMenuParts;
-	Into = ELayer::Still;
+	Into = ELayer::Front;
 	AVDSSandboxPlayerController* PC = Owner.Get();
 	const VDS::MenuScreen Screen = PC->Flow.GetScreen();
 	const bool bBuild = Screen == VDS::MenuScreen::Build;
 	const bool bNoBack = Screen == VDS::MenuScreen::Title || Screen == VDS::MenuScreen::FirstStart;
-	Fill(0.0f, PageFootY, 1280.0f, 44.0f, Style::Ink);
+	// Past the page at the sides and bottom, for windows that aren't 16:9.
+	Fill(-760.0f, PageFootY, 2800.0f, 300.0f, Style::Ink);
 	WriteLive(44.0f, PageFootY + 10.0f, 820.0f, 28.0f, [this, bBuild, bNoBack]()
 	{
 		if (bBuild)

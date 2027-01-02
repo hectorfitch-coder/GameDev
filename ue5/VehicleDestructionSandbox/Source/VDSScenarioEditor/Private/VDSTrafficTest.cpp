@@ -40,8 +40,10 @@ bool FVDSTrafficTest::Parse(const FString& Args, TArray<FRun>& OutRuns)
 		else return false;
 		Each.Seconds = FCString::Atof(*Parts[2]);
 		if (Each.Seconds <= TrafficTestSettleSec) return false;
+		// Every other pair the other way round, as the PC slows down when it gets warm.
+		Each.bFlow = OutRuns.Num() % 4 != 0;
 		OutRuns.Add(Each);
-		Each.bFlow = true;
+		Each.bFlow = !Each.bFlow;
 		OutRuns.Add(Each);
 	}
 	return OutRuns.Num() > 0;

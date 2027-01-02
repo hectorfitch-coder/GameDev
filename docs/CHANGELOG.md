@@ -436,7 +436,7 @@
 
 ## 2027-01-01 (Motorway traffic that keeps coming; not compiled in Unreal yet)
 
-- In free play on Highway Pile-up and Rush-Hour Gridlock, traffic keeps coming past the player. It keeps its distance, changes lane round a crash, and queues when the road is blocked. One in four brakes too late and joins the crash.
+- In free play on Highway Pile-up and Rush-Hour Gridlock, traffic keeps coming past the player. It keeps its distance, changes lane round a crash, and queues when the road is blocked. About one in seven brakes too late and joins the crash. The lower the View distance setting, the fewer come.
 - Vehicles far behind are used again, so the number on the road hardly grows. `vds.HighwayTraffic 0` switches it off.
 - `-VDSTrafficTest=<layout>,<driver>,<seconds>` measures it, without and with, in turn.
 - Rush Hour's own traffic is unchanged: old and new planner agree on 300,000 random situations.

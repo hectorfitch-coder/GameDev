@@ -6,12 +6,19 @@
 
 namespace VDS
 {
-	FeedRules GetHighwayFeedRules(int LayoutVehicles, int& OutMaxVehicles)
+	FeedRules GetHighwayFeedRules(int LayoutVehicles, int& OutMaxVehicles, int ViewDistance)
 	{
 		FeedRules Rules;
-		OutMaxVehicles = std::max(LayoutVehicles, std::min(LayoutVehicles + 6, HighwayMostVehicles));
-		Rules.OnTheWay = std::clamp(LayoutVehicles / 2, 2, 8);
-		Rules.LastVehicles = std::clamp(HighwayMostVehicles - OutMaxVehicles, 0, FeedLastVehicles);
+		const int Level = std::clamp(ViewDistance, 0, 2); // Low, Medium, High and above
+		OutMaxVehicles = std::max(LayoutVehicles, std::min(LayoutVehicles + 3 * Level, HighwayMostVehicles));
+		Rules.OnTheWay = std::clamp(LayoutVehicles / 2, 2, 4 + 2 * Level);
+		Rules.LastVehicles = std::clamp(HighwayMostVehicles - OutMaxVehicles, 0, Level == 2 ? FeedLastVehicles : 3 * Level);
+		Rules.QueuedShare = 1.0f - 0.5f * static_cast<float>(Level);
+		// Out of view they go early, as in other games with traffic round the player. In view, not before they are small.
+		Rules.PassedUnseenCm = 5000.0f;
+		Rules.PassedSeenCm = Level == 0 ? 15000.0f : FeedDistanceCm;
+		Rules.bReusesStuck = true;
+		Rules.BehindCm = FeedDistanceCm - 4000.0f * static_cast<float>(2 - Level); // nearer, so that as many pass with fewer on the road
 		Rules.AheadCm = FeedFarthestCm;
 		Rules.SlowestShare = 0.7f;
 		Rules.ClearUnseenCm = FeedPassedCm;
@@ -33,7 +40,7 @@ namespace VDS
 		const float Side = bBehind ? -1.0f : 1.0f; // the side of the player that traffic comes from
 		Step.SpeedMps = bBehind ? std::max(TrafficSpeedMps, PlayerSpeedXMps + FeedClosingMps)
 			: std::clamp(PlayerSpeedXMps - FeedClosingMps, Rules.SlowestShare * TrafficSpeedMps, TrafficSpeedMps);
-		const float Distance = bBehind ? FeedDistanceCm : Rules.AheadCm;
+		const float Distance = bBehind ? Rules.BehindCm : Rules.AheadCm;
 		const auto IsArriving = [PlayerSpeedXMps, Side](const FeedVehicle& V)
 		{
 			return V.bCruising && !V.bFixed && (PlayerSpeedXMps - V.SpeedMps) * Side >= FeedArrivingMps;
@@ -85,7 +92,9 @@ namespace VDS
 					if (!IsInLane(V, LaneY)) continue;
 					Room = HasBrakingRoom(V, X) ? std::min(Room, std::fabs(V.X - X)) : 0.0f;
 					const float Away = (V.X - PlayerX) * Side;
-					if (!V.bCruising && !V.bQueued && Away > FeedPileCm && Away < Off) bOpen = false;
+					// Where traffic brakes, a lane that is closed just past the player would only fill up.
+					const bool bPast = Rules.bBrakes && Away < -FeedPileCm && Away > -FeedPassedCm;
+					if (!V.bCruising && !V.bQueued && ((Away > FeedPileCm && Away < Off) || bPast)) bOpen = false;
 				}
 				if (Room <= FeedClearCm || (!bOpen && (bOpenPlace || bHadPlace))) continue;
 				if (bOpen && !bOpenPlace) BestRoom = FeedClearCm;
@@ -137,13 +146,14 @@ namespace VDS
 		}
 		if (!bMaySend) return Step;
 
-		int OnTheWay = 0;
+		float OnTheWay = 0.0f;
 		for (const FeedVehicle& V : Vehicles)
 		{
 			const float Away = (V.X - PlayerX) * Side;
-			if (IsArriving(V) && Away > 0.0f && Away <= FeedFarthestCm + FeedClearCm) ++OnTheWay;
+			if (Away <= 0.0f || Away > FeedFarthestCm + FeedClearCm || V.bFixed) continue;
+			OnTheWay += IsArriving(V) ? 1.0f : V.bQueued ? Rules.QueuedShare : 0.0f;
 		}
-		if (OnTheWay >= Rules.OnTheWay) return Step;
+		if (OnTheWay >= static_cast<float>(Rules.OnTheWay)) return Step;
 
 		// One in the right place that only keeps its distance: the nearest, so that it does not run into the next.
 		float Nearest = FeedFarthestCm + FeedClearCm;
@@ -173,7 +183,7 @@ namespace VDS
 			const FeedVehicle& V = Vehicles[i];
 			const float Away = (V.X - PlayerX) * Side;
 			const bool bIdle = !IsArriving(V) && !V.bInView && std::fabs(Away) > Rules.IdleUnseenCm; // keeping pace with the player
-			const bool bUsed = (Away < -FeedPassedCm && !V.bInView) || Away < -FeedDistanceCm || Away > FeedFarthestCm + FeedClearCm || bIdle;
+			const bool bUsed = (Away < -Rules.PassedUnseenCm && !V.bInView) || Away < -Rules.PassedSeenCm || Away > FeedFarthestCm + FeedClearCm || bIdle;
 			if ((V.bCruising || V.bQueued) && !V.bFixed && bUsed && std::fabs(Away) > Furthest)
 			{
 				Furthest = std::fabs(Away);
@@ -189,6 +199,17 @@ namespace VDS
 			Step.What = FeedStep::Kind::Add;
 			return Step;
 		}
+		// The furthest in a queue that gets nowhere, if nobody sees it.
+		for (size_t i = 0; i < Vehicles.size() && Rules.bReusesStuck; ++i)
+		{
+			const FeedVehicle& V = Vehicles[i];
+			const float Away = std::fabs(V.X - PlayerX);
+			if (!V.bQueued || V.bFixed || V.bInView || V.StandingSec < FeedStuckSec || Away < FeedStuckCm || Away <= Furthest) continue;
+			Furthest = Away;
+			Step.What = FeedStep::Kind::Move;
+			Step.Index = static_cast<int>(i);
+		}
+		if (Step.What != FeedStep::Kind::None) return Step;
 		// The furthest wreck that can go. If none can, a few more new ones, and then one in view after all.
 		const bool bLast = Count >= MaxVehicles + Rules.LastVehicles;
 		for (const bool bLastResort : { false, true })

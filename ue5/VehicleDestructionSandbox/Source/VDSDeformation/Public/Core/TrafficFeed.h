@@ -37,6 +37,7 @@ namespace VDS
 		float HalfAcrossCm = 100.0f; // half of what it covers across the road, as it lies now
 		bool bFixed = false; // a prop, a vehicle the player placed or a runaway lorry: never moved or taken away
 		bool bQueued = false; // undamaged traffic that is standing because it must: it will move on, so it is no wreck
+		float StandingSec = 0.0f; // for how long
 	};
 
 	/** How the motorway differs from Rush Hour, whose values these are. */
@@ -44,7 +45,8 @@ namespace VDS
 	{
 		int OnTheWay = FeedOnTheWay;
 		int LastVehicles = FeedLastVehicles;
-		float AheadCm = FeedDistanceCm;              // where they come in when they come from ahead
+		float BehindCm = FeedDistanceCm;             // where they come in when they come up from behind,
+		float AheadCm = FeedDistanceCm;              // and when they come from ahead
 		float SlowestShare = 0.5f;                   // of the usual speed, for one from ahead
 		float ClearUnseenCm = FeedPileCm;            // a wreck in the way and out of view goes when this far off
 		float IdleUnseenCm = FeedWreckUnseenCm;      // one out of view that keeps its distance can be used again when this far off
@@ -52,10 +54,20 @@ namespace VDS
 		float WreckLastUnseenCm = FeedWreckUnseenCm; // or this far when there is no other way to send more
 		float WreckLastSeenCm = FeedWreckLastCm;     // and one in view this far
 		bool bBrakes = false;                        // traffic brakes and queues (TrafficFlow), so it needs room to
+		float PassedUnseenCm = FeedPassedCm;         // one this far past the player can be used again when out of view,
+		float PassedSeenCm = FeedDistanceCm;         // and this far past even in view
+		float QueuedShare = 0.0f;                    // how much one that queues counts towards OnTheWay
+		bool bReusesStuck = false;                   // one out of view that has stood for long can be used again
 	};
 
-	/** For a one-way layout with this many vehicles of its own. OutMaxVehicles is for PlanTrafficFeed. */
-	VDS_CORE_API FeedRules GetHighwayFeedRules(int LayoutVehicles, int& OutMaxVehicles);
+	/**
+	 * For a one-way layout with this many vehicles of its own. OutMaxVehicles is for PlanTrafficFeed.
+	 * ViewDistance is the graphics level, 0 for Low: on a slow PC fewer come, as each in view costs.
+	 */
+	VDS_CORE_API FeedRules GetHighwayFeedRules(int LayoutVehicles, int& OutMaxVehicles, int ViewDistance = 3);
+	constexpr float FeedStuckSec = 10.0f;     // standing for this long is stuck,
+	constexpr float FeedStuckCm = 2500.0f;    // and can be used again this far from the player
+	constexpr float FeedLookAwaySec = 2.0f;   // out of view for this long before it counts as that
 	constexpr float HighwayFeedIntervalSec = 1.25f;
 	constexpr int HighwayMostVehicles = 40;      // that may drive at once without costing too much, unless the layout has more
 

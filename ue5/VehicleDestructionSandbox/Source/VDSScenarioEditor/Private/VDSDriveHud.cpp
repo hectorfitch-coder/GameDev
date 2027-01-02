@@ -126,6 +126,13 @@ void SVDSDriveHud::Construct(const FArguments&)
 					Plate(VDSMenuStyle::Ink, Words(BeatText, EFace::ExtraBold, 22.0f, VDSMenuStyle::Amber))
 				]
 			]
+			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.0f, 6.0f, 0.0f, 0.0f))
+			[
+				SAssignNew(HintPanel, SBox)
+				[
+					Plate(VDSMenuStyle::Ink, Words(HintText, EFace::Bold, 20.0f, VDSMenuStyle::Yellow))
+				]
+			]
 		]
 		+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(0.0f, 164.0f, 0.0f, 0.0f))
 		[
@@ -139,7 +146,8 @@ void SVDSDriveHud::Construct(const FArguments&)
 		[
 			MakeFeed()
 		]
-		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(FMargin(0.0f, 0.0f, 0.0f, 30.0f))
+		// In the corner, clear of the player's car.
+		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(FMargin(0.0f, 0.0f, 30.0f, 30.0f))
 		[
 			MakePrompt()
 		]
@@ -147,21 +155,14 @@ void SVDSDriveHud::Construct(const FArguments&)
 		[
 			MakeCar()
 		]
-		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(FMargin(0.0f, 0.0f, 0.0f, 104.0f))
+		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(FMargin(0.0f, 0.0f, 0.0f, 30.0f))
 		[
 			SAssignNew(ToastPanel, SBox)
 			[
 				Plate(VDSMenuStyle::Ink, Words(ToastText, EFace::Bold, 20.0f, VDSMenuStyle::White))
 			]
 		]
-		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(FMargin(0.0f, 0.0f, 0.0f, 142.0f))
-		[
-			SAssignNew(HintPanel, SBox)
-			[
-				Plate(VDSMenuStyle::Ink, Words(HintText, EFace::Bold, 20.0f, VDSMenuStyle::Yellow))
-			]
-		]
-		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(FMargin(0.0f, 0.0f, 30.0f, 30.0f))
+		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(FMargin(0.0f, 0.0f, 30.0f, 102.0f))
 		[
 			SAssignNew(FpsPanel, SBox)
 			[

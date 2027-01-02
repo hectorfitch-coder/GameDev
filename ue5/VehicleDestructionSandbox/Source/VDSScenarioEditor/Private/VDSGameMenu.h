@@ -61,7 +61,7 @@ private:
 		int32 Piece = INDEX_NONE;    // Build: the brush it picks
 	};
 	/** What slides in together. */
-	enum class ELayer : uint8 { Still, FromLeft, FromRight, FromBelow };
+	enum class ELayer : uint8 { Still, FromLeft, FromRight, FromBelow, Front };
 
 	void Rebuild();
 	void BuildFirstStart();
@@ -118,7 +118,7 @@ private:
 
 	TWeakObjectPtr<AVDSSandboxPlayerController> Owner;
 	TSharedPtr<SBorder> Backdrop;
-	TSharedPtr<SConstraintCanvas> Layers[4];
+	TSharedPtr<SConstraintCanvas> Layers[5];
 	TSharedPtr<SWidget> Pointer;
 	TArray<FTile> Tiles;
 	ELayer Into = ELayer::Still;

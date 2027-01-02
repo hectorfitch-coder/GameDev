@@ -404,6 +404,8 @@ private:
 		float WantedMps = 0.0f;
 		float SinceChangeSec = 1000.0f;
 		bool bLate = false;
+		float StandingSec = 0.0f;
+		double SeenAt = 0.0; // when it was last in view
 		bool bPlans = true; // false for runaways, and for what the player placed against the traffic or across the barrier: those stop for nothing
 	};
 	bool bFlowing = false;
