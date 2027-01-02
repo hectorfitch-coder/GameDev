@@ -72,10 +72,22 @@ namespace
 	constexpr double SprayRangeCm = 6000.0;
 	constexpr float SprayMinKmh = 35.0f;
 
-	/** One of the engine's quality settings, 0 (Low) to 4 (Cinematic). */
-	int32 QualityOf(const TCHAR* Group)
+	// Found once: these are read every frame.
+	const IConsoleVariable* ShadowLevel()
 	{
-		const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(Group);
+		static const IConsoleVariable* const Level = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.ShadowQuality"));
+		return Level;
+	}
+
+	const IConsoleVariable* EffectsLevel()
+	{
+		static const IConsoleVariable* const Level = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality"));
+		return Level;
+	}
+
+	/** One of the engine's quality settings, 0 (Low) to 4 (Cinematic). */
+	int32 QualityOf(const IConsoleVariable* Quality)
+	{
 		return Quality ? FMath::Clamp(Quality->GetInt(), 0, 4) : 3;
 	}
 
@@ -95,8 +107,8 @@ namespace
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSSkyBrightness.GetValueOnGameThread()));
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSColourGrade.GetValueOnGameThread()));
 		Hash = HashCombine(Hash, VDSColourStyle::SettingsHash());
-		Hash = HashCombine(Hash, GetTypeHash(QualityOf(TEXT("sg.ShadowQuality"))));
-		Hash = HashCombine(Hash, GetTypeHash(QualityOf(TEXT("sg.EffectsQuality"))));
+		Hash = HashCombine(Hash, GetTypeHash(QualityOf(ShadowLevel())));
+		Hash = HashCombine(Hash, GetTypeHash(QualityOf(EffectsLevel())));
 		return HashCombine(Hash, GetTypeHash(CVarVDSMotionBlur.GetValueOnGameThread()));
 	}
 
@@ -273,7 +285,7 @@ void UVDSWorldLook::ApplyLights(const FVDSLookInput& Input)
 		Input.Sun->SetBloomThreshold(0.0f);
 	}
 	// Virtual shadow maps soften by the width above on their own. The older kind, which DX11 uses, needs a filter that does.
-	const bool bSoft = bOn && QualityOf(TEXT("sg.ShadowQuality")) >= 2;
+	const bool bSoft = bOn && QualityOf(ShadowLevel()) >= 2;
 	if (IConsoleVariable* Filter = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.FilterMethod")))
 	{
 		Filter->Set(bSoft ? 1 : 0, ECVF_SetByGameSetting);
@@ -414,7 +426,7 @@ void UVDSWorldLook::ApplyRain()
 	if (bRaining && !Rain) BuildRain();
 	if (!Rain) return;
 	Rain->SetVisibility(bRaining);
-	const int32 Shown = FMath::Min(QualityOf(TEXT("sg.EffectsQuality")) + 1, RainParts);
+	const int32 Shown = FMath::Min(QualityOf(EffectsLevel()) + 1, RainParts);
 	for (int32 Section = 0; Section < 2 * RainParts; ++Section)
 	{
 		Rain->SetMeshSectionVisible(Section, Section / 2 < Shown);
@@ -477,7 +489,7 @@ void UVDSWorldLook::SpawnTyreSpray(float DeltaTime, const FVector& Eye)
 	const AVDSHighwayArena* Arena = Cast<AVDSHighwayArena>(GetOwner());
 	UVDSCrashFXSubsystem* Effects = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>();
 	// None at Low. The effects thin out the puffs of Medium by themselves.
-	if (!Arena || !Effects || QualityOf(TEXT("sg.EffectsQuality")) == 0) return;
+	if (!Arena || !Effects || QualityOf(EffectsLevel()) == 0) return;
 	TArray<TPair<double, AVDSDestructibleVehicle*>, TInlineAllocator<64>> Near;
 	for (AVDSDestructibleVehicle* Vehicle : Arena->GetVehicles())
 	{
@@ -525,7 +537,7 @@ void UVDSWorldLook::UpdateMirror(const FVector& Eye, const FRotator& Turn)
 	const int32 Level = FMath::Clamp(CVarVDSPlanarReflections.GetValueOnGameThread(), 0, 3);
 	// The road's surface is at height 0. It has no puddles at Low effects: see build_asphalt_with_wetness.
 	const bool bWanted = IsLookOn() && Level > 0 && Wetness > WetEnoughForMirror
-		&& QualityOf(TEXT("sg.EffectsQuality")) > 0 && Eye.Z > 5.0 && Eye.Z < MirrorMaxHeightCm && Player && Player->ViewportClient;
+		&& QualityOf(EffectsLevel()) > 0 && Eye.Z > 5.0 && Eye.Z < MirrorMaxHeightCm && Player && Player->ViewportClient;
 	FSceneViewProjectionData View;
 	if (!bWanted || !Player->GetProjectionData(Player->ViewportClient->Viewport, View))
 	{
