@@ -541,15 +541,21 @@ namespace VDS
 
 			const float Dist = Length(Slot.LocalCentre - Event.LocalPoint);
 			const float Weight = (Dist < GlassRadius) ? (1.0f - 0.55f * (Dist / GlassRadius)) : 0.25f;
-			// A push along the glass hardly loads it: a wall crash leaves the side windows whole, a side hit spares the windscreen.
-			const bool bSide = i == static_cast<size_t>(GlassPaneId::SideLeft) || i == static_cast<size_t>(GlassPaneId::SideRight);
-			// A crushed roof bends the frame round a windscreen, which breaks it far sooner than a push from the front.
-			const bool bHeavy = Spec.Category == VehicleCategory::Bus || Spec.Category == VehicleCategory::Lorry;
-			const float RoofLoad = (bHeavy || bSide) ? 1.0f : (i == static_cast<size_t>(GlassPaneId::Windscreen) ? 2.9f : 1.3f);
-			const float Facing = std::max({ 0.25f, std::fabs(bSide ? Dir.x : Dir.z), std::fabs(Dir.y) * RoofLoad });
-			// The windows on the far side of a side hit feel about half of it.
-			const float FarSide = (bSide && Dir.x * Slot.LocalCentre.x > 0.0f) ? 0.5f : 1.0f;
-			Slot.AccumulatedStress += Event.ImpulseNs * Weight * Facing * FarSide; // in this crash: glass holds or breaks, it does not wear
+			float Facing = 1.0f;
+			if (Spec.Category != VehicleCategory::Bus && Spec.Category != VehicleCategory::Lorry)
+			{
+				// A push along the glass hardly loads it: a wall crash leaves the side windows whole, a side hit spares the windscreen.
+				const bool bSide = i == static_cast<size_t>(GlassPaneId::SideLeft) || i == static_cast<size_t>(GlassPaneId::SideRight);
+				const float Square = std::fabs(bSide ? Dir.x : Dir.z);
+				// A roof pushed down bends the frame round the glass, a windscreen's most of all.
+				const float Roof = Clamp((-Dir.y - 0.5f) / 0.3f, 0.0f, 1.0f) * (bSide ? 1.0f : i == static_cast<size_t>(GlassPaneId::Windscreen) ? 2.9f : 1.3f);
+				Facing = std::max({ 0.25f, Square, std::fabs(Dir.y), Roof });
+				if (bSide && Dir.x * Slot.LocalCentre.x > 0.0f)
+				{
+					Facing *= 1.0f - 0.5f * std::fabs(Dir.x); // the far side feels about half of a side hit
+				}
+			}
+			Slot.AccumulatedStress += Event.ImpulseNs * Weight * Facing; // in this crash: glass holds or breaks, it does not wear
 
 			if (Slot.AccumulatedStress >= Slot.ShatterThreshold)
 			{

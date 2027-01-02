@@ -499,6 +499,23 @@ namespace
 					Check(Door.IsGlassShattered(Pane::SideRight) && Door.GetShatteredGlassCount() == 1, "A 62 km/h side test breaks the struck side's windows and no other");
 				}
 			}
+			for (const float Up : { -0.5f, 0.5f })
+			{
+				VDS::DeformationLattice Tilted(Category, 7, 4, 11);
+				Crash(Tilted, Nose, { 0.0f, Up, -0.866f }, 56.0f, 5, 1.0f);
+				Check(!Tilted.IsGlassShattered(Pane::Windscreen), "A 56 km/h crash pushing partly up or down spares the windscreen too");
+			}
+			VDS::DeformationLattice Roof(Category, 7, 4, 11);
+			Crash(Roof, { 0.0f, Size.y * 0.5f, 0.0f }, { 0.05f, -1.0f, 0.0f }, 24.0f, 5, 1.0f);
+			Check(Roof.GetShatteredGlassCount() == static_cast<size_t>(Pane::Count), "Landing on the roof breaks every window, leaning either way");
+		}
+		for (const VDS::VehicleCategory Category : { VDS::VehicleCategory::Bus, VDS::VehicleCategory::Lorry })
+		{
+			const VDS::Vec3 Size = VDS::GetVehicleSpec(Category).DimensionsMeters;
+			VDS::DeformationLattice Heavy(Category, 7, 4, 11), Gentle(Category, 7, 4, 11);
+			Crash(Heavy, { 0.0f, -Size.y * 0.1f, Size.z * 0.5f }, { 0.0f, 0.0f, -1.0f }, 44.0f, 1, 1.0f);
+			Crash(Gentle, { 0.0f, -Size.y * 0.1f, Size.z * 0.5f }, { 0.0f, 0.0f, -1.0f }, 20.0f, 1, 1.0f);
+			Check(Heavy.GetShatteredGlassCount() == 4 && Gentle.GetShatteredGlassCount() == 0, "Buses and lorries keep their earlier window strengths");
 		}
 	}
 
