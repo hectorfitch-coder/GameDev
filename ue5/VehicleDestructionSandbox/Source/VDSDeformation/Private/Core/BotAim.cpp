@@ -17,6 +17,22 @@ namespace VDS
 		constexpr float WorrySeconds = 2.0f;
 		constexpr float ClearanceCm = 15.0f; // kept round everything but the mark
 
+		// For FollowRoad.
+		constexpr float LaneLimitCm = 600.0f;       // the outer lanes' middles are at 540, the hard shoulders begin at 720
+		constexpr float LookAheadCm = 15000.0f;
+		constexpr float ChaseSpeedCm = 4500.0f;
+		constexpr float WaitSpeedCm = 1200.0f;      // above the 6 m/s at which being run into counts as the player's crash
+		constexpr float SharpTurnSpeedCm = 800.0f;
+		constexpr float PassSpeedCm = 600.0f;       // between wrecks close together
+		constexpr float RouteStepSeconds = 0.1f;
+		constexpr float RouteSeconds = 4.0f;        // how far ahead routes round wrecks are tried
+		constexpr float TurnOutY = -1000.0f;         // where it turns out of a side road, at this speed
+		constexpr float TurnOutSpeedCm = 600.0f;
+		constexpr float StuckSpeedCm = 60.0f;
+		constexpr float StuckAfterSeconds = 0.6f;
+		constexpr float BackForSeconds = 2.5f;
+		constexpr float BackAtLeastCm = 800.0f;     // room to steer round what it stood against
+
 		struct BotDrive
 		{
 			float Offset1 = 0.0f;
@@ -103,6 +119,85 @@ namespace VDS
 			const float Nearness = Closest < 1.0e9f ? Closest / 100.0f : 0.0f;
 			return -Nearness - (1.0f - Plan.Throttle1) * 5.0f;
 		}
+
+		float ThrottleFor(float SpeedCm, float TopSpeedCm)
+		{
+			const float Over = SpeedCm - TopSpeedCm;
+			return Over > 300.0f ? -1.0f : std::clamp(-Over / 200.0f, 0.0f, 1.0f);
+		}
+
+		struct BotRoute
+		{
+			float FirstY = 0.0f;
+			float SwitchAt = 0.0f; // then on to SecondY
+			float SecondY = 0.0f;
+			float SpeedCm = 0.0f;
+		};
+
+		/** How far along the road a route gets, in cm, and when it first knocks something. */
+		float TryRoute(const BotAimInput& In, const std::vector<const BotObject*>& Near, const BotRoute& Route, float Gap, float& OutKnockAt)
+		{
+			BotCar Car = In.Car;
+			OutKnockAt = RouteSeconds;
+			for (float Time = RouteStepSeconds; Time <= RouteSeconds; Time += RouteStepSeconds)
+			{
+				StepBotCar(Car, SteerFor(In, Car, Time < Route.SwitchAt ? Route.FirstY : Route.SecondY), ThrottleFor(Car.SpeedCm, Route.SpeedCm), In.Friction, RouteStepSeconds);
+				const LayoutBox Own{ Car.X, Car.Y, Car.YawDeg, In.Half };
+				for (const BotObject* Object : Near)
+				{
+					if (!BotMeets(Own, *Object, Time, Gap)) continue;
+					OutKnockAt = Time;
+					return Car.X - In.Car.X;
+				}
+			}
+			return Car.X - In.Car.X;
+		}
+
+		/** The route that gets furthest without a knock, or failing that, furthest. WantY: where it goes with nothing in the way. */
+		void PickRoute(const BotAimInput& In, const std::vector<const BotObject*>& Near, float WantY, float TopSpeedCm, BotRoadState& State)
+		{
+			const float Places[] = { WantY, -600.0f, -450.0f, -300.0f, -150.0f, 0.0f, 150.0f, 300.0f, 450.0f, 600.0f };
+			const float Switches[] = { 0.0f, 0.7f, 1.5f, 2.5f };
+			const float LastY = State.RouteY;
+			bool bFound = false;
+			float KnockAt = 0.0f;
+			State.RouteY = WantY;
+			State.RouteSpeedCm = TopSpeedCm;
+			TryRoute(In, Near, { WantY, 0.0f, WantY, TopSpeedCm }, 50.0f, KnockAt);
+			if (KnockAt >= RouteSeconds) return;
+			for (const float Gap : { 50.0f, ClearanceCm })
+			{
+				float Best = -1.0e9f;
+				for (const float Speed : { TopSpeedCm, PassSpeedCm })
+				{
+					for (const float SwitchAt : Switches)
+					{
+						for (const float FirstY : Places)
+						{
+							if (SwitchAt == 0.0f && FirstY != WantY) break;
+							for (const float SecondY : Places)
+							{
+								float Score = TryRoute(In, Near, { FirstY, SwitchAt, SecondY, std::min(Speed, TopSpeedCm) }, Gap, KnockAt);
+								const bool bClear = KnockAt >= RouteSeconds;
+								if (bClear) Score += 100000.0f;
+								bFound = bFound || bClear;
+								const float NowY = SwitchAt > 0.0f ? FirstY : SecondY;
+								Score -= std::fabs(SecondY - WantY) * 0.3f + std::fabs(NowY - LastY) * 0.1f;
+								if (Score > Best)
+								{
+									Best = Score;
+									State.RouteY = NowY;
+									State.RouteSpeedCm = std::min(Speed, TopSpeedCm);
+								}
+								// Nothing that comes after the knock can help.
+								if (KnockAt < SwitchAt) break;
+							}
+						}
+					}
+				}
+				if (bFound) break;
+			}
+		}
 	}
 
 	void StepBotCar(BotCar& Car, float Steer, float Throttle, float Friction, float Seconds)
@@ -125,6 +220,110 @@ namespace VDS
 	float AimSteer(const BotAimInput& In, float Offset)
 	{
 		return SteerFor(In, In.Car, Offset);
+	}
+
+	bool HasCrossedJunction(int Layout, float Y)
+	{
+		return (Layout == Layouts::TBone || Layout == Layouts::SlipRoad) && Y > 300.0f;
+	}
+
+	BotControls LeaveSideRoad(const BotCar& Car, const Size2& Half, const std::vector<BotObject>& Objects, float Friction,
+		float StartYawDeg, bool& bOutTurn)
+	{
+		const float Steer = std::clamp(std::remainder(StartYawDeg - Car.YawDeg, 360.0f) * 0.02f, -1.0f, 1.0f);
+		bOutTurn = false;
+		BotCar Ahead = Car;
+		// A graze may turn out a miss.
+		const Size2 Inner{ Half.X - 40.0f, Half.Y - 40.0f };
+		bool bBarred = false; // by a wreck this side of the traffic
+		for (float Time = StepSeconds; Time <= HorizonSeconds && Ahead.Y < Road::HalfW && !bBarred; Time += StepSeconds)
+		{
+			StepBotCar(Ahead, 0.0f, 1.0f, Friction, StepSeconds);
+			for (const BotObject& Object : Objects)
+			{
+				if (!BotMeets({ Ahead.X, Ahead.Y, Ahead.YawDeg, Object.bMark ? Inner : Half }, Object, Time, 0.0f)) continue;
+				if (Object.bMark) return { Steer, 1.0f };
+				bBarred = true;
+			}
+		}
+		bOutTurn = Car.Y > TurnOutY;
+		// As fast as still lets it slow in time.
+		const float TopSpeed = std::sqrt(TurnOutSpeedCm * TurnOutSpeedCm + BotAccelCm * Friction * std::max(0.0f, TurnOutY - Car.Y));
+		return { Steer, ThrottleFor(Car.SpeedCm, TopSpeed) };
+	}
+
+	// The idea of a forward and a backing driver, which swap when a wall is too close, is from Thomas ten Cate's "Driver code":
+	// https://frozenfractal.com/blog/2010/11/7/driver-code/ (no code used).
+	BotControls FollowRoad(const BotCar& Car, const Size2& Half, const std::vector<BotObject>& Objects, float Friction, float Seconds,
+		BotRoadState& State)
+	{
+		const float Yaw = std::remainder(Car.YawDeg, 360.0f);
+		State.StuckSeconds = std::fabs(Car.SpeedCm) < StuckSpeedCm ? State.StuckSeconds + Seconds : 0.0f;
+		if (State.StuckSeconds > StuckAfterSeconds)
+		{
+			// Stuck while backing as well: try forwards again.
+			State.BackSeconds = State.BackSeconds > 0.0f ? 0.0f : BackForSeconds;
+			State.BackedCm = 0.0f;
+			State.StuckSeconds = 0.0f;
+		}
+		if (State.BackSeconds > 0.0f)
+		{
+			State.BackSeconds = std::max(0.0f, State.BackSeconds - Seconds);
+			State.BackedCm += std::max(0.0f, -Car.SpeedCm) * Seconds;
+			// Far enough back, or still well across the road with the tail nearly at a barrier.
+			const float TailY = Car.Y - std::sin(Yaw * BotDegToRad) * Half.X;
+			const bool bTailOut = TailY * std::sin(Yaw * BotDegToRad) < 0.0f && std::fabs(TailY) > Road::HalfW - 150.0f;
+			if (Car.SpeedCm < -StuckSpeedCm && (std::fabs(Yaw) < 25.0f ? State.BackedCm > BackAtLeastCm : bTailOut)) State.BackSeconds = 0.0f;
+			// Backwards the wheels turn the car the other way.
+			return { std::clamp(Yaw / 20.0f, -1.0f, 1.0f), -1.0f };
+		}
+
+		float AimY = Road::LaneY[NearLaneIndex(Car.Y)];
+		float TopSpeed = WaitSpeedCm;
+		float Nearest = LookAheadCm;
+		for (const BotObject& Object : Objects)
+		{
+			const float Ahead = Object.Box.X - Car.X;
+			if (!Object.bMark || Ahead < Half.X || Ahead >= Nearest || std::fabs(Object.Box.Y) > Road::HalfW) continue;
+			Nearest = Ahead;
+			// Where it will be when the car gets there.
+			const float Closing = std::max(500.0f, Car.SpeedCm - Object.VelX);
+			AimY = Object.Box.Y + Object.VelY * std::min(2.0f, Ahead / Closing);
+			TopSpeed = ChaseSpeedCm;
+		}
+
+		AimY = std::clamp(AimY, -LaneLimitCm, LaneLimitCm);
+
+		BotAimInput Line; // along the middle of the carriageway
+		Line.Car = Car;
+		Line.Half = Half;
+		Line.Friction = Friction;
+		if (std::fabs(Yaw) > 40.0f) TopSpeed = SharpTurnSpeedCm;
+
+		// Wrecks and props it could reach.
+		std::vector<const BotObject*> Near;
+		const float Reach = std::max(4000.0f, std::fabs(Car.SpeedCm) * RouteSeconds + 1000.0f);
+		for (const BotObject& Object : Objects)
+		{
+			const float Ahead = Object.Box.X - Car.X;
+			if (!Object.bMark && Ahead > -1500.0f && Ahead < Reach && std::fabs(Object.Box.Y) < Road::HalfW + 300.0f) Near.push_back(&Object);
+		}
+		if (Near.empty())
+		{
+			State.RouteWait = 0.0f;
+		}
+		else
+		{
+			State.RouteWait -= Seconds;
+			if (State.RouteWait <= 0.0f)
+			{
+				State.RouteWait = 0.1f;
+				PickRoute(Line, Near, AimY, TopSpeed, State);
+			}
+			AimY = State.RouteY;
+			TopSpeed = State.RouteSpeedCm;
+		}
+		return { SteerFor(Line, Car, AimY), ThrottleFor(Car.SpeedCm, TopSpeed) };
 	}
 
 	BotAimCommand PlanAim(const BotAimInput& In, const std::vector<BotObject>& Objects, const BotAimCommand& Last)
