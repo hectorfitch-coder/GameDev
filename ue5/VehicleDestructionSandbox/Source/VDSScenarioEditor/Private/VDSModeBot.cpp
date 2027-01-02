@@ -11,6 +11,8 @@
 #include "HAL/PlatformTime.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "UnrealClient.h"
 
 namespace
 {
@@ -132,6 +134,7 @@ void AVDSSandboxPlayerController::StartModeBotRun()
 	Bot.SteerTarget = 0.0f;
 	Bot.SteerWait = 0.0f;
 	Bot.BlastAt = -1.0f;
+	Bot.CleanShots = 0;
 	Bot.FreshAt = -1.0f;
 	Bot.FreshSince = -1000.0f;
 
@@ -365,5 +368,13 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 			Bot.BlastAt = -1.0f;
 			Challenge->TryBlast();
 		}
+	}
+
+	// For the title picture: one a second from the start of the crash, without the driving display.
+	static const bool bCleanShots = FParse::Param(FCommandLine::Get(), TEXT("VDSModeBotClean"));
+	if (bCleanShots && Run.GetState() == VDS::ChallengeState::Live && Run.GetLiveElapsed() >= static_cast<float>(Bot.CleanShots))
+	{
+		const FString File = FPaths::ProjectSavedDir() / TEXT("TitleShots") / FString::Printf(TEXT("%02d-%02d.png"), Bot.Run, ++Bot.CleanShots);
+		FScreenshotRequest::RequestScreenshot(File, false, false);
 	}
 }

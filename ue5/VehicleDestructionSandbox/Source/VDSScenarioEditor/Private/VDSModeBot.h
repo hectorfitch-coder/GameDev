@@ -56,4 +56,5 @@ struct FVDSModeBot : FVDSModeBotGroup
 	float SteerTarget = 0.0f;
 	float SteerWait = 0.0f;
 	float BlastAt = -1.0f;
+	int32 CleanShots = 0; // pictures taken in this run for -VDSModeBotClean
 };
