@@ -3427,10 +3427,6 @@ void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVec
 				FX->SpawnSmokePuff(Point + Normal * 25.0f, Normal * 60.0f + FVector(0.0f, 0.0f, 40.0f),
 					FLinearColor(0.70f, 0.68f, 0.64f, 0.4f), 40.0f, 170.0f, 1.3f);
 			}
-			if (DeltaVMps >= 12.0f)
-			{
-				FX->FlashAt(Point);
-			}
 		}
 		FX->PlayCrashSound(Point, DeltaVMps, bScenery);
 

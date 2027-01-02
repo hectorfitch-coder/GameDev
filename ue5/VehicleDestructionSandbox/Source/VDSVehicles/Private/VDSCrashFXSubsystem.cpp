@@ -14,6 +14,7 @@
 #include "Components/PointLightComponent.h"
 #include "Components/PostProcessComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Containers/Ticker.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
@@ -512,7 +513,6 @@ namespace
 				FX->SpawnSmokePuff(Pos + FMath::VRand() * 35.0f, FVector(0.0f, 0.0f, 80.0f), FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, 1.2f);
 			}
 			FX->SpawnBits(Pos, Velocity, Normal, FMath::Clamp(static_cast<int32>(DeltaVMps * 2.5f), 5, 30) / (bScenery ? 2 : 1), FLinearColor(0.5f, 0.03f, 0.02f), 1.5f, 5.0f, 420.0f);
-			if (DeltaVMps >= 12.0f) FX->FlashAt(Pos);
 			if (bScenery)
 			{
 				// The grit and dust of AVDSDestructibleVehicle::PlayImpactEffects against concrete.
@@ -789,8 +789,8 @@ namespace
 	/**
 	 * VDS.GoreTest [quit]: (1) the sixteen shapes of the blood sheet on the road, (2) a burst at each gore level,
 	 * (3) and (4) the player's car into a standing person at 14 and then 27 m/s, (5) two stains thrown forwards on the
-	 * car's right side. Pictures and frame times of each. Then (6) to (9), without pictures, step 4 with gore off, full,
-	 * full and off, for what it costs.
+	 * car's right side. Pictures and frame times of each. (6) is what blood costs: one still view of the parked car and
+	 * the road, with gore off and then full of blood, four times in turn.
 	 */
 	struct FVDSGoreTest
 	{
@@ -819,12 +819,15 @@ namespace
 		FTransform CarStart = FTransform::Identity;
 		bool bHaveStart = false;
 
-		static constexpr int32 LastStep = 9;
-		/** From the frame of the hit on, in milliseconds. */
-		double HitSum = 0.0, HitWorst = 0.0, HitGame = 0.0, HitGameWorst = 0.0, HitRender = 0.0, HitRenderWorst = 0.0, HitGpu = 0.0;
-		int32 HitFrames = 0;
-
-		static int32 CompareLevel(int32 InStep) { return InStep == 7 || InStep == 8 ? 2 : 0; }
+		static constexpr int32 LastStep = 6;
+		static constexpr int32 CostTurns = 8;
+		static constexpr double CostTurnSeconds = 2.5;
+		/** Step 6, in milliseconds, without blood and then with it. */
+		struct FCost { double Frame = 0.0, Worst = 0.0, Game = 0.0, Render = 0.0, Card = 0.0; int32 Frames = 0; };
+		FCost Costs[2];
+		int32 CostTurn = -1;
+		double NextBurst = 0.0;
+		FTransform CameraStart = FTransform::Identity;
 
 		FVDSGoreTest() { ++GVDSAutoHeld; }
 		~FVDSGoreTest() { --GVDSAutoHeld; }
@@ -892,6 +895,33 @@ namespace
 			Place(Car, Injury, FTransform(Yaw, At), SpeedMps);
 		}
 
+		FVector BodyAt() const
+		{
+			const USkeletalMeshComponent* Mesh = Target.IsValid() ? Target->GetOwner()->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
+			return Mesh ? FVector(Mesh->Bounds.Origin) : FVector::ZeroVector;
+		}
+
+		/** The test's own camera looks down at the body from 4 m, from the side the car came from. */
+		void LookAtBody(UWorld* Current)
+		{
+			const AVDSDestructibleVehicle* Car = PlayerCar(Current);
+			APlayerController* PC = Current->GetFirstPlayerController();
+			const FVector Body = BodyAt();
+			if (!Car || !PC || !View.Camera.IsValid() || Body.IsZero())
+			{
+				return;
+			}
+			const FVector Eye = Body - Car->GetActorForwardVector().GetSafeNormal2D() * 300.0 + FVector(0.0, 0.0, 260.0);
+			View.Camera->SetActorLocationAndRotation(Eye, (Body - Eye).Rotation());
+			PC->SetViewTarget(View.Camera.Get());
+			TArray<FVector4> Pools;
+			Current->GetSubsystem<UVDSCrashFXSubsystem>()->GetBloodPools(Pools);
+			FHitResult Hit;
+			const bool bGround = Current->GetSubsystem<UVDSCrashFXSubsystem>()->TraceBlood(Body + FVector(0.0, 0.0, 50.0), Body - FVector(0.0, 0.0, 300.0), Hit);
+			UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step %d: body at %s, ground %.1f (%s), %d pools, the last at %s"), Step, *Body.ToString(),
+				bGround ? Hit.ImpactPoint.Z : 0.0, *GetNameSafe(Hit.GetComponent()), Pools.Num(), Pools.Num() > 0 ? *Pools.Last().ToString() : TEXT("nowhere"));
+		}
+
 		/** Back where it began, and still. */
 		void Park(UWorld* Current)
 		{
@@ -928,6 +958,71 @@ namespace
 			UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step 5: cell 4 (rear) and cell 8 (front) on the right side, thrown towards the front, which is to the right in the picture."));
 		}
 
+		/** As much blood in view as a bad crash leaves. */
+		void Spread(UWorld* Current, UVDSCrashFXSubsystem* FX)
+		{
+			const FVector Forward = FVector::CrossProduct(View.Side, FVector::UpVector);
+			for (int32 i = 0; i < 120; ++i)
+			{
+				const FVector At = View.Spot + View.Side * ((i % 12 - 5.5f) * 45.0f) + Forward * ((i / 12 - 4.5f) * 60.0f);
+				FX->AddBloodMark(EVDSBloodMark::Splat, At, At + View.Side, 22.0f, 1.0f, i % 16);
+			}
+			AVDSDestructibleVehicle* Car = PlayerCar(Current);
+			UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>();
+			for (int32 i = 0; Car && Car->ChassisBox && Injury && i < 24; ++i)
+			{
+				const FTransform Box = Car->ChassisBox->GetComponentTransform();
+				const FVector Extent = Car->ChassisBox->GetScaledBoxExtent();
+				const FVector Back = -Box.GetUnitAxis(EAxis::X);
+				Injury->AddCarStain(Car, Box.GetLocation() + Back * Extent.X + Box.GetUnitAxis(EAxis::Y) * FMath::FRandRange(-Extent.Y, Extent.Y)
+					+ FVector(0.0, 0.0, FMath::FRandRange(-0.5, 0.8) * Extent.Z), Back, FVector::UpVector, 20.0f);
+			}
+		}
+
+		/** Step 6. True when it is over. */
+		bool Compare(UWorld* Current, UVDSCrashFXSubsystem* FX, double Elapsed, double Now, float Delta)
+		{
+			const int32 Turn = static_cast<int32>(Elapsed / CostTurnSeconds);
+			if (Turn >= CostTurns)
+			{
+				for (int32 i = 0; i < 2; ++i)
+				{
+					const FCost& C = Costs[i];
+					const double N = FMath::Max(C.Frames, 1);
+					UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Cost, gore %s: frame %.2f ms (worst %.2f), game thread %.2f, render thread %.2f, card %.2f, %d frames"),
+						i == 0 ? TEXT("off") : TEXT("full"), C.Frame / N, C.Worst, C.Game / N, C.Render / N, C.Card / N, C.Frames);
+				}
+				return true;
+			}
+			const bool bBlood = Turn % 2 == 1;
+			if (Turn != CostTurn)
+			{
+				CostTurn = Turn;
+				SetGore(bBlood ? 2 : 0);
+				NextBurst = Now + 0.3; // the change of level takes effect in the next frame
+				bStained = false;
+			}
+			if (bBlood && Now >= NextBurst)
+			{
+				if (!bStained) Spread(Current, FX);
+				bStained = true;
+				NextBurst = Now + 0.5;
+				Burst(FX);
+			}
+			// Not the change itself.
+			if (Elapsed - Turn * CostTurnSeconds >= 0.8)
+			{
+				FCost& C = Costs[bBlood ? 1 : 0];
+				++C.Frames;
+				C.Frame += Delta * 1000.0;
+				C.Worst = FMath::Max(C.Worst, Delta * 1000.0);
+				C.Game += FPlatformTime::ToMilliseconds(GGameThreadTime);
+				C.Render += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+				C.Card += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0));
+			}
+			return false;
+		}
+
 		void Begin(UWorld* Current, UVDSCrashFXSubsystem* FX)
 		{
 			Pictures = 0;
@@ -938,10 +1033,9 @@ namespace
 			HitAt = 0.0;
 			bFullBurst = false;
 			bStained = false;
-			HitSum = HitWorst = HitGame = HitGameWorst = HitRender = HitRenderWorst = HitGpu = 0.0;
-			HitFrames = 0;
 			if (Step == 1)
 			{
+				if (View.Camera.IsValid()) CameraStart = View.Camera->GetActorTransform();
 				SetGore(2);
 				const FVector Forward = FVector::CrossProduct(View.Side, FVector::UpVector);
 				for (int32 Cell = 0; Cell < 16; ++Cell)
@@ -963,10 +1057,15 @@ namespace
 			}
 			else if (Step >= 6)
 			{
-				// Each from a clean start.
 				if (UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>()) Injury->ResetAll();
-				SetGore(CompareLevel(Step));
-				Drive(Current, 27.0f);
+				FX->ClearAllFX();
+				Park(Current);
+				APlayerController* PC = Current->GetFirstPlayerController();
+				if (View.Camera.IsValid() && PC)
+				{
+					View.Camera->SetActorTransform(CameraStart);
+					PC->SetViewTarget(View.Camera.Get());
+				}
 			}
 			else
 			{
@@ -1067,6 +1166,10 @@ namespace
 				if (Pictures < 1 && Elapsed >= 1.5) Picture();
 				bDone = Elapsed >= 2.5;
 			}
+			else if (Step == 6)
+			{
+				bDone = Compare(Current, FX, Elapsed, Now, Delta);
+			}
 			else
 			{
 				if (HitAt <= 0.0 && Target.IsValid() && !Target->IsStanding())
@@ -1074,27 +1177,13 @@ namespace
 					HitAt = Now;
 				}
 				static constexpr double Times[] = { 0.1, 0.5, 4.0 };
-				if (HitAt > 0.0 && Step < 6 && Pictures < 3 && Now - HitAt >= Times[Pictures]) Picture();
-				if (HitAt > 0.0)
+				if (HitAt > 0.0 && !bStained && Now - HitAt >= 3.0)
 				{
-					// The engine's own times are of the frame before, so a few frames are counted in full either way.
-					const double Game = FPlatformTime::ToMilliseconds(GGameThreadTime);
-					const double Render = FPlatformTime::ToMilliseconds(GRenderThreadTime);
-					++HitFrames;
-					HitSum += Delta * 1000.0;
-					HitWorst = FMath::Max(HitWorst, Delta * 1000.0);
-					HitGame += Game;
-					HitGameWorst = FMath::Max(HitGameWorst, Game);
-					HitRender += Render;
-					HitRenderWorst = FMath::Max(HitRenderWorst, Render);
-					HitGpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0));
+					bStained = true;
+					LookAtBody(Current);
 				}
+				if (HitAt > 0.0 && Pictures < 3 && Now - HitAt >= Times[Pictures]) Picture();
 				bDone = HitAt > 0.0 ? Now - HitAt >= 4.5 : Elapsed >= 6.0;
-				if (bDone && HitFrames > 0 && Step >= 6)
-				{
-					UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step %d, gore %d, from the hit on: frame %.2f ms (worst %.2f), game thread %.2f (worst %.2f), render thread %.2f (worst %.2f), card %.2f, %d frames"),
-						Step, CompareLevel(Step), HitSum / HitFrames, HitWorst, HitGame / HitFrames, HitGameWorst, HitRender / HitFrames, HitRenderWorst, HitGpu / HitFrames, HitFrames);
-				}
 				if (bDone && HitAt <= 0.0)
 				{
 					UE_LOG(LogTemp, Warning, TEXT("[VDSGoreTest] Step %d: the car struck nobody."), Step);
@@ -1150,13 +1239,15 @@ namespace
 		Test->OldGore = UVDSInjurySubsystem::GoreLevel();
 		Test->LastTime = FPlatformTime::Seconds();
 		Test->WaitStart = Test->LastTime;
+		// The game starts on the staging screen, without a car to drive.
+		if (!FVDSGoreTest::PlayerCar(World)) PC->ConsoleCommand(TEXT("ke * LaunchDrivingMode"));
 		Test->View = SetUpVDSTestCamera(World, PC);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Test](float) { return Test->Tick(); }));
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSGoreTestCommand(
 		TEXT("VDS.GoreTest"),
-		TEXT("VDS.GoreTest [quit] shows the blood shapes, bursts and two people struck, with pictures and frame times, then times a hit with gore off and full."),
+		TEXT("VDS.GoreTest [quit] shows the blood shapes, bursts and two people struck, with pictures and frame times, then times one view with gore off and full in turn."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunVDSGoreTest));
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSRecordAudioCommand(

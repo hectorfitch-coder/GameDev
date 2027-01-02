@@ -100,14 +100,14 @@ namespace
 		Car->ResetVehicle(FTransform(Yaw, At), 25.0f, Car->VehicleCategory, false);
 	}
 
-	/** VDS.MusicTest [quit]: menu music for 10 s, driving for 10 s, a crash, 15 s of what follows it, then results for 10 s. */
+	/** VDS.MusicTest [quit]: menu music for 10 s, driving for 10 s, a crash, 15 s of what follows it, then results for 15 s. */
 	void RunVDSMusicTest(const TArray<FString>& Args, UWorld* World)
 	{
 		if (!World)
 		{
 			return;
 		}
-		static constexpr float Waits[] = { 10.0f, 10.0f, 15.0f, 10.0f };
+		static constexpr float Waits[] = { 10.0f, 10.0f, 15.0f, 15.0f };
 		TSharedRef<int32> Step = MakeShared<int32>(0);
 		TSharedRef<double> Next = MakeShared<double>(0.0);
 		const TWeakObjectPtr<UWorld> Where = World;
@@ -139,6 +139,9 @@ namespace
 			}
 			else
 			{
+				// The game starts on the staging screen, without a car to drive.
+				APlayerController* PC = Current->GetFirstPlayerController();
+				if (At == 1 && PC && !Cast<AVDSDestructibleVehicle>(PC->GetPawn())) PC->ConsoleCommand(TEXT("ke * LaunchDrivingMode"));
 				Music->SetScreen(At == 0 ? EVDSMusicScreen::Menu : At == 1 ? EVDSMusicScreen::Driving : EVDSMusicScreen::Results);
 			}
 			*Next = Now + Waits[At];
