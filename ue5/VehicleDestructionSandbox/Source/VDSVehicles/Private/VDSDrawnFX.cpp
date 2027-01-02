@@ -126,7 +126,10 @@ bool UVDSDrawnFX::FindCorners(const AVDSDestructibleVehicle& Car, VDS::Vec3 (&Ou
 	}
 	// A kerb or a slope is followed, but not a barrier or a bin that a corner happens to be over.
 	const float Lowest = FMath::Min(FMath::Min(Out[0].z, Out[1].z), FMath::Min(Out[2].z, Out[3].z));
-	for (VDS::Vec3& Corner : Out) Corner.z = FMath::Min(Corner.z, Lowest + OutlineStepCm);
+	for (VDS::Vec3& Corner : Out)
+	{
+		if (Corner.z > Lowest + OutlineStepCm) Corner.z = Lowest;
+	}
 	return true;
 }
 
