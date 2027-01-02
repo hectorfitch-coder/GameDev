@@ -2227,16 +2227,25 @@ namespace
 		float TopKmh = 0.0f;
 		bool bTouched = false; // the traffic
 		float EndYaw = 0.0f;
+		float EndX = 0.0f;
+		float RightAt = 0.0f; // from when on it stayed in the lanes, along the road
 	};
 
 	// Half a minute at a junction in the car the game drives, between barriers that stop it dead. bFollow: as the test bot
 	// does now; otherwise as it did before, flat out and straight, then with only its steering errors.
-	RoadDrive DriveOnRoad(int Layout, int Seed, bool bFollow, bool bTraffic)
+	// Place: start there instead, already following the road. Wreck: something that does not move.
+	RoadDrive DriveOnRoad(int Layout, int Seed, bool bFollow, bool bTraffic, const VDS::LayoutBox* Place = nullptr, const VDS::LayoutBox* Wreck = nullptr)
 	{
 		using namespace VDS;
 		constexpr float Tick = 1.0f / 30.0f;
 		constexpr float Degrees = 57.29578f;
-		const LayoutVehicle Start = GetHeroStart(Layout);
+		LayoutVehicle Start = GetHeroStart(Layout);
+		if (Place)
+		{
+			Start.X = Place->X;
+			Start.Y = Place->Y;
+			Start.YawDeg = Place->YawDeg;
+		}
 		const Size2 Half{ 225.0f, 92.0f };
 		CarHandlingSpec Spec;
 		CarHandlingState Handling;
@@ -2251,11 +2260,13 @@ namespace
 		// At the T-Bone it comes by once the car has missed everything and met the barrier.
 		if (bTraffic) Traffic.push_back({ { Start.X + (Layout == Layouts::TBone ? -13000.0f : 9000.0f), Road::LaneY[Seed % 4], 0.0f, Half }, 1900.0f, 0.0f, true });
 
+		if (Wreck) Traffic.push_back({ *Wreck, 0.0f, 0.0f, false });
+
 		std::mt19937 Random(static_cast<unsigned>(Seed) * 31u + 7u);
 		auto Between = [&Random](float A, float B) { return A + (B - A) * static_cast<float>(Random() % 10000) / 10000.0f; };
 		float X = Start.X, Y = Start.Y, Yaw = Start.YawDeg / Degrees, Wx = 0.0f, Wy = 0.0f, Rate = 0.0f;
 		float Error = 0.0f, Wanted = 0.0f, ErrorWait = 0.0f, Held = 0.0f, Stand = 0.0f;
-		bool bOnRoad = false;
+		bool bOnRoad = Place != nullptr;
 		BotRoadState State;
 		RoadDrive Out;
 		for (float Time = 0.0f; Time < 30.0f && !Out.bTouched; Time += Tick)
@@ -2293,16 +2304,23 @@ namespace
 			Rate = (Rate + Turn / Spec.YawInertia * Tick) * (1.0f - 0.55f * Tick);
 			const float NextYaw = Yaw + Rate * Tick;
 			const float Reach = Half.X * std::fabs(std::sin(NextYaw)) + Half.Y * std::fabs(std::cos(NextYaw));
-			const float NextY = Y + Wy * Tick;
-			// The near barrier only once the car has come in over it.
-			if (NextY + Reach > Road::HalfW || (Y > -700.0f && NextY - Reach < -Road::HalfW && Wy < 0.0f))
+			float NextY = Y + Wy * Tick;
+			// Against the wreck it stops, unless it is moving off.
+			if (Wreck && (Wreck->X - X) * Wx + (Wreck->Y - Y) * Wy > 0.0f && BoxesTouch({ X + Wx * Tick, NextY, NextYaw * Degrees, Half }, *Wreck, 0.0f))
 			{
-				Wy = 0.0f;
-				Wx *= 1.0f - 2.0f * Tick;
-				Rate = 0.0f;
+				Wx = Wy = Rate = 0.0f;
 			}
 			else
 			{
+				// A barrier takes the speed into it and pushes the car's corners out. The near one only once the car has come in over it.
+				const float Far = Road::HalfW - Reach;
+				if (NextY > Far || (NextY < -Far && (Y > -700.0f || Place)))
+				{
+					NextY = std::clamp(NextY, -Far, Far);
+					Wy = 0.0f;
+					Wx *= 1.0f - 2.0f * Tick;
+					Rate *= 0.5f;
+				}
 				Y = NextY;
 				Yaw = NextYaw;
 			}
@@ -2316,9 +2334,11 @@ namespace
 			for (BotObject& Object : Traffic)
 			{
 				Object.Box.X += Object.VelX * Tick;
-				Out.bTouched = Out.bTouched || BoxesTouch({ X, Y, Yaw * Degrees, Half }, Object.Box, 0.0f);
+				Out.bTouched = Out.bTouched || (Object.bMark && BoxesTouch({ X, Y, Yaw * Degrees, Half }, Object.Box, 0.0f));
 			}
+			Out.RightAt = std::fabs(Yaw * Degrees - 360.0f * std::round(Yaw * Degrees / 360.0f)) < 15.0f && std::fabs(Y) < 720.0f ? Out.RightAt : Time;
 		}
+		Out.EndX = X;
 		Out.EndYaw = std::remainder(Yaw * Degrees, 360.0f);
 		return Out;
 	}
@@ -2353,6 +2373,33 @@ namespace
 				Check(Met >= Seeds * 9 / 10, (std::string(Name) + ": it meets a passing vehicle").c_str());
 			}
 		}
+
+		// From beside either barrier, facing any way.
+		float Slowest = 0.0f;
+		int Seed = 0;
+		for (const float Y : { -750.0f, 750.0f })
+		{
+			for (float Yaw = 0.0f; Yaw < 360.0f; Yaw += 15.0f)
+			{
+				const LayoutBox Place{ 20000.0f, Y, Yaw, {} };
+				Slowest = std::max(Slowest, DriveOnRoad(Layouts::TBone, ++Seed, true, false, &Place).RightAt);
+			}
+		}
+		// And from behind a wreck across its lane.
+		int Past = 0, Tries = 0;
+		for (const float LaneY : Road::LaneY)
+		{
+			for (float Yaw = -30.0f; Yaw <= 30.0f; Yaw += 10.0f)
+			{
+				const LayoutBox Place{ 20000.0f, LaneY, Yaw, {} };
+				const LayoutBox Wreck{ 20400.0f, LaneY, 90.0f, { 225.0f, 92.0f } };
+				++Tries;
+				Past += DriveOnRoad(Layouts::TBone, ++Seed, true, false, &Place, &Wreck).EndX > 22000.0f ? 1 : 0;
+			}
+		}
+		std::cout << "  Following the road: from beside a barrier, along it within " << Slowest << " s; past a wreck in " << Past << " of " << Tries << "\n";
+		Check(Slowest < 12.0f, "The test driver turns along the road from beside either barrier, facing any way");
+		Check(Past == Tries, "It gets round a wreck in its lane");
 	}
 
 	struct FeedResult

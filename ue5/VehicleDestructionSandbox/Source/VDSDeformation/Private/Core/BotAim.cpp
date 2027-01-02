@@ -23,9 +23,11 @@ namespace VDS
 		constexpr float ChaseSpeedCm = 4500.0f;
 		constexpr float WaitSpeedCm = 1200.0f;      // above the 6 m/s at which being run into counts as the player's crash
 		constexpr float SharpTurnSpeedCm = 1200.0f;
+		constexpr float PassSpeedCm = 600.0f;       // round a wreck close ahead
 		constexpr float StuckSpeedCm = 60.0f;
 		constexpr float StuckAfterSeconds = 0.6f;
 		constexpr float BackForSeconds = 2.5f;
+		constexpr float BackAtLeastCm = 800.0f;     // room to steer round what it stood against
 
 		struct BotDrive
 		{
@@ -153,15 +155,17 @@ namespace VDS
 		{
 			// Stuck while backing as well: try forwards again.
 			State.BackSeconds = State.BackSeconds > 0.0f ? 0.0f : BackForSeconds;
+			State.BackedCm = 0.0f;
 			State.StuckSeconds = 0.0f;
 		}
 		if (State.BackSeconds > 0.0f)
 		{
 			State.BackSeconds = std::max(0.0f, State.BackSeconds - Seconds);
-			// Far enough round, or the tail nearly at a barrier.
+			State.BackedCm += std::max(0.0f, -Car.SpeedCm) * Seconds;
+			// Far enough back and round, or the tail nearly at a barrier.
 			const float TailY = Car.Y - std::sin(Yaw * BotDegToRad) * Half.X;
 			const bool bTailOut = TailY * std::sin(Yaw * BotDegToRad) < 0.0f && std::fabs(TailY) > Road::HalfW - 150.0f;
-			if (Car.SpeedCm < -StuckSpeedCm && (std::fabs(Yaw) < 25.0f || bTailOut)) State.BackSeconds = 0.0f;
+			if (Car.SpeedCm < -StuckSpeedCm && ((std::fabs(Yaw) < 25.0f && State.BackedCm > BackAtLeastCm) || bTailOut)) State.BackSeconds = 0.0f;
 			// Backwards the wheels turn the car the other way.
 			return { std::clamp(Yaw / 20.0f, -1.0f, 1.0f), -1.0f };
 		}
@@ -180,13 +184,46 @@ namespace VDS
 			TopSpeed = ChaseSpeedCm;
 		}
 
+		AimY = std::clamp(AimY, -LaneLimitCm, LaneLimitCm);
+
+		// A wreck or a prop in the way: the nearest lane without one, if there is any.
+		const float Reach = std::min(Nearest, std::max(2500.0f, Car.SpeedCm * 2.0f));
+		auto IsBlocked = [&](float Y)
+		{
+			for (const BotObject& Object : Objects)
+			{
+				const float Ahead = Object.Box.X - Car.X;
+				if (Object.bMark || Ahead < -Half.X || Ahead > Reach) continue;
+				const float Angle = Object.Box.YawDeg * BotDegToRad;
+				const float Across = std::fabs(std::sin(Angle)) * Object.Box.Half.X + std::fabs(std::cos(Angle)) * Object.Box.Half.Y;
+				if (std::fabs(Object.Box.Y - Y) < Across + Half.Y + 30.0f) return true;
+			}
+			return false;
+		};
+		if (IsBlocked(AimY))
+		{
+			float Least = 1.0e9f;
+			for (const float LaneY : Road::LaneY)
+			{
+				const float Away = std::fabs(LaneY - Car.Y);
+				if (Away >= Least || IsBlocked(LaneY)) continue;
+				Least = Away;
+				AimY = LaneY;
+			}
+		}
+		if (IsBlocked(Car.Y))
+		{
+			// Across before it gets there: slowly, and aiming beyond the lane.
+			TopSpeed = std::min(TopSpeed, PassSpeedCm);
+			AimY = std::clamp(2.0f * AimY - Car.Y, -LaneLimitCm, LaneLimitCm);
+		}
+
 		BotAimInput Line; // along the middle of the carriageway
 		Line.Car = Car;
 		Line.Friction = Friction;
 		if (std::fabs(Yaw) > 40.0f) TopSpeed = SharpTurnSpeedCm;
 		const float Over = Car.SpeedCm - TopSpeed;
-		return { SteerFor(Line, Car, std::clamp(AimY, -LaneLimitCm, LaneLimitCm)),
-			Over > 300.0f ? -1.0f : std::clamp(-Over / 200.0f, 0.0f, 1.0f) };
+		return { SteerFor(Line, Car, AimY), Over > 300.0f ? -1.0f : std::clamp(-Over / 200.0f, 0.0f, 1.0f) };
 	}
 
 	BotAimCommand PlanAim(const BotAimInput& In, const std::vector<BotObject>& Objects, const BotAimCommand& Last)

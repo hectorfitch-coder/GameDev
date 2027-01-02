@@ -70,6 +70,7 @@ namespace VDS
 	{
 		float StuckSeconds = 0.0f; // asking to move and not moving
 		float BackSeconds = 0.0f;  // left of backing away; zero when driving forwards
+		float BackedCm = 0.0f;
 	};
 
 	struct BotControls
@@ -80,8 +81,8 @@ namespace VDS
 
 	/**
 	 * Drives along the near carriageway: in the lanes, off the hard shoulders, and at the nearest marked object ahead if
-	 * there is one. With none ahead it goes slowly, for traffic to catch up. Stuck against something, it backs away while
-	 * turning its nose along the road. SpeedCm is below zero in reverse.
+	 * there is one, changing lane for what else is in the way. With no mark ahead it goes slowly, for traffic to catch up.
+	 * Stuck against something, it backs away while turning its nose along the road. SpeedCm is below zero in reverse.
 	 */
 	VDS_CORE_API BotControls FollowRoad(const BotCar& Car, const Size2& Half, const std::vector<BotObject>& Objects, float Friction,
 		float Seconds, BotRoadState& State);
