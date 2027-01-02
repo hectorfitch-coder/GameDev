@@ -11,9 +11,9 @@ For each person in PEOPLE it makes, in /Game/VDSPeople:
 The pack itself is only read, because its folder is shared by every copy of the project.
 
 They are made from a Fab pack, so they must never go in Git: run this once in each project folder, or copy the files.
-  UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/make_people_faces.py" -unattended -nop4 -nosplash -dx11 -AllowCommandletRendering
+  UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript="<path>/make_people_faces.py" -unattended -nop4 -nosplash -dx11 -AllowCommandletRendering -EnablePlugins=EditorScriptingUtilities
 
-It is safe to run again. A second run also shows whether the first one's settings were kept ("lowest level before").
+It worked if the log ends with "finished, 4 made, 0 failed". It is safe to run again. A second run also shows whether the first one's settings were kept ("lowest level before").
 The cooker still writes the levels below MIN_LOD into a package, unless it is given
 -dpcvars=r.SkeletalMesh.StripMinLodDataDuringCooking=1.
 """
@@ -160,9 +160,9 @@ def main():
             make_skin(kind, who, make_face(kind, who))
             save(copy_of(f"{PACK}/{kind}/{who}/Hair/Helmets/{hair}", f"SM_VDS_Hair_{who}"))
             log(f"{who}: done")
-        except Failed as problem:
+        except Exception as problem:  # one person's trouble must not stop the others
             failed += 1
-            unreal.log_error(f"[VDS] faces: {who}: {problem}")
+            unreal.log_error(f"[VDS] faces: {who}: {type(problem).__name__}: {problem}")
     log(f"finished, {len(PEOPLE) - failed} made, {failed} failed")
     return failed
 
