@@ -455,7 +455,7 @@ void UVDSSpeedTestSubsystem::TickRehit(AVDSSandboxPlayerController& Player, doub
 	{
 		int32 Pieces = 0;
 		for (TActorIterator<AVDSDebrisPiece> It(GetWorld()); It; ++It) ++Pieces;
-		return FString::Printf(TEXT("damage %.1f%%, %d loose parts in the scene, body %s"), HitCar->GetDamagePercent(), Pieces, IsSettled() ? TEXT("settled") : TEXT("not settled"));
+		return FString::Printf(TEXT("damage %.1f%%, %d loose parts in the whole scene (at most 300 are kept), body %s"), HitCar->GetDamagePercent(), Pieces, IsSettled() ? TEXT("settled") : TEXT("not settled"));
 	};
 	const auto NextPhase = [this](ERehit Phase)
 	{
@@ -482,13 +482,17 @@ void UVDSSpeedTestSubsystem::TickRehit(AVDSSandboxPlayerController& Player, doub
 			Back.Z = CrashStart.GetLocation().Z;
 			Car->SetActorLocationAndRotation(Back, CrashStart.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
 			Car->ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+			RehitNearestCm = RehitRunUpCm;
 			NextPhase(ERehit::Drive);
 		}
 		break;
 
 	case ERehit::Drive:
+	{
+		const double ApartCm = FVector::Dist2D(Car->GetActorLocation(), HitCar->GetActorLocation());
+		RehitNearestCm = FMath::Min(RehitNearestCm, ApartCm);
 		// Held at one speed until the noses touch, as in the first crash.
-		if (Elapsed < MaxHoldSeconds && FVector::Dist2D(Car->GetActorLocation(), HitCar->GetActorLocation()) > 480.0)
+		if (Elapsed < MaxHoldSeconds && RehitNearestCm > 480.0)
 		{
 			FVector Velocity = CrashStart.GetRotation().GetForwardVector() * CrashSpeedCmS;
 			Velocity.Z = Car->ChassisBox->GetPhysicsLinearVelocity().Z;
@@ -498,10 +502,12 @@ void UVDSSpeedTestSubsystem::TickRehit(AVDSSandboxPlayerController& Player, doub
 		{
 			Lines.Add(TEXT("  before the second hit: ") + RehitBefore);
 			Lines.Add(TEXT("  after the second hit:  ") + Describe());
+			Lines.Add(FString::Printf(TEXT("  the two cars' centres came within %.1f m%s"), RehitNearestCm / 100.0, RehitNearestCm > 600.0 ? TEXT(": they did not meet, so this shows nothing") : TEXT("")));
 			TakeShot(TEXT("Rehit-after"));
 			NextPhase(ERehit::Saved);
 		}
 		break;
+	}
 
 	case ERehit::Saved:
 		if (StepFrames >= SavedFrames) EndCrash(Player);

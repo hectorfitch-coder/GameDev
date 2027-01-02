@@ -21,7 +21,7 @@ class UStreamableRenderAsset;
  * near each first hit. With -VDSSpeedTestRows=99 there are only crashes. The first one in a run is also the first ever.
  * -VDSSpeedTestDistances=8,25,60 also takes a picture of the nearest parked car from each of these distances in metres, for every row.
  * -VDSSpeedTestFilm takes pictures throughout the first hit of each crash, which slows those frames.
- * -VDSSpeedTestRehit drives into the first wreck again once it has come to rest, and reports what it lost.
+ * -VDSSpeedTestRehit drives into the first wreck again once it has come to rest, and reports its damage before and after.
  * The last three need -VDSSpeedTestShot for their pictures.
  * -VDSSpeedTestKeepSettings starts every row from the launcher's settings, for PCs too slow for Maximum.
  */
@@ -106,6 +106,7 @@ private:
 	FTransform CrashStart = FTransform::Identity;
 	ERehit RehitPhase = ERehit::Rest;
 	FString RehitBefore;
+	double RehitNearestCm = 0.0; // the closest the two cars came
 	TArray<FSample> Samples;
 	TArray<int32> WantedRows;
 	int32 ShadersAtStart = 0;
