@@ -3396,13 +3396,15 @@ void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVec
 	const FVector& OtherVelocity, bool bScenery)
 {
 	UWorld* World = GetWorld();
+	UVDSCrashFXSubsystem* FX = World ? World->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
+	if (FX) FX->RaiseDrawnImpact(Point, DeltaVMps);
 	// A crushing contact reports a hit every physics step: only new blows make a show.
 	if (!World || !ImpactFXGate.Accept(World->GetTimeSeconds(), DeltaVMps))
 	{
 		return;
 	}
 
-	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
+	if (FX)
 	{
 		if (DeltaVMps > 2.2f)
 		{

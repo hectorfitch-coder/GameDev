@@ -16,8 +16,13 @@ static TAutoConsoleVariable<int32> CVarVDSCrashStyle(
 namespace
 {
 	constexpr float OutlineEverySeconds = 0.25f;
-	constexpr float OutlineStillSeconds = 0.75f;
-	constexpr float OutlineStillCmS = 30.0f;
+	constexpr float OutlineStillSeconds = 0.4f;
+	/** Wrecks creep for seconds before they stop. Marked below the first speed, and rubbed out above the second. */
+	constexpr float OutlineStillCmS = 60.0f;
+	constexpr float OutlineMovedCmS = 120.0f;
+	/** A wreck that has crept this far is marked afresh. */
+	constexpr double OutlineFollowCm = 50.0;
+	constexpr float OutlineFollowDegrees = 8.0f;
 	constexpr double OutlineRangeCm = 12000.0;
 	constexpr double OutlineRoomCm = 35.0;
 	/** Each takes four traces, so a pile-up that comes to rest at once is marked over several checks. */
@@ -69,6 +74,11 @@ void UVDSDrawnFX::AddImpact(const FVector& Place, float DeltaVMps)
 	if (GetStyle() != VDS::CrashStyle::Realistic) Effects.AddImpact(VDSDrawnToCore(Place), DeltaVMps);
 }
 
+void UVDSDrawnFX::RaiseImpact(const FVector& Place, float DeltaVMps)
+{
+	if (GetStyle() != VDS::CrashStyle::Realistic) Effects.RaiseImpact(VDSDrawnToCore(Place), DeltaVMps);
+}
+
 void UVDSDrawnFX::AddExplosion(const FVector& Place, float RadiusCm)
 {
 	if (GetStyle() != VDS::CrashStyle::Realistic) Effects.AddExplosion(VDSDrawnToCore(Place), RadiusCm);
@@ -118,6 +128,15 @@ bool UVDSDrawnFX::FindCorners(const AVDSDestructibleVehicle& Car, VDS::Vec3 (&Ou
 
 void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 {
+	// Every frame, as a struck car is metres away a quarter of a second later.
+	for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
+	{
+		if (!It->bYieldedToPhysics || !It->bAIControlled || Wrecks.Contains(*It)) continue;
+		FWreck& Struck = Wrecks.Add(*It);
+		Struck.StruckAt = It->GetActorLocation();
+		Struck.Id = It->GetUniqueID();
+	}
+
 	OutlineWait += DeltaSeconds;
 	if (OutlineWait < OutlineEverySeconds) return;
 	const float Waited = OutlineWait;
@@ -125,21 +144,22 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 
 	for (auto It = Wrecks.CreateIterator(); It; ++It)
 	{
-		if (!It.Key().IsValid()) It.RemoveCurrent();
+		const AVDSDestructibleVehicle* Car = It.Key().Get();
+		// The player's own car is marked as struck after a light touch, and then drives on.
+		if (Car && Car->bAIControlled) continue;
+		Effects.RemoveOutline(It.Value().Id);
+		It.RemoveCurrent();
 	}
 	int32 Traced = 0;
 	for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
 	{
 		// The ones that were hit and no longer drive.
-		if (!It->bYieldedToPhysics) continue;
+		if (!It->bYieldedToPhysics || !It->bAIControlled) continue;
 		const FVector Place = It->GetActorLocation();
 		FWreck* Wreck = Wrecks.Find(*It);
-		if (!Wreck)
-		{
-			Wreck = &Wrecks.Add(*It);
-			Wreck->StruckAt = Place;
-		}
-		if (It->GetVelocity().SizeSquared() > FMath::Square(OutlineStillCmS))
+		if (!Wreck) continue;
+		const float Yaw = static_cast<float>(It->GetActorRotation().Yaw);
+		if (It->GetVelocity().SizeSquared() > FMath::Square(Wreck->bMarked ? OutlineMovedCmS : OutlineStillCmS))
 		{
 			Wreck->StillSeconds = 0.0f;
 			if (Wreck->bMarked)
@@ -150,15 +170,23 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 			continue;
 		}
 		Wreck->StillSeconds += Waited;
-		if (Wreck->bMarked || Wreck->StillSeconds < OutlineStillSeconds || FVector::DistSquared(Place, Eye) > FMath::Square(OutlineRangeCm)) continue;
+		const bool bWhereMarked = Wreck->bMarked && FVector::DistSquared(Place, Wreck->MarkedAt) < FMath::Square(OutlineFollowCm)
+			&& FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, Wreck->MarkedYaw)) < OutlineFollowDegrees;
+		if (bWhereMarked || Wreck->StillSeconds < OutlineStillSeconds || FVector::DistSquared(Place, Eye) > FMath::Square(OutlineRangeCm)) continue;
 		if (Traced >= OutlinesPerCheck) continue;
 		++Traced;
 		// Marked even without ground, so that it isn't traced again and again.
 		Wreck->bMarked = true;
+		Wreck->MarkedAt = Place;
+		Wreck->MarkedYaw = Yaw;
 		VDS::Vec3 Corners[4];
 		if (FindCorners(**It, Corners))
 		{
 			Effects.OutlineWreck(It->GetUniqueID(), Corners, static_cast<float>(FVector::Dist2D(Place, Wreck->StruckAt) * 0.01));
+		}
+		else
+		{
+			Effects.RemoveOutline(Wreck->Id);
 		}
 	}
 }

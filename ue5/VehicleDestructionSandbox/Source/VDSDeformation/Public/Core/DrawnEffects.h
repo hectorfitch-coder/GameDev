@@ -62,6 +62,8 @@ namespace VDS
 		float Alpha = 1.0f;
 		float Seed = 0.0f;
 		bool bFlame = false;
+		/** How light the realistic smoke is: 0 for burning oil, 1 for tyres. */
+		float Light = 1.0f;
 	};
 
 	struct DrawnSpark
@@ -80,12 +82,15 @@ namespace VDS
 		static constexpr int MaxSparksDrawn = 60;
 		static constexpr float BurstSeconds = 0.55f;
 		static constexpr float LabelSeconds = 1.6f;
+		static constexpr float ExplosionSeconds = 1.8f;
 		/** Softer knocks get no burst, and only harder ones a number. */
 		static constexpr float MinBurstMps = 4.0f;
 		static constexpr float MinLabelMps = 9.0f;
 
 		VDS_CORE_API void Clear();
 		VDS_CORE_API void AddImpact(const Vec3& Place, float DeltaVMps);
+		/** A contact too soon after another to show on its own: it only makes a fresh burst nearby bigger. */
+		VDS_CORE_API void RaiseImpact(const Vec3& Place, float DeltaVMps);
 		VDS_CORE_API void AddExplosion(const Vec3& Place, float RadiusCm);
 
 		/**
@@ -114,6 +119,9 @@ namespace VDS
 			float RadiusCm = 100.0f;
 			float Age = 0.0f;
 			float Seed = 0.0f;
+			/** How hard the hit was, as the size stops growing. */
+			float Strength = 0.0f;
+			bool bExplosion = false;
 			std::string Label;
 		};
 		struct Outline
@@ -123,7 +131,11 @@ namespace VDS
 			float SlidMetres = 0.0f;
 		};
 
-		void AddBurst(const Vec3& Place, float RadiusCm, std::string Label);
+		void AddBurst(const Vec3& Place, float RadiusCm, std::string Label, float Strength, bool bExplosion);
+		/** One crash is many contacts: they share a burst, which only the hardest sets. False if there is none to share. */
+		bool RaiseBurst(const Vec3& Place, float RadiusCm, const std::string& Label, float Strength, bool bExplosion);
+		/** Only the newest number stays, as two in one place can't be read. */
+		void ClearLabelsNear(const Vec3& Place, const Burst* Keep);
 
 		std::vector<Burst> Bursts;
 		std::vector<Outline> Outlines;

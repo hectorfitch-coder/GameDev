@@ -148,6 +148,24 @@ namespace
 	constexpr int32 FilmEveryFrames = 3;
 	constexpr double RehitRunUpCm = 1500.0;
 
+	/** -VDSSpeedTestStyles=0,1,0 repeats the crash once for each vds.CrashStyle. With -VDSSpeedTestShot it takes pictures of each. */
+	struct FStyleCrashes
+	{
+		TArray<int32> Styles;
+		int32 Index = 0;
+		int32 DamagedBefore = 0;
+		int32 Shots = 0;
+		double HitAt = 0.0;
+		float WorstFrameMs = 0.0f;
+		float WorstGameMs = 0.0f;
+	};
+	FStyleCrashes StyleCrashes;
+
+	void SetCrashStyle(int32 Style)
+	{
+		if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.CrashStyle"))) CVar->Set(Style, ECVF_SetByConsole);
+	}
+
 	float Percentile(TArray<float> Values, float Share)
 	{
 		if (Values.Num() == 0) return 0.0f;
@@ -294,6 +312,14 @@ void UVDSSpeedTestSubsystem::BeginCrash(AVDSSandboxPlayerController& Player)
 	SetCVars(NoFrameGeneration);
 	SetCVars(TEXT("VDS.FXAuto 0")); // or a slow PC would draw fewer effects, and two crashes could not be compared
 	SetCVars(*FString::Printf(TEXT("vds.CrashSkip %d"), Skip));
+	FString StyleList;
+	if (StyleCrashes.Styles.Num() == 0 && FParse::Value(FCommandLine::Get(), TEXT("VDSSpeedTestStyles="), StyleList, false))
+	{
+		TArray<FString> Parts;
+		StyleList.ParseIntoArray(Parts, TEXT(","));
+		for (const FString& Part : Parts) StyleCrashes.Styles.Add(FCString::Atoi(*Part));
+	}
+	if (StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index)) SetCrashStyle(StyleCrashes.Styles[StyleCrashes.Index]);
 	BuildScene(Player);
 	Step = EStep::CrashSettle;
 }
@@ -726,9 +752,15 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 				Car->SetCameraMode(EVDSCameraMode::ThirdPerson); // whatever view this player prefers
 				CrashStart = Car->GetActorTransform();
 			}
+			const UVDSScoringSubsystem* Before = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
+			StyleCrashes.DamagedBefore = Before ? Before->GetDamageTelemetry().VehiclesDamaged : 0;
+			StyleCrashes.HitAt = 0.0;
+			StyleCrashes.Shots = 0;
+			StyleCrashes.WorstFrameMs = StyleCrashes.WorstGameMs = 0.0f;
+			Samples.Reset();
 			Step = EStep::Crash;
 			StepStarted = Now;
-			StartCsv(FString::Printf(TEXT("Crash%d"), CrashIndex));
+			StartCsv(StyleCrashes.Styles.Num() > 0 ? FString::Printf(TEXT("Crash%d-Style%d"), CrashIndex, StyleCrashes.Index) : FString::Printf(TEXT("Crash%d"), CrashIndex));
 		}
 		break;
 
@@ -737,8 +769,43 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		if (!bCsvOn || !bCsvStopping) Samples.Add(Sample); // not the frames that wait for the file
 		LogStreaming(Elapsed, FrameMs);
 		const UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
-		const int32 Damaged = Scoring ? Scoring->GetDamageTelemetry().VehiclesDamaged : 0;
+		const int32 Damaged = Scoring ? Scoring->GetDamageTelemetry().VehiclesDamaged - StyleCrashes.DamagedBefore : 0;
 		AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn());
+		static const bool bPictures = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestShot"));
+		const bool bStyles = StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index);
+		if (bStyles && Damaged > 0)
+		{
+			if (StyleCrashes.HitAt <= 0.0) StyleCrashes.HitAt = Now;
+			const double Since = Now - StyleCrashes.HitAt;
+			if (Since < 1.0)
+			{
+				StyleCrashes.WorstFrameMs = FMath::Max(StyleCrashes.WorstFrameMs, FrameMs);
+				StyleCrashes.WorstGameMs = FMath::Max(StyleCrashes.WorstGameMs, Sample.GameMs);
+			}
+			const bool bLast = StyleCrashes.Index == StyleCrashes.Styles.Num() - 1;
+			static constexpr double Times[] = { 0.1, 1.0, 5.0, 12.0, 14.0 };
+			static const TCHAR* const ShotNames[] = { TEXT("hit"), TEXT("1s"), TEXT("5s"), TEXT("12s"), TEXT("back-to-0") };
+			// From 4 s it looks down at the wrecks, to show what is on the ground round them.
+			if (Car && Since >= 4.0 && !CloseCamera.IsValid() && bPictures)
+			{
+				const FVector Target = Car->GetActorLocation();
+				const FVector Eye = Target - Car->GetActorForwardVector().GetSafeNormal2D() * 750.0 + FVector(0.0, 0.0, 650.0);
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				CloseCamera = GetWorld()->SpawnActor<ACameraActor>(Eye, (Target - Eye).Rotation(), Params);
+				if (CloseCamera.IsValid())
+				{
+					CloseCamera->GetCameraComponent()->bConstrainAspectRatio = false;
+					Player->SetViewTarget(CloseCamera.Get());
+				}
+			}
+			if (bLast && bPictures && Since >= 12.5 && Since < 13.0) SetCrashStyle(0);
+			if (StyleCrashes.Shots < (bLast ? 5 : 3) && Since >= Times[StyleCrashes.Shots])
+			{
+				TakeShot(FString::Printf(TEXT("Crash%d-Style%d-%s"), StyleCrashes.Index, StyleCrashes.Styles[StyleCrashes.Index], ShotNames[StyleCrashes.Shots]));
+				++StyleCrashes.Shots;
+			}
+		}
 		if (Damaged > 0 && HitSample == INDEX_NONE)
 		{
 			HitSample = Samples.Num() - 1;
@@ -760,15 +827,27 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			Velocity.Z = Car->ChassisBox->GetPhysicsLinearVelocity().Z;
 			Car->ChassisBox->SetPhysicsLinearVelocity(Velocity);
 		}
-		if (Elapsed > CrashSeconds && Samples.Num() >= MinSamples)
+		if (Elapsed > CrashSeconds + (bStyles && bPictures && !StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index + 1) ? 8.0 : 0.0) && Samples.Num() >= MinSamples)
 		{
 			if (StopCsv()) break; // or the file would hold the work for the next step
-			AddResult(*CurrentStep);
+			AddResult(bStyles ? *FString::Printf(TEXT("Crash, style %d"), StyleCrashes.Styles[StyleCrashes.Index]) : *CurrentStep);
 			Lines.Add(FString::Printf(TEXT("Vehicles damaged in the crash: %d"), Damaged));
 			AddLongestFrames();
 			if (VDSCrashSkip::Is(VDSCrashSkip::Streaming))
 			{
 				IStreamingManager::Get().GetRenderAssetStreamingManager().PauseRenderAssetStreaming(false);
+			}
+			if (bStyles)
+			{
+				Lines.Add(FString::Printf(TEXT("Longest in the second after the hit: frame %.1f ms, game thread %.1f ms"), StyleCrashes.WorstFrameMs, StyleCrashes.WorstGameMs));
+				UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] %s (damaged %d)"), *Lines.Last(), Damaged);
+				if (StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index + 1))
+				{
+					++StyleCrashes.Index;
+					SetUsualView(*Player);
+					BeginCrash(*Player);
+					break;
+				}
 			}
 			static const bool bRehit = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestRehit"));
 			if (bRehit && CrashIndex == 0 && HitCar.IsValid())

@@ -28,6 +28,23 @@ namespace VDS
 		constexpr Ink Rose{ 1.0f, 0.028f, 0.156f };
 		constexpr Ink Amber{ 1.0f, 0.32f, 0.014f };
 		constexpr Ink Lemon{ 1.0f, 0.90f, 0.147f };
+		constexpr Ink Soot{ 0.045f, 0.045f, 0.055f };
+		constexpr Ink SootLit{ 0.13f, 0.13f, 0.15f };
+		constexpr Ink Plum{ 0.035f, 0.008f, 0.09f };
+		constexpr Ink PlumLit{ 0.13f, 0.02f, 0.25f };
+
+		/** In three steps, as a pen has no greys between. */
+		Ink Between(const Ink& Dark, const Ink& Light, float Part)
+		{
+			const float T = Part < 0.33f ? 0.0f : Part < 0.66f ? 0.5f : 1.0f;
+			return { Dark.R + (Light.R - Dark.R) * T, Dark.G + (Light.G - Dark.G) * T, Dark.B + (Light.B - Dark.B) * T };
+		}
+
+		/** Whole from 9 m away to gone at 3 m, so that the gaps between drawn puffs show what the player is driving at. */
+		float NearSize(float DistanceCm)
+		{
+			return Clamp((DistanceCm - 300.0f) / 600.0f, 0.0f, 1.0f);
+		}
 
 		/** The same number from 0 to 1 every time for a seed and a use. */
 		float Pick(float Seed, int Use)
@@ -169,6 +186,16 @@ namespace VDS
 			std::snprintf(Text, sizeof(Text), "%d %s", static_cast<int>(std::lround(Value)), Unit);
 			return Text;
 		}
+
+		float ImpactRadius(float DeltaVMps)
+		{
+			return Clamp(40.0f + 9.0f * DeltaVMps, 70.0f, 260.0f);
+		}
+
+		std::string ImpactLabel(float DeltaVMps)
+		{
+			return DeltaVMps >= DrawnEffects::MinLabelMps ? Rounded(DeltaVMps * 3.6f, "km/h") : std::string();
+		}
 	}
 
 	void DrawnEffects::Clear()
@@ -177,39 +204,69 @@ namespace VDS
 		Outlines.clear();
 	}
 
-	void DrawnEffects::AddBurst(const Vec3& Place, float RadiusCm, std::string Label)
+	void DrawnEffects::ClearLabelsNear(const Vec3& Place, const Burst* Keep)
+	{
+		for (Burst& Other : Bursts)
+		{
+			if (&Other != Keep && LengthSq(Other.Place - Place) < 350.0f * 350.0f) Other.Label.clear();
+		}
+	}
+
+	bool DrawnEffects::RaiseBurst(const Vec3& Place, float RadiusCm, const std::string& Label, float Strength, bool bExplosion)
 	{
 		for (Burst& Old : Bursts)
 		{
-			// One crash is many contacts: they share a burst, which only the hardest sets.
-			if (Old.Age < 0.35f && LengthSq(Old.Place - Place) < 350.0f * 350.0f)
+			if (Old.bExplosion != bExplosion || Old.Age >= 0.35f || LengthSq(Old.Place - Place) >= 350.0f * 350.0f) continue;
+			if (Strength > Old.Strength)
 			{
-				if (RadiusCm > Old.RadiusCm)
+				Old.Strength = Strength;
+				Old.RadiusCm = RadiusCm;
+				if (!Label.empty())
 				{
-					Old.RadiusCm = RadiusCm;
-					if (!Label.empty()) Old.Label = std::move(Label);
+					Old.Label = Label;
+					ClearLabelsNear(Old.Place, &Old);
 				}
-				return;
 			}
+			return true;
 		}
-		if (static_cast<int>(Bursts.size()) >= MaxBursts) Bursts.erase(Bursts.begin());
+		return false;
+	}
+
+	void DrawnEffects::AddBurst(const Vec3& Place, float RadiusCm, std::string Label, float Strength, bool bExplosion)
+	{
+		if (RaiseBurst(Place, RadiusCm, Label, Strength, bExplosion)) return;
+		if (!Label.empty()) ClearLabelsNear(Place, nullptr);
+		if (static_cast<int>(Bursts.size()) >= MaxBursts)
+		{
+			// Explosions last longer and are seen from further off, so the oldest hit goes first.
+			const auto Hit = std::find_if(Bursts.begin(), Bursts.end(), [](const Burst& Each) { return !Each.bExplosion; });
+			Bursts.erase(Hit != Bursts.end() ? Hit : Bursts.begin());
+		}
 		Burst New;
 		New.Place = Place;
 		New.RadiusCm = RadiusCm;
+		New.Strength = Strength;
 		New.Seed = Pick(0.37f, static_cast<int>(++Count % 4096u));
 		New.Label = std::move(Label);
+		New.bExplosion = bExplosion;
 		Bursts.push_back(std::move(New));
 	}
 
 	void DrawnEffects::AddImpact(const Vec3& Place, float DeltaVMps)
 	{
 		if (!(DeltaVMps >= MinBurstMps)) return;
-		AddBurst(Place, Clamp(40.0f + 9.0f * DeltaVMps, 70.0f, 260.0f), DeltaVMps >= MinLabelMps ? Rounded(DeltaVMps * 3.6f, "km/h") : std::string());
+		AddBurst(Place, ImpactRadius(DeltaVMps), ImpactLabel(DeltaVMps), DeltaVMps, false);
+	}
+
+	void DrawnEffects::RaiseImpact(const Vec3& Place, float DeltaVMps)
+	{
+		if (Bursts.empty() || !(DeltaVMps >= MinBurstMps)) return;
+		RaiseBurst(Place, ImpactRadius(DeltaVMps), ImpactLabel(DeltaVMps), DeltaVMps, false);
 	}
 
 	void DrawnEffects::AddExplosion(const Vec3& Place, float RadiusCm)
 	{
-		AddBurst(Place, Clamp(RadiusCm * 0.8f, 200.0f, 900.0f), {});
+		AddBurst(Place, Clamp(RadiusCm * 0.8f, 200.0f, 900.0f), {}, RadiusCm, true);
 	}
 
 	bool DrawnEffects::OutlineWreck(std::uint64_t Id, const Vec3 (&Corners)[4], float SlidMetres)
@@ -238,7 +295,7 @@ namespace VDS
 	{
 		for (Burst& Each : Bursts) Each.Age += Seconds;
 		Bursts.erase(std::remove_if(Bursts.begin(), Bursts.end(),
-			[](const Burst& Each) { return Each.Age >= (Each.Label.empty() ? BurstSeconds : LabelSeconds); }), Bursts.end());
+			[](const Burst& Each) { return Each.Age >= (Each.bExplosion ? ExplosionSeconds : Each.Label.empty() ? BurstSeconds : LabelSeconds); }), Bursts.end());
 	}
 
 	void DrawnEffects::Build(CrashStyle Style, const DrawnView& View, const std::vector<DrawnPuff>& Puffs,
@@ -276,7 +333,7 @@ namespace VDS
 					const Vec3 Side = LengthSq(SideA - View.Place) < LengthSq(SideB - View.Place) ? SideA : SideB;
 					const Vec3 Away = Normalized(Vec3{ View.Forward.x, View.Forward.y, 0.0f }, { 1.0f, 0.0f, 0.0f });
 					const Vec3 Across = Normalized(Vec3{ View.Right.x, View.Right.y, 0.0f }, { 0.0f, 1.0f, 0.0f });
-					const Vec3 Place = Side + Normalized(Side - Middle) * 140.0f;
+					const Vec3 Place = Side + Normalized(Side - Middle) * 190.0f;
 					Write(Draw, Rounded(Mark.SlidMetres, "m"), Place, Across * 26.0f, Away * 48.0f, Width, Yellow, 0.95f, Seed, true);
 				}
 			}
@@ -292,7 +349,11 @@ namespace VDS
 				{
 					// Flat ink can't fade through grey without looking like smoke: it shrinks away instead.
 					const float Shrink = Puff.Age < 0.65f ? 1.0f : std::sqrt(std::max(0.0f, (1.0f - Puff.Age) / 0.35f));
-					const float Radius = Puff.RadiusCm * (Puff.bFlame ? 0.75f : 0.62f) * Shrink * std::min(1.0f, 0.35f + Puff.Age * 9.0f);
+					const float Full = Puff.RadiusCm * (Puff.bFlame ? 0.75f : 0.62f) * Shrink * std::min(1.0f, 0.35f + Puff.Age * 9.0f);
+					const float Distance = Length(Puff.Place - View.Place);
+					// A burning engine is only a metre or so from the driver: its flames stay, at a size that leaves the road in view.
+					const float Radius = Puff.bFlame ? std::min(Full, 0.12f * Distance)
+						: std::max(Full * NearSize(Distance - Full), std::min(Full, 0.04f * Distance));
 					if (Radius < 2.0f || Puff.Alpha < 0.04f) continue;
 					const float Alpha = Clamp(Puff.Alpha * 8.0f, 0.0f, 1.0f) * (bSpray ? 0.9f : 1.0f);
 					const float Edge = Clamp(3.5f * Draw.PixelAt(Puff.Place), 1.5f, 0.3f * Radius + 2.0f);
@@ -304,7 +365,7 @@ namespace VDS
 					}
 					else if (Layer == 1)
 					{
-						const Ink Under = Puff.bFlame ? (bMarker ? Orange : Rose) : (bMarker ? Shade : Violet);
+						const Ink Under = Puff.bFlame ? (bMarker ? Orange : Rose) : (bMarker ? Between(Soot, Shade, Puff.Light) : Between(Plum, Violet, Puff.Light));
 						Draw.Card(Shape, Puff.Place, Radius, Radius * Tall, 0.0f, Under, Alpha, Puff.Seed);
 						// Now and then the paint runs.
 						if (bSpray && !Puff.bFlame && Radius > 45.0f && Pick(Puff.Seed, 5) < 0.3f)
@@ -315,7 +376,7 @@ namespace VDS
 					}
 					else
 					{
-						const Ink Over = Puff.bFlame ? (bMarker ? Yellow : Lemon) : (bMarker ? White : Pink);
+						const Ink Over = Puff.bFlame ? (bMarker ? Yellow : Lemon) : (bMarker ? Between(SootLit, White, Puff.Light) : Between(PlumLit, Pink, Puff.Light));
 						const float Part = Puff.bFlame ? 0.55f : 0.82f;
 						const Vec3 Lift = Puff.bFlame ? View.Up * (-0.35f * Radius) : View.Up * (0.15f * Radius) - View.Right * (0.11f * Radius);
 						Draw.Card(Shape, Puff.Place + Lift, Radius * Part, Radius * Part * Tall, 0.0f, Over, Alpha, Puff.Seed);
@@ -324,9 +385,75 @@ namespace VDS
 			}
 		}
 
-		for (const Burst& Each : Bursts)
+		// Flat cards at the road would be cut off in a line. As Niagara's Camera Offset does, each burst is moved towards the
+		// camera, and made smaller by as much, so that it looks the same size but stands in front of the ground.
+		struct Front
 		{
-			if (Each.Age >= BurstSeconds) continue;
+			Vec3 Place;
+			float RadiusCm;
+		};
+		const auto BringForward = [&View](const Burst& Each)
+		{
+			const float Distance = std::max(1.0f, Length(Each.Place - View.Place));
+			const float Radius = std::min(Each.RadiusCm, 0.35f * Distance); // never the whole picture
+			const Vec3 Lifted = Each.Place + Vec3{ 0.0f, 0.0f, 0.6f * Radius };
+			const float Share = Clamp(1.0f - Radius / Distance, 0.5f, 1.0f);
+			return Front{ View.Place + (Lifted - View.Place) * Share, Radius * Share };
+		};
+
+		// An explosion is a cluster of puffs, each with its own edge, that turn from fire to soot as they are thrown out.
+		for (const Burst& Source : Bursts)
+		{
+			if (!Source.bExplosion || bChalk) continue;
+			const Front At = BringForward(Source);
+			Burst Each = Source;
+			Each.Place = At.Place;
+			Each.RadiusCm = At.RadiusCm;
+			constexpr int Lumps = 11;
+			const float T = Each.Age / ExplosionSeconds;
+			const float Thrown = 1.0f - std::exp(-5.0f * T);
+			// Each is finished before the next, so that the edges inside the cloud show too. The middle one comes last.
+			for (int i = Lumps - 1; i >= 0; --i)
+			{
+				for (int Layer = bMarker ? 0 : 1; Layer < 3; ++Layer)
+				{
+					const float Angle = TwoPi * (static_cast<float>(i) + 0.6f * Pick(Each.Seed, 70 + i)) / static_cast<float>(Lumps - 1);
+					const float Away = i == 0 ? 0.0f : 0.25f + 0.55f * Thrown * (0.6f + 0.4f * Pick(Each.Seed, 90 + i));
+					// Over the ground, where the lower half of a ball would be.
+					const Vec3 Way = View.Right * std::cos(Angle) + View.Up * (0.25f + 0.75f * std::fabs(std::sin(Angle)));
+					// They burn out and go one after another.
+					const float Own = Clamp(T * (1.0f + 0.5f * Pick(Each.Seed, 110 + i)), 0.0f, 1.0f);
+					const float Size = Each.RadiusCm * (0.30f + 0.16f * Pick(Each.Seed, 130 + i)) * std::min(1.0f, 0.4f + 8.0f * T)
+						* (Own < 0.6f ? 1.0f : std::sqrt((1.0f - Own) / 0.4f));
+					if (Size < 4.0f) continue;
+					const Vec3 Place = Each.Place + Way * (Each.RadiusCm * Away) + View.Up * (Each.RadiusCm * 0.35f * T);
+					const float Seed = Pick(Each.Seed, 150 + i);
+					if (Layer == 0)
+					{
+						const float Edge = Clamp(4.0f * Draw.PixelAt(Place), 2.0f, 0.15f * Size + 2.0f);
+						Draw.Card(DrawnShape::Disc, Place, Size + Edge, Size + Edge, 0.0f, Black, 1.0f, Seed);
+					}
+					else if (Layer == 1)
+					{
+						const Ink Under = Own < 0.16f ? (bMarker ? Orange : Rose) : (bMarker ? Soot : Plum);
+						Draw.Card(DrawnShape::Disc, Place, Size, Size, 0.0f, Under, 1.0f, Seed);
+					}
+					else
+					{
+						const Ink Over = Own < 0.16f ? (bMarker ? Yellow : Lemon) : Own < 0.34f ? (bMarker ? Orange : Rose) : (bMarker ? SootLit : PlumLit);
+						Draw.Card(DrawnShape::Disc, Place + View.Up * (0.14f * Size) - View.Right * (0.10f * Size), Size * 0.76f, Size * 0.76f, 0.0f, Over, 1.0f, Seed);
+					}
+				}
+			}
+		}
+
+		for (const Burst& Source : Bursts)
+		{
+			if (Source.Age >= BurstSeconds || (Source.bExplosion && !bChalk)) continue;
+			const Front At = BringForward(Source);
+			Burst Each = Source;
+			Each.Place = At.Place;
+			Each.RadiusCm = At.RadiusCm;
 			const float T = Each.Age / BurstSeconds;
 			// Springs open past its size in the first tenth of a second, and then closes.
 			const float Open = T < 0.18f ? 0.5f + 3.5f * T : T < 0.35f ? 1.13f - 0.76f * (T - 0.18f) : std::max(0.0f, 1.0f - std::pow((T - 0.35f) / 0.65f, 2.2f));
@@ -348,7 +475,8 @@ namespace VDS
 			for (int i = 0; i < Rays; ++i)
 			{
 				const float Angle = TwoPi * (static_cast<float>(i) + 0.7f * Pick(Each.Seed, 20 + i)) / static_cast<float>(Rays);
-				const Vec3 Way = View.Right * std::cos(Angle) + View.Up * std::sin(Angle);
+				// Upwards only, as those below would be cut off by the road.
+				const Vec3 Way = View.Right * std::cos(Angle) + View.Up * std::fabs(std::sin(Angle));
 				const float Near = Each.RadiusCm * (bChalk ? 0.25f + 0.5f * T : 1.05f + 0.7f * T);
 				const float Far = Near + Each.RadiusCm * (0.2f + 0.45f * Pick(Each.Seed, 50 + i)) * std::min(1.0f, 2.2f * (1.0f - T));
 				const float Width = std::max(0.055f * Each.RadiusCm, (bChalk ? 6.0f : 4.0f) * Draw.PixelAt(Each.Place)) * (1.0f - 0.6f * T);
@@ -384,19 +512,34 @@ namespace VDS
 			}
 		}
 
-		for (const Burst& Each : Bursts)
+		for (const Burst& Source : Bursts)
 		{
-			if (Each.Label.empty()) continue;
+			if (Source.Label.empty()) continue;
+			const Front At = BringForward(Source);
+			Burst Each = Source;
+			Each.Place = At.Place;
+			Each.RadiusCm = At.RadiusCm;
 			const float T = Each.Age / LabelSeconds;
 			// The same size on screen at any distance, as it is there to be read.
-			const float Pixel = Draw.PixelAt(Each.Place);
+			const float Ahead = Dot(Each.Place - View.Place, View.Forward);
+			if (Ahead < 12.0f) continue;
+			const float Pixel = Ahead * View.PixelPerCm;
 			if (Pixel > 12.0f) continue; // about 115 m
 			const float Unit = 10.0f * Pixel * (T < 0.06f ? 0.5f + 10.0f * T : 1.0f);
 			const float Alpha = Clamp((1.0f - T) * 4.0f, 0.0f, 1.0f);
 			const Vec3 Right = (View.Right * 0.985f + View.Up * 0.17f) * Unit;
 			const Vec3 Up = (View.Up * 0.985f - View.Right * 0.17f) * Unit;
-			const Vec3 Place = Each.Place + View.Up * (Each.RadiusCm * 1.1f + 60.0f * Pixel) - View.Right * (Each.RadiusCm * 0.6f);
-			if (bMarker) Write(Draw, Each.Label, Place, Right, Up, 1.5f * Unit, Black, Alpha, Each.Seed, false);
+			Vec3 Place = Each.Place + View.Up * (Each.RadiusCm * 1.55f + 45.0f * Pixel);
+			// Kept under the top edge of a 1080-line picture.
+			const Vec3 Seen = Place - View.Place;
+			const float Highest = 0.85f * 540.0f * View.PixelPerCm * Dot(Seen, View.Forward) - 2.5f * Unit;
+			Place = Place - View.Up * std::max(0.0f, Dot(Seen, View.Up) - Highest);
+			// And inside its sides.
+			const float Widest = std::max(0.0f, 0.95f * 960.0f * View.PixelPerCm * Dot(Seen, View.Forward) - 0.5f * LetterStep * Unit * static_cast<float>(Each.Label.size()));
+			const float Across = Dot(Seen, View.Right);
+			Place = Place + View.Right * (Clamp(Across, -Widest, Widest) - Across);
+			// Dark under light, so that it reads over sky, smoke and sparks alike.
+			Write(Draw, Each.Label, Place, Right, Up, 1.6f * Unit, bSpray ? Plum : Black, Alpha, Each.Seed, false);
 			Write(Draw, Each.Label, Place, Right, Up, 0.7f * Unit, bSpray ? Lime : Yellow, Alpha, Each.Seed, false);
 		}
 	}
