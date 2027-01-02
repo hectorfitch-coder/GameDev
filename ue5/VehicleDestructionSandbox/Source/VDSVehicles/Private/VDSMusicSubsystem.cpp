@@ -67,6 +67,8 @@ namespace
 			FString Value;
 			return FParse::Param(Line, TEXT("VDSAutoShowcase")) || FParse::Param(Line, TEXT("VDSLayoutCheck"))
 				|| FParse::Param(Line, TEXT("VDSSpeedTest")) || FParse::Value(Line, TEXT("VDSModeBot="), Value, false)
+				|| FParse::Param(Line, TEXT("VDSPersonTest")) || FParse::Param(Line, TEXT("VDSHandlingTest"))
+				|| FParse::Value(Line, TEXT("VDSTrafficTest="), Value, false)
 				|| FParse::Value(Line, TEXT("VDSLayoutSpeed="), Value) || FParse::Value(Line, TEXT("VDSLayoutVehicles="), Value);
 		}();
 		return bTest;

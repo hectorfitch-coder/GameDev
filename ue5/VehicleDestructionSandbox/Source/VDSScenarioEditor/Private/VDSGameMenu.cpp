@@ -27,7 +27,6 @@
 #include <string>
 #include <vector>
 
-// The music and the menu sounds come with another branch, and are silent until it is merged.
 #include "VDSCrashFXSubsystem.h"
 #if __has_include("VDSMusicSubsystem.h")
 #include "VDSMusicSubsystem.h"
