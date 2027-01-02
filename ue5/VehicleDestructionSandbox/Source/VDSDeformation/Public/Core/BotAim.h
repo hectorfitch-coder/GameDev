@@ -71,6 +71,9 @@ namespace VDS
 		float StuckSeconds = 0.0f; // asking to move and not moving
 		float BackSeconds = 0.0f;  // left of backing away; zero when driving forwards
 		float BackedCm = 0.0f;
+		float RouteWait = 0.0f;    // until routes round wrecks are tried again
+		float RouteY = 0.0f;
+		float RouteSpeedCm = 0.0f;
 	};
 
 	struct BotControls

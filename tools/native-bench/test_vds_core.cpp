@@ -2233,8 +2233,9 @@ namespace
 
 	// Half a minute at a junction in the car the game drives, between barriers that stop it dead. bFollow: as the test bot
 	// does now; otherwise as it did before, flat out and straight, then with only its steering errors.
-	// Place: start there instead, already following the road. Wreck: something that does not move.
-	RoadDrive DriveOnRoad(int Layout, int Seed, bool bFollow, bool bTraffic, const VDS::LayoutBox* Place = nullptr, const VDS::LayoutBox* Wreck = nullptr)
+	// Place: start there instead, already following the road. Wrecks: they do not move.
+	RoadDrive DriveOnRoad(int Layout, int Seed, bool bFollow, bool bTraffic, const VDS::LayoutBox* Place = nullptr,
+		const std::vector<VDS::LayoutBox>& Wrecks = {})
 	{
 		using namespace VDS;
 		constexpr float Tick = 1.0f / 30.0f;
@@ -2260,7 +2261,7 @@ namespace
 		// At the T-Bone it comes by once the car has missed everything and met the barrier.
 		if (bTraffic) Traffic.push_back({ { Start.X + (Layout == Layouts::TBone ? -13000.0f : 9000.0f), Road::LaneY[Seed % 4], 0.0f, Half }, 1900.0f, 0.0f, true });
 
-		if (Wreck) Traffic.push_back({ *Wreck, 0.0f, 0.0f, false });
+		for (const LayoutBox& Wreck : Wrecks) Traffic.push_back({ Wreck, 0.0f, 0.0f, false });
 
 		std::mt19937 Random(static_cast<unsigned>(Seed) * 31u + 7u);
 		auto Between = [&Random](float A, float B) { return A + (B - A) * static_cast<float>(Random() % 10000) / 10000.0f; };
@@ -2305,8 +2306,13 @@ namespace
 			const float NextYaw = Yaw + Rate * Tick;
 			const float Reach = Half.X * std::fabs(std::sin(NextYaw)) + Half.Y * std::fabs(std::cos(NextYaw));
 			float NextY = Y + Wy * Tick;
-			// Against the wreck it stops, unless it is moving off.
-			if (Wreck && (Wreck->X - X) * Wx + (Wreck->Y - Y) * Wy > 0.0f && BoxesTouch({ X + Wx * Tick, NextY, NextYaw * Degrees, Half }, *Wreck, 0.0f))
+			// Against a wreck it stops, unless it is moving off.
+			bool bAgainst = false;
+			for (const LayoutBox& Wreck : Wrecks)
+			{
+				bAgainst = bAgainst || ((Wreck.X - X) * Wx + (Wreck.Y - Y) * Wy > 0.0f && BoxesTouch({ X + Wx * Tick, NextY, NextYaw * Degrees, Half }, Wreck, 0.0f));
+			}
+			if (bAgainst)
 			{
 				Wx = Wy = Rate = 0.0f;
 			}
@@ -2394,10 +2400,29 @@ namespace
 				const LayoutBox Place{ 20000.0f, LaneY, Yaw, {} };
 				const LayoutBox Wreck{ 20400.0f, LaneY, 90.0f, { 225.0f, 92.0f } };
 				++Tries;
-				Past += DriveOnRoad(Layouts::TBone, ++Seed, true, false, &Place, &Wreck).EndX > 22000.0f ? 1 : 0;
+				Past += DriveOnRoad(Layouts::TBone, ++Seed, true, false, &Place, { Wreck }).EndX > 22000.0f ? 1 : 0;
 			}
 		}
-		std::cout << "  Following the road: from beside a barrier, along it within " << Slowest << " s; past a wreck in " << Past << " of " << Tries << "\n";
+		// Two pairs side by side, one after the other, and two lorries with a gap between lanes.
+		int Groups = 0, GroupTries = 0;
+		for (const float LaneY : Road::LaneY)
+		{
+			const LayoutBox Place{ 20000.0f, LaneY, 0.0f, {} };
+			const Size2 Body{ 225.0f, 92.0f };
+			for (const float Gap : { 1000.0f, 1400.0f, 1800.0f, 2500.0f })
+			{
+				const std::vector<LayoutBox> Pairs{ { 21500.0f, Road::LaneY[0], 0.0f, Body }, { 21500.0f, Road::LaneY[1], 0.0f, Body },
+					{ 21500.0f + Gap, Road::LaneY[2], 0.0f, Body }, { 21500.0f + Gap, Road::LaneY[3], 0.0f, Body } };
+				++GroupTries;
+				Groups += DriveOnRoad(Layouts::TBone, ++Seed, true, false, &Place, Pairs).EndX > 24500.0f ? 1 : 0;
+			}
+			const std::vector<LayoutBox> Lorries{ { 22000.0f, -600.0f, 90.0f, { 400.0f, 125.0f } }, { 22000.0f, 600.0f, 90.0f, { 400.0f, 125.0f } } };
+			++GroupTries;
+			Groups += DriveOnRoad(Layouts::TBone, ++Seed, true, false, &Place, Lorries).EndX > 24000.0f ? 1 : 0;
+		}
+		Check(Groups == GroupTries, "It gets through a staggered group of wrecks, and a gap between lanes");
+		std::cout << "  Following the road: from beside a barrier, along it within " << Slowest << " s; past a wreck in " << Past << " of " << Tries
+			<< "; past a group in " << Groups << " of " << GroupTries << "\n";
 		Check(Slowest < 12.0f, "The test driver turns along the road from beside either barrier, facing any way");
 		Check(Past == Tries, "It gets round a wreck in its lane");
 	}
