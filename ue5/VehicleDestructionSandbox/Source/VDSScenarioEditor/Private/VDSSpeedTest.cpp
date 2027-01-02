@@ -116,7 +116,7 @@ namespace
 	constexpr int32 MinSettleFrames = 15;
 	constexpr float CrashSpeedCmS = 3300.0f; // 119 km/h
 
-	constexpr float SideCrashSpeedCmS = 1500.0f; // 54 km/h
+	constexpr float SideCrashSpeedCmS = 1900.0f; // 68 km/h, hard enough for a number
 
 	/** -VDSSpeedTestStyles=0,1,0 repeats the crash once for each vds.CrashStyle. With -VDSSpeedTestShot it takes pictures of each.
 	 * -VDSSpeedTestView=driver sees it from the driver's seat, fire does too and sets the engine alight at the hit, and side
@@ -472,6 +472,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 					// Nothing between the car, which is wider this way, and the queue.
 					for (TActorIterator<AVDSCrashProp> Prop(GetWorld()); Prop; ++Prop) Prop->Destroy();
 					Car->SetActorRotation(Car->GetActorRotation() + FRotator(0.0, 90.0, 0.0), ETeleportType::TeleportPhysics);
+					Car->FirstPersonCamera->SetRelativeRotation(FRotator(0.0, -60.0, 0.0)); // towards the side that is hit
 				}
 			}
 			const UVDSScoringSubsystem* Before = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
@@ -537,7 +538,12 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			FVector Velocity = StyleCrashes.bSide ? StyleCrashes.Way * SideCrashSpeedCmS : Car->GetActorForwardVector() * CrashSpeedCmS;
 			Velocity.Z = Car->ChassisBox->GetPhysicsLinearVelocity().Z;
 			Car->ChassisBox->SetPhysicsLinearVelocity(Velocity);
-			if (StyleCrashes.bSide) Car->ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector); // or its tyres tip it over
+			if (StyleCrashes.bSide)
+			{
+				// Held upright, or its tyres tip it over.
+				Car->SetActorRotation(FRotator(0.0, StyleCrashes.Way.Rotation().Yaw + 90.0, 0.0), ETeleportType::TeleportPhysics);
+				Car->ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+			}
 		}
 		if (Elapsed > CrashSeconds + (bStyles && bPictures && !StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index + 1) ? 8.0 : 0.0) && Samples.Num() >= MinSamples)
 		{
