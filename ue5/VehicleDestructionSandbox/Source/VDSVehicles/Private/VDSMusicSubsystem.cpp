@@ -545,6 +545,7 @@ void UVDSMusicSubsystem::UpdateTrack(const VDS::MusicOutput& Out, float Dt)
 			Comp->Play(From);
 		}
 		bTrackStarted = true;
+		UE_LOG(LogTemp, Display, TEXT("VDS music: playing %s."), *Wave->GetName());
 		return;
 	}
 

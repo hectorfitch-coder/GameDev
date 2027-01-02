@@ -833,6 +833,7 @@ namespace
 		int32 MostDrops = 0;
 		int32 SteadyFrames = 0;
 		int32 OldGore = 1;
+		int32 OldRoad = INDEX_NONE;
 		bool bQuit = false;
 		bool bReady = false;
 		bool bFullBurst = false;
@@ -859,6 +860,15 @@ namespace
 			{
 				Gore->Set(Level, ECVF_SetByConsole);
 			}
+		}
+
+		/** vds.UKMotorway. Returns what it was, or INDEX_NONE if there is no such setting. */
+		static int32 SetRoad(int32 Value)
+		{
+			IConsoleVariable* Road = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.UKMotorway"));
+			const int32 Old = Road ? Road->GetInt() : INDEX_NONE;
+			if (Road && Value >= 0 && Old != Value) Road->Set(Value, ECVF_SetByConsole);
+			return Old;
 		}
 
 		void Burst(UVDSCrashFXSubsystem* FX) const
@@ -1144,6 +1154,7 @@ namespace
 			}
 			if (!FX)
 			{
+				SetRoad(OldRoad);
 				QuitAt = bQuit ? Now + 5.0 : 0.0;
 				return bQuit;
 			}
@@ -1253,6 +1264,7 @@ namespace
 			}
 			FX->ClearAllFX();
 			SetGore(OldGore);
+			SetRoad(OldRoad);
 			if (bQuit)
 			{
 				// The pictures are written in the background.
@@ -1277,8 +1289,13 @@ namespace
 		Test->OldGore = UVDSInjurySubsystem::GoreLevel();
 		Test->LastTime = FPlatformTime::Seconds();
 		Test->WaitStart = Test->LastTime;
+		// Hardly anyone walks beside the motorway, so the test is done on the city road. It is built with the layout,
+		// which may still be the motorway's if the setting has only just been changed.
+		Test->OldRoad = FVDSGoreTest::SetRoad(0);
+		const bool bRebuild = Test->OldRoad != INDEX_NONE;
+		if (bRebuild) PC->ConsoleCommand(TEXT("ke * EnterStagingMode True"));
 		// The game starts on the staging screen, without a car to drive.
-		if (!FVDSGoreTest::PlayerCar(World)) PC->ConsoleCommand(TEXT("ke * LaunchDrivingMode"));
+		if (bRebuild || !FVDSGoreTest::PlayerCar(World)) PC->ConsoleCommand(TEXT("ke * LaunchDrivingMode"));
 		Test->View = SetUpVDSTestCamera(World, PC);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Test](float) { return Test->Tick(); }));
 	}
