@@ -5,7 +5,10 @@ UE 5.9 Editor Python: imports the crash sounds, the smoke and fire flipbooks and
 sheet of blood shapes, and builds the eleven materials that draw them. Imports the music tracks listed in
 sources/music/MUSIC.json, if there are any. Touches no other asset and no config.
 
-    UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=<this file>
+    UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=<this file> -dx11 -AllowCommandletRendering
+
+Materials cannot be compiled with -nullrhi. Each run also writes an AndroidFileServer section with a security token to
+Config/DefaultEngine.ini: never commit it.
 
 VDS_FX_WAVS, VDS_FX_TEXTURES and VDS_FX_MUSIC override the input folders (default: wavs,
 sources and sources/music beside this script). Music, as a name in VDS_FX_ONLY, is the tracks.
