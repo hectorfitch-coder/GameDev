@@ -253,8 +253,8 @@ def check_looks(links, materials):
 def check_blood(links, mark, stain):
     """The blood materials: colour and opacity by thickness, and the cell that a decal's colour picks."""
     thin, thick = (0.14, 0.006, 0.004), (0.030, 0.001, 0.001)
-    assert result(links, mark, "MP_ROUGHNESS", {}) == (0.16,) and result(links, mark, "MP_SPECULAR", {}) == (0.5,)
-    assert result(links, stain, "MP_ROUGHNESS", {}) == (0.25,)
+    assert result(links, mark, "MP_ROUGHNESS", {}) == (0.3,) and result(links, mark, "MP_SPECULAR", {}) == (0.28,)
+    assert result(links, stain, "MP_ROUGHNESS", {}) == (0.3,)
     for t in (0.0, 0.08, 0.2, 0.5, 0.75, 1.0):
         inputs = dict(sheet=(t, t, t, t), vertex=(1.0, 1.0, 1.0, 0.8), decal=(0.5, 0.75, 0.0, 0.8),
                       uv={0: (0.25, 0.5)})

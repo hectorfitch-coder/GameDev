@@ -13,6 +13,7 @@
 #include "Components/PointLightComponent.h"
 #include "Components/PostProcessComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Containers/Ticker.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
@@ -507,7 +508,6 @@ namespace
 				FX->SpawnSmokePuff(Pos + FMath::VRand() * 35.0f, FVector(0.0f, 0.0f, 80.0f), FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, 1.2f);
 			}
 			FX->SpawnBits(Pos, Velocity, Normal, FMath::Clamp(static_cast<int32>(DeltaVMps * 2.5f), 5, 30) / (bScenery ? 2 : 1), FLinearColor(0.5f, 0.03f, 0.02f), 1.5f, 5.0f, 420.0f);
-			if (DeltaVMps >= 12.0f) FX->FlashAt(Pos);
 			if (bScenery)
 			{
 				// The grit and dust of AVDSDestructibleVehicle::PlayImpactEffects against concrete.
@@ -887,6 +887,33 @@ namespace
 			Place(Car, Injury, FTransform(Yaw, At), SpeedMps);
 		}
 
+		FVector BodyAt() const
+		{
+			const USkeletalMeshComponent* Mesh = Target.IsValid() ? Target->GetOwner()->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
+			return Mesh ? FVector(Mesh->Bounds.Origin) : FVector::ZeroVector;
+		}
+
+		/** The test's own camera looks down at the body from 4 m, from the side the car came from. */
+		void LookAtBody(UWorld* Current)
+		{
+			const AVDSDestructibleVehicle* Car = PlayerCar(Current);
+			APlayerController* PC = Current->GetFirstPlayerController();
+			const FVector Body = BodyAt();
+			if (!Car || !PC || !View.Camera.IsValid() || Body.IsZero())
+			{
+				return;
+			}
+			const FVector Eye = Body - Car->GetActorForwardVector().GetSafeNormal2D() * 300.0 + FVector(0.0, 0.0, 260.0);
+			View.Camera->SetActorLocationAndRotation(Eye, (Body - Eye).Rotation());
+			PC->SetViewTarget(View.Camera.Get());
+			TArray<FVector4> Pools;
+			Current->GetSubsystem<UVDSCrashFXSubsystem>()->GetBloodPools(Pools);
+			FHitResult Hit;
+			const bool bGround = Current->GetSubsystem<UVDSCrashFXSubsystem>()->TraceBlood(Body + FVector(0.0, 0.0, 50.0), Body - FVector(0.0, 0.0, 300.0), Hit);
+			UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step %d: body at %s, ground %.1f (%s), %d pools, the last at %s"), Step, *Body.ToString(),
+				bGround ? Hit.ImpactPoint.Z : 0.0, *GetNameSafe(Hit.GetComponent()), Pools.Num(), Pools.Num() > 0 ? *Pools.Last().ToString() : TEXT("nowhere"));
+		}
+
 		/** Back where it began, and still. */
 		void Park(UWorld* Current)
 		{
@@ -1069,6 +1096,11 @@ namespace
 					HitAt = Now;
 				}
 				static constexpr double Times[] = { 0.1, 0.5, 4.0 };
+				if (HitAt > 0.0 && Step < 6 && !bStained && Now - HitAt >= 3.0)
+				{
+					bStained = true;
+					LookAtBody(Current);
+				}
 				if (HitAt > 0.0 && Step < 6 && Pictures < 3 && Now - HitAt >= Times[Pictures]) Picture();
 				if (HitAt > 0.0)
 				{
@@ -1145,6 +1177,8 @@ namespace
 		Test->OldGore = UVDSInjurySubsystem::GoreLevel();
 		Test->LastTime = FPlatformTime::Seconds();
 		Test->WaitStart = Test->LastTime;
+		// The game starts on the staging screen, without a car to drive.
+		if (!FVDSGoreTest::PlayerCar(World)) PC->ConsoleCommand(TEXT("ke * LaunchDrivingMode"));
 		Test->View = SetUpVDSTestCamera(World, PC);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Test](float) { return Test->Tick(); }));
 	}
