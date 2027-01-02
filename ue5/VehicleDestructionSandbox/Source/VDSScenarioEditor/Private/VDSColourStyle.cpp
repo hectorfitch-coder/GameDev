@@ -36,7 +36,7 @@ namespace
 		return Style;
 	}
 
-	/** Golden hour: a low orange sun under a pink sky, with violet in the shade. */
+	/** Golden hour: a low orange sun under a pink sky. */
 	FVDSColourStyle Afterglow()
 	{
 		FVDSColourStyle Style;
@@ -46,16 +46,17 @@ namespace
 		Style.SunColour = FLinearColor(1.0f, 0.60f, 0.34f);
 		Style.FogDensity = 0.0045f;
 		Style.SkyLight = 2.5f;
-		Style.SkyLightColour = FLinearColor(1.0f, 0.86f, 0.90f);
+		// More green than red, as the pink sky it is multiplied with would turn shaded roads purple.
+		Style.SkyLightColour = FLinearColor(1.0f, 1.18f, 1.0f);
 		// The first is a pink sunset that Get-LookSources.ps1 fetches. An older build falls back on today's sky.
 		Style.Skies[0] = TEXT("MI_VDS_Sky_Afterglow");
 		Style.Skies[1] = TEXT("MI_VDS_Sky_GoldenHour");
 		Style.SkyLuminance = 0.10f;
 		Style.SkyTint = FLinearColor(1.18f, 0.88f, 0.98f);
 		Style.WhiteTemp = 6700.0f;
-		Style.Saturation = 1.20f;
+		Style.Saturation = 1.15f;
 		Style.Contrast = 1.08f;
-		Style.ShadowGain = FLinearColor(0.98f, 0.95f, 1.12f);
+		Style.ShadowGain = FLinearColor(0.98f, 1.0f, 1.03f);
 		Style.HighlightGain = FLinearColor(1.06f, 0.99f, 0.94f);
 		return Style;
 	}

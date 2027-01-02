@@ -466,7 +466,8 @@
 - The shapes are an engine-free core (`Core/DrawnEffects`, 16 tests). `UVDSDrawnFX` draws them as one mesh with one material, `M_VDS_Drawn`, built by `tools/assets/crash_fx/build_drawn_material.py`. Without that material the effects stay realistic.
 - Seen in the game on 2 January (DX11, laptop) at `03e3f3a`. In the same crash the game thread took up to 0.20 ms more than Realistic, and whole frames 3.2% at most, which is about the size of the noise.
 - Since then: bursts move towards the camera, as Niagara's Camera Offset does, so the road no longer cuts them off. Explosions are clusters of separate puffs that turn from fire to soot. The speed has a dark edge and stands above the burst. Chalk outlines appear while wrecks still creep, follow them, go when the wreck is removed, and leave out the player's own car. Seen in the game at 5b82e6e.
-- Not yet compiled or seen: explosions sit lower, one number at a time (the hardest hit's), smoke thins out near the camera, and chalk no longer climbs barriers. `-VDSSpeedTestView=driver`, `fire` or `side` with `-VDSSpeedTestStyles` shows the crash from the driver's seat.
+- Seen in the game at bed7f87: explosions stand on the ground, one number at a time (the hardest hit's), smoke thins out near the camera, and an engine fire shows from the driver's seat. Spray paint added 0.11 ms to the game thread. No chalk outline appeared in that run, and it isn't known why. `-VDSSpeedTestView=driver`, `fire` or `side` with `-VDSSpeedTestStyles` shows the crash from the driver's seat.
+- Not yet compiled or seen: the number stands on a dark plate, Afterglow tints shaded roads less purple, and the side view of the test holds its speed until it hits.
 
 ## 2027-01-01 (More gore, on three levels)
 

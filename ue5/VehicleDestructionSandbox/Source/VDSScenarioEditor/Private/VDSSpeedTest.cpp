@@ -532,7 +532,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 				++StyleCrashes.Shots;
 			}
 		}
-		if (Car && Damaged == 0 && Elapsed < 4.0)
+		if (Car && Damaged == 0 && Elapsed < (StyleCrashes.bSide ? 9.0 : 4.0))
 		{
 			// Held at one speed until the first hit, so that every PC measures the same crash.
 			FVector Velocity = StyleCrashes.bSide ? StyleCrashes.Way * SideCrashSpeedCmS : Car->GetActorForwardVector() * CrashSpeedCmS;
@@ -553,6 +553,11 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			{
 				Lines.Add(FString::Printf(TEXT("Longest in the second after the hit: frame %.1f ms, game thread %.1f ms"), StyleCrashes.WorstFrameMs, StyleCrashes.WorstGameMs));
 				UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] %s (damaged %d)"), *Lines.Last(), Damaged);
+				for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
+				{
+					if (!Car || *It == Car || (!It->bYieldedToPhysics && !StyleCrashes.bSide)) continue;
+					UE_LOG(LogTemp, Log, TEXT("[VDSSpeedTest] %s: %.0f m from the player, %.0f cm/s"), *It->GetName(), It->GetDistanceTo(Car) * 0.01f, It->GetVelocity().Size());
+				}
 				if (StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index + 1))
 				{
 					SetCrashStyle(StyleCrashes.Styles[++StyleCrashes.Index]);

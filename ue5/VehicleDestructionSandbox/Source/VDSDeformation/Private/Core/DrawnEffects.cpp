@@ -400,7 +400,7 @@ namespace VDS
 			const float Distance = std::max(1.0f, Length(Each.Place - View.Place));
 			const float Radius = std::min(Each.RadiusCm, (Each.bExplosion ? 0.30f : 0.35f) * Distance); // never the whole picture
 			// An explosion's place is on the ground, and its puffs are thrown upwards only.
-			const Vec3 Lifted = Each.Place + Vec3{ 0.0f, 0.0f, (Each.bExplosion ? 0.4f : 0.6f) * Radius };
+			const Vec3 Lifted = Each.Place + Vec3{ 0.0f, 0.0f, (Each.bExplosion ? 0.32f : 0.6f) * Radius };
 			const float Share = Clamp(1.0f - (Each.bExplosion ? 0.5f : 1.0f) * Radius / Distance, 0.5f, 1.0f);
 			return Front{ View.Place + (Lifted - View.Place) * Share, Radius * Share };
 		};
@@ -549,7 +549,10 @@ namespace VDS
 			const float Widest = std::max(0.0f, 0.95f * 960.0f * View.PixelPerCm * Dot(Seen, View.Forward) - 0.5f * LetterStep * Unit * static_cast<float>(Each.Label.size()));
 			const float Across = Dot(Seen, View.Right);
 			Place = Place + View.Right * (Clamp(Across, -Widest, Widest) - Across);
-			// Dark under light, so that it reads over sky, smoke and sparks alike.
+			// On a dark plate, as road signs, smoke and sky can all be behind it. As slanted as the menus' plates.
+			const Vec3 Half = Right * (0.5f * LetterStep * static_cast<float>(Each.Label.size()) + 0.6f);
+			const Vec3 Middle = Place - Right * 0.4f;
+			Draw.Line(Middle - Half, Middle + Half, 6.4f * Unit, 6.4f * Unit, bSpray ? Plum : Black, 0.88f * Alpha, Each.Seed);
 			Write(Draw, Each.Label, Place, Right, Up, 1.9f * Unit, bSpray ? Plum : Black, Alpha, Each.Seed, false);
 			Write(Draw, Each.Label, Place, Right, Up, 0.9f * Unit, bSpray ? Lime : Yellow, Alpha, Each.Seed, false);
 		}
