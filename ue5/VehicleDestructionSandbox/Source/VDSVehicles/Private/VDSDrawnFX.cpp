@@ -23,6 +23,7 @@ namespace
 	/** A wreck that has crept this far is marked afresh. */
 	constexpr double OutlineFollowCm = 50.0;
 	constexpr float OutlineFollowDegrees = 8.0f;
+	constexpr float OutlineStepCm = 25.0f;
 	constexpr double OutlineRangeCm = 12000.0;
 	constexpr double OutlineRoomCm = 35.0;
 	/** Each takes four traces, so a pile-up that comes to rest at once is marked over several checks. */
@@ -123,6 +124,9 @@ bool UVDSDrawnFX::FindCorners(const AVDSDestructibleVehicle& Car, VDS::Vec3 (&Ou
 		if (!UVDSCrashFXSubsystem::TraceScenery(*GetWorld(), Corners[i] + FVector(0.0, 0.0, 60.0), Corners[i] - FVector(0.0, 0.0, 350.0), Ground)) return false;
 		Out[i] = VDSDrawnToCore(Ground.ImpactPoint + FVector(0.0, 0.0, 2.0));
 	}
+	// A kerb or a slope is followed, but not a barrier or a bin that a corner happens to be over.
+	const float Lowest = FMath::Min(FMath::Min(Out[0].z, Out[1].z), FMath::Min(Out[2].z, Out[3].z));
+	for (VDS::Vec3& Corner : Out) Corner.z = FMath::Min(Corner.z, Lowest + OutlineStepCm);
 	return true;
 }
 
@@ -180,7 +184,10 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 		Wreck->MarkedAt = Place;
 		Wreck->MarkedYaw = Yaw;
 		VDS::Vec3 Corners[4];
-		if (FindCorners(**It, Corners))
+		const bool bGround = FindCorners(**It, Corners);
+		UE_LOG(LogTemp, Verbose, TEXT("[VDSDrawnFX] %s outlined %.2f s after it stopped, heights %.0f %.0f %.0f %.0f, car at %.0f"), *It->GetName(), Wreck->StillSeconds,
+			Corners[0].z, Corners[1].z, Corners[2].z, Corners[3].z, Place.Z);
+		if (bGround)
 		{
 			Effects.OutlineWreck(It->GetUniqueID(), Corners, static_cast<float>(FVector::Dist2D(Place, Wreck->StruckAt) * 0.01));
 		}

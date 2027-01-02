@@ -134,8 +134,8 @@ namespace VDS
 		void AddBurst(const Vec3& Place, float RadiusCm, std::string Label, float Strength, bool bExplosion);
 		/** One crash is many contacts: they share a burst, which only the hardest sets. False if there is none to share. */
 		bool RaiseBurst(const Vec3& Place, float RadiusCm, const std::string& Label, float Strength, bool bExplosion);
-		/** Only the newest number stays, as two in one place can't be read. */
-		void ClearLabelsNear(const Vec3& Place, const Burst* Keep);
+		/** One crash shows one number, the hardest hit's. True if this hit is that, and then the others' are cleared. */
+		bool TakesNumber(const Vec3& Place, float Strength, const Burst* Self);
 
 		std::vector<Burst> Bursts;
 		std::vector<Outline> Outlines;

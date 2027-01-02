@@ -93,7 +93,7 @@ int main()
 	Repeated.Update(0.4f);
 	Check(Build(Repeated, CrashStyle::SprayPaint).size() <= One, "A second hit in the same place takes the number over");
 
-	// 20, a soft 5, then 12 that shares the soft one's burst: one number, not two.
+	// 20, a soft 5, then 12 that shares the soft one's burst: one number, and it stays the hardest's.
 	VDS::DrawnEffects Mixed;
 	VDS::DrawnEffects Alone;
 	Mixed.AddImpact({}, 20.0f);
@@ -102,9 +102,9 @@ int main()
 	Mixed.Update(0.05f);
 	Mixed.AddImpact({}, 12.0f);
 	Mixed.Update(0.6f);
-	Alone.AddImpact({}, 12.0f);
-	Alone.Update(0.65f);
-	Check(Build(Mixed, CrashStyle::SprayPaint).size() == Build(Alone, CrashStyle::SprayPaint).size(), "Hits that share a burst show one number");
+	Alone.AddImpact({}, 20.0f);
+	Alone.Update(1.05f);
+	Check(Build(Mixed, CrashStyle::SprayPaint).size() == Build(Alone, CrashStyle::SprayPaint).size(), "Later, softer hits add no number");
 
 	// Both are at the largest size, but 31 m/s is 112 km/h and has a digit more than 90.
 	VDS::DrawnEffects Harder;
@@ -121,6 +121,36 @@ int main()
 	Raised.AddImpact({}, 12.0f);
 	Raised.RaiseImpact({}, 31.0f);
 	Check(Build(Raised, CrashStyle::SprayPaint).size() == Build(Hardest, CrashStyle::SprayPaint).size(), "But it raises the one there");
+
+	// Two crashes far apart each keep a number, but the picture shows one.
+	VDS::DrawnEffects Apart;
+	Apart.AddImpact({}, 12.0f);
+	Apart.AddImpact({ 0.0f, 5000.0f, 0.0f }, 31.0f);
+	Apart.Update(0.65f);
+	Hardest.Update(0.65f);
+	Check(Build(Apart, CrashStyle::SprayPaint).size() == Build(Hardest, CrashStyle::SprayPaint).size(), "The picture shows one number");
+
+	// A pile-up of more hits than there are bursts keeps the number of the hardest.
+	VDS::DrawnEffects Pile;
+	Pile.AddImpact({}, 31.0f);
+	for (int i = 1; i <= 20; ++i) Pile.AddImpact({ 0.0f, 400.0f * static_cast<float>(i % 9 + 1), 200.0f * static_cast<float>(i) }, 12.0f);
+	Pile.Update(0.65f);
+	Check(Build(Pile, CrashStyle::SprayPaint).size() == Build(Hardest, CrashStyle::SprayPaint).size(), "A pile-up keeps the hardest number");
+
+	// An explosion near the camera: its puffs stay low enough to be in the picture.
+	VDS::DrawnEffects Blast;
+	Blast.AddExplosion({}, 900.0f);
+	Blast.Update(0.3f);
+	float Top = 0.0f;
+	for (const VDS::DrawnQuad& Quad : Build(Blast, CrashStyle::Marker))
+	{
+		for (const VDS::Vec3& Corner : Quad.Corner)
+		{
+			const VDS::Vec3 Seen = Corner - View().Place;
+			Top = std::max(Top, VDS::Dot(Seen, View().Up) / (VDS::Dot(Seen, View().Forward) * View().PixelPerCm));
+		}
+	}
+	Check(Top > 0.0f && Top < 540.0f, "A near explosion is in the picture");
 
 	// A door hit beside the driver: the number keeps its size and stays in the picture.
 	VDS::DrawnEffects Beside;

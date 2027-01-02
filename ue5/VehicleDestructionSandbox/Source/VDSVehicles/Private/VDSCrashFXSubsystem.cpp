@@ -731,7 +731,7 @@ namespace
 	};
 
 	/** Points the player's view at empty road from a low camera of its own. */
-	FVDSTestCamera SetUpVDSTestCamera(UWorld* World, APlayerController* PC)
+	FVDSTestCamera SetUpVDSTestCamera(UWorld* World, APlayerController* PC, double AheadCm = 650.0)
 	{
 		FVDSTestCamera View;
 		FVector Eye;
@@ -756,7 +756,7 @@ namespace
 				BestYaw = Yaw;
 			}
 		}
-		const FVector Ahead = Stand + FRotator(0.0f, BestYaw, 0.0f).Vector() * 650.0;
+		const FVector Ahead = Stand + FRotator(0.0f, BestYaw, 0.0f).Vector() * AheadCm;
 		View.Side = FRotationMatrix(FRotator(0.0f, BestYaw, 0.0f)).GetUnitAxis(EAxis::Y);
 		View.Spot = World->LineTraceSingleByObjectType(Hit, Ahead, Ahead - FVector(0.0, 0.0, 3000.0), Scenery) ? Hit.ImpactPoint : FVector(Ahead.X, Ahead.Y, Below.Z);
 		FActorSpawnParameters Params;
@@ -792,7 +792,7 @@ namespace
 		Test->bRecord = Args.Contains(TEXT("record"));
 		Test->LastTime = FPlatformTime::Seconds();
 		Test->WaitStart = Test->LastTime;
-		const FVDSTestCamera View = SetUpVDSTestCamera(World, PC);
+		const FVDSTestCamera View = SetUpVDSTestCamera(World, PC, Args.Contains(TEXT("far")) ? 2500.0 : 650.0);
 		Test->Camera = View.Camera;
 		Test->OldView = View.OldView;
 		Test->Spot = View.Spot;
@@ -804,7 +804,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSFXTestCommand(
 		TEXT("VDS.FXTest"),
-		TEXT("VDS.FXTest [quit] [record] shows and plays each crash effect in turn, with pictures and frame times. It can record the sound and then close the game."),
+		TEXT("VDS.FXTest [quit] [record] [far] shows and plays each crash effect in turn, with pictures and frame times. It can record the sound and then close the game. With far they are 25 m away."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunVDSFXTest));
 
 	/**
@@ -1978,7 +1978,7 @@ bool AVDSCrashFXActor::HasRoomForFlame(const FVector& Pos) const
 bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm, double GroundZ)
 {
 	ApplyMaterials();
-	DrawnFX->AddExplosion(Pos + FVector(0.0f, 0.0f, RadiusCm * 0.35f), RadiusCm);
+	DrawnFX->AddExplosion(Pos, RadiusCm);
 	if (DrawnFX->DrawsSmoke())
 	{
 		return true;
