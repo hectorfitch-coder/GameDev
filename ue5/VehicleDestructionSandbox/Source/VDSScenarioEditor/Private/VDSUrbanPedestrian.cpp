@@ -1,4 +1,5 @@
 #include "VDSUrbanPedestrian.h"
+#include "VDSPeopleFaces.h"
 #include "VDSRagdollComponent.h"
 #include "Animation/AnimSequence.h"
 #include "Components/SceneComponent.h"
@@ -40,6 +41,11 @@ AVDSUrbanPedestrian::AVDSUrbanPedestrian()
 	ShoesMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ShoesMeshComp->SetCastShadow(false);
 
+	FaceMeshComp = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FaceMesh"));
+	FaceMeshComp->SetupAttachment(BodyMeshComp);
+	FaceMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FaceMeshComp->SetCastShadow(true);
+
 	HeadMeshComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("HeadMesh"));
 	HeadMeshComp->SetupAttachment(BodyMeshComp);
 	HeadMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -50,7 +56,7 @@ AVDSUrbanPedestrian::AVDSUrbanPedestrian()
 	HairHelmetComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	HairHelmetComp->SetCastShadow(false);
 
-	for (USkeletalMeshComponent* C : { BodyMeshComp.Get(), TopMeshComp.Get(), BottomMeshComp.Get(), ShoesMeshComp.Get() })
+	for (USkeletalMeshComponent* C : { BodyMeshComp.Get(), TopMeshComp.Get(), BottomMeshComp.Get(), ShoesMeshComp.Get(), FaceMeshComp.Get() })
 	{
 		C->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 		C->bUseScreenRenderStateForUpdate = true; // otherwise shadow passes keep off-screen pedestrians animating
@@ -139,23 +145,8 @@ void AVDSUrbanPedestrian::InitialisePedestrian(
 		// (MetaHuman head bone axes are NOT world Z-up, so we convert from character-root space
 		// via HeadRefCompXform.Inverse() for millimeter-exact placement on both male & female rigs).
 		const FName HeadSocket = BodyMeshComp->DoesSocketExist(TEXT("head")) ? FName(TEXT("head")) : FName(NAME_None);
-		FTransform HeadRefCompXform = FTransform::Identity;
-		bool bHasHeadRefXform = false;
-		if (HeadSocket != NAME_None)
-		{
-			const FReferenceSkeleton& RefSkel = BodySK->GetRefSkeleton();
-			const int32 HeadBoneIdx = RefSkel.FindBoneIndex(HeadSocket);
-			if (HeadBoneIdx != INDEX_NONE)
-			{
-				int32 CurrIdx = HeadBoneIdx;
-				while (CurrIdx != INDEX_NONE)
-				{
-					HeadRefCompXform = HeadRefCompXform * RefSkel.GetRefBonePose()[CurrIdx];
-					CurrIdx = RefSkel.GetParentIndex(CurrIdx);
-				}
-				bHasHeadRefXform = true;
-			}
-		}
+		FTransform HeadRefCompXform;
+		const bool bHasHeadRefXform = VDSHeadAtRest(*BodySK, HeadRefCompXform);
 
 		const TCHAR* HairPath = bFemale
 			? (((VariantSeed >> 2) & 1)
@@ -163,10 +154,16 @@ void AVDSUrbanPedestrian::InitialisePedestrian(
 				: TEXT("/Game/CitySampleCrowd/Character/Female/f_005/Hair/Helmets/Hair_M_BobCurly_Helmet_LOD5.Hair_M_BobCurly_Helmet_LOD5"))
 			: TEXT("/Game/CitySampleCrowd/Character/Male/m_001/Hair/Helmets/Hair_S_AfroFade_Helmet_LOD5.Hair_S_AfroFade_Helmet_LOD5");
 
-		UStaticMesh* HairSM = LoadObject<UStaticMesh>(nullptr, HairPath);
+		const FVDSFace Person = VDSFindFace(bFemale, VariantSeed);
+		if (Person.Face)
+		{
+			VDSPutOnFace(Person, FaceMeshComp, BodyMeshComp);
+		}
+		UStaticMesh* HairSM = Person.Hair ? Person.Hair : LoadObject<UStaticMesh>(nullptr, HairPath);
 		const FVector HairBoundsOrigin = HairSM ? HairSM->GetBounds().Origin : FVector(0.0f, 0.0f, bFemale ? 156.0f : 168.0f);
 
-		if (UStaticMesh* SphereMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")))
+		// A plain head, for a copy of the game without the faces.
+		if (UStaticMesh* SphereMesh = Person.Face ? nullptr : LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")))
 		{
 			if (HeadSocket != NAME_None && bHasHeadRefXform)
 			{
@@ -282,7 +279,7 @@ void AVDSUrbanPedestrian::InitialisePedestrian(
 		P->SetCullDistance(15000.0f);
 	}
 
-	RagdollComp->Setup(BodyMeshComp, TopMeshComp, BottomMeshComp, ShoesMeshComp, bFemale, VariantSeed);
+	RagdollComp->Setup(BodyMeshComp, TopMeshComp, BottomMeshComp, ShoesMeshComp, FaceMeshComp, bFemale, VariantSeed);
 }
 
 void AVDSUrbanPedestrian::Tick(float DeltaSeconds)

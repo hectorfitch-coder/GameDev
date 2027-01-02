@@ -481,7 +481,7 @@ void AVDSCrashProp::HandlePropHit(
 		{
 			if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
 			{
-				FX->SpawnSparkBurst(Hit.ImpactPoint, Hit.ImpactNormal, KickDir * 400.0f, 18, 0.9f);
+				FX->SpawnSparkBurst(Hit.ImpactPoint, Hit.ImpactNormal, KickDir * 400.0f, 6, 1.0f);
 				FX->PlayCrashSound(Hit.ImpactPoint, 5.5f);
 			}
 		}
@@ -511,7 +511,7 @@ void AVDSCrashProp::ApplyShockwave(UWorld* World, const FVector& MyLoc, const AA
 	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
 	{
 		FX->PlayShockwaveSound(MyLoc);
-		FX->SpawnSparkBurst(MyLoc + FVector(0.0f, 0.0f, 40.0f), FVector::UpVector, FVector::ZeroVector, 40, 1.45f);
+		FX->SpawnSparkBurst(MyLoc + FVector(0.0f, 0.0f, 40.0f), FVector::UpVector, FVector::ZeroVector, 20, 2.5f);
 		for (int32 p = 0; p < 10; ++p)
 		{
 			const FVector Jitter(FMath::FRandRange(-90.0f, 90.0f), FMath::FRandRange(-90.0f, 90.0f), FMath::FRandRange(20.0f, 95.0f));

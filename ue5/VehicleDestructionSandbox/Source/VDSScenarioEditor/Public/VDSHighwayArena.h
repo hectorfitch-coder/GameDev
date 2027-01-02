@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "VDSTypes.h"
+#include "Core/CityDetail.h"
 #include "Core/TrafficLayout.h"
 #include "Core/ScenarioModel.h"
 #include "MaterialTypes.h"
@@ -331,6 +332,12 @@ private:
 	/** Sets the towers' draw distances again when the view distance setting changes. */
 	void UpdateSkylineDrawDistances();
 	void ApplyTowerDrawDistance(const FTowerPart& Part) const;
+	/** Takes away the pieces of a tower that only someone behind it could see. Pieces are as MeasureTower gives them. */
+	void RemoveBackWall(AActor& Tower, const std::vector<VDS::CityPiece>& Pieces);
+#if !UE_BUILD_SHIPPING
+	/** What vds.SceneryReport and vds.HideScenery ask for. */
+	void ReportScenery() const;
+#endif
 	void ApplyBoxDrawDistance(int32 Index) const;
 
 	/** The first call builds the whole road; later ones only what a layout changes. */
@@ -468,6 +475,8 @@ private:
 	float SkylineViewScale = 1.0f;
 	/** The vds.CityDetail the city was built with. */
 	int32 CityDetailBuilt = -1;
+	int32 CityTrimBuilt = -1;
+	int32 TrimmedPieces = 0;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSUrbanPedestrian>> UrbanPedestrians;
