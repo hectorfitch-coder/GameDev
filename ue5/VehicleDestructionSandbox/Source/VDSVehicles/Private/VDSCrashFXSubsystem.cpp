@@ -925,8 +925,8 @@ namespace
 
 		FVector BodyAt() const
 		{
-			const USkeletalMeshComponent* Mesh = Target.IsValid() ? Target->GetOwner()->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
-			return Mesh ? FVector(Mesh->Bounds.Origin) : FVector::ZeroVector;
+			// Not the middle of the mesh's bounds: once a limb is lost, those reach to the middle of the world.
+			return Target.IsValid() ? Target->GetCentre() : FVector::ZeroVector;
 		}
 
 		/** The test's own camera looks down at the body from 4 m, from the side the car came from. */
@@ -1003,7 +1003,8 @@ namespace
 			const FVector Extent = Car->ChassisBox->GetScaledBoxExtent();
 			const FVector Forward = Box.GetUnitAxis(EAxis::X);
 			const FVector Right = Box.GetUnitAxis(EAxis::Y);
-			const FVector Side = Box.GetLocation() + Right * Extent.Y;
+			// Below the windows, as blood does not show on glass.
+			const FVector Side = Box.GetLocation() + Right * Extent.Y - FVector(0.0, 0.0, 30.0);
 			Injury->AddCarStain(Car, Side - Forward * 70.0, Right, Forward, 20.0f, 4);
 			Injury->AddCarStain(Car, Side + Forward * 70.0, Right, Forward, 20.0f, 8);
 			const FVector Eye = Side + Right * 350.0 + FVector(0.0, 0.0, 60.0);
