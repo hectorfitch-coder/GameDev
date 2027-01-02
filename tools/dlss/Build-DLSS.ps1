@@ -28,6 +28,12 @@ if (-not (Test-Path -LiteralPath $Nvidia)) { throw 'NVIDIA plugins not installed
 $Logo = Join-Path $Root 'ue5\VehicleDestructionSandbox\Content\NVIDIA\nvidia_logo.png'
 if (-not (Test-Path -LiteralPath $Logo)) { throw "NVIDIA logo missing: $Logo (the credits page needs it)." }
 
+# The photographed skies are too large for Git. Without them the game silently keeps its computed sky.
+foreach ($Name in 'Noon', 'GoldenHour', 'Dusk', 'Midnight', 'Overcast') {
+    $Sky = Join-Path $Root "ue5\VehicleDestructionSandbox\Content\Skies\MI_VDS_Sky_$Name.uasset"
+    if (-not (Test-Path -LiteralPath $Sky)) { throw "Photographed skies missing: $Sky. Run tools\assets\look\build_look_assets.py, or copy Content\Skies from a checkout that has it." }
+}
+
 $Plugins = 'DLSS', 'StreamlineCore', 'StreamlineDLSSG', 'StreamlineReflex', 'StreamlineNGXCommon', 'VDSNeuralRendering'
 $Final = Join-Path $Root "dist\$OutputName"
 $Archive = "$Final.partial" # gets its real name as the last step, so a failed build never looks finished

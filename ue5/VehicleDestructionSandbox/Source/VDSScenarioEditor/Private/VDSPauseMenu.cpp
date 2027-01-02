@@ -8,6 +8,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/PackageName.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/Paths.h"
 #include "Brushes/SlateDynamicImageBrush.h"
@@ -81,6 +82,12 @@ namespace
 	{
 		const IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(Name);
 		return CVar ? CVar->GetInt() : Fallback;
+	}
+
+	float CVarFloat(const TCHAR* Name, float Fallback)
+	{
+		const IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(Name);
+		return CVar ? CVar->GetFloat() : Fallback;
 	}
 
 	void SetCVarInt(const TCHAR* Name, int32 Value)
@@ -217,6 +224,14 @@ void SVDSPauseMenu::AddText(EKind Kind, const FString& Label, const FString& Val
 	Row.Kind = Kind;
 	Row.Label = Label;
 	Row.Value = [Value]() { return Value; };
+}
+
+void SVDSPauseMenu::AddInfo(const FString& Label, TFunction<FString()> Value)
+{
+	FRow& Row = Rows.AddDefaulted_GetRef();
+	Row.Kind = EKind::Info;
+	Row.Label = Label;
+	Row.Value = MoveTemp(Value);
 }
 
 void SVDSPauseMenu::ShowPage(int32 SelectRow)
@@ -388,6 +403,35 @@ void SVDSPauseMenu::BuildSetupRows()
 			Owner->PendingSetup.Preset.Reset();
 			if (Next != WeakArena->ActivePreset) Owner->PendingSetup.Preset = Next;
 		});
+
+	// What the mode and layout shown above ask for, and how the player has done at them.
+	AddInfo(TEXT("Goal and best score"), [ShownMode, ShownPreset]()
+	{
+		const int32 Layout = UVDSChallengeSubsystem::GetLayoutIndex(ShownPreset());
+		const VDS::ChallengeSpec Spec = VDS::GetChallengeSpec(ShownMode(), Layout);
+		if (Spec.Mode == VDS::ChallengeMode::FreePlay) return FString(TEXT("None in free play"));
+		const double Best = UVDSChallengeSubsystem::GetBestScore(Spec.Mode, Layout);
+		const int32 Medal = VDS::MedalForScore(Spec, Best);
+		FString Text = UVDSChallengeSubsystem::GetModeGoal(Spec) + LINE_TERMINATOR;
+		Text += Best > 0.0 ? FString::Printf(TEXT("Best: %s (%s)"), *UVDSChallengeSubsystem::GetMoneyText(Best), UVDSChallengeSubsystem::GetMedalName(Medal)) : FString(TEXT("Not scored yet"));
+		if (Medal < 4) Text += FString::Printf(TEXT(". %s: %s"), UVDSChallengeSubsystem::GetMedalName(Medal + 1), *UVDSChallengeSubsystem::GetMoneyText(Spec.Medals[Medal]));
+		return Text;
+	});
+	int32 Runs = 0;
+	int32 Won[5] = {};
+	for (int32 Mode = 0; Mode < VDS::ChallengeModeCount; ++Mode)
+	{
+		for (int32 Layout = 0; Layout < AVDSSandboxPlayerController::PresetOrder().Num(); ++Layout)
+		{
+			const VDS::ChallengeMode Each = static_cast<VDS::ChallengeMode>(Mode);
+			const VDS::ChallengeSpec Spec = VDS::GetChallengeSpec(Each, Layout);
+			if (Each == VDS::ChallengeMode::FreePlay || !VDS::ModeSupportsLayout(Each, Layout)) continue;
+			++Runs;
+			++Won[VDS::MedalForScore(Spec, UVDSChallengeSubsystem::GetBestScore(Each, Layout))];
+		}
+	}
+	AddText(EKind::Info, TEXT("Your medals"), FString::Printf(TEXT("%d of %d: %d bronze, %d silver, %d gold, %d platinum"),
+		Runs - Won[0], Runs, Won[1], Won[2], Won[3], Won[4]));
 
 	// The traffic settings of the layout shown above. Speed applies at once; a new number needs a rebuild.
 	const auto ShownTraffic = [WeakArena, ShownPreset]() { return WeakArena->GetLayoutSettings(ShownPreset()); };
@@ -616,6 +660,63 @@ void SVDSPauseMenu::BuildGraphicsRows()
 			[this](int32) { Draft.bRayTracing = !Draft.bRayTracing; });
 	}
 
+	// The parts of the look that no quality level above controls. These change at once.
+	auto SaveLook = []()
+	{
+		UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
+		Settings->MotionBlur = CVarFloat(TEXT("vds.MotionBlur"), 0.35f);
+		Settings->ColourGrade = CVarFloat(TEXT("vds.ColourGrade"), 1.0f);
+		Settings->bPhotographedSky = CVarInt(TEXT("vds.HDRISky"), 1) != 0;
+		Settings->PuddleMirror = CVarInt(TEXT("vds.PlanarReflections"), 0);
+		Settings->bLookChosen = true;
+		VDSGraphics::Save();
+	};
+	auto AddStrength = [this, SaveLook](const TCHAR* Label, const TCHAR* Hint, const TCHAR* CVar, float Low, float Medium, float High)
+	{
+		AddSelector(Label, Hint,
+			[CVar, Low, Medium]()
+			{
+				const float Strength = CVarFloat(CVar, 0.0f);
+				return FString(Strength <= 0.0f ? TEXT("Off") : Strength < 0.5f * (Low + Medium) ? TEXT("Low")
+					: Strength <= Medium + 0.01f ? TEXT("Medium") : TEXT("High"));
+			},
+			[SaveLook, CVar, Low, Medium, High](int32 Direction)
+			{
+				if (IConsoleVariable* Strength = IConsoleManager::Get().FindConsoleVariable(CVar))
+				{
+					// In hundredths, as StepValue takes numbers less than a half apart for the same.
+					Strength->Set(StepValue({ 0.0f, 100.0f * Low, 100.0f * Medium, 100.0f * High }, Strength->GetFloat() * 100.0f, Direction) / 100.0f, ECVF_SetByConsole);
+					SaveLook();
+				}
+			});
+	};
+	AddStrength(TEXT("Motion blur"), TEXT("Changes at once; needs Post-processing at Medium or higher"), TEXT("vds.MotionBlur"), 0.2f, 0.35f, 0.6f);
+	AddStrength(TEXT("Colour grade"), TEXT("Changes at once; a tint for each time of day and weather"), TEXT("vds.ColourGrade"), 0.35f, 0.7f, 1.0f);
+	AddSelector(TEXT("Sky"), TEXT("Changes at once; a computed sky has clouds from Effects at Medium"),
+		[]()
+		{
+			// The photographs aren't in Git, so a build can lack them.
+			static const bool bHasPhotographs = FPackageName::DoesPackageExist(TEXT("/Game/Skies/MI_VDS_Sky_Noon"));
+			if (!bHasPhotographs) return FString(TEXT("Computed (no photographs in this version)"));
+			return FString(CVarInt(TEXT("vds.HDRISky"), 1) != 0 ? TEXT("Photographed") : TEXT("Computed"));
+		},
+		[SaveLook](int32)
+		{
+			SetCVarInt(TEXT("vds.HDRISky"), CVarInt(TEXT("vds.HDRISky"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+	AddSelector(TEXT("Puddle mirror"), TEXT("Draws the scene twice in rain, so it is slow; needs Effects at Medium or higher"),
+		[]()
+		{
+			const int32 Level = FMath::Clamp(CVarInt(TEXT("vds.PlanarReflections"), 0), 0, 3);
+			return FString(Level == 0 ? TEXT("Off") : QualityNames[Level - 1]);
+		},
+		[SaveLook](int32 Direction)
+		{
+			SetCVarInt(TEXT("vds.PlanarReflections"), Wrap(FMath::Clamp(CVarInt(TEXT("vds.PlanarReflections"), 0), 0, 3) + Direction, 4));
+			SaveLook();
+		});
+
 	AddSelector(TEXT("FPS counter"), TEXT("Shown when you resume; no need to apply"),
 		[]() { return FString(UVDSPlayerSettings::Get()->bShowFps ? TEXT("On") : TEXT("Off")); },
 		[](int32)
@@ -689,7 +790,7 @@ void SVDSPauseMenu::BuildCreditsRows()
 	AddText(EKind::Header, TEXT("Game"));
 	AddText(EKind::Info, TEXT("Pileup Lab"), TEXT("(c) 2026 Hector Fitch"));
 	AddText(EKind::Info, TEXT("Sound effects"),
-		TEXT("Made for this game, partly from Freesound recordings (CC0) by squareal, magnuswaker, SamsterBirdies, felix.blume, unfa, mgamabile, RutgerMuller, BehanSean, audible-edge and romanholtwick"));
+		TEXT("Made for this game, partly from Freesound recordings (CC0) by squareal, magnuswaker, SamsterBirdies, felix.blume, unfa, mgamabile, RutgerMuller, BehanSean, audible-edge, romanholtwick, SamuelGremaud and flood-mix"));
 	AddText(EKind::Info, TEXT("Smoke and fire pictures"), TEXT("Unity Labs Paris, VFX image sequences (CC0)"));
 	AddText(EKind::Header, TEXT("Epic Games and Fab"));
 	AddText(EKind::Info, TEXT("Unreal Engine"),

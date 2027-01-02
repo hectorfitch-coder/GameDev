@@ -1,4 +1,6 @@
 #include "VDSDeformationComponent.h"
+#include "VDSSettledMeshComponent.h"
+#include "VDSCrashSkip.h"
 #include "Async/ParallelFor.h"
 #include "Core/VehicleParts.h"
 #include "GameFramework/Pawn.h"
@@ -263,6 +265,7 @@ void UVDSDeformationComponent::CutParts(TConstArrayView<uint8> PartIds, TArray<T
 
 	// Marked first, so that the deformation below goes out with the new proxy instead of being uploaded twice.
 	MeshComp->MarkRenderStateDirty();
+	for (const FVDSBoundMeshSection& Sec : BoundSections) VDSCrashSkip::VerticesMade += Sec.Rest->Vertices.Num();
 	if (Lattice.IsValid() && Lattice->IsDirty())
 	{
 		LastMeshUpdateFrame = GFrameCounter;
@@ -393,6 +396,11 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 	{
 		return;
 	}
+	if (VDSCrashSkip::Is(VDSCrashSkip::Crumple))
+	{
+		Lattice->ClearDirty();
+		return;
+	}
 	TRACE_CPUPROFILER_EVENT_SCOPE(VDS_ApplyLatticeToMesh);
 
 	struct FSectionResult
@@ -488,7 +496,9 @@ void UVDSDeformationComponent::ApplyLatticeToProceduralMesh()
 		const FSectionResult& Res = Results[SecIdx];
 		if (Res.bChanged)
 		{
+			UVDSSettledMeshComponent::PrepareToChange(MeshComp);
 			bMeshDeformed = true;
+			if (!MeshComp->IsRenderStateDirty()) VDSCrashSkip::VerticesSent += BoundSections[SecIdx].DeformedVerticesCm.Num();
 			MeshComp->UpdateMeshSection_LinearColor(
 				BoundSections[SecIdx].SectionIndex,
 				BoundSections[SecIdx].DeformedVerticesCm,
@@ -518,6 +528,7 @@ void UVDSDeformationComponent::ResetDeformation()
 		if (BoundProcMesh.IsValid())
 		{
 			UProceduralMeshComponent* MeshComp = BoundProcMesh.Get();
+			UVDSSettledMeshComponent::PrepareToChange(MeshComp);
 			for (FVDSBoundMeshSection& Sec : BoundSections)
 			{
 				if (Sec.bCut)
@@ -624,6 +635,11 @@ void UVDSDeformationComponent::ApplyWorldImpact(const FVector& WorldPoint, const
 	{
 		OnDamageUpdated.Broadcast(Result.TotalDamageRatio, Result.PeakDisplacementMeters);
 	}
+}
+
+double UVDSDeformationComponent::GetSecondsSinceMeshChange() const
+{
+	return Lattice.IsValid() && Lattice->IsDirty() ? 0.0 : FPlatformTime::Seconds() - LastMeshUpdateSeconds;
 }
 
 float UVDSDeformationComponent::GetTotalDamageRatio() const

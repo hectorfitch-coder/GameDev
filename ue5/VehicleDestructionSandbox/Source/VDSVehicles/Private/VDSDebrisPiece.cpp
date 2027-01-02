@@ -1,4 +1,5 @@
 #include "VDSDebrisPiece.h"
+#include "VDSSettledMeshComponent.h"
 #include "VDSCrashFXSubsystem.h"
 #include "VDSInjurySubsystem.h"
 #include "Engine/World.h"
@@ -27,7 +28,9 @@ AVDSDebrisPiece::AVDSDebrisPiece()
 	CollisionBox->SetMaxDepenetrationVelocity(NAME_None, MaxDepenetrationCmPerSec);
 	SetRootComponent(CollisionBox);
 
-	VisualMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("VisualMesh"));
+	UVDSSettledMeshComponent* Settled = CreateDefaultSubobject<UVDSSettledMeshComponent>(TEXT("VisualMesh"));
+	Settled->SetSettled(true); // it never changes shape once built
+	VisualMesh = Settled;
 	VisualMesh->SetupAttachment(CollisionBox);
 	VisualMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	VisualMesh->bUseAsyncCooking = false;

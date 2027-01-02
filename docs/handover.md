@@ -1,16 +1,18 @@
 # Handover Note — Pileup Lab
 
-**Last updated:** 1 January 2027 (`dlss-suv-test-4`)  
+**Last updated:** 1 January 2027 (`dlss-suv-test-5`)  
 **Local repo:** `c:\Users\hecto\code\vehicle-destruction-sandbox` (branch: `main`)  
 **GitHub remote:** `https://github.com/hectorfitch-coder/GameDev` (public)  
 **Engine:** Unreal Engine `5.9.0` (`++UE5+Release-5.9`, CL `61469031`)
 
 ## Where Things Stand
 
-- **Latest build:** [`dlss-suv-test-4`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-4), from branch `combo/build3` at `11f23ef`, packaged in `dist\Win64-DLSS-build3d-20270101`. Not tried on an RTX card. It was packaged with the re-imported `Content/HeroSUV` files, which are still uncommitted in `vds-dlss`.
+- **Graphics effects, ready to package:** branch `claude/project-thread-jynaxw`, code tested at `145b888` in `C:\Users\hecto\code\vds-look`. Check the photo sky in the package before release. Use the `Content/SUV` files from `vds-dlss`: the interior files in `vds-look` are older. Do not commit the Android file server section in that folder's `DefaultEngine.ini`; it holds a security token.
+- **Latest build:** [`dlss-suv-test-5`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-5), from branch `combo/build4` at `5b1ccc0`, packaged in `dist\Win64-DLSS-build4i-20270101`. Not tried on an RTX card. `dist\Win64-DLSS-build4a-20270101` is the same build with the older SUV plugin. It was packaged with the re-imported `Content/HeroSUV` files, which are still uncommitted in `vds-dlss`.
+- **SUV files in `vds-dlss` are now 31i.** The plugin from test 4 and the link to `vds-suv` are kept in `dist\suv-swap-31i-20270101`. `VDSSoftBody.cpp` at `5b1ccc0` needs 31i: to go back to the older plugin, go back to `da3c28b` as well.
 - **Do not use** `dist\FAULTY-do-not-use-Win64-DLSS-build3c-20270101`: its SUV shows no damage.
 - **Before DX11 tests on this laptop,** put a low `GameUserSettings.ini` in the package's `Saved\Config\Windows`, or the graphics driver can hang. Compare builds by running them in turn, because the laptop's own speed drifts by about 10%.
-- **Adding the next improvement:** merge one branch, package with `Build-DLSS.ps1`, then run these from `tools/build-check`: `Test-Build.ps1` with `-Baseline dist\checks\20270101-023443-build2\results.json`, `Test-Extras.ps1`, `Test-Scene.ps1` and `Test-Launchers.ps1`. They need the PC to themselves, about 22 minutes in all. Next: the SUV fixes. Keep the DLSS launcher at view distance 1.
+- **Adding the next improvement:** merge one branch, package with `Build-DLSS.ps1`, then run these from `tools/build-check`: `Test-Build.ps1` with `-Baseline dist\checks\20270101-023443-build2\results.json`, `Test-Extras.ps1`, `Test-Scene.ps1` and `Test-Launchers.ps1`. They need the PC to themselves, about 22 minutes in all. Next: the pause at impact and how easily the SUV breaks up. Keep the DLSS launcher at view distance 1.
 - **On this laptop** `Test-Launchers.ps1` reports the DX12 starts as failed, because DX12 logs pipeline errors here in every build. Compare them with the last build's.
 
 - **Combined DLSS and destructible SUV build (31 December 2026):** built from `bbfab7d`, crash-tested and split into release parts in `dist\release-dlss-suv`. Published as [`dlss-suv-test-1`](https://github.com/hectorfitch-coder/GameDev/releases/tag/dlss-suv-test-1). DLSS and frame generation have been seen working on an RTX 5070 Ti in the previous DLSS build. This combined build has not been tried on an RTX card yet. The local `dlss-test-1` package is now `dist\Win64-DLSS-test-1-20261231`.

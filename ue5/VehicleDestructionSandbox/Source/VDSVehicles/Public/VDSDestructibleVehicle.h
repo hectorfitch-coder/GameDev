@@ -302,6 +302,8 @@ private:
 
 	/** Fills BodyMesh with this car's own copy of the shared body, which can then crumple and lose parts. */
 	bool BuildDeformableBody();
+	/** Compiles in the background what this model needs to be drawn as the car's own copy, before the first hit needs it. */
+	void PreparePipelines(std::initializer_list<const UStaticMesh*> Meshes);
 	/** The same for every car of one model. */
 	int32 GetBodyPatternKey() const;
 	void BindBodyToDeformation();
@@ -315,6 +317,9 @@ private:
 
 	/** Builds the car's own copy, still hidden, when the player is about to reach it. */
 	void PrepareForCrash();
+	bool IsPlayerAboutToReach() const;
+	/** Draws the car's own body as cheaply as a shared one once it has stopped changing shape. */
+	void SettleBody();
 
 	/** Shows the shared wheel. Wheels do not bend, so only one that loses its tyre or comes off needs its own copy. */
 	bool ShowIntactWheel(int32 WheelIndex);
@@ -333,6 +338,12 @@ private:
 	void BuildWheelCylinder(UProceduralMeshComponent* WheelComp, float RadiusCm, float WidthCm);
 	void UpdateSuspensionAndDrive(float DeltaSeconds);
 	void UpdateMechanicalAndFX(float DeltaSeconds);
+	/** Sparks, and the scraping they go with, where the bare metal or a rim meets the ground. */
+	void UpdateScrapeSparks(float DeltaSeconds, class UVDSCrashFXSubsystem& FX);
+	/** The scorch mark that grows under the engine bay of a car burning where it stands. */
+	void UpdateFireScorch(float DeltaSeconds, class UVDSCrashFXSubsystem& FX);
+	/** Pale steam or dark smoke from the engine bay, which calms down in time. */
+	void UpdateWreckSmoke(float DeltaSeconds, class UVDSCrashFXSubsystem& FX);
 	void UpdateCameraEffects(float DeltaSeconds);
 	void UpdateAICruise();
 	void ApplyBodyMaterial();
@@ -367,6 +378,7 @@ private:
 	TArray<TObjectPtr<UStaticMeshComponent>> IntactWheels;
 
 	bool bIntactBodyShown = false;
+	double BodyUnsettledSeconds = -10.0; // when it was last made ready for the player to hit
 	bool bIntactWheelShown[4] = { false, false, false, false };
 	bool bDeformableBodyBuilt = false;
 
@@ -407,6 +419,16 @@ private:
 	int32 PuddlesSpawned = 0;
 	float FluidLeakAccum = 0.0f;
 	float FireAccum = 0.0f;
+	/** The mark now growing, or 0. */
+	uint32 FireScorchId = 0;
+	float FireScorchAge = 0.0f;
+	/** How long the burning car has been at rest. */
+	float FireRestSeconds = 0.0f;
+	/** Marks left by this fire. */
+	int32 FireScorchCount = 0;
+	/** Where the engine bay was when a mark was last tried, if one was. */
+	FVector FireScorchAt = FVector::ZeroVector;
+	bool bFireScorchTried = false;
 	bool bUsingImportedStaticMesh = false;
 	float ImportedUniformScale = 1.0f;
 	TArray<int32> GlassSectionIndices;
@@ -445,6 +467,19 @@ private:
 	float SmokeAccum = 0.0f;
 	float TyreSmokeAccum = 0.0f;
 	float ScrapeSparkAccum = 0.0f;
+	/** Ground was found under the dragging bodywork at the last spark interval. */
+	bool bScrapeContact = false;
+	/** The missing wheel's corner to look under next. */
+	int32 ScrapeCorner = 0;
+	/** The wheels on the ground this frame with their tyre gone, one bit each, and where. */
+	uint8 RimContactMask = 0;
+	FVector RimContacts[4];
+	/** Since the engine bay began to smoke, or turned dark; negative before it has. */
+	float SmokeAge = -1.0f;
+	/** 0 none, 1 pale steam, 2 dark smoke. */
+	int32 SmokeStage = 0;
+	/** Until a sliding traffic car may smoke again. */
+	float TrafficSmokeLeft = 0.0f;
 	/** Seconds the scrape loop is still held after the last contact. */
 	float ScrapeHold = 0.0f;
 	float LastColliderShrinkRatio = 0.0f;
@@ -473,6 +508,8 @@ private:
 	FRotator FirstPersonRestRotation = FRotator::ZeroRotator;
 	bool bFirstPersonShaken = false;
 	float CameraFovKick = 0.0f;
+	/** Degrees the view is wider for the speed. */
+	float SpeedFov = 0.0f;
 	float CurrentMaxSlip = 0.0f;
 	bool bCurrentlyScraping = false;
 	float RestTimer = 0.0f;
