@@ -1,4 +1,5 @@
 #include "VDSHighwayArena.h"
+#include "VDSColourStyle.h"
 #include "VDSChallengeSubsystem.h"
 #include "Core/CityDetail.h"
 #include "Core/Scenery.h"
@@ -577,7 +578,7 @@ AVDSHighwayArena::AVDSHighwayArena()
 
 	// The same places and sizes as the visuals in BuildRoadStretch.
 	{
-		auto AddPersonOnly = [this](const FVector& WorldCentre, const FVector& Half)
+		auto AddPersonOnly = [this](const FVector& WorldCentre, const FVector& Half) -> UBoxComponent*
 		{
 			UBoxComponent* Box = CreateDefaultSubobject<UBoxComponent>(FName(*FString::Printf(TEXT("PersonOnlyCollider%d"), PersonOnlyColliders.Num())));
 			Box->SetupAttachment(RoadVisualMesh);
@@ -589,9 +590,10 @@ AVDSHighwayArena::AVDSHighwayArena()
 			Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 			Box->SetGenerateOverlapEvents(false);
 			PersonOnlyColliders.Add(Box);
+			return Box;
 		};
-		AddPersonOnly(FVector(RoadMidX, -HighwayHalfW - 480.0f, 8.0f), FVector(RoadHalfLen, 395.0f, 8.0f));
-		AddPersonOnly(FVector(RoadMidX, FarHalfW + 480.0f, 8.0f), FVector(RoadHalfLen, 395.0f, 8.0f));
+		AddPersonOnly(FVector(RoadMidX, -HighwayHalfW - 480.0f, 8.0f), FVector(RoadHalfLen, 395.0f, 8.0f))->ComponentTags.Add(VDSFootwayTag);
+		AddPersonOnly(FVector(RoadMidX, FarHalfW + 480.0f, 8.0f), FVector(RoadHalfLen, 395.0f, 8.0f))->ComponentTags.Add(VDSFootwayTag);
 		for (const float X : BridgeXs())
 		{
 			AddPersonOnly(FVector(X, BridgeCentreY, 702.0f), FVector(210.0f, BridgeHalfY, 18.0f));
@@ -1310,6 +1312,14 @@ void AVDSHighwayArena::BuildHighwayGeometry()
 	}
 	bRoadBuilt = true;
 	BuildContraflow();
+
+	if (UVDSCrashFXSubsystem* FX = GetWorld() ? GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr)
+	{
+		// The footway drawn behind the near barrier has a gap of its own, as a slip road crosses it at an angle.
+		float FootMin = 0.0f, FootMax = 0.0f;
+		GetNearSideGap(RoadLayoutPreset, HighwayHalfW + 90.0f, HighwayHalfW + 420.0f, FootMin, FootMax);
+		FX->SetFootwayGap(FootMin, FootMax);
+	}
 
 	// Barrier collision matches what is drawn, gap included.
 	auto PlaceNearBarrier = [](UBoxComponent* Box, float X0, float X1)
@@ -2544,6 +2554,18 @@ FLinearColor AVDSHighwayArena::PaintColourForIndex(int32 Index)
 	const FLinearColor Navy(0.006f, 0.015f, 0.07f);
 	const FLinearColor Red(0.36f, 0.012f, 0.012f);
 	const FLinearColor Green(0.012f, 0.07f, 0.035f);
+	if (VDSColourStyle::IsVibrant())
+	{
+		// Stronger paint, with enough plain cars between that the road still looks real. Twelve too, as callers count on it.
+		const FLinearColor Turquoise(0.0f, 0.34f, 0.40f);
+		const FLinearColor Yellow(0.80f, 0.42f, 0.01f);
+		const FLinearColor Orange(0.72f, 0.14f, 0.01f);
+		const FLinearColor BrightBlue(0.01f, 0.12f, 0.55f);
+		const FLinearColor Lime(0.22f, 0.42f, 0.02f);
+		const FLinearColor Vibrant[] = { White, BrightBlue, Yellow, Silver, Turquoise, Grey, White, Orange, Black, BrightBlue, Turquoise, Lime };
+		static_assert(UE_ARRAY_COUNT(Vibrant) == 12);
+		return Vibrant[(Index - 1) % UE_ARRAY_COUNT(Vibrant)];
+	}
 	const FLinearColor Palette[] = { White, Grey, Black, Silver, Blue, Grey, White, Black, Red, Navy, Silver, Green };
 	return Palette[(Index - 1) % UE_ARRAY_COUNT(Palette)];
 }
@@ -3559,6 +3581,12 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 		break;
 	}
 
+	const TOptional<FVDSColourStyle> Style = VDSColourStyle::Get(ActiveTimeOfDay, ActiveWeather);
+	if (Style)
+	{
+		Pitch = Style->SunPitch; Yaw = Style->SunYaw; SunIntensity = Style->SunIntensity; SunCol = Style->SunColour; FogDensity = Style->FogDensity;
+	}
+
 	float AsphaltWetness = 0.0f;
 	switch (ActiveWeather)
 	{
@@ -3595,7 +3623,12 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 	SkyFillApplied = CVarVDSSkyFill.GetValueOnGameThread();
 	// The extra light comes from a blue sky, so it is warmed, or what is in shade turns blue.
 	FLinearColor SkyColour = FLinearColor::White;
-	if (ActiveTimeOfDay == EVDSTimeOfDay::Noon)
+	if (Style)
+	{
+		SkyColour = Style->SkyLightColour;
+		SkyIntensity = Style->SkyLight * FMath::Max(0.0f, SkyFillApplied);
+	}
+	else if (ActiveTimeOfDay == EVDSTimeOfDay::Noon)
 	{
 		SkyColour = FLinearColor(1.0f, 0.88f, 0.74f);
 		SkyIntensity *= 2.0f * FMath::Max(0.0f, SkyFillApplied);

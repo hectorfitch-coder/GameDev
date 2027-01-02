@@ -44,6 +44,8 @@ public:
 	/** A belted driver's injuries from the car's own change of speed and the crush at the seat. */
 	void ApplyCrash(float DeltaVMps, float CabinCrushM);
 	const VDS::InjuryModel& GetInjuries() const { return Injuries; }
+	/** Null until the visuals are built. */
+	USkeletalMeshComponent* GetBody() const { return BodyMeshComp; }
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 

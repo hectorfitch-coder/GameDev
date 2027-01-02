@@ -167,6 +167,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "VDS|AI")
 	bool bYieldedToPhysics = false;
 
+	/** Half the undamaged body box, in cm. */
+	const FVector& GetRestHalfSizeCm() const { return RestChassisHalfCm; }
+
 	UPROPERTY(BlueprintReadOnly, Category = "VDS|Staging")
 	bool bStagingFrozen = false;
 
@@ -287,7 +290,8 @@ private:
 	void HandleGlassShattered(FName PaneName, FVector LocalCentre);
 
 	/** Sparks, dust, sound and camera shake of one hit. */
-	void PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps, bool bScenery = false);
+	/** OtherVelocity is that of what was struck, in cm/s. */
+	void PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps, const FVector& OtherVelocity, bool bScenery = false);
 
 	/** Nitro Ram shove of another vehicle. */
 	void TryNitroRam(AActor* OtherActor, const FVector& Point, const FVector& Impulse);

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <string>
 
 namespace
 {
@@ -754,6 +755,10 @@ namespace
 		Check(VDS::ScrapeSparkCount(0.0f) == 3 && VDS::ScrapeSparkCount(15.0f) == 3, "A slow scrape throws 3 sparks");
 		Check(VDS::ScrapeSparkCount(100.0f) == 10 && VDS::ScrapeSparkCount(300.0f) == 10, "A fast scrape throws 10 sparks");
 		Check(VDS::ScrapeSparkCount(57.5f) > 5 && VDS::ScrapeSparkCount(57.5f) < 8, "Sparks rise with speed");
+		Check(VDS::ImpactSparkCount(4.0f, 2.0f) == 0, "A light bump throws no sparks");
+		Check(VDS::ImpactSparkCount(19.0f, 2.0f) >= 1 && VDS::ImpactSparkCount(19.0f, 2.0f) <= 5, "A square hit throws a few");
+		Check(VDS::ImpactSparkCount(5.0f, 25.0f) > 2 * VDS::ImpactSparkCount(19.0f, 2.0f), "A fast slide throws more than a square hit");
+		Check(VDS::ImpactSparkCount(100.0f, 100.0f) == 18 && VDS::ImpactSparkCount(-5.0f, -5.0f) == 0, "Impact sparks keep to their limits");
 
 		const VDS::WreckSmoke Fresh = VDS::WreckSmokeAt(20.0f);
 		Check(Fresh.Rate == 1.0f && Fresh.Size == 1.0f && Fresh.Opacity == 1.0f, "A wreck smokes in full for 20 s");
@@ -770,6 +775,529 @@ namespace
 		Check(std::fabs(VDS::SpeedFovDegrees(120.0f) - 3.0f) < 1e-6f, "It widens with speed");
 		Check(VDS::SpeedFovDegrees(180.0f) == 6.0f && VDS::SpeedFovDegrees(250.0f) == 6.0f, "By 6 degrees from 180 km/h");
 	}
+}
+
+/** A MusicDirector fed at a steady frame rate. */
+struct MusicRig
+{
+	VDS::MusicDirector Director;
+	VDS::MusicInput In;
+	VDS::MusicOutput Out;
+	float Fps = 60.0f;
+
+	explicit MusicRig(float InFps, VDS::MusicScreen Screen = VDS::MusicScreen::Driving) : Fps(InFps)
+	{
+		In.RealSeconds = 1.0f / Fps;
+		In.Screen = Screen;
+		Run(2.0f);
+	}
+	void Step() { Out = Director.Update(In); In.bHit = false; }
+	void Run(float Seconds)
+	{
+		for (int i = static_cast<int>(Seconds * Fps + 0.5f); i > 0; --i) Step();
+	}
+	void Hit(float Strength) { In.bHit = true; In.HitStrength = Strength; Step(); }
+	/** The road ahead, looked at every frame from now on. */
+	void Ahead(float Seconds, float ClosingMps) { In.bNewCheck = true; In.SecondsToImpact = Seconds; In.ClosingMps = ClosingMps; }
+	void Clear() { Ahead(-1.0f, 0.0f); }
+};
+
+bool Near(float A, float B, float Tolerance = 0.001f) { return std::fabs(A - B) <= Tolerance; }
+
+void TestMusic(float Fps, const char* Rate)
+{
+	using VDS::MusicScreen;
+	const std::string At = std::string(" at ") + Rate;
+	auto Is = [&At](bool Condition, const char* Name) { Check(Condition, (std::string(Name) + At).c_str()); };
+	// Within one frame's glide.
+	const float Slack = 0.03f;
+
+	{
+		MusicRig Menu(Fps, MusicScreen::Menu), Drive(Fps), Results(Fps, MusicScreen::Results);
+		Is(Near(Menu.Out.MusicGain, 1.0f) && Near(Results.Out.MusicGain, 1.0f), "Music is full in menu and results");
+		Is(Near(Drive.Out.MusicGain, 0.55f) && Near(Drive.Out.LoopGain, 1.0f), "Music is 0.55 driving");
+		Drive.In.bPaused = true;
+		Drive.Run(0.4f);
+		Is(Near(Drive.Out.MusicGain, 0.55f * 0.675f, Slack), "Pause glides over 0.8 s");
+		Drive.Run(0.4f);
+		Drive.Step();
+		Is(Near(Drive.Out.MusicGain, 0.55f * 0.35f), "Paused music is 0.35 of itself");
+	}
+	{
+		MusicRig Rig(Fps);
+		Rig.Ahead(0.6f, 20.0f);
+		Rig.Step();
+		Is(Near(Rig.Out.LoopGain, 1.0f), "One check does not hush");
+		Rig.Step();
+		Rig.Run(0.15f);
+		Is(Near(Rig.Out.MusicGain, 0.0f) && Near(Rig.Out.LoopGain, 0.3f), "Hush in 0.15 s");
+		Rig.Clear();
+		Rig.Run(0.9f);
+		Is(Near(Rig.Out.LoopGain, 0.3f), "Hush holds without a hit");
+		Rig.Run(0.25f + 0.3f);
+		Is(Near(Rig.Out.LoopGain, 1.0f) && Rig.Out.MusicGain < 0.3f, "Loops come back in 0.3 s after 1.2 s without a hit");
+		Rig.Run(1.2f);
+		Is(Near(Rig.Out.MusicGain, 0.55f), "Music comes back in 1.5 s");
+		Rig.Ahead(0.5f, 20.0f);
+		Rig.Run(3.0f);
+		Is(Near(Rig.Out.LoopGain, 1.0f), "No new hush for 6 s");
+		Rig.Run(2.0f);
+		Is(Rig.Out.LoopGain < 1.0f, "Hush again after 6 s");
+	}
+	{
+		MusicRig Rig(Fps);
+		Rig.Ahead(0.5f, 20.0f);
+		Rig.Run(0.4f);
+		Rig.Hit(1.0f);
+		// Still closing while the cars crush.
+		Rig.Ahead(0.0f, 20.0f);
+		Rig.Run(0.2f);
+		Rig.Clear();
+		Rig.Run(0.3f);
+		Is(Near(Rig.Out.LoopGain, 1.0f), "The crush after a hit does not hush again");
+		Rig.Run(2.0f);
+		Rig.Ahead(0.5f, 20.0f);
+		Rig.Run(0.4f);
+		Is(Near(Rig.Out.LoopGain, 0.3f), "The next impact of a pile-up is hushed too");
+	}
+	{
+		const float Cases[][2] = { { 0.8f, 20.0f }, { 0.5f, 11.0f }, { -1.0f, 20.0f }, { 1e30f, 1e30f }, { NAN, NAN } };
+		bool bQuiet = true;
+		for (const auto& Case : Cases)
+		{
+			MusicRig Rig(Fps);
+			Rig.Ahead(Case[0], Case[1]);
+			Rig.Run(0.5f);
+			bQuiet = bQuiet && Near(Rig.Out.LoopGain, 1.0f);
+		}
+		Is(bQuiet, "Far, slow, absent or nonsense impacts do not hush");
+		MusicRig Menu(Fps, MusicScreen::Menu);
+		Menu.Ahead(0.5f, 20.0f);
+		Menu.Run(0.5f);
+		Is(Near(Menu.Out.LoopGain, 1.0f), "No hush off the road");
+		MusicRig Edge(Fps);
+		Edge.Ahead(0.0f, 12.0f);
+		Edge.Run(0.5f);
+		Is(Near(Edge.Out.LoopGain, 0.3f), "Hush at the edges of its range");
+	}
+	{
+		MusicRig Rig(Fps);
+		Rig.Ahead(0.5f, 20.0f);
+		Rig.Run(0.5f);
+		Rig.Clear();
+		Rig.Hit(0.8f);
+		Rig.Run(0.05f);
+		Is(Near(Rig.Out.MusicGain, 0.0f) && Near(Rig.Out.LoopGain, 1.0f), "A crash ends the hush at once and keeps the music out");
+		MusicRig Cut(Fps);
+		Cut.Hit(0.25f);
+		Cut.Run(0.05f);
+		Is(Near(Cut.Out.MusicGain, 0.0f) && Near(Cut.Out.LoopGain, 1.0f), "A crash cuts the music in 0.05 s and leaves the loops");
+		Cut.Run(3.0f);
+		Cut.Hit(1.0f);
+		Cut.Run(3.9f);
+		Is(Near(Cut.Out.MusicGain, 0.0f), "Music stays out until 4 s without a crash");
+		Cut.Run(2.1f);
+		Is(Near(Cut.Out.MusicGain, 0.275f, Slack), "Music returns over 4 s");
+		Cut.Run(2.1f);
+		Is(Near(Cut.Out.MusicGain, 0.55f), "Music is back");
+		MusicRig Light(Fps);
+		Light.Hit(0.2f);
+		Light.Run(0.2f);
+		Is(Near(Light.Out.MusicGain, 0.55f), "A light hit leaves the music");
+		Light.Ahead(0.5f, 20.0f);
+		Light.Run(0.3f);
+		Light.Clear();
+		Light.Hit(0.1f);
+		Light.Run(0.3f);
+		Is(Near(Light.Out.LoopGain, 1.0f), "Any hit ends the hush");
+		Light.Run(3.0f);
+		Is(Near(Light.Out.MusicGain, 0.0f), "and counts as the crash, however light");
+	}
+	{
+		MusicRig Rig(Fps, MusicScreen::Menu);
+		Rig.In.Screen = MusicScreen::Driving;
+		Rig.Run(0.3f);
+		Is(Rig.Out.List == MusicScreen::Menu && Rig.Out.MusicGain < 0.6f && Rig.Out.MusicGain > 0.2f, "Old track fades out");
+		bool bResumed = true;
+		while (Rig.Out.List == MusicScreen::Menu) { Rig.Step(); bResumed = Rig.Out.bResume; }
+		Is(!bResumed, "A list not heard before starts afresh");
+		Rig.Run(0.3f);
+		Is(Near(Rig.Out.MusicGain, 0.275f, Slack), "New track fades in over 0.6 s");
+		Rig.Run(5.0f);
+		Rig.In.Screen = MusicScreen::Menu;
+		while (Rig.Out.List == MusicScreen::Driving) Rig.Step();
+		Is(Rig.Out.bResume, "Back within 30 s resumes");
+		Rig.Run(31.0f);
+		Rig.In.Screen = MusicScreen::Driving;
+		while (Rig.Out.List == MusicScreen::Menu) Rig.Step();
+		Is(!Rig.Out.bResume, "Back after 30 s starts afresh");
+	}
+	{
+		MusicRig Rig(Fps);
+		Rig.Hit(1.0f);
+		Rig.Run(0.5f);
+		Rig.In.Screen = MusicScreen::Results;
+		Rig.Run(0.95f);
+		Is(Near(Rig.Out.MusicGain, 0.0f) && Rig.Out.List == MusicScreen::Driving, "Results music waits 1 s after a crash");
+		Rig.Run(0.1f);
+		Is(Rig.Out.List == MusicScreen::Results, "Results music starts within the crash's quiet");
+		Rig.Run(0.8f);
+		Is(Near(Rig.Out.MusicGain, 1.0f), "Results music reaches full level");
+	}
+	{
+		MusicRig Rig(Fps);
+		Rig.In.RealSeconds = 1e30f;
+		Rig.Step();
+		Rig.In.RealSeconds = NAN;
+		Rig.Step();
+		Rig.In.RealSeconds = 0.0f;
+		Rig.Step();
+		Is(Near(Rig.Out.MusicGain, 0.55f) && Near(Rig.Out.LoopGain, 1.0f), "Huge, zero and nonsense frame times are harmless");
+		Rig.In.RealSeconds = 5.0f;
+		Rig.In.bPaused = true;
+		Rig.Step();
+		Is(Near(Rig.Out.MusicGain, 0.55f * (1.0f - 0.65f / 8.0f)), "A long frame counts as 0.1 s");
+	}
+}
+
+/** A car on a flat road. Its path follows its heading a little late, as tyres slip. Metres, seconds, radians. */
+struct SimCar
+{
+	float X = 0.0f, Y = 0.0f, Heading = 0.0f, Course = 0.0f, Speed = 0.0f;
+	float HalfLength = 2.3f, HalfWidth = 0.95f;
+	/** Small corrections: the heading swings by this much either way. */
+	float Wander = 0.0f, WanderPeriod = 2.0f, WanderPhase = 0.0f;
+	/** A lane change: this far to the left, from this time and for this long. */
+	float Shift = 0.0f, ShiftAt = 0.0f, ShiftFor = 1.0f;
+	/** Braking, from this time on. */
+	float Brake = 0.0f, BrakeAt = 0.0f;
+	float YawRate = 0.0f;
+
+	void Step(float Time, float Dt)
+	{
+		constexpr float TwoPi = 6.2831853f;
+		YawRate = Wander * TwoPi / WanderPeriod * std::cos(TwoPi * Time / WanderPeriod + WanderPhase);
+		const float Into = (Time - ShiftAt) / ShiftFor;
+		if (Into > 0.0f && Into < 1.0f && Speed > 1.0f)
+		{
+			YawRate += TwoPi * Shift / (ShiftFor * ShiftFor) * std::sin(TwoPi * Into) / Speed;
+		}
+		if (Time >= BrakeAt)
+		{
+			Speed = std::fmax(Speed - Brake * Dt, 0.0f);
+		}
+		Heading += YawRate * Dt;
+		Course += (Heading - Course) * std::fmin(Dt / 0.15f, 1.0f);
+		X += Speed * std::cos(Course) * Dt;
+		Y += Speed * std::sin(Course) * Dt;
+	}
+
+	VDS::ImpactBody Body() const
+	{
+		VDS::ImpactBody Out;
+		Out.Centre = VDS::Vec3(X, Y, 0.0f);
+		Out.Half = VDS::Vec3(HalfLength, HalfWidth, 0.7f);
+		Out.ForwardX = std::cos(Heading);
+		Out.ForwardY = std::sin(Heading);
+		Out.Velocity = VDS::Vec3(Speed * std::cos(Course), Speed * std::sin(Course), 0.0f);
+		Out.YawRate = YawRate;
+		return Out;
+	}
+};
+
+/** The widest gap between two cars along any of their sides, negative once they touch, and how fast it closes. */
+float GapBetween(const SimCar& A, const SimCar& B, float& OutClosingMps)
+{
+	float Widest = -1.0e9f;
+	for (int i = 0; i < 4; ++i)
+	{
+		const float Angle = (i < 2 ? A.Heading : B.Heading) + (i % 2 == 0 ? 0.0f : 1.5707963f);
+		auto Reach = [Angle](const SimCar& Car)
+		{
+			return Car.HalfLength * std::fabs(std::cos(Angle - Car.Heading)) + Car.HalfWidth * std::fabs(std::sin(Angle - Car.Heading));
+		};
+		const float Along = (B.X - A.X) * std::cos(Angle) + (B.Y - A.Y) * std::sin(Angle);
+		const float Gap = std::fabs(Along) - Reach(A) - Reach(B);
+		if (Gap > Widest)
+		{
+			Widest = Gap;
+			const float Rate = B.Speed * std::cos(B.Course - Angle) - A.Speed * std::cos(A.Course - Angle);
+			OutClosingMps = Along > 0.0f ? -Rate : Rate;
+		}
+	}
+	return Widest;
+}
+
+/** What came of the runs of one kind of meeting. */
+struct MeetingTally
+{
+	/** Hits closing at 12 m/s or more, and those with the hush fully down in time. */
+	int Hits = 0, Ready = 0;
+	/** Misses by 1.5 to 4 m and by 0.3 to 1.5 m, and the false hushes of each. */
+	int Wide = 0, WideHushed = 0, Close = 0, CloseHushed = 0;
+
+	void Add(const MeetingTally& O)
+	{
+		Hits += O.Hits; Ready += O.Ready; Wide += O.Wide; WideHushed += O.WideHushed; Close += O.Close; CloseHushed += O.CloseHushed;
+	}
+	static float Share(int Part, int Whole) { return Whole > 0 ? 100.0f * static_cast<float>(Part) / static_cast<float>(Whole) : 0.0f; }
+	void Print(const char* Name) const
+	{
+		std::printf("  %-34s hits %5d, hush down %5.1f%% | misses 1.5-4 m %5d, false %5.1f%% | 0.3-1.5 m %5d, false %5.1f%%\n", Name, Hits,
+			static_cast<double>(Share(Ready, Hits)), Wide, static_cast<double>(Share(WideHushed, Wide)), Close,
+			static_cast<double>(Share(CloseHushed, Close)));
+	}
+};
+
+void Meet(SimCar Player, SimCar Other, float Fps, float FirstCheck, MeetingTally& Tally)
+{
+	MusicRig Rig(Fps);
+	float CheckLeft = FirstCheck;
+	float Nearest = 1.0e9f;
+	float Lowest = 1.0f;
+	constexpr int Fine = 4;
+	for (int Frame = 0; Frame < static_cast<int>(8.0f * Fps); ++Frame)
+	{
+		CheckLeft -= 1.0f / Fps;
+		Rig.Clear();
+		Rig.In.bNewCheck = CheckLeft <= 0.0f;
+		if (Rig.In.bNewCheck)
+		{
+			CheckLeft = std::fmax(CheckLeft + 0.05f, 0.0f);
+			float Seconds = 0.0f;
+			float Closing = 0.0f;
+			if (Player.Speed > 12.0f && VDS::PredictImpact(Player.Body(), Other.Body(), VDS::ImpactAheadSeconds, Seconds, Closing))
+			{
+				Rig.In.SecondsToImpact = Seconds;
+				Rig.In.ClosingMps = Closing;
+			}
+		}
+		Rig.Step();
+		Lowest = std::fmin(Lowest, Rig.Out.LoopGain);
+		for (int i = 0; i < Fine; ++i)
+		{
+			const float Dt = 1.0f / (Fps * Fine);
+			const float Time = (static_cast<float>(Frame) + static_cast<float>(i) / Fine) / Fps;
+			Player.Step(Time, Dt);
+			Other.Step(Time, Dt);
+			float Closing = 0.0f;
+			const float Gap = GapBetween(Player, Other, Closing);
+			Nearest = std::fmin(Nearest, Gap);
+			if (Gap <= 0.0f)
+			{
+				if (Closing >= VDS::HushClosingMps && Player.Speed > 12.0f)
+				{
+					++Tally.Hits;
+					Tally.Ready += Near(Rig.Out.LoopGain, 0.3f) ? 1 : 0;
+				}
+				return;
+			}
+		}
+	}
+	const bool bHushed = Lowest < 1.0f;
+	if (Nearest >= 1.5f && Nearest < 4.0f)
+	{
+		++Tally.Wide;
+		Tally.WideHushed += bHushed ? 1 : 0;
+	}
+	else if (Nearest >= 0.3f && Nearest < 1.5f)
+	{
+		++Tally.Close;
+		Tally.CloseHushed += bHushed ? 1 : 0;
+	}
+}
+
+/** The player's car against others, met in every way the road offers, some thousands of times. */
+void TestMeetings()
+{
+	unsigned State = 7;
+	auto Roll = [&State](float Low, float High)
+	{
+		State = State * 1664525u + 1013904223u;
+		return Low + (High - Low) * static_cast<float>(State >> 16) / 65535.0f;
+	};
+	constexpr float Pi = 3.1415927f;
+	constexpr float Lane = 3.6f;
+	// Any car holding its lane is never quite straight.
+	auto Hold = [&Roll](SimCar& Car, float Degrees)
+	{
+		Car.Wander = Roll(0.0f, Degrees) * Pi / 180.0f;
+		Car.WanderPeriod = Roll(1.0f, 3.0f);
+		Car.WanderPhase = Roll(0.0f, 2.0f * Pi);
+	};
+	const float Rates[3] = { 20.0f, 60.0f, 144.0f };
+	const char* const Names[] = { "Crossing", "Crossing, the other brakes", "Oncoming, next lane", "Oncoming, one changes lane", "Oncoming, head on",
+		"Slower car ahead", "Braking car ahead", "Overtaking", "Wall at an angle (as a body, not by the game's own sweep)" };
+	constexpr int Kinds = 9;
+	MeetingTally All;
+	MeetingTally Each[Kinds];
+	for (int Kind = 0; Kind < Kinds; ++Kind)
+	{
+		for (int Run = 0; Run < 3000; ++Run)
+		{
+			SimCar Player;
+			SimCar Other;
+			Player.Speed = Roll(14.0f, 45.0f);
+			Other.Speed = Roll(8.0f, 35.0f);
+			if (Roll(0.0f, 1.0f) < 0.25f)
+			{
+				Other.HalfLength = 6.0f;
+				Other.HalfWidth = 1.25f;
+			}
+			Hold(Player, 1.0f);
+			Hold(Other, 1.0f);
+			const float MeetAt = Roll(2.0f, 3.0f);
+			if (Kind <= 1)
+			{
+				// Each as far from the junction as it goes by then, and the other sooner or later by up to its length and 5 m.
+				const float Angle = (Roll(0.0f, 1.0f) < 0.5f ? 1.0f : -1.0f) * Roll(60.0f, 120.0f) * Pi / 180.0f;
+				const float Early = Roll(-1.0f, 1.0f) * (Other.HalfLength + 2.0f * Player.HalfLength + 5.0f);
+				Player.X = -Player.Speed * MeetAt;
+				Other.Heading = Angle;
+				Other.X = -(Other.Speed * MeetAt + Early) * std::cos(Angle);
+				Other.Y = -(Other.Speed * MeetAt + Early) * std::sin(Angle);
+				if (Kind == 1)
+				{
+					Other.Brake = Roll(2.0f, 8.0f);
+					Other.BrakeAt = MeetAt - Roll(0.0f, 1.5f);
+				}
+			}
+			else if (Kind <= 4)
+			{
+				Other.Heading = Pi;
+				Other.X = (Player.Speed + Other.Speed) * MeetAt;
+				Other.Y = Kind == 4 ? Roll(-1.8f, 1.8f) : Lane;
+				if (Kind == 2)
+				{
+					Hold(Player, 2.5f);
+					Hold(Other, 2.5f);
+				}
+				else if (Kind == 3)
+				{
+					// Out of the way, into the next lane over, or across.
+					SimCar& Mover = Roll(0.0f, 1.0f) < 0.5f ? Player : Other;
+					const float From = Lane * std::floor(Roll(0.0f, 3.0f));
+					Other.Y = From;
+					const float To = Roll(0.0f, 1.0f) < 0.5f ? 1.0f : -1.0f;
+					Mover.Shift = Lane * To;
+					Mover.ShiftFor = Roll(1.5f, 3.5f);
+					Mover.ShiftAt = MeetAt - Roll(0.0f, 3.5f);
+				}
+			}
+			else if (Kind <= 7)
+			{
+				Other.Speed = Player.Speed - Roll(13.0f, 30.0f);
+				Other.Speed = std::fmax(Other.Speed, 0.0f);
+				Other.Y = Roll(-1.5f, 1.5f);
+				Other.X = (Player.Speed - Other.Speed) * MeetAt + Player.HalfLength + Other.HalfLength;
+				if (Kind == 6)
+				{
+					Other.Speed = Player.Speed;
+					Other.X = Roll(18.0f, 45.0f);
+					Other.Brake = Roll(5.0f, 9.0f);
+				}
+				else if (Kind == 7)
+				{
+					Other.Y = Roll(-0.5f, 0.5f);
+					Player.Shift = Lane * (Roll(0.0f, 1.0f) < 0.5f ? 1.0f : -1.0f);
+					Player.ShiftFor = Roll(1.5f, 3.0f);
+					Player.ShiftAt = MeetAt - Player.ShiftFor * Roll(0.5f, 1.2f);
+				}
+			}
+			else
+			{
+				// From square on down to 30 degrees, and some end short of the car's path.
+				Other.Speed = 0.0f;
+				Other.Wander = 0.0f;
+				Other.HalfLength = 5.0f;
+				Other.HalfWidth = 0.2f;
+				Other.Heading = Roll(30.0f, 150.0f) * Pi / 180.0f;
+				Other.X = Player.Speed * MeetAt;
+				Other.Y = Roll(-9.0f, 9.0f);
+			}
+			// Off to one side by as much as it will swing to the other, so that it keeps to its lane.
+			for (SimCar* Car : { &Player, &Other })
+			{
+				Car->Course = Car->Heading;
+				Car->Heading += Car->Wander * std::sin(Car->WanderPhase);
+			}
+			Meet(Player, Other, Rates[Run % 3], Roll(0.0f, 0.05f), Each[Kind]);
+		}
+	}
+	std::printf("Meetings:\n");
+	for (int Kind = 0; Kind < Kinds; ++Kind)
+	{
+		Each[Kind].Print(Names[Kind]);
+		All.Add(Each[Kind]);
+	}
+	All.Print("All");
+
+	bool bReady = true;
+	bool bQuiet = true;
+	for (const MeetingTally& Tally : Each)
+	{
+		// Clipping the car being overtaken is settled too late for more.
+		bReady = bReady && (Tally.Hits == 0 || MeetingTally::Share(Tally.Ready, Tally.Hits) >= (&Tally == &Each[7] ? 80.0f : 90.0f));
+		bQuiet = bQuiet && MeetingTally::Share(Tally.WideHushed, Tally.Wide) < 2.0f && MeetingTally::Share(Tally.CloseHushed, Tally.Close) < 5.0f;
+	}
+	Check(All.Hits > 10000 && All.Wide > 4000 && All.Close > 3000, "The meetings are of every outcome");
+	Check(MeetingTally::Share(All.Ready, All.Hits) >= 95.0f, "The hush is fully down in 95% of hits");
+	Check(bReady, "and in 90% of every kind but overtaking, which has 80%");
+	Check(bQuiet, "Under 2% of misses by 1.5 m and under 5% of closer ones hush, of every kind");
+}
+
+/** One prediction of two cars, each given as it is now. */
+bool Predict(const SimCar& A, const SimCar& B, float& OutSeconds, float& OutClosingMps, float Height = 0.0f)
+{
+	VDS::ImpactBody Other = B.Body();
+	Other.Centre.z = Height;
+	return VDS::PredictImpact(A.Body(), Other, VDS::ImpactAheadSeconds, OutSeconds, OutClosingMps);
+}
+
+void TestPrediction()
+{
+	float Seconds = 0.0f;
+	float Closing = 0.0f;
+	SimCar Car;
+	Car.Speed = 20.0f;
+	SimCar Crossing;
+	Crossing.Heading = Crossing.Course = 1.5707963f;
+	Crossing.Speed = 15.0f;
+	Crossing.X = 2.3f + 10.0f + 0.95f;
+	Crossing.Y = -7.5f;
+	Check(Predict(Car, Crossing, Seconds, Closing) && Near(Seconds, 0.505f, 0.002f) && Near(Closing, 20.0f, 0.01f),
+		"A car that will be in the way by then is met, side on");
+	Crossing.Y = 0.0f;
+	Check(!Predict(Car, Crossing, Seconds, Closing), "One in the way now, and gone by then, is not");
+	Crossing.X = 1.0f;
+	Crossing.Y = -2.3f - 0.95f - 6.0f;
+	Check(!Predict(Car, Crossing, Seconds, Closing), "One that the car is past by then is not");
+	Car.Speed = 13.0f;
+	Crossing.X = 6.5f;
+	Crossing.Speed = 15.0f;
+	Check(Predict(Car, Crossing, Seconds, Closing) && Near(Closing, 15.0f, 0.01f), "One that strikes the car's side closes at its own speed");
+
+	SimCar Ahead;
+	Ahead.X = 12.0f;
+	Ahead.Speed = 0.0f;
+	Car.Speed = 20.0f;
+	Check(Predict(Car, Ahead, Seconds, Closing) && !Predict(Car, Ahead, Seconds, Closing, 3.0f), "One overhead is not met");
+	Ahead.X = 20.0f;
+	Check(!Predict(Car, Ahead, Seconds, Closing), "One more than 0.75 s off is not");
+	Ahead.X = 16.0f;
+	Ahead.Y = 1.7f;
+	Check(!Predict(Car, Ahead, Seconds, Closing), "A graze far off is not counted yet");
+	Ahead.X = 6.0f;
+	Check(Predict(Car, Ahead, Seconds, Closing), "but it is from near by");
+	Ahead.X = 16.0f;
+	Ahead.Y = 0.9f;
+	const bool bStraight = Predict(Car, Ahead, Seconds, Closing);
+	Car.YawRate = -0.45f;
+	Check(bStraight && !Predict(Car, Ahead, Seconds, Closing), "A car turning away from it does not meet it");
+	Car.YawRate = NAN;
+	Predict(Car, Ahead, Seconds, Closing);
+	Car.Speed = NAN;
+	Check(!Predict(Car, Ahead, Seconds, Closing), "Nonsense is met by nothing");
 }
 
 int main()
@@ -794,6 +1322,11 @@ int main()
 	TestVoiceClasses();
 	TestAftermath();
 	TestWreckCurves();
+	TestMusic(20.0f, "20 fps");
+	TestMusic(60.0f, "60 fps");
+	TestMusic(144.0f, "144 fps");
+	TestPrediction();
+	TestMeetings();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

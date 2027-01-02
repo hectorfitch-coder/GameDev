@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
 #include "VDSWorldLook.h"
+#include "VDSColourStyle.h"
 #include "VDSCrashFXSubsystem.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
@@ -106,6 +107,7 @@ namespace
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSHDRISky.GetValueOnGameThread()));
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSSkyBrightness.GetValueOnGameThread()));
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSColourGrade.GetValueOnGameThread()));
+		Hash = HashCombine(Hash, VDSColourStyle::SettingsHash());
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSGroundLight.GetValueOnGameThread()));
 		Hash = HashCombine(Hash, GetTypeHash(DoesLumenLight()));
 		Hash = HashCombine(Hash, GetTypeHash(QualityOf(TEXT("sg.ShadowQuality"))));
@@ -140,6 +142,12 @@ namespace
 
 	FSkyChoice ChooseSky(EVDSTimeOfDay Time, EVDSWeatherCondition Weather)
 	{
+		if (const TOptional<FVDSColourStyle> Style = VDSColourStyle::Get(Time, Weather))
+		{
+			const TCHAR* Sky = Style->Skies[0];
+			if (Style->Skies[1] && !FPackageName::DoesPackageExist(FString(TEXT("/Game/Skies/")) + Sky)) Sky = Style->Skies[1];
+			return { Sky, Style->SkyLuminance, Style->SkyTint };
+		}
 		const bool bClear = Weather == EVDSWeatherCondition::Clear;
 		switch (Time)
 		{
@@ -360,6 +368,12 @@ void UVDSWorldLook::ApplyPicture(FPostProcessSettings& Settings) const
 		case EVDSTimeOfDay::Midnight:
 			WhiteTemp = 6200.0f; Contrast.W = 1.04; Saturation.W = 0.95; ShadowGain = FVector4(0.92, 0.98, 1.10, 1.0);
 			break;
+		}
+		if (const TOptional<FVDSColourStyle> Style = VDSColourStyle::Get(Time, Weather))
+		{
+			WhiteTemp = Style->WhiteTemp; Saturation.W = Style->Saturation; Contrast.W = Style->Contrast;
+			ShadowGain = FVector4(Style->ShadowGain.R, Style->ShadowGain.G, Style->ShadowGain.B, 1.0);
+			HighlightGain = FVector4(Style->HighlightGain.R, Style->HighlightGain.G, Style->HighlightGain.B, 1.0);
 		}
 		if (Weather != EVDSWeatherCondition::Clear)
 		{

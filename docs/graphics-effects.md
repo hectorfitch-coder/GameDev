@@ -21,6 +21,15 @@ moves every effect except the four with a row of their own.
 **Puddle mirror is off by default.** It draws the scene a second time in rain. Without it, puddles use the engine's own
 reflections.
 
+**Colours** has two choices. Vibrant, the default, shows Heatwave at noon and Afterglow at golden hour in clear weather.
+Natural shows both as they were before. Every value is in `VDSColourStyle.cpp`. `vds.StyleTry "Saturation=1.1 SunPitch=-8"`
+tries others in the running game. Afterglow's own sky is the CC0 `belfast_sunset_puresky`. Without it, the golden hour sky is
+tinted instead. Parked on the laptop, Vibrant took 1.3% longer a frame than Natural at golden hour, and about the same at noon.
+
+**Crash effects** chooses how smoke, fire, sparks and impacts are drawn: Realistic (default), Marker, Spray Paint, or Chalk
+and Tape (`vds.CrashStyle` 0 to 3). It needs `M_VDS_Drawn`, from `tools/assets/crash_fx/build_drawn_material.py`. The shapes
+are in `Core/DrawnEffects.cpp`. Costs are in the changelog.
+
 `vds.GroundLight` (0 to 4) adds the light that the sunlit ground sends up into the shade, where Lumen is off. It is 0 by
 default, because it hasn't been compiled or seen in the game yet.
 

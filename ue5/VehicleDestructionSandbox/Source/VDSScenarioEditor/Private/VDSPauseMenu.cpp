@@ -2,6 +2,7 @@
 
 #include "VDSPauseMenu.h"
 #include "VDSChallengeSubsystem.h"
+#include "VDSColourStyle.h"
 #include "VDSDLSSStatus.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxPlayerController.h"
@@ -39,9 +40,9 @@ namespace
 
 	const TCHAR* const VehicleNames[] = { TEXT("Car"), TEXT("SUV"), TEXT("Van"), TEXT("Bus"), TEXT("Lorry"), TEXT("Destructible SUV") };
 	const TCHAR* const WeatherNames[] = { TEXT("Clear"), TEXT("Overcast"), TEXT("Rain"), TEXT("Fog") };
-	const TCHAR* const TimeNames[] = { TEXT("Noon"), TEXT("Golden hour"), TEXT("Dusk"), TEXT("Midnight") };
 	const TCHAR* const CameraNames[] = { TEXT("First person"), TEXT("Third person"), TEXT("Exterior orbit") };
 	const TCHAR* const PeopleNames[] = { TEXT("Pavements and bridges"), TEXT("Also hard shoulders"), TEXT("Also crossing the road") };
+	const TCHAR* const CrashStyleNames[] = { TEXT("Realistic"), TEXT("Marker"), TEXT("Spray Paint"), TEXT("Chalk and Tape") };
 	const TCHAR* const QualityNames[] = { TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic"), TEXT("Cinematic") };
 
 	// Spelled out here: packaged builds drop the enums' display names.
@@ -482,7 +483,7 @@ void SVDSPauseMenu::BuildSetupRows()
 		});
 
 	AddSelector(TEXT("Time of day"), TEXT(""),
-		[WeakArena]() { return FString(TimeNames[FMath::Clamp(static_cast<int32>(WeakArena->ActiveTimeOfDay), 0, 3)]); },
+		[WeakArena]() { return FString(VDSColourStyle::TimeName(WeakArena->ActiveTimeOfDay, WeakArena->ActiveWeather)); },
 		[WeakArena](int32 Direction)
 		{
 			WeakArena->ApplyTimeOfDay(static_cast<EVDSTimeOfDay>(Wrap(static_cast<int32>(WeakArena->ActiveTimeOfDay) + Direction, 4)));
@@ -667,6 +668,8 @@ void SVDSPauseMenu::BuildGraphicsRows()
 		Settings->MotionBlur = CVarFloat(TEXT("vds.MotionBlur"), 0.35f);
 		Settings->ColourGrade = CVarFloat(TEXT("vds.ColourGrade"), 1.0f);
 		Settings->bPhotographedSky = CVarInt(TEXT("vds.HDRISky"), 1) != 0;
+		Settings->bVibrantColours = CVarInt(TEXT("vds.Style"), 1) != 0;
+		Settings->CrashStyle = CVarInt(TEXT("vds.CrashStyle"), 0);
 		Settings->PuddleMirror = CVarInt(TEXT("vds.PlanarReflections"), 0);
 		Settings->bLookChosen = true;
 		VDSGraphics::Save();
@@ -690,6 +693,20 @@ void SVDSPauseMenu::BuildGraphicsRows()
 				}
 			});
 	};
+	AddSelector(TEXT("Colours"), TEXT("Vibrant: Heatwave at noon and Afterglow at golden hour. Traffic is repainted at the next restart"),
+		[]() { return FString(CVarInt(TEXT("vds.Style"), 1) != 0 ? TEXT("Vibrant") : TEXT("Natural")); },
+		[SaveLook](int32)
+		{
+			SetCVarInt(TEXT("vds.Style"), CVarInt(TEXT("vds.Style"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+	AddSelector(TEXT("Crash effects"), TEXT("Changes at once; how smoke, fire, sparks and impacts are drawn"),
+		[]() { return FString(CrashStyleNames[FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3)]); },
+		[SaveLook](int32 Direction)
+		{
+			SetCVarInt(TEXT("vds.CrashStyle"), Wrap(FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3) + Direction, 4));
+			SaveLook();
+		});
 	AddStrength(TEXT("Motion blur"), TEXT("Changes at once; needs Post-processing at Medium or higher"), TEXT("vds.MotionBlur"), 0.2f, 0.35f, 0.6f);
 	AddStrength(TEXT("Colour grade"), TEXT("Changes at once; a tint for each time of day and weather"), TEXT("vds.ColourGrade"), 0.35f, 0.7f, 1.0f);
 	AddSelector(TEXT("Sky"), TEXT("Changes at once; a computed sky has clouds from Effects at Medium"),

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
 #include "VDSSpeedTest.h"
+#include "VDSCrashProp.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxGameMode.h"
@@ -100,6 +101,10 @@ namespace
 		{ TEXT("Rain, effects High"),                 TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 2; sg.PostProcessQuality 2; sg.ShadowQuality 2; r.VolumetricFog 1; r.VolumetricFog.GridPixelSize 16; r.VolumetricFog.GridSizeZ 64"), false, true },
 		{ TEXT("Rain, effects Medium"),               TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 1; sg.PostProcessQuality 1; sg.ShadowQuality 1; r.VolumetricFog 0"), false, true },
 		{ TEXT("Rain, effects Low"),                  TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 0; sg.PostProcessQuality 0; sg.ShadowQuality 0; r.VolumetricFog 0"), false, true },
+		// Last, so that the rows above keep their numbers. Compare with the new look at the same time of day.
+		// The traffic keeps the paint it was given: for a picture of that too, start the game with vds.Style 0.
+		{ TEXT("Natural colours, golden hour"),       TEXT("vds.ForceTime 1; vds.ForceWeather 0; vds.Style 0"), false, true },
+		{ TEXT("Natural colours, noon"),              TEXT("vds.ForceTime 0; vds.ForceWeather 0; vds.Style 0"), false, true },
 	};
 
 	constexpr double SettleSeconds = 2.5;
@@ -110,6 +115,32 @@ namespace
 	constexpr int32 MinSamples = 20;       // for slow PCs, where five seconds hold few frames
 	constexpr int32 MinSettleFrames = 15;
 	constexpr float CrashSpeedCmS = 3300.0f; // 119 km/h
+
+	constexpr float SideCrashSpeedCmS = 1900.0f; // 68 km/h, hard enough for a number
+
+	/** -VDSSpeedTestStyles=0,1,0 repeats the crash once for each vds.CrashStyle. With -VDSSpeedTestShot it takes pictures of each.
+	 * -VDSSpeedTestView=driver sees it from the driver's seat, fire does too and sets the engine alight at the hit, and side
+	 * slides the car into the others door first. */
+	struct FStyleCrashes
+	{
+		TArray<int32> Styles;
+		bool bDriver = false;
+		bool bFire = false;
+		bool bSide = false;
+		FVector Way = FVector::ForwardVector;
+		int32 Index = 0;
+		int32 DamagedBefore = 0;
+		int32 Shots = 0;
+		double HitAt = 0.0;
+		float WorstFrameMs = 0.0f;
+		float WorstGameMs = 0.0f;
+	};
+	FStyleCrashes StyleCrashes;
+
+	void SetCrashStyle(int32 Style)
+	{
+		if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.CrashStyle"))) CVar->Set(Style, ECVF_SetByConsole);
+	}
 
 	float Percentile(TArray<float> Values, float Share)
 	{
@@ -207,6 +238,19 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 		Announce(TEXT("Crash into the 30 cars"));
 		SetCVars(NoFrameGeneration);
 		SetCVars(TEXT("VDS.FXAuto 0")); // or a slow PC would draw fewer effects, and two crashes could not be compared
+		FString StyleList;
+		if (StyleCrashes.Styles.Num() == 0 && FParse::Value(FCommandLine::Get(), TEXT("VDSSpeedTestStyles="), StyleList, false))
+		{
+			TArray<FString> Parts;
+			StyleList.ParseIntoArray(Parts, TEXT(","));
+			for (const FString& Part : Parts) StyleCrashes.Styles.Add(FCString::Atoi(*Part));
+			FString Seen;
+			FParse::Value(FCommandLine::Get(), TEXT("VDSSpeedTestView="), Seen);
+			StyleCrashes.bFire = Seen == TEXT("fire");
+			StyleCrashes.bSide = Seen == TEXT("side");
+			StyleCrashes.bDriver = StyleCrashes.bFire || StyleCrashes.bSide || Seen == TEXT("driver");
+		}
+		if (StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index)) SetCrashStyle(StyleCrashes.Styles[StyleCrashes.Index]);
 		BuildScene(Player);
 		Step = EStep::CrashSettle;
 		return;
@@ -421,8 +465,22 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			Player->SetIgnoreLookInput(true);
 			if (AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn()))
 			{
-				Car->SetCameraMode(EVDSCameraMode::ThirdPerson); // whatever view this player prefers
+				Car->SetCameraMode(StyleCrashes.bDriver ? EVDSCameraMode::FirstPerson : EVDSCameraMode::ThirdPerson); // whatever view this player prefers
+				StyleCrashes.Way = Car->GetActorForwardVector();
+				if (StyleCrashes.bSide)
+				{
+					// Nothing between the car, which is wider this way, and the queue.
+					for (TActorIterator<AVDSCrashProp> Prop(GetWorld()); Prop; ++Prop) Prop->Destroy();
+					Car->SetActorRotation(Car->GetActorRotation() + FRotator(0.0, 90.0, 0.0), ETeleportType::TeleportPhysics);
+					Car->FirstPersonCamera->SetRelativeRotation(FRotator(0.0, -60.0, 0.0)); // towards the side that is hit
+				}
 			}
+			const UVDSScoringSubsystem* Before = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
+			StyleCrashes.DamagedBefore = Before ? Before->GetDamageTelemetry().VehiclesDamaged : 0;
+			StyleCrashes.HitAt = 0.0;
+			StyleCrashes.Shots = 0;
+			StyleCrashes.WorstFrameMs = StyleCrashes.WorstGameMs = 0.0f;
+			Samples.Reset();
 			Step = EStep::Crash;
 			StepStarted = Now;
 		}
@@ -433,19 +491,85 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		Samples.Add(Sample);
 		LogTextureChanges(Elapsed, FrameMs);
 		const UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
-		const int32 Damaged = Scoring ? Scoring->GetDamageTelemetry().VehiclesDamaged : 0;
+		const int32 Damaged = Scoring ? Scoring->GetDamageTelemetry().VehiclesDamaged - StyleCrashes.DamagedBefore : 0;
 		AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn());
-		if (Car && Damaged == 0 && Elapsed < 4.0)
+		static const bool bPictures = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestShot"));
+		const bool bStyles = StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index);
+		if (bStyles && Damaged > 0)
+		{
+			if (StyleCrashes.HitAt <= 0.0)
+			{
+				StyleCrashes.HitAt = Now;
+				if (Car && StyleCrashes.bFire) Car->bEngineOnFire = true;
+			}
+			const double Since = Now - StyleCrashes.HitAt;
+			if (Since < 1.0)
+			{
+				StyleCrashes.WorstFrameMs = FMath::Max(StyleCrashes.WorstFrameMs, FrameMs);
+				StyleCrashes.WorstGameMs = FMath::Max(StyleCrashes.WorstGameMs, Sample.GameMs);
+			}
+			const bool bLast = StyleCrashes.Index == StyleCrashes.Styles.Num() - 1;
+			static constexpr double Times[] = { 0.03, 1.0, 5.0, 12.0, 14.0 };
+			static const TCHAR* const ShotNames[] = { TEXT("hit"), TEXT("1s"), TEXT("5s"), TEXT("12s"), TEXT("back-to-0") };
+			// From 4 s it looks down at the wrecks, to show what is on the ground round them.
+			if (Car && Since >= 4.0 && !CloseCamera.IsValid() && bPictures && !StyleCrashes.bDriver)
+			{
+				const FVector Target = Car->GetActorLocation();
+				const FVector Eye = Target - Car->GetActorForwardVector().GetSafeNormal2D() * 750.0 + FVector(0.0, 0.0, 650.0);
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				CloseCamera = GetWorld()->SpawnActor<ACameraActor>(Eye, (Target - Eye).Rotation(), Params);
+				if (CloseCamera.IsValid())
+				{
+					CloseCamera->GetCameraComponent()->bConstrainAspectRatio = false;
+					Player->SetViewTarget(CloseCamera.Get());
+				}
+			}
+			if (bLast && bPictures && Since >= 12.5 && Since < 13.0) SetCrashStyle(0);
+			if (StyleCrashes.Shots < (bLast ? 5 : 3) && Since >= Times[StyleCrashes.Shots])
+			{
+				TakeShot(FString::Printf(TEXT("Crash%d-Style%d-%s"), StyleCrashes.Index, StyleCrashes.Styles[StyleCrashes.Index], ShotNames[StyleCrashes.Shots]));
+				++StyleCrashes.Shots;
+			}
+		}
+		if (Car && Damaged == 0 && Elapsed < (StyleCrashes.bSide ? 9.0 : 4.0))
 		{
 			// Held at one speed until the first hit, so that every PC measures the same crash.
-			FVector Velocity = Car->GetActorForwardVector() * CrashSpeedCmS;
+			FVector Velocity = StyleCrashes.bSide ? StyleCrashes.Way * SideCrashSpeedCmS : Car->GetActorForwardVector() * CrashSpeedCmS;
 			Velocity.Z = Car->ChassisBox->GetPhysicsLinearVelocity().Z;
 			Car->ChassisBox->SetPhysicsLinearVelocity(Velocity);
+			if (StyleCrashes.bSide)
+			{
+				// Held upright, or its tyres tip it over.
+				Car->SetActorRotation(FRotator(0.0, StyleCrashes.Way.Rotation().Yaw + 90.0, 0.0), ETeleportType::TeleportPhysics);
+				Car->ChassisBox->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+			}
 		}
-		if (Elapsed > CrashSeconds && Samples.Num() >= MinSamples)
+		if (Elapsed > CrashSeconds + (bStyles && bPictures && !StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index + 1) ? 8.0 : 0.0) && Samples.Num() >= MinSamples)
 		{
-			AddResult(TEXT("Crash into the 30 cars"));
+			AddResult(bStyles ? *FString::Printf(TEXT("Crash, style %d"), StyleCrashes.Styles[StyleCrashes.Index]) : TEXT("Crash into the 30 cars"));
 			Lines.Add(FString::Printf(TEXT("Vehicles damaged in the crash: %d"), Damaged));
+			if (bStyles)
+			{
+				Lines.Add(FString::Printf(TEXT("Longest in the second after the hit: frame %.1f ms, game thread %.1f ms"), StyleCrashes.WorstFrameMs, StyleCrashes.WorstGameMs));
+				UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] %s (damaged %d)"), *Lines.Last(), Damaged);
+				for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
+				{
+					if (!Car || *It == Car || (!It->bYieldedToPhysics && !StyleCrashes.bSide)) continue;
+					UE_LOG(LogTemp, Log, TEXT("[VDSSpeedTest] %s: %.0f m from the player, %.0f cm/s"), *It->GetName(), It->GetDistanceTo(Car) * 0.01f, It->GetVelocity().Size());
+				}
+				if (StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index + 1))
+				{
+					SetCrashStyle(StyleCrashes.Styles[++StyleCrashes.Index]);
+					SetCloseView(*Player, false);
+					BuildScene(*Player);
+					Samples.Reset();
+					Step = EStep::CrashSettle;
+					StepStarted = Now;
+					StepFrames = 0;
+					break;
+				}
+			}
 			RestoreCVars();
 			WriteReport(true);
 			TakeShot(TEXT("Crash"));

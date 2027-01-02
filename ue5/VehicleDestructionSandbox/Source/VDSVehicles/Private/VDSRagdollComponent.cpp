@@ -1,6 +1,8 @@
 #include "VDSRagdollComponent.h"
+#include "VDSCrashFXSubsystem.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSInjurySubsystem.h"
+#include "VDSMusicSubsystem.h"
 #include "VDSSeveredLimb.h"
 #include "Components/BoxComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -199,6 +201,10 @@ bool UVDSRagdollComponent::ActivateRagdoll()
 	State = EState::Active;
 	ActiveSeconds = 0.0f;
 	StillSeconds = 0.0f;
+	ContactCount = 0;
+	TwitchSeconds = 0.0f;
+	bTwitchDecided = false;
+	bAtRest = false;
 
 	// A frozen person's lost limbs are lost again on the new bodies.
 	for (int32 i = 0; i < static_cast<int32>(VDS::LimbCut::Count); ++i)
@@ -301,12 +307,23 @@ void UVDSRagdollComponent::Freeze()
 		return;
 	}
 	State = EState::Frozen;
+	TwitchSeconds = 0.0f;
+	ContactCount = 0;
+	bAtRest = false;
 	// Stop bone updates first, or the body snaps back to its standing pose.
 	Body->bNoSkeletonUpdate = true;
 	Body->SetComponentTickEnabled(false);
 	Body->SetAllBodiesSimulatePhysics(false);
 	Body->SetSimulatePhysics(false);
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+}
+
+void UVDSRagdollComponent::EndRest()
+{
+	if (IsResting())
+	{
+		Freeze();
+	}
 }
 
 void UVDSRagdollComponent::Strike(AVDSDestructibleVehicle* Vehicle, const FVector& Point, const FVector& Normal, const FVector& VehicleVelocity, float ClosingMps)
@@ -319,6 +336,7 @@ void UVDSRagdollComponent::Strike(AVDSDestructibleVehicle* Vehicle, const FVecto
 	// The normal pointing towards the person's right means the vehicle is on their left.
 	Input.bFromLeft = FVector::DotProduct(Normal, GetOwner()->GetActorRightVector()) > 0.0;
 
+	EndRest();
 	const float FeetZ = static_cast<float>(GetCentre().Z) - 90.0f;
 	const bool bWasStanding = State == EState::Standing;
 	LastStrikeTime = GetWorld()->GetTimeSeconds();
@@ -333,36 +351,63 @@ void UVDSRagdollComponent::Strike(AVDSDestructibleVehicle* Vehicle, const FVecto
 		// The closing speed is passed on in full; sliding along the bodywork only by friction (pedestrian on car, about 0.2).
 		const FVector NormalVelocity = Normal * (ClosingMps * 100.0f);
 		const FVector Launch = NormalVelocity + (VehicleVelocity - NormalVelocity) * 0.2f;
+		// A blow off the middle also turns the whole body, either way.
+		const float Turn = (FMath::RandBool() ? 2.5f : -2.5f) * FMath::Clamp(ClosingMps / 20.0f, 0.0f, 1.0f) * FMath::FRandRange(0.4f, 1.0f);
+		const FVector Centre = GetCentre();
 		for (FBodyInstance* BodyInst : Body->Bodies)
 		{
 			if (!BodyInst || !BodyInst->IsValidBodyInstance())
 			{
 				continue;
 			}
+			const FVector At = BodyInst->GetUnrealWorldTransform().GetLocation();
 			float Take = 1.0f;
 			if (!Input.bFlatFront && bWasStanding)
 			{
-				const float Height = static_cast<float>(BodyInst->GetUnrealWorldTransform().GetLocation().Z) - FeetZ;
+				const float Height = static_cast<float>(At.Z) - FeetZ;
 				Take = FMath::Lerp(1.0f, 0.25f, FMath::Clamp((Height - EdgeCm) / FMath::Max(1.0f, 170.0f - EdgeCm), 0.0f, 1.0f));
 			}
 			FVector Velocity = Launch * Take;
 			Velocity.Z += ClosingMps * 100.0f * 0.1f * Take;
+			Velocity += FVector::CrossProduct(FVector(0.0f, 0.0f, Turn), At - Centre);
 			BodyInst->SetLinearVelocity(Velocity, false);
 		}
 		RecordBodyVelocities();
 	}
 
 	const VDS::StrikeResult Result = VDS::MakeVehicleStrike(Input);
+	// What this strike alone does, which decides whether it draws blood.
+	VDS::InjuryModel ThisStrike;
+	ThisStrike.Reset(Profile);
 	for (int32 i = 0; i < Result.Count; ++i)
 	{
 		Injuries.ApplyImpact(Result.Impacts[i]);
+		ThisStrike.ApplyImpact(Result.Impacts[i]);
 	}
 	ApplyInjuryChanges();
+
+	UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>();
+	if (FX && LastStrikeTime - LastHitSoundTime >= 0.25)
+	{
+		LastHitSoundTime = LastStrikeTime;
+		FX->PlayBodyHit(Point, ClosingMps);
+	}
+	// A person is not something the chassis hits, so the music hears of it from here.
+	UVDSMusicSubsystem* Music = Vehicle && !Vehicle->bAIControlled ? GetWorld()->GetSubsystem<UVDSMusicSubsystem>() : nullptr;
+	if (Music)
+	{
+		Music->ReportPlayerHit(ClosingMps);
+	}
+	if (UVDSInjurySubsystem* Subsystem = ThisStrike.MaxAis() >= 2 ? GetInjurySubsystem() : nullptr)
+	{
+		Subsystem->BloodFromStrike(Vehicle, Point, Normal, VehicleVelocity, ClosingMps);
+	}
 }
 
 void UVDSRagdollComponent::StrikeByObject(const FVector& Point, const FVector& ImpulseNs, float ClosingMps, float ObjectMassKg, bool bKnockDown)
 {
 	LastStrikeTime = GetWorld()->GetTimeSeconds();
+	EndRest();
 
 	VDS::RegionImpact Impact;
 	Impact.Kind = VDS::ImpactKind::Hard;
@@ -407,6 +452,7 @@ void UVDSRagdollComponent::StrikeByObject(const FVector& Point, const FVector& I
 void UVDSRagdollComponent::Blast(const FVector& Direction, float SpeedMps)
 {
 	LastStrikeTime = GetWorld()->GetTimeSeconds();
+	EndRest();
 	if (ActivateRagdoll())
 	{
 		Body->SetAllPhysicsLinearVelocity(Direction * (SpeedMps * 100.0f), true);
@@ -425,7 +471,8 @@ void UVDSRagdollComponent::Blast(const FVector& Direction, float SpeedMps)
 
 void UVDSRagdollComponent::HandleBodyHit(UPrimitiveComponent* /*HitComponent*/, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
 {
-	if (State != EState::Active || !OtherComp || OtherActor == GetOwner())
+	// Nothing touches a frozen body, so nothing hurts one at rest through here either.
+	if (State != EState::Active || bAtRest || !OtherComp || OtherActor == GetOwner())
 	{
 		return;
 	}
@@ -464,6 +511,181 @@ void UVDSRagdollComponent::HandleBodyHit(UPrimitiveComponent* /*HitComponent*/, 
 	const uint8 Before = Injuries.Get(Region).Ais;
 	// Joints and bodies must not be changed inside the physics callback; Update does that.
 	bInjuryPending |= Injuries.ApplyImpact(Impact) > Before;
+
+	const bool bBlood = Injuries.MaxAis() >= 2 && UVDSInjurySubsystem::IsGoreEnabled();
+	if (DeltaV >= 4.0f || bBlood)
+	{
+		int32 Slot = ContactCount;
+		if (ContactCount < MaxContacts)
+		{
+			++ContactCount;
+		}
+		else
+		{
+			// The hardest few are kept.
+			Slot = 0;
+			for (int32 i = 1; i < MaxContacts; ++i)
+			{
+				Slot = Contacts[i].SpeedMps < Contacts[Slot].SpeedMps ? i : Slot;
+			}
+			if (Contacts[Slot].SpeedMps >= DeltaV)
+			{
+				return;
+			}
+		}
+		FContact& Contact = Contacts[Slot];
+		Contact.Point = Hit.ImpactPoint;
+		Contact.Normal = Hit.ImpactNormal;
+		Contact.Other = OtherComp;
+		Contact.SpeedMps = DeltaV;
+	}
+}
+
+void UVDSRagdollComponent::UseContacts()
+{
+	const int32 Count = ContactCount;
+	ContactCount = 0;
+	UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>();
+	UVDSInjurySubsystem* Subsystem = GetInjurySubsystem();
+	if (!FX || !Subsystem)
+	{
+		return;
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	const bool bBlood = Injuries.MaxAis() >= 2 && UVDSInjurySubsystem::IsGoreEnabled();
+	const FVector Centre = GetCentre();
+	for (int32 i = 0; i < Count; ++i)
+	{
+		const FContact& Contact = Contacts[i];
+		if (Contact.SpeedMps >= 4.0f && Now - LastHitSoundTime >= 0.25)
+		{
+			LastHitSoundTime = Now;
+			FX->PlayBodyHit(Contact.Point, Contact.SpeedMps);
+		}
+		UPrimitiveComponent* Other = Contact.Other.Get();
+		if (!bBlood || !Other || Other->GetCollisionObjectType() == ECC_VDSPerson
+			|| Now - LastMarkTime < 0.12 || FVector::DistSquared(Contact.Point, LastMarkPos) < FMath::Square(25.0))
+		{
+			continue;
+		}
+		// Towards the body, whichever way the contact gave it.
+		const FVector Normal = FVector::DotProduct(Contact.Normal, Centre - Contact.Point) < 0.0 ? -Contact.Normal : Contact.Normal;
+		if (Other->ComponentHasTag(PersonHullTag))
+		{
+			AVDSDestructibleVehicle* Vehicle = Cast<AVDSDestructibleVehicle>(Other->GetOwner());
+			if (!Vehicle)
+			{
+				continue;
+			}
+			Subsystem->AddCarStain(Vehicle, Contact.Point, Normal, Vehicle->GetVelocity(), Contact.SpeedMps);
+		}
+		else if (FMath::Abs(Normal.Z) <= 0.7)
+		{
+			Subsystem->AddSurfaceSplat(Other, Contact.Point, Normal, Contact.SpeedMps);
+		}
+		else if (Contact.SpeedMps >= 3.0f)
+		{
+			FX->AddBloodMark(EVDSBloodMark::Splat, Contact.Point, Contact.Point, FMath::FRandRange(10.0f, 20.0f));
+			FX->SpawnBloodBurst(Contact.Point + Normal * 5.0f, Normal, FVector::ZeroVector, 0.15f);
+		}
+		else
+		{
+			continue;
+		}
+		LastMarkTime = Now;
+		LastMarkPos = Contact.Point;
+	}
+}
+
+void UVDSRagdollComponent::PulseStumps(float DeltaTime)
+{
+	UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>();
+	bool bLeft = false;
+	for (int32 i = 0; i < StumpCount; ++i)
+	{
+		FStump& Stump = Stumps[i];
+		if (Stump.PulsesLeft <= 0)
+		{
+			continue;
+		}
+		Stump.Wait -= DeltaTime;
+		if (Stump.Wait <= 0.0f && FX && Body)
+		{
+			const FTransform Bone = Body->GetBoneTransform(Stump.Bone);
+			FX->SpawnBloodBurst(Bone.TransformPosition(Stump.Offset), Bone.TransformVectorNoScale(Stump.Direction),
+				FVector::ZeroVector, 0.05f * Stump.PulsesLeft, 0.4f + 0.1f * Stump.PulsesLeft);
+			Stump.Wait = 0.75f;
+			--Stump.PulsesLeft;
+		}
+		bLeft |= Stump.PulsesLeft > 0;
+	}
+	if (!bLeft)
+	{
+		StumpCount = 0;
+	}
+}
+
+void UVDSRagdollComponent::UpdateTwitch(float DeltaTime)
+{
+	const VDS::Consciousness Status = Injuries.Status();
+	if ((Status != VDS::Consciousness::Hurt && Status != VDS::Consciousness::Unconscious) || !UVDSInjurySubsystem::IsGoreEnabled()
+		|| ProbeCount == 0)
+	{
+		TwitchSeconds = 0.0f;
+		return;
+	}
+	if (!bTwitchDecided)
+	{
+		// Once, when they have come to rest on the ground.
+		const FBodyInstance* Root = Body->GetBodyInstance(ProbeName[0]);
+		if (!Root || Body->GetBoneTransform(ProbeBone[0]).GetLocation().Z - GroundZ >= 45.0
+			|| Root->GetUnrealWorldVelocity().SizeSquared() >= FMath::Square(100.0))
+		{
+			return;
+		}
+		bTwitchDecided = true;
+		UVDSInjurySubsystem* Subsystem = GetInjurySubsystem();
+		if (!Subsystem || !Subsystem->TryStartTwitch(this))
+		{
+			return;
+		}
+		bTwitchWeak = Status == VDS::Consciousness::Unconscious;
+		TwitchSeconds = bTwitchWeak ? 3.0f : FMath::FRandRange(3.0f, 6.0f);
+		TwitchesLeft = bTwitchWeak ? FMath::RandRange(1, 2) : MAX_int32;
+		TwitchWait = FMath::FRandRange(0.5f, 0.9f);
+		return;
+	}
+	if (TwitchSeconds <= 0.0f)
+	{
+		return;
+	}
+	// Knocked out on the way: no more moving.
+	if (!bTwitchWeak && Status == VDS::Consciousness::Unconscious)
+	{
+		TwitchSeconds = 0.0f;
+		return;
+	}
+	TwitchSeconds -= DeltaTime;
+	TwitchWait -= DeltaTime;
+	if (TwitchWait > 0.0f || TwitchesLeft <= 0)
+	{
+		return;
+	}
+	TwitchWait = FMath::FRandRange(0.5f, 0.9f);
+	--TwitchesLeft;
+	static const FName Movable[] = { TEXT("thigh_l"), TEXT("thigh_r"), TEXT("calf_l"), TEXT("calf_r"),
+		TEXT("upperarm_l"), TEXT("upperarm_r"), TEXT("head") };
+	const int32 Parts = bTwitchWeak ? 1 : FMath::RandRange(1, 2);
+	for (int32 i = 0; i < Parts; ++i)
+	{
+		FBodyInstance* Part = Body->GetBodyInstance(Movable[FMath::RandRange(0, static_cast<int32>(UE_ARRAY_COUNT(Movable)) - 1)]);
+		if (Part && Part->IsValidBodyInstance())
+		{
+			const float Rate = bTwitchWeak ? FMath::FRandRange(0.4f, 0.7f) : FMath::FRandRange(0.8f, 1.6f);
+			Part->SetAngularVelocityInRadians(FMath::VRand() * Rate, true);
+			Part->WakeInstance();
+		}
+	}
 }
 
 void UVDSRagdollComponent::CheckWheels(const AVDSDestructibleVehicle& Vehicle, float DeltaTime)
@@ -528,6 +750,7 @@ void UVDSRagdollComponent::CheckWheels(const AVDSDestructibleVehicle& Vehicle, f
 	if (bCrushed)
 	{
 		// A frozen person being run over comes back to life as a ragdoll so the wheel can move them.
+		EndRest();
 		ActivateRagdoll();
 		ApplyInjuryChanges();
 	}
@@ -547,8 +770,8 @@ void UVDSRagdollComponent::ApplyInjuryChanges()
 	VDS::LimbCut Cut;
 	while (Injuries.ConsumeSever(Cut))
 	{
-		// With gore off the hit stays an open fracture.
-		if (UVDSInjurySubsystem::IsGoreEnabled() && State == EState::Active)
+		// Below full gore the hit stays an open fracture.
+		if (UVDSInjurySubsystem::CanSever() && State == EState::Active)
 		{
 			SeverLimb(Cut);
 		}
@@ -561,6 +784,7 @@ void UVDSRagdollComponent::ApplyInjuryChanges()
 		return;
 	}
 	// Blood on clothing where the injury has got worse.
+	const int32 MaxParts = UVDSInjurySubsystem::CanSever() ? 7 : 4;
 	int32 DecalCount = 0;
 	for (int32 r = 0; r < VDS::RegionCount; ++r)
 	{
@@ -570,13 +794,14 @@ void UVDSRagdollComponent::ApplyInjuryChanges()
 	{
 		const int32 Region = static_cast<int32>(ProbeRegion[i]);
 		const uint8 Ais = Injuries.Get(ProbeRegion[i]).Ais;
-		if (Ais < 2 || Ais <= DecalAis[Region] || (DecalAis[Region] == 0 && DecalCount >= 4))
+		if (Ais < 2 || Ais <= DecalAis[Region] || (DecalAis[Region] == 0 && DecalCount >= MaxParts))
 		{
 			continue;
 		}
 		const FVector Location = Body->GetBoneTransform(ProbeBone[i]).GetLocation();
 		const FRotator Rotation(FMath::FRandRange(-60.0f, 60.0f), FMath::FRandRange(-180.0f, 180.0f), FMath::FRandRange(-180.0f, 180.0f));
-		if (Subsystem->AddBloodDecal(Body, ProbeName[i], Location, Rotation, 5.0f + 3.0f * Ais))
+		// A round or a thrown splat, from the sheet's first two rows.
+		if (Subsystem->AddStain(Body, ProbeName[i], Location, Rotation, 8.0f + 4.0f * Ais, 14.0f, FMath::RandRange(0, 7)))
 		{
 			DecalCount += DecalAis[Region] == 0 ? 1 : 0;
 			DecalAis[Region] = Ais;
@@ -648,6 +873,7 @@ void UVDSRagdollComponent::SeverLimb(VDS::LimbCut Cut)
 	const FVector Velocity = CutBody->GetUnrealWorldVelocity();
 	const FName ParentBone = Body->GetParentBone(CutBone);
 	const FVector Spin(FMath::FRandRange(-360.0f, 360.0f), FMath::FRandRange(-360.0f, 360.0f), FMath::FRandRange(-360.0f, 360.0f));
+	const FVector Outwards = (CutLocation - Body->GetSocketLocation(ParentBone)).GetSafeNormal();
 
 	// The limb copies the pose, so it is made before the body's own bones are hidden.
 	AVDSSeveredLimb* Limb = AVDSSeveredLimb::Spawn(
@@ -668,13 +894,49 @@ void UVDSRagdollComponent::SeverLimb(VDS::LimbCut Cut)
 		if (Limb)
 		{
 			Subsystem->RegisterLimb(Limb);
+			Limb->StartBleeding(GroundZ);
 		}
 		Subsystem->AddBlood(FVector(CutLocation.X, CutLocation.Y, GroundZ), 30.0f);
+	}
+	if (UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>())
+	{
+		FX->SpawnBloodBurst(CutLocation, Outwards, Velocity, 1.0f);
+	}
+	const int32 ParentIndex = Body->GetBoneIndex(ParentBone);
+	if (ParentIndex != INDEX_NONE && StumpCount < MaxStumps)
+	{
+		const FTransform Parent = Body->GetBoneTransform(ParentIndex);
+		FStump& Stump = Stumps[StumpCount++];
+		Stump.Bone = ParentIndex;
+		Stump.Offset = Parent.InverseTransformPosition(CutLocation);
+		Stump.Direction = Parent.InverseTransformVectorNoScale(Outwards);
+		Stump.PulsesLeft = 6;
+		Stump.Wait = 0.75f;
+	}
+}
+
+bool UVDSRagdollComponent::HasLostLimb(VDS::BodyRegion Region) const
+{
+	using VDS::BodyRegion;
+	using VDS::LimbCut;
+	auto Off = [this](LimbCut Cut) { return (SeveredMask & (1u << static_cast<uint32>(Cut))) != 0; };
+	switch (Region)
+	{
+	case BodyRegion::UpperArmL: return Off(LimbCut::ShoulderL);
+	case BodyRegion::UpperArmR: return Off(LimbCut::ShoulderR);
+	case BodyRegion::ForearmL:  return Off(LimbCut::ElbowL) || Off(LimbCut::ShoulderL);
+	case BodyRegion::ForearmR:  return Off(LimbCut::ElbowR) || Off(LimbCut::ShoulderR);
+	case BodyRegion::ThighL:    return Off(LimbCut::HipL);
+	case BodyRegion::ThighR:    return Off(LimbCut::HipR);
+	case BodyRegion::ShinL:     return Off(LimbCut::KneeL) || Off(LimbCut::HipL);
+	case BodyRegion::ShinR:     return Off(LimbCut::KneeR) || Off(LimbCut::HipR);
+	default:                    return false;
 	}
 }
 
 void UVDSRagdollComponent::HideWoundCaps()
 {
+	StumpCount = 0;
 	for (UStaticMeshComponent* Cap : WoundCaps)
 	{
 		if (IsValid(Cap))
@@ -686,6 +948,12 @@ void UVDSRagdollComponent::HideWoundCaps()
 
 void UVDSRagdollComponent::Update(float DeltaTime)
 {
+	// The same blow hurts as much at every level. A body that has lost a limb may still fall another way.
+	Injuries.SetSeverEase(UVDSInjurySubsystem::CanSever() ? 0.65f : 1.0f);
+	if (StumpCount > 0)
+	{
+		PulseStumps(DeltaTime);
+	}
 	if (State != EState::Active)
 	{
 		return;
@@ -693,6 +961,11 @@ void UVDSRagdollComponent::Update(float DeltaTime)
 	if (bInjuryPending)
 	{
 		ApplyInjuryChanges();
+	}
+
+	if (ContactCount > 0)
+	{
+		UseContacts();
 	}
 
 	ActiveSeconds += DeltaTime;
@@ -712,7 +985,21 @@ void UVDSRagdollComponent::Update(float DeltaTime)
 	const FBodyInstance* Root = ProbeCount > 0 ? Body->GetBodyInstance(ProbeName[0]) : nullptr;
 	const bool bStill = !Root || Root->GetUnrealWorldVelocity().SizeSquared() < 64.0;
 	StillSeconds = bStill ? StillSeconds + DeltaTime : 0.0f;
-	if (StillSeconds >= 1.0f || ActiveSeconds >= 15.0f)
+	// Rest is measured the same at every gore level, and any moving about comes after it.
+	if (!bAtRest && StillSeconds >= 1.0f)
+	{
+		bAtRest = true;
+		// All but the ground passes through, as through a frozen body. Only those lying on the ground stay moving.
+		for (const ECollisionChannel Channel : { ECC_WorldDynamic, ECC_PhysicsBody, ECC_VDSPerson })
+		{
+			Body->SetCollisionResponseToChannel(Channel, ECR_Ignore);
+		}
+	}
+	if (bAtRest)
+	{
+		UpdateTwitch(DeltaTime);
+	}
+	if ((StillSeconds >= 1.0f && !IsTwitching()) || ActiveSeconds >= 15.0f)
 	{
 		Freeze();
 	}
@@ -720,7 +1007,7 @@ void UVDSRagdollComponent::Update(float DeltaTime)
 
 void UVDSRagdollComponent::UpdateBlood()
 {
-	if (ProbeCount == 0 || Injuries.MaxAis() < 2)
+	if (ProbeCount == 0 || Injuries.MaxAis() < 2 || !UVDSInjurySubsystem::IsGoreEnabled())
 	{
 		return;
 	}
@@ -751,6 +1038,20 @@ void UVDSRagdollComponent::UpdateBlood()
 	else if (bOnGround && Speed < 30.0f && !bPoolPlaced)
 	{
 		bPoolPlaced = true;
-		Subsystem->AddBlood(Mark, 15.0f + 12.0f * Injuries.MaxAis());
+		// Under the worst-hurt part.
+		FVector Under = Mark;
+		uint8 Worst = 0;
+		for (int32 i = 0; i < ProbeCount; ++i)
+		{
+			const uint8 Ais = Injuries.Get(ProbeRegion[i]).Ais;
+			if (Ais > Worst)
+			{
+				Worst = Ais;
+				const FVector Part = Body->GetBoneTransform(ProbeBone[i]).GetLocation();
+				Under = FVector(Part.X, Part.Y, GroundZ);
+			}
+		}
+		const float Scale = UVDSInjurySubsystem::CanSever() ? 1.4f : 1.0f;
+		Subsystem->AddBlood(Under, (15.0f + 12.0f * Injuries.MaxAis()) * Scale);
 	}
 }

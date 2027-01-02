@@ -1,4 +1,6 @@
 #include "VDSSeveredLimb.h"
+#include "VDSCrashFXSubsystem.h"
+#include "VDSInjurySubsystem.h"
 #include "VDSRagdollComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -6,7 +8,6 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
-#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 
 void UVDSLimbMeshComponent::RefreshBoneTransforms(FActorComponentTickFunction* TickFunction)
@@ -40,8 +41,9 @@ AVDSSeveredLimb::AVDSSeveredLimb()
 
 UStaticMeshComponent* AVDSSeveredLimb::AddWoundCap(USceneComponent* Parent, FName Bone, const FVector& Location)
 {
-	UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	if (!Sphere || !Parent)
+	const UVDSInjurySubsystem* Injuries = Parent && Parent->GetWorld() ? Parent->GetWorld()->GetSubsystem<UVDSInjurySubsystem>() : nullptr;
+	UStaticMesh* Sphere = Injuries ? Injuries->GetWoundMesh() : nullptr;
+	if (!Sphere)
 	{
 		return nullptr;
 	}
@@ -55,13 +57,35 @@ UStaticMeshComponent* AVDSSeveredLimb::AddWoundCap(USceneComponent* Parent, FNam
 	Cap->SetWorldLocationAndRotation(Location, FRotationMatrix::MakeFromZ(Along.IsNearlyZero() ? FVector::UpVector : Along).Rotator());
 	Cap->SetWorldScale3D(FVector(0.11f, 0.11f, 0.05f));
 	Cap->AttachToComponent(Parent, FAttachmentTransformRules::KeepWorldTransform, Bone);
-	if (UMaterialInterface* Skin = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SkinTone.M_VDS_SkinTone")))
+	if (UMaterialInterface* Material = Injuries->GetWoundMaterial())
 	{
-		UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Skin, Cap);
-		Material->SetVectorParameterValue(TEXT("SkinColor"), FLinearColor(0.11f, 0.004f, 0.004f));
 		Cap->SetMaterial(0, Material);
 	}
 	return Cap;
+}
+
+void AVDSSeveredLimb::StartBleeding(float InGroundZ)
+{
+	BleedLeft = 3.0f;
+	GroundZ = InGroundZ;
+}
+
+void AVDSSeveredLimb::Bleed(float DeltaTime, UVDSCrashFXSubsystem& FX)
+{
+	if (BleedLeft <= 0.0f)
+	{
+		return;
+	}
+	BleedLeft -= DeltaTime;
+	BleedWait -= DeltaTime;
+	const FVector Velocity = Capsule->GetPhysicsLinearVelocity();
+	if (BleedWait <= 0.0f && Velocity.SizeSquared() > FMath::Square(150.0))
+	{
+		BleedWait = 0.05f;
+		// The cut is the capsule's lower end.
+		const FVector Cut = Capsule->GetComponentLocation() - Capsule->GetUpVector() * Capsule->GetScaledCapsuleHalfHeight();
+		FX.SpawnBloodDrip(Cut, Velocity * 0.6f, GroundZ);
+	}
 }
 
 AVDSSeveredLimb* AVDSSeveredLimb::Spawn(

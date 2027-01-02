@@ -473,9 +473,11 @@ void AVDSDebrisPiece::HandleLandingHit(
 	if (UVDSCrashFXSubsystem* FX = World->GetSubsystem<UVDSCrashFXSubsystem>())
 	{
 		FX->PlayPartLanding(Hit.ImpactPoint, DeltaVMps, bLandsAsWheel);
-		if (bSparksOnLanding && DeltaVMps > 3.0f)
+		// Steel sparks by rubbing, at about 10 mph or more.
+		const FVector Velocity = CollisionBox->GetPhysicsLinearVelocity();
+		if (bSparksOnLanding && DeltaVMps > 3.0f && FVector::VectorPlaneProject(Velocity, Hit.ImpactNormal).Size() > 450.0)
 		{
-			FX->SpawnSparkBurst(Hit.ImpactPoint, Hit.ImpactNormal, CollisionBox->GetPhysicsLinearVelocity(), 5, 0.6f);
+			FX->SpawnSparkBurst(Hit.ImpactPoint, Hit.ImpactNormal, Velocity, 3, 0.6f);
 		}
 	}
 }

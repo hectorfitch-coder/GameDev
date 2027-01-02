@@ -1,14 +1,18 @@
 """
 import_crash_fx.py
 
-UE 5.9 Editor Python: imports the crash sounds and the smoke and fire flipbooks,
-and builds the nine materials that draw them. Touches no other asset and no config.
+UE 5.9 Editor Python: imports the crash sounds, the smoke and fire flipbooks and the
+sheet of blood shapes, and builds the eleven materials that draw them. Imports the music tracks listed in
+sources/music/MUSIC.json, if there are any. Touches no other asset and no config.
 
     UnrealEditor-Cmd <project>.uproject -run=pythonscript -script=<this file>
 
-VDS_FX_WAVS and VDS_FX_TEXTURES override the input folders (default: wavs and
-sources beside this script). VDS_FX_ONLY takes sound banks, such as WindLoop,Groan,
-Flipbooks for the three textures, their materials and M_VDS_CrashBits, and the name of a
+VDS_FX_WAVS, VDS_FX_TEXTURES and VDS_FX_MUSIC override the input folders (default: wavs,
+sources and sources/music beside this script). Music, as a name in VDS_FX_ONLY, is the tracks.
+MUSIC.json is {"tracks": [{"file": "a.ogg", "asset": "MUS_Drive_01", "title": ..., "artist": ...,
+"licence": ..., "url": ..., "gain_db": -3.0}]}, with each file beside it. VDS_FX_ONLY takes sound banks, such as WindLoop,Groan,
+interface sounds, such as UI_MenuMove,
+Flipbooks for the four textures, their materials and M_VDS_CrashBits, and the name of a
 single texture or material, such as M_VDS_SmokeFlameFlip: only what is named is imported
 or built, because every import saves its assets again. A material whose texture is not
 imported in the same run uses the one already in the project. The game's volume for a
@@ -17,6 +21,7 @@ with the textures (VDS_FX_ONLY=Flipbooks,CrashLight) unless it has been already.
 Any failure is logged and raised at the end.
 """
 
+import json
 import os
 import re
 import shutil
@@ -32,9 +37,14 @@ FLIPBOOKS = {
     "smoke": ("T_VDS_SmokeFlip", "WispySmoke01", (8, 8)),
     "fire": ("T_VDS_FlameFlip", "Flame02", (16, 4)),
     "explosion": ("T_VDS_ExplosionFlip", "Explosion00", (5, 5)),
+    # Drawn by make_blood_sheet.py. Its grid must equal VDSBloodColumns and VDSBloodRows.
+    "blood": ("T_VDS_BloodSheet", "blood_sheet", (4, 4)),
 }
+# Sheets that hold a thickness and no colour.
+MASKS = ("T_VDS_BloodSheet",)
 
 AUDIO_DEST = "/Game/Audio"
+MUSIC_DEST = "/Game/Audio/Music"
 TEX_DEST = "/Game/Textures"
 MAT_DEST = "/Game/Materials"
 
@@ -43,9 +53,15 @@ LOOP_BANKS = ("TyreScreech", "MetalScrape", "FireLoop", "EngineIdle", "EngineLow
               "EngineHigh", "TruckIdle", "TruckHigh", "RoadNoise", "WindLoop", "SteamHiss", "HornStuck")
 ONE_SHOT_BANKS = ("CrashLight", "CrashMedium", "CrashHeavy", "Crunch", "DebrisTail", "LowBoom",
                   "GlassBreak", "GlassTinkle", "PanelDrop", "WheelDrop", "TyreBlowout", "Explosion",
-                  "ScenicHit", "Groan", "CrashRumble", "HotMetal")
+                  "ScenicHit", "Groan", "CrashRumble", "HotMetal", "BodyHit")
 UI_CUES = ("CountdownTick", "BlastReady", "TargetHit", "ResultNone", "ResultBronze",
-           "ResultSilver", "ResultGold", "ResultPlatinum")
+           "ResultSilver", "ResultGold", "ResultPlatinum", "MenuMove", "MenuSelect", "MenuBack",
+           "ScoreTick", "MedalLand", "AimWon")
+
+# The names that VDSMusicSubsystem.cpp loads: MUS_<list>_01 up to this many.
+MUSIC_LISTS = {"Menu": 4, "Drive": 6, "Results": 2}
+MUSIC_FIELDS = ("file", "asset", "title", "artist", "licence", "url", "gain_db")
+MUSIC_QUALITY = 60
 
 IMAGE_EXTS = (".tga", ".png", ".tif", ".tiff", ".exr")
 # A flame's light is its sheet's brightness at this strength, tinted orange, with the sheet's colour deepened by the
@@ -149,11 +165,11 @@ def import_sounds(folder, only=()):
             fail(f"missing UI_{cue}.wav")
 
     for bank in only:
-        if bank not in LOOP_BANKS + ONE_SHOT_BANKS:
-            fail(f"VDS_FX_ONLY: no sound bank, texture or material called {bank}")
+        if bank not in LOOP_BANKS + ONE_SHOT_BANKS and bank not in {f"UI_{c}" for c in UI_CUES}:
+            fail(f"VDS_FX_ONLY: no sound bank, interface sound, texture or material called {bank}")
     ensure_dir(AUDIO_DEST)
     for name, path in found.items():
-        if only and name[4:-3] not in only:
+        if only and name not in only and not (name.startswith("SFX_") and name[4:-3] in only):
             continue
         try:
             wave = import_file(path, AUDIO_DEST, name)
@@ -161,6 +177,52 @@ def import_sounds(folder, only=()):
             save(f"{AUDIO_DEST}/{name}")
         except Exception as e:
             fail(f"sound {name}: {e}")
+
+
+# --- music --------------------------------------------------------------------
+
+def import_music(folder):
+    listing = os.path.join(folder, "MUSIC.json")
+    if not os.path.isfile(listing):
+        unreal.log(f"[VDS] No music imported: there is no {listing}")
+        return
+    try:
+        with open(listing, encoding="utf-8") as f:
+            tracks = json.load(f)["tracks"]
+    except Exception as e:
+        fail(f"{listing}: {e}")
+        return
+    if not tracks:
+        unreal.log(f"[VDS] No music imported: {listing} lists none")
+        return
+
+    names = {f"MUS_{kind}_{i:02d}" for kind, count in MUSIC_LISTS.items() for i in range(1, count + 1)}
+    ensure_dir(MUSIC_DEST)
+    for track in tracks:
+        try:
+            missing = [field for field in MUSIC_FIELDS if track.get(field) in (None, "")]
+            if missing:
+                raise RuntimeError(f"{track} lacks {', '.join(missing)}")
+            name = track["asset"]
+            if name not in names:
+                raise RuntimeError(f"the game loads no track called {name}")
+            path = os.path.join(folder, track["file"])
+            if not os.path.isfile(path):
+                unreal.log_warning(f"[VDS] Skipped {name}: there is no {path}")
+                continue
+            # Interchange names an asset after its file, so import a renamed copy.
+            with tempfile.TemporaryDirectory() as work:
+                renamed = os.path.join(work, name + os.path.splitext(path)[1].lower())
+                shutil.copyfile(path, renamed)
+                wave = import_file(renamed, MUSIC_DEST, name)
+            set_prop(wave, ("looping",), True)
+            # Streamed: only the part about to be heard is in memory.
+            set_prop(wave, ("loading_behavior",), unreal.SoundWaveLoadingBehavior.LOAD_ON_DEMAND)
+            set_prop(wave, ("compression_quality",), MUSIC_QUALITY)
+            set_prop(wave, ("volume",), 10.0 ** (float(track["gain_db"]) / 20.0))
+            save(f"{MUSIC_DEST}/{name}")
+        except Exception as e:
+            fail(f"music {track.get('asset') if isinstance(track, dict) else track}: {e}")
 
 
 # --- textures -----------------------------------------------------------------
@@ -178,7 +240,9 @@ def find_flipbook(folder, source, cpp_grid):
 
     grid = re.search(r"(\d+)x(\d+)", os.path.basename(matches[0])[len(source):])
     if not grid:
-        unreal.log_warning(f"[VDS] {matches[0]} names no grid; assuming {cpp_grid[0]}x{cpp_grid[1]}")
+        # The blood sheet is drawn here, to the C++ grid.
+        if source != FLIPBOOKS["blood"][1]:
+            unreal.log_warning(f"[VDS] {matches[0]} names no grid; assuming {cpp_grid[0]}x{cpp_grid[1]}")
     elif (int(grid[1]), int(grid[2])) != cpp_grid:
         raise RuntimeError(f"{matches[0]} is {grid[1]}x{grid[2]} but the C++ reads {cpp_grid[0]}x{cpp_grid[1]}; "
                            "choose another flipbook in FLIPBOOKS or change the C++ constants")
@@ -193,7 +257,10 @@ def import_flipbook(folder, asset_name, source, cpp_grid):
         renamed = os.path.join(work, asset_name + os.path.splitext(path)[1].lower())
         shutil.copyfile(path, renamed)
         texture = import_file(renamed, TEX_DEST, asset_name)
-    set_prop(texture, ("srgb",), True)
+    mask = asset_name in MASKS
+    set_prop(texture, ("srgb",), not mask)
+    if mask:
+        set_prop(texture, ("compression_settings",), unreal.TextureCompressionSettings.TC_MASKS)
     set_prop(texture, ("address_x",), unreal.TextureAddress.TA_CLAMP)
     set_prop(texture, ("address_y",), unreal.TextureAddress.TA_CLAMP)
     set_prop(texture, ("max_texture_size",), 2048)
@@ -259,6 +326,8 @@ def output(source, outputs, prop):
 OUT = ("",)
 RGB = ("RGB", "")
 ALPHA = ("A",)
+# DecalColor's, whose spelling is not certain.
+DECAL_ALPHA = ("A", "Alpha", "a")
 
 
 def binary(mat, expr_class, a, b, x, y, a_out=OUT, b_out=OUT):
@@ -577,6 +646,64 @@ def build_wet_patch(mat, smoke_texture):
            unreal.MaterialProperty.MP_OPACITY)
 
 
+# Blood where it is thin and where it is thick.
+# The Physically Based database (https://physicallybased.info) gives blood the colour (0.644, 0.003, 0.005), for light
+# that goes through a thin layer, and a refractive index of 1.35. Here it lies on a grey road that returns about a
+# third of the light; the thick colour is for three times the layer.
+BLOOD_THIN = (0.215, 0.001, 0.0017)
+BLOOD_THICK = (0.09, 0.0005, 0.0005)
+BLOOD_SPECULAR = 0.28  # that index: ((1.35 - 1) / (1.35 + 1)) ** 2 / 0.08
+
+
+def blood_look(mat, texture, coords, strength, strength_out):
+    """Colour and opacity from the thickness in the blood sheet at these UVs."""
+    sample = node(mat, unreal.MaterialExpressionTextureSample, -900, 0,
+                  texture=texture, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    link(coords, OUT, sample, ("UVs", "Coordinates"))
+    thick = channel(mat, sample, "r", -720, 0)
+    colours = [node(mat, unreal.MaterialExpressionConstant3Vector, -600, -300 + i * 100,
+                    constant=unreal.LinearColor(*colour, 1.0)) for i, colour in enumerate((BLOOD_THIN, BLOOD_THICK))]
+    colour = node(mat, unreal.MaterialExpressionLinearInterpolate, -420, -260)
+    link(colours[0], OUT, colour, ("A",))
+    link(colours[1], OUT, colour, ("B",))
+    link(thick, OUT, colour, ("Alpha",))
+    output(colour, OUT, unreal.MaterialProperty.MP_BASE_COLOR)
+    share = binary(mat, unreal.MaterialExpressionDivide,
+                   binary(mat, unreal.MaterialExpressionSubtract, thick, constant(mat, 0.08, -600, 100), -540, 40),
+                   constant(mat, 0.42, -540, 140), -420, 40)
+    faded = multiply(mat, smooth(mat, share, -320, 40), strength, 60, 60, b_out=strength_out)
+    output(multiply(mat, faded, constant(mat, 0.95, 60, 180), 180, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
+
+
+def build_blood_mark(mat, sheet):
+    """Blood on the road: wet, its shape from the cell of the blood sheet that the C++ puts in UV0, its strength
+    from vertex alpha."""
+    setup(mat, unreal.MaterialShadingModel.MSM_DEFAULT_LIT, unreal.BlendMode.BLEND_TRANSLUCENT)
+    set_prop(mat, ("translucency_lighting_mode",),
+             unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    # Smoother than this, it mirrors so much blue sky that it looks purple.
+    output(constant(mat, 0.3, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+    output(constant(mat, BLOOD_SPECULAR, -400, -120), OUT, unreal.MaterialProperty.MP_SPECULAR)
+    vc = node(mat, unreal.MaterialExpressionVertexColor, -300, 200)
+    blood_look(mat, sheet, uv(mat, 0, -1100, 0), vc, ALPHA)
+
+
+def build_blood_stain(mat, sheet):
+    """Blood on cars, walls and clothing: a deferred decal. The C++ picks the cell through the decal's colour,
+    R its column / 4 and G its row / 4, and A is its strength."""
+    # The blend first: an opaque decal does not compile.
+    set_prop(mat, ("blend_mode",), unreal.BlendMode.BLEND_TRANSLUCENT)
+    set_prop(mat, ("material_domain",), unreal.MaterialDomain.MD_DEFERRED_DECAL)
+    output(constant(mat, 0.3, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
+    output(constant(mat, BLOOD_SPECULAR, -400, -120), OUT, unreal.MaterialProperty.MP_SPECULAR)
+    picked = node(mat, unreal.MaterialExpressionDecalColor, -1300, 200)
+    corner = node(mat, unreal.MaterialExpressionComponentMask, -1150, 200, r=True, g=True, b=False, a=False)
+    link(picked, OUT, corner, ("", "Input"))
+    within = multiply(mat, uv(mat, 0, -1300, 0), constant(mat, 0.25, -1300, 80), -1150, 0)
+    coords = binary(mat, unreal.MaterialExpressionAdd, within, corner, -1040, 100)
+    blood_look(mat, sheet, coords, picked, DECAL_ALPHA)
+
+
 def build_material(mat_name, builder, *args):
     """Saves only a complete graph, so a failed run leaves the material on disk as it was."""
     try:
@@ -601,6 +728,8 @@ MATERIALS = {
     "M_VDS_Scorch": (build_scorch, ("smoke",)),
     "M_VDS_WetPatch": (build_wet_patch, ("smoke",)),
     "M_VDS_SparkStreak": (build_spark_streak, ()),
+    "M_VDS_BloodMark": (build_blood_mark, ("blood",)),
+    "M_VDS_BloodStain": (build_blood_stain, ("blood",)),
 }
 
 
@@ -620,10 +749,12 @@ def main():
 
     only = tuple(b.strip() for b in os.environ.get("VDS_FX_ONLY", "").split(",") if b.strip())
 
-    assets = {"Flipbooks", *MATERIALS, *(flipbook_asset[0] for flipbook_asset in FLIPBOOKS.values())}
+    assets = {"Flipbooks", "Music", *MATERIALS, *(flipbook_asset[0] for flipbook_asset in FLIPBOOKS.values())}
     banks = tuple(name for name in only if name not in assets)
     if banks or not only:
         import_sounds(wavs, banks)
+    if not only or "Music" in only:
+        import_music(os.environ.get("VDS_FX_MUSIC") or os.path.join(SCRIPT_DIR, "sources", "music"))
 
     everything, books = not only, "Flipbooks" in only
     # A texture that fails here is None, and the materials that need it are left alone.

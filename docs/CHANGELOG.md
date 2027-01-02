@@ -1,5 +1,11 @@
 # Changelog
 
+## Music, volume settings and the hush before impact (test 7)
+
+- Console variables `vds.VolumeMaster`, `VolumeEffects`, `VolumeMusic` and `VolumeInterface` (0 to 1, heard squared), applied to every sound.
+- `UVDSMusicSubsystem`: menu, driving and results music once `SetScreen` is called; music and the player's engine, road and wind hush just before an impact; no music over a crash. The rules are `VDS::MusicDirector`, with core tests.
+- `import_crash_fx.py` imports the tracks listed in `sources/music/MUSIC.json` as streamed, looping waves. The 12 tracks are CC0 loops by Abstraction (Tallbeard Studios).
+
 ## 2026-12-30 — Initial Foundation, UE 5.9 Scaffold, Native Core Verification & Browser Feasibility
 
 - Assessed local machine (`ASUS Vivobook S 14 S3407QA`, Windows 11 ARM64, Snapdragon X, Adreno X1-45 `128 MB` dedicated VRAM, `15.6 GB` RAM, `495.1 GB` free `C:`) against **Unreal Engine 5.9** requirements; documented exact blockers in `docs/environment-blockers.md` without substituting engines.
@@ -388,6 +394,7 @@
 - **Feel:** hits shake every camera and rumble the gamepad by their force. The view widens a little with speed.
 - **After a crash:** fragments stay on the road until the scene is reset, wrecks steam and smoke less after a while, and dragging metal sparks where it touches the ground. Sliding traffic near the camera smokes. Explosions leave a scorch mark, small fires and a rising column of smoke, and a car burning where it stands scorches the road under it. Oil and coolant lie as ragged wet patches that reflect the sky and lamps (`M_VDS_WetPatch`).
 - **Settings and tests:** `VDS.FXScale` (0.25 to 1) sets how many effects are drawn, and `VDS.FXAuto` eases them off when the game is slow. `VDS.FXTest [quit] [record]` shows, pictures and times every effect and can record its sound, and `VDS.RecordAudio <seconds> <name>` records the sound.
+- **Checked on the laptop (DX11, low settings):** the effects test, a showcase crash and recorded play ran without errors or clipping. Effects cost 0.06 to 0.44 ms a frame, and puddles nothing measurable. Not checked: DX12, an RTX card, puddles from a real leak, and whether steam is loud enough beside the engine.
 
 ## 2027-01-01 (Traffic on the far carriageway; not compiled in Unreal yet)
 
@@ -453,3 +460,21 @@
 - Rain with effects High 58.4 ms, Medium 50.3, Low 45.3. Puddle mirror High 111.5 ms, Medium 86.5, Low 71.5; it is off by default.
 - Dusk and midnight skies tuned, and the dusk sun keeps its height. Near-road brightness is within 20% of the old look at golden hour, noon and dusk, and slightly over at midnight (27 against 22).
 - All 21 road layouts pass. The Motion blur, Colour grade, Sky and Puddle mirror rows step, save and reset.
+## 2027-01-01 (Crash effects drawn in marker, spray paint or chalk)
+
+- **Crash effects** in the Graphics menu (`vds.CrashStyle`, saved as `CrashStyle`): Realistic (default), Marker, Spray Paint, Chalk and Tape. Marker and Spray Paint replace smoke, fire, explosions and sparks. Chalk and Tape replaces only the sparks, and outlines wrecks at rest with how far they slid. All three add impact bursts labelled with the change of speed. Blood stays realistic.
+- The shapes are an engine-free core (`Core/DrawnEffects`, 16 tests). `UVDSDrawnFX` draws them as one mesh with one material, `M_VDS_Drawn`, built by `tools/assets/crash_fx/build_drawn_material.py`. Without that material the effects stay realistic.
+- Seen in the game on 2 January (DX11, laptop) at `03e3f3a`. In the same crash the game thread took up to 0.20 ms more than Realistic, and whole frames 3.2% at most, which is about the size of the noise.
+- Since then: bursts move towards the camera, as Niagara's Camera Offset does, so the road no longer cuts them off. Explosions are clusters of separate puffs that turn from fire to soot. The speed has a dark edge and stands above the burst. Chalk outlines appear while wrecks still creep, follow them, go when the wreck is removed, and leave out the player's own car. Seen in the game at 5b82e6e.
+- Seen in the game at a79fc20: explosions stand on the ground, one number at a time (the hardest hit's) on a dark plate, smoke thins out near the camera, chalk outlines round wrecks, and an engine fire and a side hit from the driver's seat. Spray paint added 0.11 ms to the game thread. `-VDSSpeedTestView=driver`, `fire` or `side` with `-VDSSpeedTestStyles` shows the crash from there.
+- Afterglow's shaded road is brown instead of purple (seen at 07dc19a).
+- Seen in the game at d310fbc: a wreck is outlined once it is below 15 cm/s, or after 2 seconds below 60 cm/s. Before, some were marked while still sliding and then marked again.
+
+## 2027-01-01 (More gore, on three levels)
+
+- `vds.Gore`: 0 no blood, 1 blood (still the default), 2 more of it, and limbs come off, more easily than before. The same blow does the same injury at every level, though at 2 a body that has lost a limb can fall differently. The pause menu still offers only 0 and 1, so 2 is set in the console.
+- Bursts of drops that land and leave marks, ground marks from a sheet of 16 shapes, stains on cars, walls, clothing and drivers, tyre prints through pools, spurting stumps, bleeding limbs, some movement after landing, and a body-hit sound.
+- `VDS.GoreTest [quit]` shows the shapes, both levels, two people struck and two stains on the car, with pictures and frame times. It then times one view with gore off and full in turn, for the game thread, render thread and card.
+- Blood stains are a fixed set made before play and used again, and the cut ends of limbs are loaded beforehand, so a hit makes no material and loads nothing.
+- Sparks are fewer and thinner. A square hit throws 5 at most instead of up to 48, a fast slide up to 18, and metal that scrapes the road still throws the most. They fly along the way the metal slid, and stay hair-thin close to the camera.
+- Native core tests, the importer test and the sound test pass. The C++ has not been compiled or run in Unreal. Run `import_crash_fx.py` in the editor to make the new sound, texture and materials.

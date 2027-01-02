@@ -219,6 +219,12 @@ namespace VDS
 	/** Sparks from bodywork or a rim dragging, each time they are thrown: 3 at 15 km/h to 10 at 100. */
 	VDS_CORE_API int ScrapeSparkCount(float SpeedKmh);
 
+	/**
+	 * Sparks from one blow between a car and something hard, 0 to 18. Steel sparks by rubbing at about 10 mph or more,
+	 * so most come from how fast the surfaces slide past each other, and a square hit gives a few at most.
+	 */
+	VDS_CORE_API int ImpactSparkCount(float DeltaVMps, float SlideMps);
+
 	/** What a damaged car's steam or smoke has come to, as shares of what it was at first. */
 	struct WreckSmoke
 	{
@@ -321,5 +327,109 @@ namespace VDS
 
 	private:
 		float Trauma = 0.0f;
+	};
+
+	/** An impact closing slower than this is not hushed for. */
+	constexpr float HushClosingMps = 12.0f;
+
+	/** How far ahead an impact is looked for, in real seconds. */
+	constexpr float ImpactAheadSeconds = 0.75f;
+
+	/** Something that may be struck, as an upright box. Metres, metres a second, radians a second. */
+	struct ImpactBody
+	{
+		Vec3 Centre;
+		Vec3 Half;
+		Vec3 Velocity;
+		/** Its heading, a unit vector. */
+		float ForwardX = 1.0f;
+		float ForwardY = 0.0f;
+		/** Positive from X towards Y. */
+		float YawRate = 0.0f;
+	};
+
+	/**
+	 * How much two boxes must overlap to count as going to meet in so many game seconds. Steering and braking can
+	 * still move them apart, and the more so the longer there is.
+	 */
+	VDS_CORE_API float ImpactAllowanceM(float Seconds);
+
+	/** How far round a path bends in so many game seconds, in radians, held to what tyres can do. */
+	VDS_CORE_API float PathTurn(float SpeedMps, float YawRate, float Seconds);
+
+	/**
+	 * Whether two bodies will strike within Horizon game seconds. They must meet both going straight on and turning
+	 * as they are now, and by more than a graze. OutSeconds is game time, and OutClosingMps is along the surface's normal.
+	 */
+	VDS_CORE_API bool PredictImpact(const ImpactBody& A, const ImpactBody& B, float Horizon, float& OutSeconds, float& OutClosingMps);
+
+	enum class MusicScreen : uint8_t { Menu, Driving, Results };
+
+	struct MusicInput
+	{
+		/** Not slowed by slow motion. */
+		float RealSeconds = 0.0f;
+		MusicScreen Screen = MusicScreen::Menu;
+		bool bPaused = false;
+		/** The road ahead was looked at this frame: the two values below count only then. */
+		bool bNewCheck = false;
+		/** Negative for none. */
+		float SecondsToImpact = -1.0f;
+		float ClosingMps = 0.0f;
+		bool bHit = false;
+		/** 0 to 1. */
+		float HitStrength = 0.0f;
+	};
+
+	struct MusicOutput
+	{
+		float MusicGain = 0.0f;
+		/** For the player's engine, road and wind. */
+		float LoopGain = 1.0f;
+		MusicScreen List = MusicScreen::Menu;
+		/** List was left so lately that its track goes on from where it was. */
+		bool bResume = false;
+	};
+
+	/** When the music plays and how loud, and the hush before an impact. */
+	class VDS_CORE_API MusicDirector
+	{
+	public:
+		MusicOutput Update(const MusicInput& In);
+
+	private:
+		/** A value on a straight line to its target. */
+		struct Glide
+		{
+			float Value = 1.0f;
+			float Target = 1.0f;
+			float Rate = 0.0f;
+
+			/** Arrives in this many seconds, counted from when the target changed. */
+			void Aim(float NewTarget, float Seconds);
+			void Step(float Dt);
+		};
+
+		void EndHush(float LoopSeconds);
+
+		/** Of the screen and the pause. */
+		Glide Level;
+		Glide HushMusic;
+		Glide HushLoops;
+		Glide Crash;
+		Glide Switch;
+		double Clock = 0.0;
+		double LeftAt[3] = {};
+		bool bLeft[3] = {};
+		float QuietLeft = 0.0f;
+		float HushAge = 0.0f;
+		float HushBlockLeft = 0.0f;
+		/** Holds back the next track after a crash, then lets it in whatever the quiet. */
+		float HoldLeft = 0.0f;
+		int CloseChecks = 0;
+		MusicScreen List = MusicScreen::Menu;
+		MusicScreen LastScreen = MusicScreen::Menu;
+		bool bHushed = false;
+		bool bStarted = false;
 	};
 }
