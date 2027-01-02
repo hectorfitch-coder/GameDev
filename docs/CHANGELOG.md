@@ -491,3 +491,12 @@
 - Blood stains are a fixed set made before play and used again, and the cut ends of limbs are loaded beforehand, so a hit makes no material and loads nothing.
 - Sparks are fewer and thinner. A square hit throws 5 at most instead of up to 48, a fast slide up to 18, and metal that scrapes the road still throws the most. They fly along the way the metal slid, and stay hair-thin close to the camera.
 - Native core tests, the importer test and the sound test pass. The C++ has not been compiled or run in Unreal. Run `import_crash_fx.py` in the editor to make the new sound, texture and materials.
+
+## 2027-01-02 (The M1 road: first run on the laptop)
+
+- Compiled at `2916138` and imported every Poly Haven and Fab piece. Run from the project in DX11 at 1280 x 720, 75%, TAA; not packaged, and not tried on an RTX card.
+- **Import fixes:** meshes now go straight into `Content/UKMotorway`, not into folders of their own, and `split_gltf.py` handles models stored at any angle, such as Poly Haven's shrubs.
+- **Layout check:** 21 of 21 pass with `vds.UKMotorway` at 1 and at 0.
+- **Speed,** parked view along the road at Low settings, in turn twice: M1 16.2 and 16.2 ms a frame with 627 draw calls, older city road 44.4 and 44.4 ms with 921.
+- The M1 is drawn at both ends and in the middle. Switching to 0 in the running game and restarting the layout brings the city road back whole.
+- Faults seen are in [open-questions.md](open-questions.md).

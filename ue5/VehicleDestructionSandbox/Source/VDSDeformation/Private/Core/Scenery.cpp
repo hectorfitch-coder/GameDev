@@ -1,4 +1,5 @@
 #include "Core/Scenery.h"
+#include "Core/FixedRandom.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,18 +24,6 @@ namespace VDS
 		{
 			return T * T * (3.0f - 2.0f * T);
 		}
-
-		/** A fixed sequence of numbers from 0 to 1. */
-		struct FixedRandom
-		{
-			uint32_t State;
-			float Next()
-			{
-				State = State * 1664525u + 1013904223u;
-				return static_cast<float>(State >> 8) / 16777216.0f;
-			}
-			float Between(float Min, float Max) { return Min + (Max - Min) * Next(); }
-		};
 
 		float SmoothNoise(float X, float Y, uint32_t Seed)
 		{
