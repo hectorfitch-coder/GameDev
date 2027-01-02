@@ -185,7 +185,7 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 		Wreck->MarkedYaw = Yaw;
 		VDS::Vec3 Corners[4];
 		const bool bGround = FindCorners(**It, Corners);
-		UE_LOG(LogTemp, Verbose, TEXT("[VDSDrawnFX] %s outlined %.2f s after it stopped, heights %.0f %.0f %.0f %.0f, car at %.0f"), *It->GetName(), Wreck->StillSeconds,
+		UE_LOG(LogTemp, Log, TEXT("[VDSDrawnFX] %s outlined %.2f s after it stopped, heights %.0f %.0f %.0f %.0f, car at %.0f"), *It->GetName(), Wreck->StillSeconds,
 			Corners[0].z, Corners[1].z, Corners[2].z, Corners[3].z, Place.Z);
 		if (bGround)
 		{
