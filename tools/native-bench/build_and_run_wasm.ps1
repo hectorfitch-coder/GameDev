@@ -32,6 +32,7 @@ $Sources = @(
     "$CoreSrc\VehicleParts.cpp"
     "$CoreSrc\InjuryModel.cpp"
     "$CoreSrc\CrashFeedback.cpp"
+    "$CoreSrc\DrawnEffects.cpp"
 )
 
 $SrcArgs = ($Sources | ForEach-Object { "`"$_`"" }) -join " "

@@ -168,6 +168,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "VDS|AI")
 	bool bYieldedToPhysics = false;
 
+	/** Half the undamaged body box, in cm. */
+	const FVector& GetRestHalfSizeCm() const { return RestChassisHalfCm; }
+
 	UPROPERTY(BlueprintReadOnly, Category = "VDS|Staging")
 	bool bStagingFrozen = false;
 

@@ -36,6 +36,7 @@ namespace
 	constexpr int32 HintSize = 16;
 	constexpr double ConfirmSeconds = 15.0;
 
+	const TCHAR* const CrashStyleNames[] = { TEXT("Realistic"), TEXT("Marker"), TEXT("Spray Paint"), TEXT("Chalk and Tape") };
 	const TCHAR* const QualityNames[] = { TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic"), TEXT("Cinematic") };
 
 	int32 Wrap(int32 Index, int32 Count)
@@ -438,6 +439,8 @@ void SVDSPauseMenu::BuildGraphicsRows()
 		Settings->MotionBlur = CVarFloat(TEXT("vds.MotionBlur"), 0.35f);
 		Settings->ColourGrade = CVarFloat(TEXT("vds.ColourGrade"), 1.0f);
 		Settings->bPhotographedSky = CVarInt(TEXT("vds.HDRISky"), 1) != 0;
+		Settings->bVibrantColours = CVarInt(TEXT("vds.Style"), 1) != 0;
+		Settings->CrashStyle = CVarInt(TEXT("vds.CrashStyle"), 0);
 		Settings->PuddleMirror = CVarInt(TEXT("vds.PlanarReflections"), 0);
 		Settings->bLookChosen = true;
 		VDSGraphics::Save();
@@ -461,6 +464,20 @@ void SVDSPauseMenu::BuildGraphicsRows()
 				}
 			});
 	};
+	AddSelector(TEXT("Colours"), TEXT("Vibrant: Heatwave at noon and Afterglow at golden hour. Traffic is repainted at the next restart"),
+		[]() { return FString(CVarInt(TEXT("vds.Style"), 1) != 0 ? TEXT("Vibrant") : TEXT("Natural")); },
+		[SaveLook](int32)
+		{
+			SetCVarInt(TEXT("vds.Style"), CVarInt(TEXT("vds.Style"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+	AddSelector(TEXT("Crash effects"), TEXT("Changes at once; how smoke, fire, sparks and impacts are drawn"),
+		[]() { return FString(CrashStyleNames[FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3)]); },
+		[SaveLook](int32 Direction)
+		{
+			SetCVarInt(TEXT("vds.CrashStyle"), Wrap(FMath::Clamp(CVarInt(TEXT("vds.CrashStyle"), 0), 0, 3) + Direction, 4));
+			SaveLook();
+		});
 	AddStrength(TEXT("Motion blur"), TEXT("Changes at once; needs Post-processing at Medium or higher"), TEXT("vds.MotionBlur"), 0.2f, 0.35f, 0.6f);
 	AddStrength(TEXT("Colour grade"), TEXT("Changes at once; a tint for each time of day and weather"), TEXT("vds.ColourGrade"), 0.35f, 0.7f, 1.0f);
 	AddSelector(TEXT("Sky"), TEXT("Changes at once; a computed sky has clouds from Effects at Medium"),

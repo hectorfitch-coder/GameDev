@@ -12,6 +12,7 @@ class UMaterialInterface;
 class UPointLightComponent;
 class UPostProcessComponent;
 class UProceduralMeshComponent;
+class UVDSDrawnFX;
 class USoundAttenuation;
 class USoundBase;
 class USoundConcurrency;
@@ -148,6 +149,10 @@ public:
 	/** The sheet explosion, drawn apart from the flames. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
 	TObjectPtr<UProceduralMeshComponent> BlastMesh;
+
+	/** Marker, spray paint or chalk in place of the realistic effects: see vds.CrashStyle. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
+	TObjectPtr<UVDSDrawnFX> DrawnFX;
 
 	/** Changes only how fast exposure adapts, so that flashes darken the picture less. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "VDS|FX")
@@ -405,6 +410,8 @@ private:
 	void MoveRestingToLitter(float MinRestSeconds);
 	void RebuildLitterBlock(int32 Block);
 	void RebuildBlastMesh();
+	/** Hands the smoke, flames and sparks to the drawn effects, which draw them if the player chose that. */
+	void DrawDrawnEffects(float DeltaSeconds);
 	/** Overrides the exposure speeds around flashes and explosions only. */
 	void HoldExposure(float DeltaSeconds);
 	void UpdateLights(float DeltaSeconds);

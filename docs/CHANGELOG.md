@@ -475,6 +475,12 @@
 - `-VDSTrafficTest=<layout>,<driver>,<seconds>` measures it, without and with, in turn.
 - Rush Hour's own traffic is unchanged: old and new planner agree on 300,000 random situations.
 
+## 2027-01-01 (Crash effects drawn in marker, spray paint or chalk)
+
+- **Crash effects** in the Graphics menu (`vds.CrashStyle`, saved as `CrashStyle`): Realistic (default), Marker, Spray Paint, Chalk and Tape. Marker and Spray Paint replace smoke, fire, explosions and sparks. Chalk and Tape replaces only the sparks, and outlines wrecks at rest with how far they slid. All three add impact bursts labelled with the change of speed. Blood stays realistic.
+- The shapes are an engine-free core (`Core/DrawnEffects`, 16 tests). `UVDSDrawnFX` draws them as one mesh with one material, `M_VDS_Drawn`, built by `tools/assets/crash_fx/build_drawn_material.py`. Without that material the effects stay realistic.
+- Not yet compiled in Unreal, seen in the game or measured.
+
 ## 2027-01-01 (More gore, on three levels)
 
 - `vds.Gore`: 0 no blood, 1 blood (still the default), 2 more of it, and limbs come off, more easily than before. The same blow does the same injury at every level, though at 2 a body that has lost a limb can fall differently. Options in the menus offers all three.

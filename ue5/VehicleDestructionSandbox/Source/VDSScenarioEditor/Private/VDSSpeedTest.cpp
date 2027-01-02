@@ -119,6 +119,10 @@ namespace
 		// Unreal's own Cinematic in the two settings that cost most, as in test 5. DefaultScalability.ini has our values. Keep
 		// it after the other Cinematic rows: once set by name, these no longer follow the quality level.
 		{ TEXT("Cinematic for films, view and light"), TEXT("r.ViewDistanceScale 10; r.Lumen.ScreenProbeGather.DownsampleFactor 8; r.Lumen.ScreenProbeGather.TracingOctahedronResolution 16") },
+		// Last, so that the rows above keep their numbers. Compare with the new look at the same time of day.
+		// The traffic keeps the paint it was given: for a picture of that too, start the game with vds.Style 0.
+		{ TEXT("Natural colours, golden hour"),       TEXT("vds.ForceTime 1; vds.ForceWeather 0; vds.Style 0"), false, true },
+		{ TEXT("Natural colours, noon"),              TEXT("vds.ForceTime 0; vds.ForceWeather 0; vds.Style 0"), false, true },
 	};
 
 	constexpr double SettleSeconds = 2.5;

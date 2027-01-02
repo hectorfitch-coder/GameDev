@@ -14,6 +14,7 @@ $Skies = @(
     @{ Name = 'Noon';       Id = 'qwantani_noon_puresky';           Size = '4k' },
     @{ Name = 'GoldenHour'; Id = 'qwantani_late_afternoon_puresky'; Size = '4k' },
     @{ Name = 'Dusk';       Id = 'qwantani_sunset_puresky';         Size = '4k' },
+    @{ Name = 'Afterglow';  Id = 'belfast_sunset_puresky';          Size = '4k' },
     @{ Name = 'Midnight';   Id = 'qwantani_night_puresky';          Size = '4k' },
     @{ Name = 'Overcast';   Id = 'overcast_soil_puresky';           Size = '2k' }
 )

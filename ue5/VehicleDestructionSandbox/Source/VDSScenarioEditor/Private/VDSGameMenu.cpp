@@ -2,6 +2,7 @@
 
 #include "VDSGameMenu.h"
 #include "VDSChallengeSubsystem.h"
+#include "VDSColourStyle.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
 #include "VDSMenuStyle.h"
@@ -778,7 +779,7 @@ void SVDSGameMenu::BuildSetup()
 	Write(962.0f, 224.0f, 300.0f, 28.0f, bFree ? TEXT("Free drive") : UVDSChallengeSubsystem::GetModeName(Setup.Mode), 22.0f, Style::Yellow);
 	Write(962.0f, 252.0f, 300.0f, 110.0f, FString::Printf(TEXT("%s, %s camera\n%s, %s\n%d vehicles at %.0f km/h"),
 		Heroes[Hero], *FString(Cameras[Setup.Camera]).ToLower(),
-		Setup.Time == 1 ? TEXT("Golden hour") : Times[Setup.Time], *FString(Weathers[Setup.Weather]).ToLower(),
+		VDSColourStyle::TimeName(static_cast<EVDSTimeOfDay>(Setup.Time), static_cast<EVDSWeatherCondition>(Setup.Weather)), *FString(Weathers[Setup.Weather]).ToLower(),
 		Chosen.Vehicles, Chosen.SpeedKmh), 21.0f, Style::White);
 
 	const bool bStandard = Setup.Amount == 1 && Setup.Speed == 1;
