@@ -42,13 +42,14 @@ UVDSRagdollComponent::UVDSRagdollComponent()
 	PrimaryComponentTick.bCanEverTick = false;
 }
 
-void UVDSRagdollComponent::Setup(USkeletalMeshComponent* InBody, USkeletalMeshComponent* Top, USkeletalMeshComponent* Bottom, USkeletalMeshComponent* Shoes, bool bFemale, int32 Seed)
+void UVDSRagdollComponent::Setup(USkeletalMeshComponent* InBody, USkeletalMeshComponent* Top, USkeletalMeshComponent* Bottom, USkeletalMeshComponent* Shoes, USkeletalMeshComponent* InFace, bool bFemale, int32 Seed)
 {
 	Body = InBody;
 	TopClothing = Top;
 	BottomClothing = Bottom;
 	ShoesClothing = Shoes;
-	for (USkeletalMeshComponent* C : { Top, Bottom, Shoes })
+	Face = InFace;
+	for (USkeletalMeshComponent* C : { Top, Bottom, Shoes, InFace })
 	{
 		if (C)
 		{
@@ -161,7 +162,7 @@ bool UVDSRagdollComponent::ActivateRagdoll()
 	if (State == EState::Standing)
 	{
 		Owner->SetActorTickEnabled(false); // stop the patrol
-		for (USkeletalMeshComponent* C : { Body.Get(), TopClothing.Get(), BottomClothing.Get(), ShoesClothing.Get() })
+		for (USkeletalMeshComponent* C : { Body.Get(), TopClothing.Get(), BottomClothing.Get(), ShoesClothing.Get(), Face.Get() })
 		{
 			if (C)
 			{

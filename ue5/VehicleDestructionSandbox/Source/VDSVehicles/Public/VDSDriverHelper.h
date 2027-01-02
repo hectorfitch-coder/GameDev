@@ -59,6 +59,10 @@ protected:
 	TObjectPtr<USkeletalMeshComponent> TopClothingComp;
 
 	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> FaceMeshComp;
+
+	/** A plain head, used only without the faces. */
+	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> HeadMeshComp;
 
 	UPROPERTY(Transient)

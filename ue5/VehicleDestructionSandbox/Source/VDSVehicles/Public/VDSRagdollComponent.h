@@ -29,8 +29,8 @@ class VDSVEHICLES_API UVDSRagdollComponent : public UActorComponent
 public:
 	UVDSRagdollComponent();
 
-	/** Clothing follows the body by leader pose. Any of the three may be null or empty. */
-	void Setup(USkeletalMeshComponent* InBody, USkeletalMeshComponent* Top, USkeletalMeshComponent* Bottom, USkeletalMeshComponent* Shoes, bool bFemale, int32 Seed);
+	/** Clothing and face follow the body by leader pose. Any of the four may be null or empty. */
+	void Setup(USkeletalMeshComponent* InBody, USkeletalMeshComponent* Top, USkeletalMeshComponent* Bottom, USkeletalMeshComponent* Shoes, USkeletalMeshComponent* InFace, bool bFemale, int32 Seed);
 
 	/** Hit by the front, side or back of a vehicle. Normal points from the vehicle to the person. */
 	void Strike(AVDSDestructibleVehicle* Vehicle, const FVector& Point, const FVector& Normal, const FVector& VehicleVelocity, float ClosingMps);
@@ -103,6 +103,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<USkeletalMeshComponent> ShoesClothing;
+
+	UPROPERTY()
+	TObjectPtr<USkeletalMeshComponent> Face;
 
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> WoundCaps;

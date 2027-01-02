@@ -1,5 +1,6 @@
 #include "VDSDriverHelper.h"
 #include "VDSDestructibleVehicle.h"
+#include "VDSPeopleFaces.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
@@ -212,6 +213,21 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 			TopClothingComp->HideBoneByName(TEXT("thigh_r"), PBO_None);
 		}
 
+		const FVDSFace Person = bUsingCrowd ? VDSFindFace(bFemale, VariantSeed) : FVDSFace();
+		if (Person.Face)
+		{
+			FaceMeshComp = NewObject<USkeletalMeshComponent>(Owner);
+			FaceMeshComp->SetupAttachment(BodyMeshComp);
+			VDSPutOnFace(Person, FaceMeshComp, BodyMeshComp);
+			FaceMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			FaceMeshComp->SetCastShadow(false);
+			FaceMeshComp->SetCullDistance(DriverCullDistanceCm);
+			FaceMeshComp->bVisibleInRayTracing = false;
+			FaceMeshComp->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+			FaceMeshComp->SetComponentTickInterval(DriverTickSeconds(VariantSeed));
+			FaceMeshComp->RegisterComponent();
+		}
+
 		// For CitySampleCrowd headless body, attach lightweight skin-toned head + Helmet_LOD5 static hair
 		// in character-root space (matching authored HairBoundsOrigin Z ~ 153-172cm) to avoid rotated bone axes.
 		if (bUsingCrowd)
@@ -221,10 +237,11 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 					? TEXT("/Game/CitySampleCrowd/Character/Female/f_003/Hair/Helmets/Hair_S_LowPonytail_Helmet_LOD5.Hair_S_LowPonytail_Helmet_LOD5")
 					: TEXT("/Game/CitySampleCrowd/Character/Female/f_005/Hair/Helmets/Hair_M_BobCurly_Helmet_LOD5.Hair_M_BobCurly_Helmet_LOD5"))
 				: TEXT("/Game/CitySampleCrowd/Character/Male/m_001/Hair/Helmets/Hair_S_AfroFade_Helmet_LOD5.Hair_S_AfroFade_Helmet_LOD5");
-			UStaticMesh* HairSM = LoadObject<UStaticMesh>(nullptr, HairPath);
+			UStaticMesh* HairSM = Person.Hair ? Person.Hair : LoadObject<UStaticMesh>(nullptr, HairPath);
 			const FVector HairOrigin = HairSM ? HairSM->GetBounds().Origin : FVector(0.0f, 0.0f, bFemale ? 160.0f : 166.0f);
 
-			UStaticMesh* SphereMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+			// A plain head, for a copy of the game without the faces.
+			UStaticMesh* SphereMesh = Person.Face ? nullptr : LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 			if (SphereMesh)
 			{
 				HeadMeshComp = NewObject<UStaticMeshComponent>(Owner);
@@ -263,11 +280,21 @@ void UVDSDriverMeshComponent::BuildDriverVisuals(int32 VariantSeed)
 			if (HairSM)
 			{
 				HairHelmetComp = NewObject<UStaticMeshComponent>(Owner);
-				HairHelmetComp->SetupAttachment(BodyMeshComp);
-				// Authored in character-root space (Z ~ 153-172cm); zero offset sits flush on the skull.
-				if (HairOrigin.Z <= 80.0f)
+				// Authored in character-root space (Z ~ 153-172cm); zero offset sits flush on the plain head.
+				FTransform HeadAtRest;
+				if (Person.Face && VDSHeadAtRest(*BodySK, HeadAtRest))
 				{
-					HairHelmetComp->SetRelativeLocation(FVector(0.0f, 0.0f, bFemale ? 158.0f : 165.0f));
+					// A real face follows the head bone, so its hair does too.
+					HairHelmetComp->SetupAttachment(BodyMeshComp, TEXT("head"));
+					HairHelmetComp->SetRelativeTransform(HeadAtRest.Inverse());
+				}
+				else
+				{
+					HairHelmetComp->SetupAttachment(BodyMeshComp);
+					if (HairOrigin.Z <= 80.0f)
+					{
+						HairHelmetComp->SetRelativeLocation(FVector(0.0f, 0.0f, bFemale ? 158.0f : 165.0f));
+					}
 				}
 				HairHelmetComp->SetStaticMesh(HairSM);
 				HairHelmetComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);

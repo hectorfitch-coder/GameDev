@@ -13,7 +13,8 @@ class UVDSRagdollComponent;
  * Lightweight animated urban pedestrian placed strictly on elevated sidewalks
  * and overhead pedestrian footbridges behind the concrete highway barriers.
  * Uses CitySampleCrowd clothed bodies + Helmet_LOD5 static hair + civilian
- * idle/phone/walk animations (zero 87 MB Groom heads, DX11 SM5 safe), with
+ * idle/phone/walk animations (no Groom hair, DX11 SM5 safe), faces from
+ * VDSPeopleFaces.h if they have been made, with
  * AnimStarterPack SK_Mannequin fallback. No collision until struck, when
  * UVDSRagdollComponent makes the body an injured ragdoll.
  */
@@ -55,6 +56,10 @@ private:
 	UPROPERTY()
 	TObjectPtr<USkeletalMeshComponent> ShoesMeshComp;
 
+	UPROPERTY()
+	TObjectPtr<USkeletalMeshComponent> FaceMeshComp;
+
+	/** A plain head, used only without the faces. */
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> HeadMeshComp;
 
