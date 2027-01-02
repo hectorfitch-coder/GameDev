@@ -462,3 +462,11 @@
 - **Speed,** parked view along the road at Low settings, in turn twice: M1 16.2 and 16.2 ms a frame with 627 draw calls, older city road 44.4 and 44.4 ms with 921.
 - The M1 is drawn at both ends and in the middle. Switching to 0 in the running game and restarting the layout brings the city road back whole.
 - Faults seen are in [open-questions.md](open-questions.md).
+
+## 2027-01-02 (The M1 road: second run, with the new grass, concrete and cracks)
+
+- Compiled at `328d307` and imported again in full, with `M_UK_Grass_Ground`, `M_UK_Concrete` and `T_UK_Crack_Opacity`. DX11, 1280 x 720, 75%, TAA, every quality level at Low. Not packaged, and not tried on an RTX card.
+- **Fixed:** the grass and hills are green (about 82, 104, 52 in sRGB; they were 138, 115, 24), concrete in the sun is grey, and the cracks show at Low Effects. What is left is in [open-questions.md](open-questions.md).
+- **Layout check:** 21 of 21 pass with `vds.UKMotorway` at 1 and at 0.
+- **Speed, one run each, average (worst) ms a frame and draw calls:** 30 cars standing: M1 19.0 (29), 1312 calls; older city road 44.7 (75), 1974. Crash into them: M1 26.9 (174), 1529; city road 33.4 (158), 1933. About a minute of Rush Hour at the T-junction with the `human` test driver, seed 3: M1 29.5 (215), 823; city road 29.9 (349), 1014. The crashes and drives don't play out the same each time.
+- **Correction to the first run:** its "Low" speed figures were not at Low. View distance, global illumination, reflections, textures, effects and shading were at Medium, and foliage at its highest, from a settings file that uncooked projects share. See [handover.md](handover.md).
