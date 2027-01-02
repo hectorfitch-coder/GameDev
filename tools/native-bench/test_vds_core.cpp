@@ -1804,6 +1804,36 @@ namespace
 		Check(Wrong == 0, "Contraflow drums stand on the hard shoulders at or near their design places", std::to_string(Wrong).c_str());
 		Check(InLane == 0, "Contraflow drums are out of every lane and clear of the barrier", std::to_string(InLane).c_str());
 		Check(OnPeople == 0, "Contraflow drums are clear of the people on the shoulders", std::to_string(OnPeople).c_str());
+
+		int OnWaiting = 0;
+		for (int Layout = 0; Layout < Layouts::Count; ++Layout)
+		{
+			for (const int Vehicles : { 5, GetStandardSettings(Layout).Vehicles, 50, 100, 150 })
+			{
+				for (const float Speed : { 20.0f, GetStandardSettings(Layout).SpeedKmh, 160.0f })
+				{
+					for (const bool bFlow : { false, true })
+					{
+						TrafficPlan Plan = DesignLayout(Layout, Vehicles, Speed, VehicleCategory::SUV);
+						if (bFlow) OpenLanesForFlow(Plan);
+						const std::vector<Size2> Sizes = LargestSizes(Plan);
+						SpaceLayout(Plan, Sizes, {});
+						for (const float X : UK::WaitingX)
+						{
+							if (!IsClearOfOpenings(Layout, X - UK::WaitingApart, X + UK::WaitingApart, UK::WaitingY)) continue;
+							const LayoutBox Pair{ X, UK::WaitingY, 0.0f, { UK::WaitingApart + Road::ShoulderPersonHalf, Road::ShoulderPersonHalf } };
+							for (const LayoutProp& P : Plan.Props) OnWaiting += BoxesTouch({ P.X, P.Y, P.YawDeg, GetPropHalfSize(P.Type) }, Pair, 20.0f) ? 1 : 0;
+							for (size_t i = 0; i < Plan.Vehicles.size(); ++i)
+							{
+								const LayoutVehicle& V = Plan.Vehicles[i];
+								OnWaiting += BoxesTouch({ V.X, V.Y, V.YawDeg, Sizes[i] }, Pair, 20.0f) ? 1 : 0;
+							}
+						}
+					}
+				}
+			}
+		}
+		Check(OnWaiting == 0, "The people who wait beside the M1 are clear of every layout's vehicles and objects", std::to_string(OnWaiting).c_str());
 	}
 
 	void TestSavedLayoutChoice()

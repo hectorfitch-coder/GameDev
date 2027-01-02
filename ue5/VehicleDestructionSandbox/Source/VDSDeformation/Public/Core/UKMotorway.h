@@ -21,6 +21,12 @@ namespace UK
 	/** Whether something reaching this far from X and Y would touch a bridge or the walls under its ends. */
 	VDS_CORE_API bool IsUnderBridge(float X, float Y, float Reach);
 
+	// A motorway has no footways, so pairs of people, as if broken down, wait on the near hard shoulder. Clear of what every
+	// layout puts there.
+	constexpr float WaitingX[7] = { 2700.0f, 5800.0f, 9000.0f, 12500.0f, 16500.0f, 21500.0f, 27000.0f };
+	constexpr float WaitingY = -790.0f;
+	constexpr float WaitingApart = 60.0f; // each from the middle of the two
+
 	/** What a gantry's blue boards say. */
 	struct Exit
 	{

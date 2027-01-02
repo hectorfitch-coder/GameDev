@@ -2,6 +2,7 @@
 
 ## 2027-01-01 — Menu screens
 
+- The M1 has no footways, so 14 people now wait in pairs on its near hard shoulder, as if broken down (`UK::WaitingX`, off with People near the road).
 - Everything but driving is now chosen in menus (`docs/menus.md`): first start, title, job board, setup, build, results, pause, options and codes to beat, all in one widget (`SVDSGameMenu`), by mouse, keys or pad. The old menu is kept for Graphics, Controls and Credits.
 - The keys that changed settings are gone. `-VDSMenu=<screen>` opens one screen; `-VDSMenuShots` saves a picture of each to `Saved/MenuShots` and quits.
 - Gore is saved as off, low or full, and volumes are saved where the game has them. Menus have music and sounds.

@@ -2591,6 +2591,13 @@ void AVDSHighwayArena::SpawnUrbanPedestrians()
 			const float Side = (i % 2 == 0) ? -1.0f : 1.0f;
 			SpawnPed(FVector(VDS::Road::ShoulderPeopleX[i], Side * VDS::Road::ShoulderPeopleY, 0.0f), -Side * 90.0f, false, FVector::ZeroVector);
 		}
+		for (int32 i = 0; i < UE_ARRAY_COUNT(VDS::UK::WaitingX) && bUKBuilt; ++i)
+		{
+			for (int32 Way = -1; Way <= 1; Way += 2)
+			{
+				SpawnPed(FVector(VDS::UK::WaitingX[i] + Way * VDS::UK::WaitingApart, VDS::UK::WaitingY, 0.0f), Way < 0 ? 0.0f : 180.0f, false, FVector::ZeroVector);
+			}
+		}
 		if (RoadPeopleSpawned >= 2)
 		{
 			SpawnPed(FVector(5600.0f, -700.0f, 0.0f), 90.0f, true, FVector(5600.0f, 700.0f, 0.0f));
