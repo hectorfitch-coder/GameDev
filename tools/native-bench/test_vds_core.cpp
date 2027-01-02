@@ -472,6 +472,36 @@ namespace
 	}
 
 	// US government crash tests (NHTSA): see the figures beside CrushPerSpeed. No door, wheel, bonnet or bumper came off in them.
+	// Windows, from NHTSA tests 14439 (wall, 56 km/h), 14383 (side, 62 km/h), and FMVSS 301 rear tests of 2013 and 2019 (80 km/h).
+	void TestRealCrashWindows()
+	{
+		using Pane = VDS::GlassPaneId;
+		for (const VDS::VehicleCategory Category : { VDS::VehicleCategory::Car, VDS::VehicleCategory::SUV, VDS::VehicleCategory::Van })
+		{
+			const VDS::Vec3 Size = VDS::GetVehicleSpec(Category).DimensionsMeters;
+			const VDS::Vec3 Nose = { 0.0f, -Size.y * 0.1f, Size.z * 0.5f };
+			const VDS::Vec3 Tail = { 0.0f, -Size.y * 0.1f, -Size.z * 0.5f };
+			for (const int Contacts : { 1, 3, 10 })
+			{
+				VDS::DeformationLattice Wall(Category, 7, 4, 11), Faster(Category, 7, 4, 11), Rear(Category, 7, 4, 11), Parking(Category, 7, 4, 11);
+				Crash(Wall, Nose, { 0.0f, 0.0f, -1.0f }, 56.0f, Contacts, 1.0f);
+				Check(Wall.GetShatteredGlassCount() == 0, "A 56 km/h wall crash shatters no window");
+				Crash(Faster, Nose, { 0.0f, 0.0f, -1.0f }, 80.0f, Contacts, 1.0f);
+				Check(Faster.IsGlassShattered(Pane::Windscreen) && !Faster.IsGlassShattered(Pane::SideLeft), "An 80 km/h wall crash breaks the windscreen but not the side windows");
+				Crash(Rear, Tail, { 0.0f, 0.0f, 1.0f }, 36.0f, Contacts, 1.0f);
+				Check(Rear.IsGlassShattered(Pane::RearWindow) && Rear.GetShatteredGlassCount() == 1, "Being hit from behind at 80 km/h shatters the rear window and no other");
+				Crash(Parking, Tail, { 0.0f, 0.0f, 1.0f }, 10.0f, Contacts, 1.0f);
+				Check(Parking.GetShatteredGlassCount() == 0, "A 10 km/h bump shatters nothing");
+				for (const float Along : { -0.7f, 0.0f, 0.7f })
+				{
+					VDS::DeformationLattice Door(Category, 7, 4, 11);
+					Crash(Door, { Size.x * 0.5f, -Size.y * 0.1f, Along * Size.z * 0.5f }, { -1.0f, 0.0f, 0.0f }, 28.0f, Contacts, 1.0f);
+					Check(Door.IsGlassShattered(Pane::SideRight) && Door.GetShatteredGlassCount() == 1, "A 62 km/h side test breaks the struck side's windows and no other");
+				}
+			}
+		}
+	}
+
 	void TestRealCrashFigures()
 	{
 		for (const VDS::VehicleCategory Category : { VDS::VehicleCategory::Car, VDS::VehicleCategory::SUV, VDS::VehicleCategory::Van })
@@ -2989,6 +3019,7 @@ int main(int argc, char** argv)
 		TestChainReactionScoringAndSimulator,
 		TestStrainStressAndDeformedBounds,
 		TestRealCrashFigures,
+		TestRealCrashWindows,
 		TestHeavyVehicleParts,
 		TestLatchesGiveBeforeHinges,
 		TestInjuryModel,
