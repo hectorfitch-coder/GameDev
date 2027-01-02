@@ -266,19 +266,21 @@ return float3(Darker, Smoother, 0.0) * Main;""",
                   {"Place": expr(mat, "WorldPosition", -900, -700), "Patches": patches}, -600, -700)
 
 
-def build_ground(name, maps, mean, near, far, keep):
+def build_ground(name, maps, mean, near, far, keep, turned=True):
     """Ground or concrete from the game's own textures, recoloured and with its repeats broken up.
 
-    The texture is read twice, the second time turned and larger, and patches decide which one shows. mean is how bright
-    the texture is on average, near and far are the two colours it varies between, and keep is how much of its own hue stays.
+    The texture is read twice, the second time larger and, for what has no grain, turned. Patches decide which one shows.
+    A third, very large reading varies the colour between near and far, at Low effects too. mean is how bright the texture
+    is on average, and keep is how much of its own hue stays.
     """
     mat = new_material(name, folder=FOLDER)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
     uv = expr(mat, "TextureCoordinate", -1500, 0)
-    other = custom(mat, "Turned", OUTPUT.CMOT_FLOAT2, "return float2(UV.x * 0.31 - UV.y * 0.24, UV.x * 0.24 + UV.y * 0.31) + 0.37;",
+    other = custom(mat, "Turned", OUTPUT.CMOT_FLOAT2, ("return float2(UV.x * 0.31 - UV.y * 0.24, UV.x * 0.24 + UV.y * 0.31) + 0.37;" if turned
+                                                            else "return UV * 0.43 + 0.37;"),
                    {"UV": uv}, -1300, 200)
     patches = world_noise(mat, 1300.0, -900, 700)
-    broad = world_noise(mat, 5200.0, -900, 1000)
+    wide = custom(mat, "Wide", OUTPUT.CMOT_FLOAT2, "return float2(UV.x * 0.047 + UV.y * 0.021, UV.y * 0.047 - UV.x * 0.021);", {"UV": uv}, -1300, 400)
 
     def read(kind, sampler, at, y):
         tex = unreal.load_asset(f"{maps}_{kind}")
@@ -289,10 +291,11 @@ def build_ground(name, maps, mean, near, far, keep):
     output(custom(mat, "Colour", OUTPUT.CMOT_FLOAT3, f"""
 float3 Both = lerp(Map, Far, saturate(0.5 + 1.2 * Patches));
 float Light = lerp(1.0, dot(Both, float3(0.3, 0.59, 0.11)) / {mean}, 0.75);
-float3 Tone = lerp(float3{near}, float3{far}, saturate(0.5 + 0.9 * Broad + 0.3 * Patches));
+float3 Tone = lerp(float3{near}, float3{far}, saturate(0.5 + 1.5 * (dot(Broad, float3(0.3, 0.59, 0.11)) / {mean} - 1.0) + 0.3 * Patches));
 return lerp(Tone * Light, Both, {keep}) * (1.0 + 0.12 * Patches);""",
                   {"Map": (read("BaseColor", SAMPLER.SAMPLERTYPE_COLOR, uv, -400), "RGB"),
-                   "Far": (read("BaseColor", SAMPLER.SAMPLERTYPE_COLOR, other, -200), "RGB"), "Patches": patches, "Broad": broad},
+                   "Far": (read("BaseColor", SAMPLER.SAMPLERTYPE_COLOR, other, -200), "RGB"), "Patches": patches,
+                   "Broad": (read("BaseColor", SAMPLER.SAMPLERTYPE_COLOR, wide, 900), "RGB")},
                   -400, -300), PROPERTY.MP_BASE_COLOR)
     output((read("Normal", SAMPLER.SAMPLERTYPE_NORMAL, uv, 0), "RGB"), PROPERTY.MP_NORMAL)
     output((read("Roughness", SAMPLER.SAMPLERTYPE_MASKS, uv, 300), "R"), PROPERTY.MP_ROUGHNESS)
@@ -337,9 +340,9 @@ def main():
             import_plants(plant, os.path.join(source, plant["id"], f"{plant['id']}.gltf"), source, material)
     build_paint()
     # British verge grass: olive, drier in places.
-    build_ground("M_UK_Grass_Ground", "/Game/Textures/T_Grass", 0.125, (0.060, 0.112, 0.042), (0.095, 0.125, 0.045), 0.1)
+    build_ground("M_UK_Grass_Ground", "/Game/Textures/T_Grass", 0.125, (0.045, 0.105, 0.045), (0.070, 0.118, 0.048), 0.05)
     # The concrete's texture is tan, and British barriers and bridges are grey.
-    build_ground("M_UK_Concrete", "/Game/Textures/T_Concrete", 0.237, (0.21, 0.22, 0.225), (0.27, 0.275, 0.27), 0.15)
+    build_ground("M_UK_Concrete", "/Game/Textures/T_Concrete", 0.237, (0.21, 0.22, 0.225), (0.27, 0.275, 0.27), 0.15, turned=False)
     if importing and len(arguments) == 2:
         import_fab(sources["fab"], arguments[1], source)
     if not importing and has("T_UK_Rail_BaseColor"):
