@@ -3384,6 +3384,7 @@ void AVDSCrashFXActor::DrawDrawnEffects(float DeltaSeconds)
 				Puff.RadiusCm = FMath::Lerp(P.StartSizeCm, P.EndSizeCm, FMath::Sqrt(Puff.Age)) * 0.5f;
 				Puff.Place = ToCore(P.Pos);
 				Puff.Alpha = P.Tint.A;
+				Puff.Light = FMath::Clamp((P.Tint.GetLuminance() - 0.08f) / 0.5f, 0.0f, 1.0f);
 				Puff.Seed = FMath::Frac(P.Rotation * 3.7f);
 			}
 			else
@@ -3395,8 +3396,6 @@ void AVDSCrashFXActor::DrawDrawnEffects(float DeltaSeconds)
 				Puff.Seed = FMath::Frac(F.Rotation * 53.0f);
 				Puff.bFlame = true;
 			}
-			// As for the realistic smoke: one that the camera is in would cover the screen.
-			Puff.Alpha *= FMath::Clamp((static_cast<float>(FMath::Sqrt(SortDistanceSq[Index])) / FMath::Max(Puff.RadiusCm * 2.0f, 1.0f) - 0.35f) / 0.95f, 0.0f, 1.0f);
 			DrawnFX->Puffs.push_back(Puff);
 		}
 	}

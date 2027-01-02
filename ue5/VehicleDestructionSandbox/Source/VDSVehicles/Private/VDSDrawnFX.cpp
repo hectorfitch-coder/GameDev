@@ -16,8 +16,10 @@ static TAutoConsoleVariable<int32> CVarVDSCrashStyle(
 namespace
 {
 	constexpr float OutlineEverySeconds = 0.25f;
-	constexpr float OutlineStillSeconds = 0.75f;
-	constexpr float OutlineStillCmS = 30.0f;
+	constexpr float OutlineStillSeconds = 0.4f;
+	/** Wrecks creep for seconds before they stop. Marked below the first speed, and rubbed out above the second. */
+	constexpr float OutlineStillCmS = 60.0f;
+	constexpr float OutlineMovedCmS = 120.0f;
 	constexpr double OutlineRangeCm = 12000.0;
 	constexpr double OutlineRoomCm = 35.0;
 	/** Each takes four traces, so a pile-up that comes to rest at once is marked over several checks. */
@@ -139,7 +141,7 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 			Wreck = &Wrecks.Add(*It);
 			Wreck->StruckAt = Place;
 		}
-		if (It->GetVelocity().SizeSquared() > FMath::Square(OutlineStillCmS))
+		if (It->GetVelocity().SizeSquared() > FMath::Square(Wreck->bMarked ? OutlineMovedCmS : OutlineStillCmS))
 		{
 			Wreck->StillSeconds = 0.0f;
 			if (Wreck->bMarked)

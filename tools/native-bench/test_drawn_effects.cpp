@@ -93,7 +93,7 @@ int main()
 
 	for (int i = 0; i < 60; ++i) Effects.AddExplosion({ 5000.0f * static_cast<float>(i), 0.0f, 0.0f }, 500.0f);
 	Check(Effects.NumBursts() == VDS::DrawnEffects::MaxBursts, "Bursts are limited");
-	Effects.Update(VDS::DrawnEffects::LabelSeconds);
+	Effects.Update(VDS::DrawnEffects::ExplosionSeconds);
 	Check(Effects.NumBursts() == 0, "And all go");
 
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";

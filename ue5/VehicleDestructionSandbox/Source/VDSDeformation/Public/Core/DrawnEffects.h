@@ -62,6 +62,8 @@ namespace VDS
 		float Alpha = 1.0f;
 		float Seed = 0.0f;
 		bool bFlame = false;
+		/** How light the realistic smoke is: 0 for burning oil, 1 for tyres. */
+		float Light = 1.0f;
 	};
 
 	struct DrawnSpark
@@ -80,6 +82,7 @@ namespace VDS
 		static constexpr int MaxSparksDrawn = 60;
 		static constexpr float BurstSeconds = 0.55f;
 		static constexpr float LabelSeconds = 1.6f;
+		static constexpr float ExplosionSeconds = 1.8f;
 		/** Softer knocks get no burst, and only harder ones a number. */
 		static constexpr float MinBurstMps = 4.0f;
 		static constexpr float MinLabelMps = 9.0f;
@@ -114,6 +117,7 @@ namespace VDS
 			float RadiusCm = 100.0f;
 			float Age = 0.0f;
 			float Seed = 0.0f;
+			bool bExplosion = false;
 			std::string Label;
 		};
 		struct Outline
@@ -123,7 +127,7 @@ namespace VDS
 			float SlidMetres = 0.0f;
 		};
 
-		void AddBurst(const Vec3& Place, float RadiusCm, std::string Label);
+		void AddBurst(const Vec3& Place, float RadiusCm, std::string Label, bool bExplosion);
 
 		std::vector<Burst> Bursts;
 		std::vector<Outline> Outlines;

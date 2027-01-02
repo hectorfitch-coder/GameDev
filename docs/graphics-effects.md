@@ -24,11 +24,11 @@ reflections.
 **Colours** has two choices. Vibrant, the default, shows Heatwave at noon and Afterglow at golden hour in clear weather.
 Natural shows both as they were before. Every value is in `VDSColourStyle.cpp`. `vds.StyleTry "Saturation=1.1 SunPitch=-8"`
 tries others in the running game. Afterglow's own sky is the CC0 `belfast_sunset_puresky`. Without it, the golden hour sky is
-tinted instead. Neither has been seen or measured in the game yet.
+tinted instead. Parked on the laptop, Vibrant took 1.3% longer a frame than Natural at golden hour, and about the same at noon.
 
 **Crash effects** chooses how smoke, fire, sparks and impacts are drawn: Realistic (default), Marker, Spray Paint, or Chalk
 and Tape (`vds.CrashStyle` 0 to 3). It needs `M_VDS_Drawn`, from `tools/assets/crash_fx/build_drawn_material.py`. The shapes
-are in `Core/DrawnEffects.cpp`. Not seen or measured in the game yet.
+are in `Core/DrawnEffects.cpp`. Costs are in the changelog.
 
 ## What they cost
 
