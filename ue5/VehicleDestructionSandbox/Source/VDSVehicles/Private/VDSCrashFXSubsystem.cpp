@@ -805,7 +805,8 @@ namespace
 	 * VDS.GoreTest [quit]: (1) the sixteen shapes of the blood sheet on the road, (2) a burst at each gore level,
 	 * (3) and (4) the player's car into a standing person at 14 and then 27 m/s, (5) two stains thrown forwards on the
 	 * car's right side. Pictures and frame times of each. (6) is what blood costs: one still view of the parked car and
-	 * the road, with gore off and then full of blood, four times in turn.
+	 * the road, with gore off and then full of blood, four times in turn. For that, start from the Junction T-Bone: in
+	 * other layouts the car is parked among traffic, which may hit it.
 	 */
 	struct FVDSGoreTest
 	{
@@ -2048,12 +2049,12 @@ bool AVDSCrashFXActor::FindGround(const FVector& Pos, const FVector& Normal, FHi
 	return false;
 }
 
-bool AVDSCrashFXActor::IsOpenGround(const FHitResult& Ground, bool bBlood) const
+bool AVDSCrashFXActor::IsOpenGround(const FHitResult& Ground, bool bBlood, double ReachCm) const
 {
 	const UWorld* World = GetWorld();
 	const UVDSCrashFXSubsystem* FX = World && bBlood ? World->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
 	const FVector Normal = Ground.ImpactNormal;
-	for (const FVector& Side : { FVector(60.0, 0.0, 0.0), FVector(-60.0, 0.0, 0.0), FVector(0.0, 60.0, 0.0), FVector(0.0, -60.0, 0.0) })
+	for (const FVector& Side : { FVector(ReachCm, 0.0, 0.0), FVector(-ReachCm, 0.0, 0.0), FVector(0.0, ReachCm, 0.0), FVector(0.0, -ReachCm, 0.0) })
 	{
 		// Along the surface. A wall or a kerb there is no edge, so anything that is hit will do.
 		const FVector At = Ground.ImpactPoint + FVector::VectorPlaneProject(Side, Normal);
@@ -2157,7 +2158,14 @@ void AVDSCrashFXActor::AddBloodMark(EVDSBloodMark Kind, const FVector& Start, co
 			if (bMayHang)
 			{
 				BloodTraces += 4;
-				if (!IsOpenGround(Hit, true))
+				constexpr float SmallReachCm = 60.0f;
+				const float Stretch = Kind == EVDSBloodMark::Thrown ? 1.8f : 1.0f; // as it is drawn
+				const float ReachCm = RadiusCm * Stretch;
+				if (IsOpenGround(Hit, true, FMath::Min(ReachCm, SmallReachCm)))
+				{
+					if (ReachCm > SmallReachCm && !IsOpenGround(Hit, true, ReachCm)) RadiusCm = SmallReachCm / Stretch;
+				}
+				else
 				{
 					// From on top of a barrier, a pool runs down to the lower side.
 					FHitResult Lowest;

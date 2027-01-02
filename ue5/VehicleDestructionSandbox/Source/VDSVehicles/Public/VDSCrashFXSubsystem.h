@@ -192,7 +192,7 @@ public:
 	/** The static scenery below a point whose surface faces Normal. */
 	bool FindGround(const FVector& Pos, const FVector& Normal, FHitResult& OutHit, bool bBlood = false) const;
 	/** Whether the ground goes on for 60 cm to every side, so that a mark there would not hang over an edge. */
-	bool IsOpenGround(const FHitResult& Ground, bool bBlood = false) const;
+	bool IsOpenGround(const FHitResult& Ground, bool bBlood = false, double ReachCm = 60.0) const;
 	/** The ground below a burst and at four points round it. Returns how many were filled in, 1 or 5. */
 	int32 TraceBurstGround(const FVector& Pos, const FVector& Normal, FVector (&OutPoints)[5], bool bSides);
 	void AddLoopReport(const UObject* Source, EVDSSound Kind, const FVector& Pos, float Volume, float Pitch, bool bDoppler, uint32 Shot);
