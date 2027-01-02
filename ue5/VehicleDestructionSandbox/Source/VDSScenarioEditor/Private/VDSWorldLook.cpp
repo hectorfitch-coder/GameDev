@@ -7,6 +7,7 @@
 #include "VDSHighwayArena.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/VolumetricCloudComponent.h"
@@ -35,6 +36,10 @@ static TAutoConsoleVariable<int32> CVarVDSHDRISky(
 static TAutoConsoleVariable<float> CVarVDSSkyBrightness(
 	TEXT("vds.SkyBrightness"), 1.0f,
 	TEXT("Multiplies the brightness of the photographed sky and the light it gives. Applies within a quarter of a second."));
+
+static TAutoConsoleVariable<float> CVarVDSGroundLight(
+	TEXT("vds.GroundLight"), 0.0f,
+	TEXT("Where Lumen is off: strength of the light that the sunlit ground sends up into the shade. 0: none. 1: about what asphalt and dry grass send back. Applies within a quarter of a second."));
 
 static TAutoConsoleVariable<float> CVarVDSColourGrade(
 	TEXT("vds.ColourGrade"), 1.0f,
@@ -87,6 +92,14 @@ namespace
 	};
 	const FMirrorLevel MirrorLevels[] = { { 0.25f, 6000.0f, 4.0f }, { 0.35f, 12000.0f, 3.0f }, { 0.5f, 30000.0f, 2.0f } };
 
+	/** True where the quality settings let Lumen work out light that bounces. DirectX 11 never does. */
+	bool DoesLumenLight()
+	{
+		const IConsoleVariable* Method = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DynamicGlobalIlluminationMethod"));
+		const IConsoleVariable* Allowed = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow"));
+		return Method && Method->GetInt() == 1 && (!Allowed || Allowed->GetInt() != 0);
+	}
+
 	/** Everything that Apply reads from the console, in one number. */
 	uint32 ReadSettings()
 	{
@@ -95,6 +108,8 @@ namespace
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSSkyBrightness.GetValueOnGameThread()));
 		Hash = HashCombine(Hash, GetTypeHash(CVarVDSColourGrade.GetValueOnGameThread()));
 		Hash = HashCombine(Hash, VDSColourStyle::SettingsHash());
+		Hash = HashCombine(Hash, GetTypeHash(CVarVDSGroundLight.GetValueOnGameThread()));
+		Hash = HashCombine(Hash, GetTypeHash(DoesLumenLight()));
 		Hash = HashCombine(Hash, GetTypeHash(QualityOf(TEXT("sg.ShadowQuality"))));
 		Hash = HashCombine(Hash, GetTypeHash(QualityOf(TEXT("sg.EffectsQuality"))));
 		return HashCombine(Hash, GetTypeHash(CVarVDSMotionBlur.GetValueOnGameThread()));
@@ -188,6 +203,7 @@ void UVDSWorldLook::Apply(const FVDSLookInput& Input)
 	}
 	ApplySky(Input);
 	ApplyLights(Input);
+	ApplyGroundLight(Input);
 	ApplyRain();
 	for (TActorIterator<APostProcessVolume> It(GetWorld()); It; ++It)
 	{
@@ -285,6 +301,35 @@ void UVDSWorldLook::ApplyLights(const FVDSLookInput& Input)
 		Lamp->SetSourceRadius(bOn && GetWorld()->GetFeatureLevel() >= ERHIFeatureLevel::SM6 ? 22.0f : 0.0f);
 		Lamp->SetVolumetricScatteringIntensity(bOn ? 2.2f : 1.0f);
 	}
+}
+
+void UVDSWorldLook::ApplyGroundLight(const FVDSLookInput& Input) const
+{
+	if (!Input.SkyLight) return;
+	// Without Lumen nothing carries light from the ground to what stands on it, and the lower half of the sky light is black.
+	// It gets the light that the sun and the sky would send back from the ground.
+	const float Strength = FMath::Clamp(CVarVDSGroundLight.GetValueOnGameThread(), 0.0f, 4.0f);
+	const bool bLumen = GetWorld()->GetFeatureLevel() >= ERHIFeatureLevel::SM6 && DoesLumenLight();
+	FLinearColor Ground = FLinearColor::Black;
+	if (IsLookOn() && Strength > 0.0f && !bLumen)
+	{
+		const FLinearColor Albedo(0.12f, 0.11f, 0.09f); // between asphalt and dry grass
+		if (Input.Sun)
+		{
+			const float Height = FMath::Max(0.0f, -static_cast<float>(Input.Sun->GetForwardVector().Z));
+			Ground = Input.Sun->GetLightColor() * (Input.Sun->Intensity * Height / UE_PI);
+		}
+		// The engine multiplies this by the sky light's own strength and colour, which are raised by day to fill shade.
+		// Taken out again for the sun's part. The sky's part should have them.
+		const FLinearColor Sky = Input.SkyLight->GetLightColor() * FMath::Max(Input.SkyLight->Intensity, 0.01f);
+		Ground.R /= FMath::Max(Sky.R, 0.01f);
+		Ground.G /= FMath::Max(Sky.G, 0.01f);
+		Ground.B /= FMath::Max(Sky.B, 0.01f);
+		const FSkyChoice Choice = ChooseSky(Time, Weather);
+		Ground = (Ground + Choice.Tint * Choice.Luminance) * Albedo * Strength;
+		Ground.A = 1.0f;
+	}
+	Input.SkyLight->SetLowerHemisphereColor(Ground);
 }
 
 void UVDSWorldLook::ApplyPicture(FPostProcessSettings& Settings) const

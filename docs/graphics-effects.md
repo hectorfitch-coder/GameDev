@@ -30,6 +30,9 @@ tinted instead. Parked on the laptop, Vibrant took 1.3% longer a frame than Natu
 and Tape (`vds.CrashStyle` 0 to 3). It needs `M_VDS_Drawn`, from `tools/assets/crash_fx/build_drawn_material.py`. The shapes
 are in `Core/DrawnEffects.cpp`. Costs are in the changelog.
 
+`vds.GroundLight` (0 to 4) adds the light that the sunlit ground sends up into the shade, where Lumen is off. It is 0 by
+default, because it hasn't been compiled or seen in the game yet.
+
 ## What they cost
 
 Measured at `145b888` on the laptop, DX11, uncooked, 1280 x 720 at 75% scale, effects at Epic. Average frame in ms. Use them

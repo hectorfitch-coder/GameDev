@@ -13,6 +13,7 @@ class UDirectionalLightComponent;
 class UMaterialInstanceDynamic;
 class UProceduralMeshComponent;
 class USceneCaptureComponent2D;
+class USkyLightComponent;
 class USpotLightComponent;
 class UStaticMeshComponent;
 class UTextureRenderTarget2D;
@@ -25,6 +26,7 @@ struct FVDSLookInput
 	EVDSWeatherCondition Weather = EVDSWeatherCondition::Clear;
 	float Wetness = 0.0f;
 	UDirectionalLightComponent* Sun = nullptr;
+	USkyLightComponent* SkyLight = nullptr; // with its strength and colour already set
 	AVolumetricCloud* Clouds = nullptr;
 	TConstArrayView<TObjectPtr<USpotLightComponent>> RoadLamps;
 	TArray<UMaterialInstanceDynamic*> Roads;
@@ -52,6 +54,7 @@ public:
 private:
 	void ApplySky(const FVDSLookInput& Input);
 	void ApplyLights(const FVDSLookInput& Input);
+	void ApplyGroundLight(const FVDSLookInput& Input) const;
 	void ApplyPicture(FPostProcessSettings& Settings) const;
 	void ApplyRain();
 	void BuildRain();
