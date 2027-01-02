@@ -468,7 +468,7 @@
 - Since then: bursts move towards the camera, as Niagara's Camera Offset does, so the road no longer cuts them off. Explosions are clusters of separate puffs that turn from fire to soot. The speed has a dark edge and stands above the burst. Chalk outlines appear while wrecks still creep, follow them, go when the wreck is removed, and leave out the player's own car. Seen in the game at 5b82e6e.
 - Seen in the game at a79fc20: explosions stand on the ground, one number at a time (the hardest hit's) on a dark plate, smoke thins out near the camera, chalk outlines round wrecks, and an engine fire and a side hit from the driver's seat. Spray paint added 0.11 ms to the game thread. `-VDSSpeedTestView=driver`, `fire` or `side` with `-VDSSpeedTestStyles` shows the crash from there.
 - Afterglow's shaded road is brown instead of purple (seen at 07dc19a).
-- Not yet compiled or seen: a wreck is outlined once it is below 15 cm/s, or after 2 seconds below 60 cm/s. Before, some were marked while still sliding and then marked again.
+- Seen in the game at d310fbc: a wreck is outlined once it is below 15 cm/s, or after 2 seconds below 60 cm/s. Before, some were marked while still sliding and then marked again.
 
 ## 2027-01-01 (More gore, on three levels)
 
