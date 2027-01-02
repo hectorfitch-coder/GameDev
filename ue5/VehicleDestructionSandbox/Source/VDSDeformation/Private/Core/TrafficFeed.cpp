@@ -30,6 +30,14 @@ namespace VDS
 		return Rules;
 	}
 
+	FeedRules GetFreshFeedRules()
+	{
+		FeedRules Rules;
+		Rules.OnTheWay = FeedOnTheWay + FreshTrafficVehicles;
+		Rules.BehindCm = FeedMinDistanceCm;
+		return Rules;
+	}
+
 	static bool IsInLane(const FeedVehicle& V, float LaneY)
 	{
 		return std::fabs(V.Y - LaneY) < V.HalfAcrossCm + FeedHalfWidthCm;

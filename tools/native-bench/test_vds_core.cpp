@@ -3761,6 +3761,46 @@ namespace
 			}
 			std::cout << "  A fresh car on layout " << Layout << " meets at least " << Least << " vehicles\n";
 			Check(bGood && Least >= VDS::FreshTrafficVehicles - 1, "A fresh car finds traffic at the junction as the first one did");
+			// A player who waits at the start still has traffic to drive into, whenever they set off.
+			{
+				const float StartX = VDS::GetHeroStart(Layout).X;
+				std::vector<VDS::FeedVehicle> Road;
+				for (int i = 0; i < 24; ++i) Road.push_back({ MeetX + 20000.0f + 1500.0f * static_cast<float>(i), VDS::Road::LaneY[i % 4], Mps, true });
+				float LastAt = 1.0f, LongestGap = 0.0f, FedAt = 0.0f;
+				int Turn = 0, Left = VDS::FreshTrafficVehicles;
+				size_t Most = 0;
+				bool bClear = true;
+				for (float T = 0.0f; T < 40.0f; T += 0.05f)
+				{
+					for (VDS::FeedVehicle& V : Road)
+					{
+						const float Before = V.X;
+						V.X += V.SpeedMps * 5.0f;
+						V.bInView = V.X > StartX;
+						if (Before >= MeetX || V.X < MeetX) continue;
+						LongestGap = std::max(LongestGap, T - LastAt);
+						LastAt = T;
+					}
+					VDS::FeedStep S;
+					if (Left-- > 0) S = VDS::PlanFreshTraffic(Road, Spots, MeetX, Mps, 36);
+					if (S.What == VDS::FeedStep::Kind::None)
+						S = VDS::PlanTrafficFeed(Road, StartX, 0.0f, Mps, 36, Turn, StartX - 600.0f, T - FedAt >= VDS::FeedIntervalSec, VDS::GetFreshFeedRules());
+					if (S.What == VDS::FeedStep::Kind::None) continue;
+					FedAt = T;
+					++Turn;
+					if (S.What == VDS::FeedStep::Kind::Pace)
+					{
+						Road[S.Index].SpeedMps = S.SpeedMps;
+						continue;
+					}
+					if (S.What != VDS::FeedStep::Kind::Add) Road.erase(Road.begin() + S.Index);
+					for (const VDS::FeedVehicle& V : Road) bClear &= std::abs(V.Y - S.LaneY) > 200.0f || std::abs(V.X - S.X) >= VDS::FeedClearCm;
+					Road.push_back({ S.X, S.LaneY, S.SpeedMps, true });
+					Most = std::max(Most, Road.size());
+				}
+				std::cout << "  and while the player waits, one at least every " << LongestGap << " s, " << Most << " vehicles at most\n";
+				Check(bClear && LongestGap < 4.5f && Most <= 36, "Traffic keeps passing a fresh car that waits");
+			}
 			// What is on its way already counts.
 			std::vector<VDS::FeedVehicle> Coming;
 			for (int i = 0; i < VDS::FreshTrafficVehicles; ++i) Coming.push_back({ MeetX - 2000.0f - 3600.0f * static_cast<float>(i / 4), VDS::Road::LaneY[i % 4], Mps, true });

@@ -1215,6 +1215,11 @@ void AVDSHighwayArena::FeedTraffic()
 		}
 		Rules = VDS::GetHighwayFeedRules(Kinds.Num(), MaxVehicles, Level);
 	}
+	else if (bFreshWaits)
+	{
+		bFreshWaits = FMath::Abs(PlayerVehicle->GetActorLocation().Y) > HighwayHalfW;
+		if (bFreshWaits) Rules = VDS::GetFreshFeedRules();
+	}
 	VDS::FeedStep Step;
 	if (FreshTrafficLeft > 0)
 	{
@@ -3312,6 +3317,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::ReplacePlayerVehicle(const FVector& L
 	if (bFeeding)
 	{
 		FreshTrafficLeft = VDS::FreshTrafficVehicles;
+		bFreshWaits = true;
 		GetWorldTimerManager().SetTimerForNextTick(this, &AVDSHighwayArena::SendFreshTraffic);
 	}
 	return PlayerVehicle.Get();
@@ -4096,6 +4102,7 @@ void AVDSHighwayArena::ClearVehicles()
 	bTrafficHeld = false;
 	bFeeding = false;
 	FreshTrafficLeft = 0;
+	bFreshWaits = false;
 	bFlowing = false;
 	FlowDrivers = 0;
 	FlowStates.Reset();

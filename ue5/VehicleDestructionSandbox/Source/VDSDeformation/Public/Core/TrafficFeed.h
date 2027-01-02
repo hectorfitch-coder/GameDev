@@ -109,4 +109,6 @@ namespace VDS
 	 */
 	VDS_CORE_API FeedStep PlanFreshTraffic(const std::vector<FeedVehicle>& Vehicles, const std::vector<FeedSpot>& Spots,
 		float MeetX, float TrafficSpeedMps, int MaxVehicles);
+	/** For Rush Hour until the fresh car is on the main road: more come from nearer, so that there are still some for a player who waits. */
+	VDS_CORE_API FeedRules GetFreshFeedRules();
 }
