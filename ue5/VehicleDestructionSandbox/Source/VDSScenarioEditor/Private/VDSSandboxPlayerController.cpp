@@ -12,6 +12,7 @@
 #include "VDSScoringSubsystem.h"
 #include "VDSSpectatorPawn.h"
 #include "VDSSpeedTest.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -1100,6 +1101,8 @@ bool AVDSSandboxPlayerController::TakeFreshCar()
 	BindPlayerImpactDelegate(Car);
 	Car->SetCameraMode(PreferredCamera);
 	Possess(Car);
+	// In from black, while the arena puts traffic on the road in front of it.
+	if (PlayerCameraManager) PlayerCameraManager->StartCameraFade(1.0f, 0.0f, 0.5f, FLinearColor::Black);
 	SetToast(TEXT("FRESH CAR"));
 	return true;
 }

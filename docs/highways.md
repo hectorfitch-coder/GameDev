@@ -98,7 +98,7 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
     With all wrecks in view, 12 more are made, and after that the furthest wreck goes.
   - **Blocked lanes:** when old wrecks block all four lanes, those 30 m or more off and out of view, or 200 m or more off, are taken out of one lane. Nothing the player placed is ever taken away.
   - **Fresh car:** it starts where the first one did, far behind the traffic sent after that one. So up to eight vehicles are put back, one a frame, where the layout has its traffic at the start,
-    those first that reach the junction about when the player does (3.5 s). Places with less than 35 m of room, or with an old wreck between them and the junction, are left out. Vehicles already on their way count towards the eight.
+    those first that reach the junction about when the player does (3.5 s). Places with less than 35 m of room, or with an old wreck between them and the junction, are left out. The picture comes in from black over half a second meanwhile. Vehicles already on their way count towards the eight.
     Until the car is on the main road, more come from 120 m behind it, up to 14 on the way at once, so that a player who waits has traffic too.
     With few or slow vehicles the gaps are longer: with 12 at 40 km/h on the slip road, 11 s for a player who waits (calculated, not measured in the game).
   - What a wreck scored stays; its injuries leave the injury panel. Within 120 m of the road's west end none can come from behind. The rule is in `Core/TrafficFeed`.
