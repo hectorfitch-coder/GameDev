@@ -115,10 +115,18 @@ namespace
 	constexpr int32 MinSettleFrames = 15;
 	constexpr float CrashSpeedCmS = 3300.0f; // 119 km/h
 
-	/** -VDSSpeedTestStyles=0,1,0 repeats the crash once for each vds.CrashStyle. With -VDSSpeedTestShot it takes pictures of each. */
+	constexpr float SideCrashSpeedCmS = 1500.0f; // 54 km/h
+
+	/** -VDSSpeedTestStyles=0,1,0 repeats the crash once for each vds.CrashStyle. With -VDSSpeedTestShot it takes pictures of each.
+	 * -VDSSpeedTestView=driver sees it from the driver's seat, fire does too and sets the engine alight at the hit, and side
+	 * slides the car into the others door first. */
 	struct FStyleCrashes
 	{
 		TArray<int32> Styles;
+		bool bDriver = false;
+		bool bFire = false;
+		bool bSide = false;
+		FVector Way = FVector::ForwardVector;
 		int32 Index = 0;
 		int32 DamagedBefore = 0;
 		int32 Shots = 0;
@@ -235,6 +243,11 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 			TArray<FString> Parts;
 			StyleList.ParseIntoArray(Parts, TEXT(","));
 			for (const FString& Part : Parts) StyleCrashes.Styles.Add(FCString::Atoi(*Part));
+			FString Seen;
+			FParse::Value(FCommandLine::Get(), TEXT("VDSSpeedTestView="), Seen);
+			StyleCrashes.bFire = Seen == TEXT("fire");
+			StyleCrashes.bSide = Seen == TEXT("side");
+			StyleCrashes.bDriver = StyleCrashes.bFire || StyleCrashes.bSide || Seen == TEXT("driver");
 		}
 		if (StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index)) SetCrashStyle(StyleCrashes.Styles[StyleCrashes.Index]);
 		BuildScene(Player);
@@ -451,7 +464,12 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			Player->SetIgnoreLookInput(true);
 			if (AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn()))
 			{
-				Car->SetCameraMode(EVDSCameraMode::ThirdPerson); // whatever view this player prefers
+				Car->SetCameraMode(StyleCrashes.bDriver ? EVDSCameraMode::FirstPerson : EVDSCameraMode::ThirdPerson); // whatever view this player prefers
+				StyleCrashes.Way = Car->GetActorForwardVector();
+				if (StyleCrashes.bSide)
+				{
+					Car->SetActorRotation(Car->GetActorRotation() + FRotator(0.0, 90.0, 0.0), ETeleportType::TeleportPhysics);
+				}
 			}
 			const UVDSScoringSubsystem* Before = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
 			StyleCrashes.DamagedBefore = Before ? Before->GetDamageTelemetry().VehiclesDamaged : 0;
@@ -475,7 +493,11 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		const bool bStyles = StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index);
 		if (bStyles && Damaged > 0)
 		{
-			if (StyleCrashes.HitAt <= 0.0) StyleCrashes.HitAt = Now;
+			if (StyleCrashes.HitAt <= 0.0)
+			{
+				StyleCrashes.HitAt = Now;
+				if (Car && StyleCrashes.bFire) Car->bEngineOnFire = true;
+			}
 			const double Since = Now - StyleCrashes.HitAt;
 			if (Since < 1.0)
 			{
@@ -483,10 +505,10 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 				StyleCrashes.WorstGameMs = FMath::Max(StyleCrashes.WorstGameMs, Sample.GameMs);
 			}
 			const bool bLast = StyleCrashes.Index == StyleCrashes.Styles.Num() - 1;
-			static constexpr double Times[] = { 0.1, 1.0, 5.0, 12.0, 14.0 };
+			static constexpr double Times[] = { 0.03, 1.0, 5.0, 12.0, 14.0 };
 			static const TCHAR* const ShotNames[] = { TEXT("hit"), TEXT("1s"), TEXT("5s"), TEXT("12s"), TEXT("back-to-0") };
 			// From 4 s it looks down at the wrecks, to show what is on the ground round them.
-			if (Car && Since >= 4.0 && !CloseCamera.IsValid() && bPictures)
+			if (Car && Since >= 4.0 && !CloseCamera.IsValid() && bPictures && !StyleCrashes.bDriver)
 			{
 				const FVector Target = Car->GetActorLocation();
 				const FVector Eye = Target - Car->GetActorForwardVector().GetSafeNormal2D() * 750.0 + FVector(0.0, 0.0, 650.0);
@@ -509,7 +531,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		if (Car && Damaged == 0 && Elapsed < 4.0)
 		{
 			// Held at one speed until the first hit, so that every PC measures the same crash.
-			FVector Velocity = Car->GetActorForwardVector() * CrashSpeedCmS;
+			FVector Velocity = StyleCrashes.bSide ? StyleCrashes.Way * SideCrashSpeedCmS : Car->GetActorForwardVector() * CrashSpeedCmS;
 			Velocity.Z = Car->ChassisBox->GetPhysicsLinearVelocity().Z;
 			Car->ChassisBox->SetPhysicsLinearVelocity(Velocity);
 		}

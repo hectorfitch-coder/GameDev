@@ -204,12 +204,18 @@ namespace VDS
 		Outlines.clear();
 	}
 
-	void DrawnEffects::ClearLabelsNear(const Vec3& Place, const Burst* Keep)
+	bool DrawnEffects::TakesNumber(const Vec3& Place, float Strength, const Burst* Self)
 	{
+		constexpr float SameCrashCm = 4000.0f;
+		for (const Burst& Other : Bursts)
+		{
+			if (&Other != Self && !Other.Label.empty() && Other.Strength >= Strength && LengthSq(Other.Place - Place) < SameCrashCm * SameCrashCm) return false;
+		}
 		for (Burst& Other : Bursts)
 		{
-			if (&Other != Keep && LengthSq(Other.Place - Place) < 350.0f * 350.0f) Other.Label.clear();
+			if (&Other != Self && LengthSq(Other.Place - Place) < SameCrashCm * SameCrashCm) Other.Label.clear();
 		}
+		return true;
 	}
 
 	bool DrawnEffects::RaiseBurst(const Vec3& Place, float RadiusCm, const std::string& Label, float Strength, bool bExplosion)
@@ -221,11 +227,7 @@ namespace VDS
 			{
 				Old.Strength = Strength;
 				Old.RadiusCm = RadiusCm;
-				if (!Label.empty())
-				{
-					Old.Label = Label;
-					ClearLabelsNear(Old.Place, &Old);
-				}
+				if (!Label.empty() && TakesNumber(Old.Place, Strength, &Old)) Old.Label = Label;
 			}
 			return true;
 		}
@@ -235,7 +237,7 @@ namespace VDS
 	void DrawnEffects::AddBurst(const Vec3& Place, float RadiusCm, std::string Label, float Strength, bool bExplosion)
 	{
 		if (RaiseBurst(Place, RadiusCm, Label, Strength, bExplosion)) return;
-		if (!Label.empty()) ClearLabelsNear(Place, nullptr);
+		if (!Label.empty() && !TakesNumber(Place, Strength, nullptr)) Label.clear();
 		if (static_cast<int>(Bursts.size()) >= MaxBursts)
 		{
 			// Explosions last longer and are seen from further off, so the oldest hit goes first.
@@ -352,10 +354,11 @@ namespace VDS
 					const float Full = Puff.RadiusCm * (Puff.bFlame ? 0.75f : 0.62f) * Shrink * std::min(1.0f, 0.35f + Puff.Age * 9.0f);
 					const float Distance = Length(Puff.Place - View.Place);
 					// A burning engine is only a metre or so from the driver: its flames stay, at a size that leaves the road in view.
-					const float Radius = Puff.bFlame ? std::min(Full, 0.12f * Distance)
-						: std::max(Full * NearSize(Distance - Full), std::min(Full, 0.04f * Distance));
-					if (Radius < 2.0f || Puff.Alpha < 0.04f) continue;
-					const float Alpha = Clamp(Puff.Alpha * 8.0f, 0.0f, 1.0f) * (bSpray ? 0.9f : 1.0f);
+					// Smoke thins out near the camera. Only shrunk, it would be a scatter of balls.
+					const float Near = Puff.bFlame ? 1.0f : NearSize(Distance - Full);
+					const float Radius = Puff.bFlame ? std::min(Full, 0.12f * Distance) : Full * (0.6f + 0.4f * Near);
+					if (Radius < 2.0f || Puff.Alpha < 0.04f || Near < 0.02f) continue;
+					const float Alpha = Near * Clamp(Puff.Alpha * 8.0f, 0.0f, 1.0f) * (bSpray ? 0.9f : 1.0f);
 					const float Edge = Clamp(3.5f * Draw.PixelAt(Puff.Place), 1.5f, 0.3f * Radius + 2.0f);
 					const DrawnShape Shape = Puff.bFlame ? DrawnShape::Flame : DrawnShape::Disc;
 					const float Tall = Puff.bFlame ? 1.5f : 1.0f;
@@ -395,9 +398,10 @@ namespace VDS
 		const auto BringForward = [&View](const Burst& Each)
 		{
 			const float Distance = std::max(1.0f, Length(Each.Place - View.Place));
-			const float Radius = std::min(Each.RadiusCm, 0.35f * Distance); // never the whole picture
-			const Vec3 Lifted = Each.Place + Vec3{ 0.0f, 0.0f, 0.6f * Radius };
-			const float Share = Clamp(1.0f - Radius / Distance, 0.5f, 1.0f);
+			const float Radius = std::min(Each.RadiusCm, (Each.bExplosion ? 0.30f : 0.35f) * Distance); // never the whole picture
+			// An explosion's place is on the ground, and its puffs are thrown upwards only.
+			const Vec3 Lifted = Each.Place + Vec3{ 0.0f, 0.0f, (Each.bExplosion ? 0.4f : 0.6f) * Radius };
+			const float Share = Clamp(1.0f - (Each.bExplosion ? 0.5f : 1.0f) * Radius / Distance, 0.5f, 1.0f);
 			return Front{ View.Place + (Lifted - View.Place) * Share, Radius * Share };
 		};
 
@@ -417,16 +421,16 @@ namespace VDS
 			{
 				for (int Layer = bMarker ? 0 : 1; Layer < 3; ++Layer)
 				{
-					const float Angle = TwoPi * (static_cast<float>(i) + 0.6f * Pick(Each.Seed, 70 + i)) / static_cast<float>(Lumps - 1);
-					const float Away = i == 0 ? 0.0f : 0.25f + 0.55f * Thrown * (0.6f + 0.4f * Pick(Each.Seed, 90 + i));
+					const float Angle = TwoPi * (static_cast<float>(i) + 1.4f * Pick(Each.Seed, 70 + i)) / static_cast<float>(Lumps - 1);
+					const float Away = i == 0 ? 0.0f : 0.15f + 0.65f * Thrown * std::sqrt(Pick(Each.Seed, 90 + i));
 					// Over the ground, where the lower half of a ball would be.
-					const Vec3 Way = View.Right * std::cos(Angle) + View.Up * (0.25f + 0.75f * std::fabs(std::sin(Angle)));
+					const Vec3 Way = View.Right * std::cos(Angle) + View.Up * (0.05f + 0.75f * std::fabs(std::sin(Angle)));
 					// They burn out and go one after another.
 					const float Own = Clamp(T * (1.0f + 0.5f * Pick(Each.Seed, 110 + i)), 0.0f, 1.0f);
-					const float Size = Each.RadiusCm * (0.30f + 0.16f * Pick(Each.Seed, 130 + i)) * std::min(1.0f, 0.4f + 8.0f * T)
+					const float Size = Each.RadiusCm * (0.30f + 0.18f * Pick(Each.Seed, 130 + i)) * std::min(1.0f, 0.4f + 8.0f * T)
 						* (Own < 0.6f ? 1.0f : std::sqrt((1.0f - Own) / 0.4f));
 					if (Size < 4.0f) continue;
-					const Vec3 Place = Each.Place + Way * (Each.RadiusCm * Away) + View.Up * (Each.RadiusCm * 0.35f * T);
+					const Vec3 Place = Each.Place + Way * (Each.RadiusCm * Away) + View.Up * (Each.RadiusCm * 0.2f * T);
 					const float Seed = Pick(Each.Seed, 150 + i);
 					if (Layer == 0)
 					{
@@ -512,9 +516,17 @@ namespace VDS
 			}
 		}
 
+		// One number in the picture, the hardest hit's.
+		const Burst* Hardest = nullptr;
+		for (const Burst& Each : Bursts)
+		{
+			const float Ahead = Dot(Each.Place - View.Place, View.Forward);
+			if (Each.Label.empty() || Ahead < 12.0f || Ahead * View.PixelPerCm > 12.0f) continue; // behind, or beyond about 115 m
+			if (!Hardest || Each.Strength > Hardest->Strength) Hardest = &Each;
+		}
 		for (const Burst& Source : Bursts)
 		{
-			if (Source.Label.empty()) continue;
+			if (&Source != Hardest) continue;
 			const Front At = BringForward(Source);
 			Burst Each = Source;
 			Each.Place = At.Place;
@@ -524,7 +536,6 @@ namespace VDS
 			const float Ahead = Dot(Each.Place - View.Place, View.Forward);
 			if (Ahead < 12.0f) continue;
 			const float Pixel = Ahead * View.PixelPerCm;
-			if (Pixel > 12.0f) continue; // about 115 m
 			const float Unit = 10.0f * Pixel * (T < 0.06f ? 0.5f + 10.0f * T : 1.0f);
 			const float Alpha = Clamp((1.0f - T) * 4.0f, 0.0f, 1.0f);
 			const Vec3 Right = (View.Right * 0.985f + View.Up * 0.17f) * Unit;
@@ -539,8 +550,8 @@ namespace VDS
 			const float Across = Dot(Seen, View.Right);
 			Place = Place + View.Right * (Clamp(Across, -Widest, Widest) - Across);
 			// Dark under light, so that it reads over sky, smoke and sparks alike.
-			Write(Draw, Each.Label, Place, Right, Up, 1.6f * Unit, bSpray ? Plum : Black, Alpha, Each.Seed, false);
-			Write(Draw, Each.Label, Place, Right, Up, 0.7f * Unit, bSpray ? Lime : Yellow, Alpha, Each.Seed, false);
+			Write(Draw, Each.Label, Place, Right, Up, 1.9f * Unit, bSpray ? Plum : Black, Alpha, Each.Seed, false);
+			Write(Draw, Each.Label, Place, Right, Up, 0.9f * Unit, bSpray ? Lime : Yellow, Alpha, Each.Seed, false);
 		}
 	}
 }

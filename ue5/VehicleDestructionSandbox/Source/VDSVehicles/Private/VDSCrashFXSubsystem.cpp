@@ -1923,7 +1923,7 @@ bool AVDSCrashFXActor::HasRoomForFlame(const FVector& Pos) const
 bool AVDSCrashFXActor::AddBlast(const FVector& Pos, float RadiusCm, double GroundZ)
 {
 	ApplyMaterials();
-	DrawnFX->AddExplosion(Pos + FVector(0.0f, 0.0f, RadiusCm * 0.35f), RadiusCm);
+	DrawnFX->AddExplosion(Pos, RadiusCm);
 	if (DrawnFX->DrawsSmoke())
 	{
 		return true;
