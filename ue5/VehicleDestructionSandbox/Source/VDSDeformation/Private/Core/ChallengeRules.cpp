@@ -40,6 +40,8 @@ namespace VDS
 		constexpr float LoopJumpCm = 2000.0f;
 
 		constexpr float MovingCmPerSec = 200.0f;
+		constexpr float SetOffCmPerSec = 500.0f; // over this, the player has driven off
+		constexpr float StandingCmPerSec = 100.0f;
 		constexpr float InboundRangeCm = 15000.0f;
 		constexpr float RollingRangeCm = 6000.0f; // a moving wreck with nothing this close ahead is left to roll
 		constexpr float PathMarginCm = 20.0f;
@@ -410,6 +412,8 @@ namespace VDS
 		const bool bOwnBlast = LastBlastAt >= 0.0f && Elapsed - LastBlastAt < 0.5f;
 		if (LastSpeed >= 0.0f && !bOwnBlast && Speed - LastSpeed > ShoveCmPerSec + EngineCmPerSec2 * DeltaSeconds) ShovedAt = Elapsed;
 		LastSpeed = Speed;
+		if (Speed > SetOffCmPerSec) bSetOff = true;
+		StoodSeconds = bSetOff && Speed < StandingCmPerSec ? StoodSeconds + DeltaSeconds : 0.0f;
 	}
 
 	void ChallengeRun::NoteFreshCar()
@@ -418,6 +422,8 @@ namespace VDS
 		LastSpeed = -1.0f;
 		ShovedAt = -1000.0f;
 		FreshAt = Elapsed;
+		bSetOff = false;
+		StoodSeconds = 0.0f;
 		++FreshCars;
 	}
 

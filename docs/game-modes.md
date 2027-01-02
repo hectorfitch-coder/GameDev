@@ -60,7 +60,7 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 - **Rush Hour** scores crashes only within `ChainSeconds` (6 s, a first guess) of the player's last hit or blast, so parking in the traffic wins little.
   A hit is the first time the player drives into each vehicle, closing at 3 m/s or more and faster than it closes on them; being run into counts only if they were driving at 6 m/s or more, and nothing within 1.5 s of a shove does.
   A vehicle wrecked while nothing scores earns no blast and no wreck bonus later.
-  **Fresh car:** once nothing scores, `B` uses a blast if one is held, and otherwise takes the player's car away and puts a new one at the start, as often as they like.
+  **Fresh car:** once nothing scores, `B` uses a blast if one is held, and otherwise takes the player's car away and puts a new one at the start, as often as they like. One that hasn't met traffic can be changed after 10 s, or once it has driven off and stood for 2 s.
   One that has touched nothing can be changed only after 10 s. If crashes still score when time runs out, so do the last blast and what follows; if not, they don't. `-VDSChainSeconds=` changes the time in test builds.
 - **Roadblock** score adds `EscapeBonus` for each of the eight allowed escapes not used. The line is 60 m past the junction.
   An escape is an undamaged vehicle that was still short of the junction at the first wreck and later passes the line. One that goes round the

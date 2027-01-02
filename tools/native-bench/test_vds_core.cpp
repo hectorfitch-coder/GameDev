@@ -1535,6 +1535,18 @@ namespace
 			const bool bEarly = Wall.CanTakeFreshCar();
 			Advance(Wall, 2.0f);
 			Check(!bEarly && Wall.CanTakeFreshCar() && !StartRun(Mode::PileUp, 0).CanTakeFreshCar(), "So can one in place of a car stuck before it met any traffic");
+			VDS::ChallengeRun Barrier = DrivenRun(Mode::RushHour, 0);
+			Barrier.NoteFreshCar();
+			for (int i = 0; i < 30; ++i) Barrier.NoteVelocity(VDS::Vec3(0.0f, 0.0f, 0.0f), 0.1f);
+			const bool bWaiting = Barrier.CanTakeFreshCar();
+			for (int i = 0; i < 30; ++i) Barrier.NoteVelocity(VDS::Vec3(0.0f, 2000.0f, 0.0f), 0.1f);
+			const bool bDrivingOn = Barrier.CanTakeFreshCar();
+			for (int i = 0; i < 19; ++i) Barrier.NoteVelocity(VDS::Vec3(50.0f, 0.0f, 0.0f), 0.1f);
+			const bool bTooSoon = Barrier.CanTakeFreshCar();
+			for (int i = 0; i < 3; ++i) Barrier.NoteVelocity(VDS::Vec3(50.0f, 0.0f, 0.0f), 0.1f);
+			const bool bOffered = Barrier.CanTakeFreshCar();
+			Barrier.NoteFreshCar();
+			Check(!bWaiting && !bDrivingOn && !bTooSoon && bOffered && !Barrier.CanTakeFreshCar(), "And sooner in place of one that drove off and has stood for 2 s");
 			Advance(Run, 90.0f - Run.GetElapsed() - 1.0f);
 			Run.NoteInput(1.0f, false);
 			Run.NoteContact(2, Driving, {}, Ahead);

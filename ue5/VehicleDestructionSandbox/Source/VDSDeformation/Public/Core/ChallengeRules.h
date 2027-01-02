@@ -30,6 +30,7 @@ namespace VDS
 	constexpr float ShoveCmPerSec = 80.0f; // gained in a frame, beyond what the engine gives
 	constexpr float EngineCmPerSec2 = 4000.0f; // with nitro
 	constexpr float FreshCarSeconds = 10.0f;
+	constexpr float FreshCarStandSeconds = 2.0f; // sooner when it has come to a stand, say against a barrier
 	constexpr float ShovedSeconds = 1.5f;  // once run into, where the player's car goes is not their doing for this long
 	constexpr float PushSeconds = 4.0f;    // and while what hit them stays against them, up to this long
 	constexpr float ContactGapSeconds = 0.3f; // apart for this long, and touching again is a new contact
@@ -207,13 +208,13 @@ namespace VDS
 		bool IsChainLive() const { return Spec.ChainSeconds <= 0.0f || (bFinalSettle ? bFinalChain : Elapsed <= ChainUntil); }
 		float GetChainLeft() const { return std::max(0.0f, ChainUntil - Elapsed); }
 		/**
-		 * Whether the player may change to a fresh car: nothing scores, and the car they have has met traffic or had
-		 * FreshCarSeconds to do so.
+		 * Whether the player may change to a fresh car: nothing scores, and the car they have has met traffic, has
+		 * driven off and stood for FreshCarStandSeconds since, or has had FreshCarSeconds.
 		 */
 		bool CanTakeFreshCar() const
 		{
 			return Spec.ChainSeconds > 0.0f && IsRunning() && bDriven && !bFinalSettle && !IsChainLive()
-				&& ((bInvolved && !Contacts.empty()) || Elapsed - FreshAt >= FreshCarSeconds);
+				&& ((bInvolved && !Contacts.empty()) || StoodSeconds >= FreshCarStandSeconds || Elapsed - FreshAt >= FreshCarSeconds);
 		}
 		/** The player has a fresh car, which has touched nothing yet. */
 		void NoteFreshCar();
@@ -306,6 +307,8 @@ namespace VDS
 		float ShovedAt = -1000.0f;
 		int FreshCars = 0;
 		float FreshAt = 0.0f;
+		bool bSetOff = false; // the car they have has been at driving speed
+		float StoodSeconds = 0.0f; // and has now stood this long
 		bool bFinalChain = false; // crashes were scoring when time ran out, and so go on to
 		float LastSpeed = -1.0f; // below zero: not known yet
 		float ChainUntil = -1.0f;
