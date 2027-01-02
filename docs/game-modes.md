@@ -51,9 +51,9 @@ point to the same few lessons. Only rules and ideas are borrowed; no code, names
 
 | Mode | Layouts | Goal | What the player decides | Ends when |
 |---|---|---|---|---|
-| **Pile-Up** | all seven | Most damage from one crash | Where and when to hit; when to blast | Settled, or the cap |
+| **Pile-Up** | all seven | Most damage from one crash | Where and when to hit; when to blast | Settled, or 8 s with nothing happening and the player's car at a stand, or the cap |
 | **Rush Hour** | Junction T-Bone, Slip-Road Merge | Most damage in 90 s | When to blast, and when to fetch a fresh car | Time is up: the car blasts once more by itself, then the wreck settles (8 s at most) |
-| **Roadblock** | Junction T-Bone, Slip-Road Merge | Stop the traffic before eight vehicles get through | How to cover four lanes; blasts push wrecks into open lanes | Eight escapes, or no moving undamaged traffic is left |
+| **Roadblock** | Junction T-Bone, Slip-Road Merge | Stop the traffic before eight vehicles get through | How to cover four lanes; blasts push wrecks into open lanes | Eight escapes, no moving undamaged traffic is left, or the same 8 s |
 | **Set Piece** | Highway Pileup (15), Rush-Hour Gridlock (30) | Build a chain on a budget, then start it with one hit | What to place and where | As Pile-Up |
 
 - **Rush Hour** and **Roadblock** need traffic that keeps coming, which only the two junction layouts have. In Rush Hour more keeps being sent (docs/highways.md section 4).

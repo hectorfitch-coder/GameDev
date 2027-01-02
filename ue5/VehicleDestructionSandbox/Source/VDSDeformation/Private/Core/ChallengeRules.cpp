@@ -490,6 +490,7 @@ namespace VDS
 	{
 		if (Spec.Mode != ChallengeMode::Roadblock || State != ChallengeState::Live
 			|| GetEscapeCountdown() > 0.0f || IsWreck(VehicleId, bYielded)) return;
+		QuietSeconds = 0.0f;
 		if (++Escapes >= Spec.EscapesAllowed) Finish(ChallengeEnd::Escapes);
 	}
 
@@ -545,12 +546,14 @@ namespace VDS
 			return;
 		}
 		LiveElapsed += DeltaSeconds;
+		// Traffic that queues or creeps past can look inbound for ever. At 70 km/h it covers the whole range in this time.
+		const bool bQuiet = QuietSeconds >= Spec.QuietEndSeconds && StoodSeconds >= Spec.QuietEndSeconds && !Facts.bDamagedMoving;
 		if (Spec.Mode == ChallengeMode::Roadblock)
 		{
 			// Traffic still to come keeps the run open; once none is left the crash is allowed to finish.
-			if (!Facts.bMovingTrafficLeft && bSettled) Finish(ChallengeEnd::NoTraffic);
+			if (bQuiet || (!Facts.bMovingTrafficLeft && bSettled)) Finish(ChallengeEnd::NoTraffic);
 		}
-		else if (bSettled)
+		else if (bSettled || bQuiet)
 		{
 			Finish(ChallengeEnd::Settled);
 		}

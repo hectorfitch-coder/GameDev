@@ -55,6 +55,7 @@ namespace VDS
 		double WreckBonus = 5000.0;
 		float CommitSeconds = 30.0f;
 		float SettleSeconds = 4.0f;
+		float QuietEndSeconds = 8.0f;  // ends it even with traffic on its way, once the player's car has stood this long too
 		float LiveCapSeconds = 60.0f;
 		int WrecksPerBlast = 5;
 		int MaxBlastsHeld = 1;

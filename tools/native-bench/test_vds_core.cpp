@@ -1363,6 +1363,37 @@ namespace
 			Advance(Run, 0.1f, NoneLeft);
 			Check(bOpen && Run.GetEndReason() == End::NoTraffic && std::fabs(Run.GetScore() - 146000.0) < 0.01, "Stopping the traffic pays for unused escapes");
 		}
+		for (const Mode Which : { Mode::PileUp, Mode::Roadblock })
+		{
+			// Traffic that always looks inbound: once the player's car has stood for 8 s and nothing happens, the run ends.
+			VDS::ChallengeFacts Queue;
+			Queue.bTrafficInbound = true;
+			const auto Pass = [&Queue](VDS::ChallengeRun& Run, float Seconds, float Speed)
+			{
+				for (int i = 0; i < static_cast<int>(Seconds * 10.0f + 0.5f); ++i)
+				{
+					Run.NoteVelocity({ Speed, 0.0f, 0.0f }, 0.1f);
+					Run.Tick(0.1f, Queue);
+				}
+			};
+			VDS::ChallengeRun Run = StartRun(Which, 1);
+			Pass(Run, 1.0f, 2000.0f);
+			Damage(Run, 1);
+			Pass(Run, 20.0f, 2000.0f);
+			const bool bDriving = Run.GetState() == State::Live;
+			Pass(Run, 7.0f, 0.0f);
+			if (Which == Mode::Roadblock) Run.VehiclePassed(100);
+			else Damage(Run, 2);
+			Pass(Run, 7.5f, 0.0f);
+			const bool bOpen = Run.GetState() == State::Live;
+			Queue.bDamagedMoving = true;
+			Pass(Run, 2.0f, 0.0f);
+			const bool bRolling = Run.GetState() == State::Live;
+			Queue.bDamagedMoving = false;
+			Pass(Run, 0.2f, 0.0f);
+			Check(bDriving && bOpen && bRolling && Run.GetEndReason() == (Which == Mode::Roadblock ? End::NoTraffic : End::Settled),
+				"A quiet crash ends once the player's car has stood for 8 s, though traffic keeps coming");
+		}
 		{
 			VDS::ChallengeRun Run = StartRun(Mode::PileUp, 0);
 			for (uint32_t Id = 1; Id <= 4; ++Id) Damage(Run, Id);
