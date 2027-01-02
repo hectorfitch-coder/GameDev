@@ -26,6 +26,8 @@ namespace VDS
 		constexpr float PassSpeedCm = 600.0f;       // between wrecks close together
 		constexpr float RouteStepSeconds = 0.1f;
 		constexpr float RouteSeconds = 4.0f;        // how far ahead routes round wrecks are tried
+		constexpr float TurnOutY = -1000.0f;         // where it turns out of a side road, at this speed
+		constexpr float TurnOutSpeedCm = 900.0f;
 		constexpr float StuckSpeedCm = 60.0f;
 		constexpr float StuckAfterSeconds = 0.6f;
 		constexpr float BackForSeconds = 2.5f;
@@ -223,6 +225,26 @@ namespace VDS
 	bool HasCrossedJunction(int Layout, float Y)
 	{
 		return (Layout == Layouts::TBone || Layout == Layouts::SlipRoad) && Y > 300.0f;
+	}
+
+	BotControls LeaveSideRoad(const BotCar& Car, const Size2& Half, const std::vector<BotObject>& Objects, float Friction,
+		float StartYawDeg, bool& bOutTurn)
+	{
+		const float Steer = std::clamp(std::remainder(StartYawDeg - Car.YawDeg, 360.0f) * 0.02f, -1.0f, 1.0f);
+		bOutTurn = false;
+		BotCar Ahead = Car;
+		for (float Time = StepSeconds; Time <= HorizonSeconds && Ahead.Y < Road::HalfW; Time += StepSeconds)
+		{
+			StepBotCar(Ahead, 0.0f, 1.0f, Friction, StepSeconds);
+			for (const BotObject& Object : Objects)
+			{
+				if (Object.bMark && BotMeets({ Ahead.X, Ahead.Y, Ahead.YawDeg, Half }, Object, Time, 0.0f)) return { Steer, 1.0f };
+			}
+		}
+		bOutTurn = Car.Y > TurnOutY;
+		// As fast as still lets it slow in time.
+		const float TopSpeed = std::sqrt(TurnOutSpeedCm * TurnOutSpeedCm + BotAccelCm * Friction * std::max(0.0f, TurnOutY - Car.Y));
+		return { Steer, ThrottleFor(Car.SpeedCm, TopSpeed) };
 	}
 
 	// The idea of a forward and a backing driver, which swap when a wall is too close, is from Thomas ten Cate's "Driver code":

@@ -2228,6 +2228,7 @@ namespace
 		bool bTouched = false; // the traffic
 		float EndYaw = 0.0f;
 		float EndX = 0.0f;
+		float BarrierKmh = 0.0f; // the hardest it ran into one
 		float RightAt = 0.0f; // from when on it stayed in the lanes, along the road
 	};
 
@@ -2235,7 +2236,7 @@ namespace
 	// does now; otherwise as it did before, flat out and straight, then with only its steering errors.
 	// Place: start there instead, already following the road. Wrecks: they do not move.
 	RoadDrive DriveOnRoad(int Layout, int Seed, bool bFollow, bool bTraffic, const VDS::LayoutBox* Place = nullptr,
-		const std::vector<VDS::LayoutBox>& Wrecks = {})
+		const std::vector<VDS::LayoutBox>& Wrecks = {}, float TrafficX = -13000.0f)
 	{
 		using namespace VDS;
 		constexpr float Tick = 1.0f / 30.0f;
@@ -2259,7 +2260,7 @@ namespace
 		}
 		std::vector<BotObject> Traffic;
 		// At the T-Bone it comes by once the car has missed everything and met the barrier.
-		if (bTraffic) Traffic.push_back({ { Start.X + (Layout == Layouts::TBone ? -13000.0f : 9000.0f), Road::LaneY[Seed % 4], 0.0f, Half }, 1900.0f, 0.0f, true });
+		if (bTraffic) Traffic.push_back({ { Start.X + (Layout == Layouts::TBone ? TrafficX : 9000.0f), Road::LaneY[Seed % 4], 0.0f, Half }, 1900.0f, 0.0f, true });
 
 		for (const LayoutBox& Wreck : Wrecks) Traffic.push_back({ Wreck, 0.0f, 0.0f, false });
 
@@ -2268,6 +2269,7 @@ namespace
 		float X = Start.X, Y = Start.Y, Yaw = Start.YawDeg / Degrees, Wx = 0.0f, Wy = 0.0f, Rate = 0.0f;
 		float Error = 0.0f, Wanted = 0.0f, ErrorWait = 0.0f, Held = 0.0f, Stand = 0.0f;
 		bool bOnRoad = Place != nullptr;
+		bool bLeft = bOnRoad; // out of the side road
 		BotRoadState State;
 		RoadDrive Out;
 		for (float Time = 0.0f; Time < 30.0f && !Out.bTouched; Time += Tick)
@@ -2284,9 +2286,15 @@ namespace
 			BotControls Do{ Time < 3.0f ? std::remainder(Start.YawDeg - Yaw * Degrees, 360.0f) * 0.02f : 0.0f, 1.0f };
 			Held = std::fabs(Forward) < 60.0f ? Held + Tick : 0.0f;
 			bOnRoad = bOnRoad || Held > 1.0f || Time >= 3.0f || HasCrossedJunction(Layout, Y);
+			const BotCar Car{ X, Y, Yaw * Degrees, Rate * Degrees, Forward, Spec.GripG, Spec.WheelBaseCm };
+			if (bFollow && Layout == Layouts::TBone && !bLeft)
+			{
+				Do = LeaveSideRoad(Car, Half, Traffic, Spec.RoadFriction, Start.YawDeg, bLeft);
+				bLeft = bLeft || (Y > -Road::HalfW && Held > 1.0f) || HasCrossedJunction(Layout, Y);
+				bOnRoad = bLeft;
+			}
 			if (bFollow && bOnRoad)
 			{
-				const BotCar Car{ X, Y, Yaw * Degrees, Rate * Degrees, Forward, Spec.GripG, Spec.WheelBaseCm };
 				Do = FollowRoad(Car, Half, Traffic, Spec.RoadFriction, Tick, State);
 			}
 			CarControls Controls;
@@ -2322,6 +2330,7 @@ namespace
 				const float Far = Road::HalfW - Reach;
 				if (NextY > Far || (NextY < -Far && (Y > -700.0f || Place)))
 				{
+					Out.BarrierKmh = std::max(Out.BarrierKmh, std::fabs(Wy) * 0.036f);
 					NextY = std::clamp(NextY, -Far, Far);
 					Wy = 0.0f;
 					Wx *= 1.0f - 2.0f * Tick;
@@ -2379,6 +2388,23 @@ namespace
 				Check(Met >= Seeds * 9 / 10, (std::string(Name) + ": it meets a passing vehicle").c_str());
 			}
 		}
+
+		// Out of the side road with traffic near or far: it meets what it can at speed, and never runs hard into the barrier.
+		float Hardest = 0.0f, Before = 0.0f;
+		int Hits = 0, Leaves = 0;
+		for (float From = -12000.0f; From <= 2000.0f; From += 500.0f)
+		{
+			for (int Lane = 0; Lane < 4; ++Lane)
+			{
+				const RoadDrive Drive = DriveOnRoad(Layouts::TBone, 400 + Leaves, true, true, nullptr, {}, From);
+				Hardest = std::max(Hardest, Drive.BarrierKmh);
+				Before = std::max(Before, DriveOnRoad(Layouts::TBone, 400 + Leaves, false, true, nullptr, {}, From).BarrierKmh);
+				Hits += Drive.bTouched ? 1 : 0;
+				++Leaves;
+			}
+		}
+		std::cout << "  Out of the side road: meets traffic in " << Hits << " of " << Leaves << ", into the barrier at " << Hardest << " km/h at most, before " << Before << "\n";
+		Check(Hardest < 25.0f, "The test driver does not run hard into the barrier from the side road");
 
 		// From beside either barrier, facing any way.
 		float Slowest = 0.0f;

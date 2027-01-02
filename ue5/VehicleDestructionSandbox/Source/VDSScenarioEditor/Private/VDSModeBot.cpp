@@ -366,11 +366,14 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 			Bot.bOnRoad = (bRushHour && Vehicle->GetDamagePercent() > 0.0f)
 				|| (!bUsePlan && (Bot.HeldSeconds > 1.0f || VDS::HasCrossedJunction(Run.GetSpec().Layout, RoadY)));
 		}
-		if (Bot.bOnRoad && bMayFollow && Vehicle->ChassisBox)
+		// Out of the side road it goes flat out only at traffic it will meet: fresh cars that met none ended against the barrier.
+		const bool bSideRoad = bRushHour && !Bot.bOnRoad && Run.GetSpec().Layout == VDS::Layouts::TBone;
+		if ((Bot.bOnRoad || bSideRoad) && bMayFollow && Vehicle->ChassisBox)
 		{
 			FTransform Body;
-			FVector Half;
-			Vehicle->GetStrikeBox(Body, Half);
+			FVector HalfBox;
+			Vehicle->GetStrikeBox(Body, HalfBox);
+			const VDS::Size2 Half{ static_cast<float>(HalfBox.X), static_cast<float>(HalfBox.Y) };
 			VDS::BotCar Car;
 			Car.X = static_cast<float>(Body.GetLocation().X);
 			Car.Y = static_cast<float>(Body.GetLocation().Y);
@@ -379,8 +382,11 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 			Car.SpeedCm = ForwardCm;
 			Car.GripG = Vehicle->GetHandlingGripG();
 			Car.WheelBaseCm = Vehicle->GetWheelBaseCm();
-			const VDS::BotControls Controls = VDS::FollowRoad(Car, { static_cast<float>(Half.X), static_cast<float>(Half.Y) },
-				BotObjects(*GetArena(), *Vehicle, nullptr, true), GetArena()->ActiveRoadFriction, DeltaTime, Bot.Road);
+			const std::vector<VDS::BotObject> Objects = BotObjects(*GetArena(), *Vehicle, nullptr, true);
+			const float Friction = GetArena()->ActiveRoadFriction;
+			VDS::BotControls Controls;
+			if (bSideRoad) Controls = VDS::LeaveSideRoad(Car, Half, Objects, Friction, Bot.StartYaw, Bot.bOnRoad);
+			if (Bot.bOnRoad) Controls = VDS::FollowRoad(Car, Half, Objects, Friction, DeltaTime, Bot.Road);
 			Aim = Controls.Steer;
 			Throttle = Controls.Throttle;
 		}

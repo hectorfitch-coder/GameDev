@@ -89,6 +89,12 @@ namespace VDS
 	 */
 	VDS_CORE_API BotControls FollowRoad(const BotCar& Car, const Size2& Half, const std::vector<BotObject>& Objects, float Friction,
 		float Seconds, BotRoadState& State);
+	/**
+	 * Out of a side road square to the road: flat out while that will meet something marked, and otherwise slowing to turn along
+	 * the road, short of the barrier. bOutTurn: time for FollowRoad to take over.
+	 */
+	VDS_CORE_API BotControls LeaveSideRoad(const BotCar& Car, const Size2& Half, const std::vector<BotObject>& Objects, float Friction,
+		float StartYawDeg, bool& bOutTurn);
 	/** Whether the car has missed everything at a junction: it is past the middle of the far lanes, with only the barrier ahead. */
 	VDS_CORE_API bool HasCrossedJunction(int Layout, float Y);
 }
