@@ -19,6 +19,7 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
 #include "Widgets/Layout/SScaleBox.h"
+#include "ShaderPipelineCache.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
 #include "Widgets/SOverlay.h"
@@ -1307,6 +1308,11 @@ void SVDSGameMenu::BuildFooter()
 		}
 		FString Keys = bPad ? TEXT("D-pad: move    A: select") : TEXT("Arrows: move    Enter: select");
 		if (!bNoBack) Keys += bPad ? TEXT("    B: back") : TEXT("    Esc: back");
+		// DirectX 12 compiles most shaders on the first start after an install or a new driver. DirectX 11 reports none.
+		if (const uint32 ShadersLeft = FShaderPipelineCache::NumPrecompilesRemaining())
+		{
+			Keys += FString::Printf(TEXT("    Preparing graphics: %u left"), ShadersLeft);
+		}
 		return Keys;
 	}, 18.0f, Style::White);
 	WriteLive(760.0f, PageFootY + 10.0f, 476.0f, 28.0f, [this]()

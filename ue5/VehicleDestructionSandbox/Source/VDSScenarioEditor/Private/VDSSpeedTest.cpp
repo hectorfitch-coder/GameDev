@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Hector Fitch. Vehicle Destruction Sandbox (UE 5.9).
 
 #include "VDSSpeedTest.h"
+#include "VDSCrashSkip.h"
 #include "VDSDestructibleVehicle.h"
 #include "VDSHighwayArena.h"
 #include "VDSSandboxGameMode.h"
@@ -9,9 +10,11 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
+#include "ContentStreaming.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
-#include "Engine/Texture2D.h"
+#include "Engine/StreamableRenderAsset.h"
+#include "Engine/Texture.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
@@ -29,6 +32,7 @@
 #include "RenderUtils.h"
 #include "RHIGlobals.h"
 #include "RHIStats.h"
+#include "ShaderPipelineCache.h"
 #include "UnrealClient.h"
 #include "UnrealEngine.h"
 #include "UObject/UObjectIterator.h"
@@ -62,14 +66,14 @@ namespace
 		{ TEXT("Shadows and fog High"),               TEXT(VDS_SHADOWS_HIGH) },
 		{ TEXT("Effects High"),                       TEXT("sg.EffectsQuality 2") },
 		{ TEXT("Post-processing High"),               TEXT("sg.PostProcessQuality 2") },
-		{ TEXT("No clouds"),                          TEXT("r.VolumetricCloud 0") },
+		{ TEXT("Computed sky and clouds"),            TEXT("vds.HDRISky 0") },
 		{ TEXT("No fog volume"),                      TEXT("r.VolumetricFog 0") },
 		{ TEXT("Lumen without ray tracing hardware"), TEXT("r.Lumen.HardwareRayTracing 0") },
 		{ TEXT("MegaLights on"),                      TEXT("r.MegaLights.Allowed 1; r.MegaLights.EnableForProject 1") },
 		{ TEXT("Far objects not ray traced"),         TEXT("r.RayTracing.Culling.Radius 10000; r.RayTracing.Culling.Angle 2") },
 		{ TEXT("Real-time sky capture off"),          TEXT("r.SkyLight.RealTimeReflectionCapture 0") },
 		{ TEXT("Half resolution before upscaling"),   TEXT("r.ScreenPercentage 50") },
-		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true, true },
+		{ TEXT("Every car its own mesh"),             TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0; vds.SettledMeshes 0"), true, true },
 		{ TEXT("Maximum again"),                      TEXT(""), true },
 		{ TEXT("View distance Medium"),               TEXT("sg.ViewDistanceQuality 1"), true },
 		{ TEXT("No DLSS (TSR instead)"),              TEXT("r.NGX.DLSS.Enable 0; r.AntiAliasingMethod 4") },
@@ -80,13 +84,50 @@ namespace
 		{ TEXT("Hidden: instanced meshes"),           TEXT("ShowFlag.InstancedStaticMeshes 0") },
 		{ TEXT("Hidden: static and instanced"),       TEXT("ShowFlag.StaticMeshes 0") },
 		{ TEXT("Hidden: people's bodies and clothes"), TEXT("ShowFlag.SkeletalMeshes 0") },
+		// The look of the world. Compare each old look with the new one before it, and each rain row with "Rain without the
+		// puddle mirror". The old look still has the new surface materials and headlights, so these rows leave out what
+		// those cost: for that, compare with a build from before them.
+		{ TEXT("New look, golden hour"),              TEXT("vds.ForceTime 1; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, golden hour"),              TEXT("vds.ForceTime 1; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("New look, noon"),                     TEXT("vds.ForceTime 0; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, noon"),                     TEXT("vds.ForceTime 0; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("New look, dusk"),                     TEXT("vds.ForceTime 2; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, dusk"),                     TEXT("vds.ForceTime 2; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("New look, midnight"),                 TEXT("vds.ForceTime 3; vds.ForceWeather 0"), false, true },
+		{ TEXT("Old look, midnight"),                 TEXT("vds.ForceTime 3; vds.ForceWeather 0; vds.Look 0"), false, true },
+		{ TEXT("Rain with the puddle mirror"),        TEXT("vds.ForceTime 2; vds.ForceWeather 2; vds.PlanarReflections 3"), false, true },
+		{ TEXT("Rain without the puddle mirror"),     TEXT("vds.ForceTime 2; vds.ForceWeather 2; vds.PlanarReflections 0"), false, true },
+		{ TEXT("Rain, old look"),                     TEXT("vds.ForceTime 2; vds.ForceWeather 2; vds.Look 0"), false, true },
+		{ TEXT("Rain, puddle mirror Medium"),         TEXT("vds.ForceTime 2; vds.ForceWeather 2; vds.PlanarReflections 2"), false, true },
+		{ TEXT("Rain, puddle mirror Low"),            TEXT("vds.ForceTime 2; vds.ForceWeather 2; vds.PlanarReflections 1"), false, true },
+		// Each level of the three settings that the effects follow.
+		{ TEXT("Rain, effects High"),                 TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 2; sg.PostProcessQuality 2; sg.ShadowQuality 2; r.VolumetricFog 1; r.VolumetricFog.GridPixelSize 16; r.VolumetricFog.GridSizeZ 64"), false, true },
+		{ TEXT("Rain, effects Medium"),               TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 1; sg.PostProcessQuality 1; sg.ShadowQuality 1; r.VolumetricFog 0"), false, true },
+		{ TEXT("Rain, effects Low"),                  TEXT("vds.ForceTime 2; vds.ForceWeather 2; sg.EffectsQuality 0; sg.PostProcessQuality 0; sg.ShadowQuality 0; r.VolumetricFog 0"), false, true },
+		// Compare the rest with this row.
+		{ TEXT("Maximum, third time"),                TEXT(""), true },
+		// The next two show what settled meshes save: on the road alone, and with every car like a wreck at rest.
+		{ TEXT("Road and parts drawn the old way"),   TEXT("vds.SettledMeshes 0") },
+		{ TEXT("Every car its own mesh, settled"),    TEXT("vds.IntactMeshes 0; vds.TrimTraffic 0"), true, true },
+		{ TEXT("Cinematic in everything"),            TEXT("sg.ViewDistanceQuality 4; sg.GlobalIlluminationQuality 4; sg.ReflectionQuality 4; sg.ShadowQuality 4; sg.EffectsQuality 4; sg.PostProcessQuality 4"), true },
+		{ TEXT("Cinematic view distance"),            TEXT("sg.ViewDistanceQuality 4") },
+		{ TEXT("Cinematic global illumination"),      TEXT("sg.GlobalIlluminationQuality 4") },
+		{ TEXT("Cinematic reflections"),              TEXT("sg.ReflectionQuality 4") },
+		{ TEXT("Cinematic shadows"),                  TEXT("sg.ShadowQuality 4") },
+		{ TEXT("Cinematic effects"),                  TEXT("sg.EffectsQuality 4") },
+		{ TEXT("Cinematic post-processing"),          TEXT("sg.PostProcessQuality 4") },
+		// Unreal's own Cinematic in the two settings that cost most, as in test 5. DefaultScalability.ini has our values. Keep
+		// it after the other Cinematic rows: once set by name, these no longer follow the quality level.
+		{ TEXT("Cinematic for films, view and light"), TEXT("r.ViewDistanceScale 10; r.Lumen.ScreenProbeGather.DownsampleFactor 8; r.Lumen.ScreenProbeGather.TracingOctahedronResolution 16") },
 	};
 
 	constexpr double SettleSeconds = 2.5;
-	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars
+	constexpr double FirstSettleSeconds = 10.0; // textures and shaders of the 30 cars, or the sky's light and the exposure after a change of time
+	constexpr double OwnMeshSettleSeconds = 7.0; // the 30 cars settle one at a time
+	constexpr double ShaderWaitSeconds = 180.0;
 	constexpr double MeasureSeconds = 5.0;
 	constexpr double CrashSeconds = 12.0;
-	constexpr double MaxTestSeconds = 1200.0; // about four minutes is normal
+	constexpr double MaxTestSeconds = 1800.0; // about fifteen minutes is normal
 	constexpr int32 MinSamples = 20;       // for slow PCs, where five seconds hold few frames
 	constexpr int32 MinSettleFrames = 15;
 	constexpr float CrashSpeedCmS = 3300.0f; // 119 km/h
@@ -145,6 +186,25 @@ void UVDSSpeedTestSubsystem::SetCVars(const TCHAR* Commands)
 	}
 }
 
+void UVDSSpeedTestSubsystem::KeepLaunchedValues()
+{
+	// A setting that a row names no longer follows its quality level, and RestoreCVars gives it the value of Maximum.
+	TArray<FString> Parts;
+	FString(Maximum).ParseIntoArray(Parts, TEXT(";"));
+	for (const FSpeedTestRow& TestRow : TestRows)
+	{
+		TArray<FString> RowParts;
+		FString(TestRow.Commands).ParseIntoArray(RowParts, TEXT(";"));
+		Parts.Append(RowParts);
+	}
+	for (const FString& Part : Parts)
+	{
+		FString Name, Unused;
+		if (!Part.TrimStartAndEnd().Split(TEXT(" "), &Name, &Unused) || Name.StartsWith(TEXT("sg."))) continue;
+		if (const IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(*Name)) LaunchedValues.Add(Name, CVar->GetString());
+	}
+}
+
 void UVDSSpeedTestSubsystem::RestoreCVars()
 {
 	// Backwards, so that a group level goes back before nothing else overrides it.
@@ -176,6 +236,8 @@ void UVDSSpeedTestSubsystem::BuildScene(AVDSSandboxPlayerController& Player)
 
 void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 {
+	if (Row < 0) KeepLaunchedValues();
+	LastRow = Row;
 	do { ++Row; } while (Row < UE_ARRAY_COUNT(TestRows) && !IsRowWanted(Row));
 
 	Samples.Reset();
@@ -184,11 +246,7 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 	StepFrames = 0;
 	if (Row >= UE_ARRAY_COUNT(TestRows))
 	{
-		Announce(TEXT("Crash into the 30 cars"));
-		SetCVars(NoFrameGeneration);
-		SetCVars(TEXT("VDS.FXAuto 0")); // or a slow PC would draw fewer effects, and two crashes could not be compared
-		BuildScene(Player);
-		Step = EStep::CrashSettle;
+		BeginCrash(Player);
 		return;
 	}
 	Announce(TestRows[Row].Name);
@@ -200,6 +258,61 @@ void UVDSSpeedTestSubsystem::BeginRow(AVDSSandboxPlayerController& Player)
 		BuildScene(Player);
 	}
 	Step = EStep::Settle;
+}
+
+void UVDSSpeedTestSubsystem::BeginCrash(AVDSSandboxPlayerController& Player)
+{
+	Samples.Reset();
+	HitSample = INDEX_NONE;
+	StepStarted = FPlatformTime::Seconds();
+	StepFrames = 0;
+	StreamingSeen.Reset();
+	for (const TPair<FString, FString>& Launched : LaunchedValues)
+	{
+		IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(*Launched.Key);
+		if (CVar && CVar->GetString() != Launched.Value) CVar->Set(*Launched.Value, ECVF_SetByConsole);
+	}
+	const int32 Skip = CrashSkips.IsValidIndex(CrashIndex) ? CrashSkips[CrashIndex] : 0;
+	Announce(Skip ? *FString::Printf(TEXT("Crash without parts %d"), Skip) : TEXT("Crash into the 30 cars"));
+	SetCVars(NoFrameGeneration);
+	SetCVars(TEXT("VDS.FXAuto 0")); // or a slow PC would draw fewer effects, and two crashes could not be compared
+	SetCVars(*FString::Printf(TEXT("vds.CrashSkip %d"), Skip));
+	BuildScene(Player);
+	Step = EStep::CrashSettle;
+}
+
+void UVDSSpeedTestSubsystem::AddLongestFrames()
+{
+	if (HitSample == INDEX_NONE)
+	{
+		Lines.Add(TEXT("  nothing was hit"));
+		return;
+	}
+	struct FNear { int32 Index; float AfterHitMs; };
+	TArray<FNear> Near;
+	int32 Made = 0, Sent = 0;
+	float AfterMs = 0.0f;
+	for (int32 i = FMath::Max(0, HitSample - 2); i < Samples.Num() && AfterMs < 3000.0f; ++i)
+	{
+		if (i > HitSample) AfterMs += Samples[i].FrameMs;
+		Near.Add({ i, AfterMs });
+		Made += Samples[i].VerticesMade;
+		Sent += Samples[i].VerticesSent;
+	}
+	Lines.Add(FString::Printf(TEXT("  vertices in 3 s: at most %d in new buffers, %d over old ones"), Made, Sent));
+	Near.Sort([this](const FNear& A, const FNear& B) { return Samples[A.Index].FrameMs > Samples[B.Index].FrameMs; });
+	for (int32 n = 0; n < FMath::Min(4, Near.Num()); ++n)
+	{
+		const FSample& S = Samples[Near[n].Index];
+		// The render, RHI and GPU times and the vertices can belong to a frame or two earlier.
+		Lines.Add(FString::Printf(TEXT("  frame %+d, %4.0f ms after the hit: %6.1f ms (game %.0f, render %.0f, RHI %.0f, GPU %.0f), vertices new %d, sent %d, frame before new %d, sent %d"),
+			Near[n].Index - HitSample, Near[n].AfterHitMs, S.FrameMs, S.GameMs, S.RenderMs, S.RhiMs, S.GpuMs, S.VerticesMade, S.VerticesSent,
+			Near[n].Index > 0 ? Samples[Near[n].Index - 1].VerticesMade : 0, Near[n].Index > 0 ? Samples[Near[n].Index - 1].VerticesSent : 0));
+	}
+	for (int32 i = Lines.Num() - FMath::Min(4, Near.Num()) - 1; i < Lines.Num(); ++i)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] %s"), *Lines[i]);
+	}
 }
 
 bool UVDSSpeedTestSubsystem::TakeShot(const FString& Name)
@@ -231,9 +344,9 @@ void UVDSSpeedTestSubsystem::SetCloseView(AVDSSandboxPlayerController& Player, b
 		}
 	}
 	if (!Nearest) return;
-	// High enough to clear the next car in a queue, and looking down through the windscreen.
-	const FVector Eye = Nearest->GetActorTransform().TransformPositionNoScale(FVector(270.0f, 130.0f, 210.0f));
-	const FVector Target = Nearest->GetActorTransform().TransformPositionNoScale(FVector(0.0f, 0.0f, 35.0f));
+	// Through the windscreen at the driver, from above the bonnet.
+	const FVector Eye = Nearest->GetActorTransform().TransformPositionNoScale(FVector(290.0f, 50.0f, 110.0f));
+	const FVector Target = Nearest->GetActorTransform().TransformPositionNoScale(FVector(-10.0f, -30.0f, 5.0f));
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	CloseCamera = GetWorld()->SpawnActor<ACameraActor>(Eye, (Target - Eye).Rotation(), Params);
@@ -245,29 +358,33 @@ void UVDSSpeedTestSubsystem::SetCloseView(AVDSSandboxPlayerController& Player, b
 	}
 }
 
-void UVDSSpeedTestSubsystem::LogTextureChanges(double Elapsed, float FrameMs)
+void UVDSSpeedTestSubsystem::LogStreaming(double Elapsed, float FrameMs)
 {
 	static const bool bWanted = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestTextures"));
 	if (!bWanted) return;
-	const bool bFirst = TextureMips.Num() == 0;
-	for (TObjectIterator<UTexture2D> It; It; ++It)
+	const bool bFirst = StreamingSeen.Num() == 0;
+	for (TObjectIterator<UStreamableRenderAsset> It; It; ++It)
 	{
-		if (It->IsCurrentlyVirtualTextured()) continue;
-		const int32 Mips = It->GetNumResidentMips();
-		int32* Before = TextureMips.Find(*It);
-		if (Before && *Before == Mips) continue;
+		const FStreamableRenderResourceState& State = It->GetStreamableResourceState();
+		if (State.MaxNumLODs == 0) continue;
+		const FIntPoint Levels(State.NumResidentLODs, State.NumRequestedLODs);
+		const FIntPoint* Before = StreamingSeen.Find(*It);
+		if (Before && *Before == Levels) continue;
 		if (!bFirst)
 		{
-			UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] Texture at %.2f s, frame %.0f ms: %s, %d to %d of %d mips, full size %d x %d"),
-				Elapsed, FrameMs, *It->GetPathName(), Before ? *Before : 0, Mips, It->GetNumMips(), It->GetSizeX(), It->GetSizeY());
+			const UTexture* Texture = Cast<UTexture>(*It);
+			UE_LOG(LogTemp, Display, TEXT("[VDSSpeedTest] Streaming at %.2f s, frame %.0f ms: %s, in memory %d to %d, asked for %d to %d, of %d levels, full size %.0f x %.0f"),
+				Elapsed, FrameMs, *It->GetPathName(), Before ? Before->X : 0, Levels.X, Before ? Before->Y : 0, Levels.Y, State.MaxNumLODs,
+				Texture ? Texture->GetSurfaceWidth() : 0.0f, Texture ? Texture->GetSurfaceHeight() : 0.0f);
 		}
-		TextureMips.Add(*It, Mips);
+		StreamingSeen.Add(*It, Levels);
 	}
 }
 
 void UVDSSpeedTestSubsystem::EndRow()
 {
 	AddResult(TestRows[Row].Name);
+	if (FCString::Strstr(TestRows[Row].Commands, TEXT("vds.IntactMeshes"))) bSceneIsCurrent = false; // its cars stay its own
 	RestoreCVars(); // the report lists the settings, so they go back before the next one is written
 }
 
@@ -333,6 +450,12 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			RowList.ParseIntoArray(Parts, TEXT(","));
 			for (const FString& Part : Parts) WantedRows.Add(FCString::Atoi(*Part));
 		}
+		if (FParse::Value(FCommandLine::Get(), TEXT("VDSSpeedTestCrashes="), RowList, false))
+		{
+			TArray<FString> Parts;
+			RowList.ParseIntoArray(Parts, TEXT(","));
+			for (const FString& Part : Parts) CrashSkips.Add(FCString::Atoi(*Part));
+		}
 		// The same speed of time for everyone, and no keys: a click would place another car.
 		Player->bAutoImpactSlowMo = false;
 		Player->DisableInput(Player);
@@ -347,14 +470,26 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	Sample.RhiMs = FPlatformTime::ToMilliseconds(GRHIThreadTime);
 	Sample.GpuMs = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0));
 	Sample.DrawCalls = GNumDrawCallsRHI[0];
+	Sample.VerticesMade = VDSCrashSkip::VerticesMade;
+	Sample.VerticesSent = VDSCrashSkip::VerticesSent;
+	VDSCrashSkip::VerticesMade = 0;
+	VDSCrashSkip::VerticesSent = 0;
 
 	switch (Step)
 	{
 	case EStep::Load: // the first seconds go on loading and shaders
 		if (Elapsed > 6.0)
 		{
-			BuildScene(*Player);
-			BeginRow(*Player);
+			if (!bSceneIsCurrent) BuildScene(*Player);
+			// On a PC that is new to the game, shaders compile in the background for a minute or more and slow every frame.
+			const int32 Left = static_cast<int32>(FShaderPipelineCache::NumPrecompilesRemaining());
+			ShadersAtStart = FMath::Max(ShadersAtStart, Left);
+			ShadersReadySince = Left > 0 ? 0.0 : (ShadersReadySince > 0.0 ? ShadersReadySince : Now);
+			if ((ShadersReadySince > 0.0 && Now - ShadersReadySince > 3.0) || Elapsed > ShaderWaitSeconds)
+			{
+				Lines.Add(FString::Printf(TEXT("Shaders: up to %d were still to be prepared, %d are left after %.0f seconds"), ShadersAtStart, Left, Elapsed));
+				BeginRow(*Player);
+			}
 		}
 		break;
 
@@ -367,7 +502,10 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		{
 			SetCloseView(*Player, ShotsTaken > 0 && ShotsTaken < WantedShots);
 		}
-		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
+		const bool bOwnMeshes = ShotsTaken == 0 && FCString::Strstr(TestRows[Row].Commands, TEXT("vds.IntactMeshes 0")) != nullptr;
+		const auto ForcesLight = [](int32 Index) { return Index >= 0 && FCString::Strstr(TestRows[Index].Commands, TEXT("vds.Force")) != nullptr; };
+		const bool bNewLight = ShotsTaken == 0 && (ForcesLight(Row) || ForcesLight(LastRow)); // also when it goes back
+		if (Elapsed > (bFirstRow || bNewLight ? FirstSettleSeconds : SettleSeconds) && (!bOwnMeshes || Elapsed > OwnMeshSettleSeconds) && StepFrames >= MinSettleFrames)
 		{
 			bFirstRow = false;
 			StepStarted = Now;
@@ -394,8 +532,13 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		break;
 
 	case EStep::CrashSettle:
-		if (Elapsed > SettleSeconds && StepFrames >= MinSettleFrames)
+		if (Elapsed > (bFirstRow ? FirstSettleSeconds : SettleSeconds) && StepFrames >= MinSettleFrames)
 		{
+			bFirstRow = false;
+			if (VDSCrashSkip::Is(VDSCrashSkip::Streaming))
+			{
+				IStreamingManager::Get().GetRenderAssetStreamingManager().PauseRenderAssetStreaming(true);
+			}
 			Player->LaunchDrivingMode();
 			Player->SetIgnoreLookInput(true);
 			if (AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn()))
@@ -410,9 +553,10 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	case EStep::Crash:
 	{
 		Samples.Add(Sample);
-		LogTextureChanges(Elapsed, FrameMs);
+		LogStreaming(Elapsed, FrameMs);
 		const UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
 		const int32 Damaged = Scoring ? Scoring->GetDamageTelemetry().VehiclesDamaged : 0;
+		if (Damaged > 0 && HitSample == INDEX_NONE) HitSample = Samples.Num() - 1;
 		AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn());
 		if (Car && Damaged == 0 && Elapsed < 4.0)
 		{
@@ -423,9 +567,19 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		}
 		if (Elapsed > CrashSeconds && Samples.Num() >= MinSamples)
 		{
-			AddResult(TEXT("Crash into the 30 cars"));
+			AddResult(*CurrentStep);
 			Lines.Add(FString::Printf(TEXT("Vehicles damaged in the crash: %d"), Damaged));
+			AddLongestFrames();
+			if (VDSCrashSkip::Is(VDSCrashSkip::Streaming))
+			{
+				IStreamingManager::Get().GetRenderAssetStreamingManager().PauseRenderAssetStreaming(false);
+			}
 			RestoreCVars();
+			if (++CrashIndex < CrashSkips.Num())
+			{
+				BeginCrash(*Player);
+				break;
+			}
 			WriteReport(true);
 			TakeShot(TEXT("Crash"));
 			Step = EStep::Exit;

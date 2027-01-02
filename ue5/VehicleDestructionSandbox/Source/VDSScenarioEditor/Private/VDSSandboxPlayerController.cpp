@@ -34,6 +34,7 @@ AVDSSandboxPlayerController::AVDSSandboxPlayerController()
 void AVDSSandboxPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
+	VDSGraphics::BeforeFirstFrame();
 	bAutoShowcaseMode = FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase"));
 	bShowcaseFirstPerson = FParse::Param(FCommandLine::Get(), TEXT("VDSFirstPersonTest"));
 	bShowcaseReleaseAfterHit = FParse::Param(FCommandLine::Get(), TEXT("VDSReleaseAfterHit"));

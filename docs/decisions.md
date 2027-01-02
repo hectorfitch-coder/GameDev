@@ -233,3 +233,7 @@ The owner approved publishing tested combined builds as pre-releases overnight, 
 
 - **SUV plugin 31i is in.** The condition was that it is no worse: over ten crashes each, parts lost and frame times were level, and its front airbags no longer fill the view.
 - **The second row of towers is drawn as boxes in DX11** (`vds.CityTrim 3`), because it is faster and they still read as office blocks from the road by day, at dusk and at midnight.
+
+## 2027-01-01 — Midnight sky brightness
+
+- **The clear midnight sky is set to 0.0010.** At 0.0008 stars were hard to see; at 0.0013 auto exposure made the near road almost twice as bright as in the old look (41 against 22).

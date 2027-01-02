@@ -1,4 +1,5 @@
 #include "VDSHighwayArena.h"
+#include "VDSSettledMeshComponent.h"
 #include "VDSChallengeSubsystem.h"
 #include "Core/CityDetail.h"
 #include "Core/Scenery.h"
@@ -17,6 +18,7 @@
 #include "VDSScoringSubsystem.h"
 #include "VDSSoftBody.h"
 #include "VDSUrbanPedestrian.h"
+#include "VDSWorldLook.h"
 #include "Components/BoxComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -271,12 +273,17 @@ namespace
 				AddFace(SecIdx, Center + A, Center + B, Center + C, Center + D, N, Col, UVScale);
 			};
 			// UE5 front-face winding (clockwise in left-handed space): outward normal == cross(B-A, C-A).
-			AddQuad({ Half.X,-Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 1, 0, 0 });
-			AddQuad({-Half.X, Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, {-1, 0, 0 });
 			AddQuad({ Half.X, Half.Y,-Half.Z }, {-Half.X, Half.Y,-Half.Z }, {-Half.X, Half.Y, Half.Z }, { Half.X, Half.Y, Half.Z }, { 0, 1, 0 });
 			AddQuad({-Half.X,-Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, { Half.X,-Half.Y, Half.Z }, {-Half.X,-Half.Y, Half.Z }, { 0,-1, 0 });
 			AddQuad({-Half.X,-Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { Half.X, Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, { 0, 0, 1 });
-			AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, { 0, 0,-1 });
+			// Nobody sees under the grass and the road or where their stretches meet, and the puddles' mirror has to see through
+			// them from below.
+			if (SecIdx > 1)
+			{
+				AddQuad({ Half.X,-Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y, Half.Z }, { Half.X,-Half.Y, Half.Z }, { 1, 0, 0 });
+				AddQuad({-Half.X, Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y, Half.Z }, {-Half.X, Half.Y, Half.Z }, {-1, 0, 0 });
+				AddQuad({-Half.X, Half.Y,-Half.Z }, { Half.X, Half.Y,-Half.Z }, { Half.X,-Half.Y,-Half.Z }, {-Half.X,-Half.Y,-Half.Z }, { 0, 0,-1 });
+			}
 		}
 
 		/** A straight run along the road. */
@@ -445,6 +452,14 @@ static TAutoConsoleVariable<float> CVarVDSWindowGlow(
 	TEXT("vds.WindowGlow"), 1.0f,
 	TEXT("Multiplies the glow of the towers' lit windows at every time of day. Applies within a quarter of a second."));
 
+static TAutoConsoleVariable<int32> CVarVDSForceTime(
+	TEXT("vds.ForceTime"), -1,
+	TEXT("For tests. 0: noon. 1: golden hour. 2: dusk. 3: midnight. -1: as the player chose. Applies within a quarter of a second."));
+
+static TAutoConsoleVariable<int32> CVarVDSForceWeather(
+	TEXT("vds.ForceWeather"), -1,
+	TEXT("For tests. 0: clear. 1: overcast. 2: rain. 3: fog. -1: as the player chose. Applies within a quarter of a second."));
+
 static TAutoConsoleVariable<int32> CVarVDSCityDetail(
 	TEXT("vds.CityDetail"), 1,
 	TEXT("City towers. 2: in full. 1: small parts stop drawing at a distance, plain boxes stand in beyond, and the further groups are boxes only. ")
@@ -483,6 +498,7 @@ AVDSHighwayArena::AVDSHighwayArena()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	FarTraffic = CreateDefaultSubobject<UVDSFarTraffic>(TEXT("FarTraffic"));
+	WorldLook = CreateDefaultSubobject<UVDSWorldLook>(TEXT("WorldLook"));
 
 	RoadCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("RoadCollision"));
 	RoadCollision->InitBoxExtent(FVector(VDS::Road::StretchLength * 0.5f, 6000.0f, 50.0f));
@@ -542,7 +558,8 @@ AVDSHighwayArena::AVDSHighwayArena()
 	// Every road mesh sits at road height above the root, so that they share local coordinates.
 	auto MakeMesh = [this](const FName& Name)
 	{
-		UProceduralMeshComponent* Mesh = CreateDefaultSubobject<UProceduralMeshComponent>(Name);
+		UVDSSettledMeshComponent* Mesh = CreateDefaultSubobject<UVDSSettledMeshComponent>(Name);
+		Mesh->SetSettled(true);
 		Mesh->SetupAttachment(RoadCollision);
 		Mesh->SetRelativeLocation(FVector(0.0f, 0.0f, 50.0f));
 		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -701,7 +718,8 @@ void AVDSHighwayArena::UpdateRoad()
 		ApplyWindowGlow();
 	}
 	// Looked at here, four times a second, so that a new value shows without changing the time of day.
-	if (SkyFillApplied != CVarVDSSkyFill.GetValueOnGameThread())
+	ApplyForcedConditions();
+	if (SkyFillApplied != CVarVDSSkyFill.GetValueOnGameThread() || WorldLook->SettingsChanged())
 	{
 		ApplyEnvironmentLighting();
 	}
@@ -3731,6 +3749,20 @@ void AVDSHighwayArena::ApplyTimeOfDay(EVDSTimeOfDay TimeOfDay)
 	ApplyEnvironmentLighting();
 }
 
+void AVDSHighwayArena::ApplyForcedConditions()
+{
+	const int32 WantedTime = FMath::Clamp(CVarVDSForceTime.GetValueOnGameThread(), -1, 3);
+	const int32 WantedWeather = FMath::Clamp(CVarVDSForceWeather.GetValueOnGameThread(), -1, 3);
+	if (WantedTime == ForcedTime && WantedWeather == ForcedWeather) return;
+	if (ForcedTime < 0) TimeBeforeForced = ActiveTimeOfDay;
+	if (ForcedWeather < 0) WeatherBeforeForced = ActiveWeather;
+	ActiveTimeOfDay = WantedTime >= 0 ? static_cast<EVDSTimeOfDay>(WantedTime) : TimeBeforeForced;
+	ActiveWeather = WantedWeather >= 0 ? static_cast<EVDSWeatherCondition>(WantedWeather) : WeatherBeforeForced;
+	ForcedTime = WantedTime;
+	ForcedWeather = WantedWeather;
+	ApplyEnvironmentLighting();
+}
+
 void AVDSHighwayArena::ApplyEnvironmentLighting()
 {
 	float SunIntensity = 5.2f;
@@ -3808,8 +3840,18 @@ void AVDSHighwayArena::ApplyEnvironmentLighting()
 		SkyLight->GetLightComponent()->SetRealTimeCapture(CVarVDSRealTimeSky.GetValueOnGameThread() != 0);
 		SkyLight->GetLightComponent()->SetIntensity(SkyIntensity);
 		SkyLight->GetLightComponent()->SetLightColor(SkyColour);
-		SkyLight->GetLightComponent()->RecaptureSky();
 	}
+	FVDSLookInput Look;
+	Look.Time = ActiveTimeOfDay;
+	Look.Weather = ActiveWeather;
+	Look.Wetness = AsphaltWetness;
+	Look.Sun = SunLight.IsValid() ? Cast<UDirectionalLightComponent>(SunLight->GetLightComponent()) : nullptr;
+	Look.Clouds = VolumetricCloud.Get();
+	Look.RoadLamps = GantryLights;
+	Look.Roads = { AsphaltMID };
+	WorldLook->Apply(Look);
+	// Last, so that it sees the new sky.
+	if (SkyLight.IsValid()) SkyLight->GetLightComponent()->RecaptureSky();
 	if (HeightFog.IsValid() && HeightFog->GetComponent())
 	{
 		HeightFog->GetComponent()->SetFogDensity(FogDensity);

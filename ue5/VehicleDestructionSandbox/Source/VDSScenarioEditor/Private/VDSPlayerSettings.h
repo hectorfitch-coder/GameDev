@@ -35,6 +35,13 @@ public:
 	UPROPERTY(config) int32 WindowMode = 0;
 	UPROPERTY(config) bool bShowFps = false;
 
+	UPROPERTY(config) bool bLookChosen = false;
+	UPROPERTY(config) float MotionBlur = 0.35f;
+	UPROPERTY(config) float ColourGrade = 1.0f;
+	UPROPERTY(config) bool bPhotographedSky = true;
+	/** The puddles' mirror: 0 off, 1 to 3 low to high. */
+	UPROPERTY(config) int32 PuddleMirror = 0;
+
 	/** The old on/off choice, read once to fill GoreLevel. */
 	UPROPERTY(config) bool bGore = true;
 	/** 0 off, 1 low, 2 full; -1 until one is chosen or the old choice read. */
@@ -89,7 +96,7 @@ public:
 	/** Set when the player picks gore or menu movement, which an older copy of the game must not put back. */
 	bool bKeepChoices = false;
 
-	/** Sets the volumes, vds.Gore and vds.RoadPeople from the saved choices. A later console or -ExecCmds value still wins. */
+	/** Sets the volumes, vds.Gore, vds.RoadPeople, vds.MotionBlur, vds.ColourGrade, vds.HDRISky and vds.PlanarReflections from the saved choices. A later console or -ExecCmds value still wins. */
 	void ApplyGameplayCvars() const;
 };
 
@@ -121,6 +128,9 @@ namespace VDSGraphics
 	/** The values in force now. */
 	FState Read();
 	bool SameSettings(const FState& A, const FState& B);
+
+	/** Without ray tracing, draws lightly until StartUp: the first frame at the engine's default, Epic, hung a laptop's graphics driver. */
+	void BeforeFirstFrame();
 
 	/** Call once, after -ExecCmds has run: notes the launch values, then applies the player's saved choice. */
 	void StartUp(bool bShowcase);

@@ -307,6 +307,8 @@ private:
 
 	/** Fills BodyMesh with this car's own copy of the shared body, which can then crumple and lose parts. */
 	bool BuildDeformableBody();
+	/** Compiles in the background what this model needs to be drawn as the car's own copy, before the first hit needs it. */
+	void PreparePipelines(std::initializer_list<const UStaticMesh*> Meshes);
 	/** The same for every car of one model. */
 	int32 GetBodyPatternKey() const;
 	void BindBodyToDeformation();
@@ -320,6 +322,9 @@ private:
 
 	/** Builds the car's own copy, still hidden, when the player is about to reach it. */
 	void PrepareForCrash();
+	bool IsPlayerAboutToReach() const;
+	/** Draws the car's own body as cheaply as a shared one once it has stopped changing shape. */
+	void SettleBody();
 
 	/** Shows the shared wheel. Wheels do not bend, so only one that loses its tyre or comes off needs its own copy. */
 	bool ShowIntactWheel(int32 WheelIndex);
@@ -379,6 +384,7 @@ private:
 	TArray<TObjectPtr<UStaticMeshComponent>> IntactWheels;
 
 	bool bIntactBodyShown = false;
+	double BodyUnsettledSeconds = -10.0; // when it was last made ready for the player to hit
 	bool bIntactWheelShown[4] = { false, false, false, false };
 	bool bDeformableBodyBuilt = false;
 
