@@ -182,8 +182,8 @@ void UVDSDrawnFX::UpdateOutlines(float DeltaSeconds, const FVector& Eye)
 		if (bWhereMarked || Wreck->StillSeconds < OutlineStillSeconds || FVector::DistSquared(Place, Eye) > FMath::Square(OutlineRangeCm)) continue;
 		if (Traced >= OutlinesPerCheck) continue;
 		++Traced;
-		const double Moved = Wreck->bMarked ? FVector::Dist(Place, Wreck->MarkedAt) : 0.0;
-		const float Turned = Wreck->bMarked ? FMath::FindDeltaAngleDegrees(Wreck->MarkedYaw, Yaw) : 0.0f;
+		[[maybe_unused]] const double Moved = Wreck->bMarked ? FVector::Dist(Place, Wreck->MarkedAt) : 0.0;
+		[[maybe_unused]] const float Turned = Wreck->bMarked ? FMath::FindDeltaAngleDegrees(Wreck->MarkedYaw, Yaw) : 0.0f;
 		// Marked even without ground, so that it isn't traced again and again.
 		Wreck->bMarked = true;
 		Wreck->MarkedAt = Place;
