@@ -595,7 +595,7 @@ void UVDSSoftBodyComponent::ReportScore(float DeltaSeconds)
 
 void UVDSSoftBodyComponent::PostDrive()
 {
-	const float Steer = FMath::Clamp(Vehicle->SteerInput + Vehicle->SteeringBias, -1.0f, 1.0f) * 26.0f;
+	const float Steer = Vehicle->WheelSteerDeg;
 	for (int32 i = 0; i < WheelPivots.Num(); ++i)
 	{
 		WheelPivots[i]->SetRelativeLocationAndRotation(

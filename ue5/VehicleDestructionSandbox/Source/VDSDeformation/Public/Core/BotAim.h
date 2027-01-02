@@ -17,6 +17,8 @@ namespace VDS
 		float YawDeg = 0.0f;
 		float YawRateDeg = 0.0f;
 		float SpeedCm = 0.0f; // forwards, per second
+		float GripG = 1.09f;  // as CarHandlingSpec
+		float WheelBaseCm = 288.0f;
 	};
 
 	/** Steer and throttle are as the car takes them. It does not go into reverse. */
@@ -62,4 +64,37 @@ namespace VDS
 	VDS_CORE_API BotAimCommand PlanAim(const BotAimInput& In, const std::vector<BotObject>& Objects, const BotAimCommand& Last);
 	/** The steering that brings the car on to the line Offset across from the start line. */
 	VDS_CORE_API float AimSteer(const BotAimInput& In, float Offset);
+
+	/** What FollowRoad carries over from frame to frame. Start afresh with each car. */
+	struct BotRoadState
+	{
+		float StuckSeconds = 0.0f; // asking to move and not moving
+		float BackSeconds = 0.0f;  // left of backing away; zero when driving forwards
+		float BackedCm = 0.0f;
+		float RouteWait = 0.0f;    // until routes round wrecks are tried again
+		float RouteY = 0.0f;
+		float RouteSpeedCm = 0.0f;
+	};
+
+	struct BotControls
+	{
+		float Steer = 0.0f;
+		float Throttle = 0.0f;
+	};
+
+	/**
+	 * Drives along the near carriageway: in the lanes, off the hard shoulders, and at the nearest marked object ahead if
+	 * there is one, changing lane for what else is in the way. With no mark ahead it goes slowly, for traffic to catch up.
+	 * Stuck against something, it backs away while turning its nose along the road. SpeedCm is below zero in reverse.
+	 */
+	VDS_CORE_API BotControls FollowRoad(const BotCar& Car, const Size2& Half, const std::vector<BotObject>& Objects, float Friction,
+		float Seconds, BotRoadState& State);
+	/**
+	 * Out of a side road square to the road: flat out while that will meet something marked, and otherwise slowing to turn along
+	 * the road, short of the barrier. bOutTurn: time for FollowRoad to take over.
+	 */
+	VDS_CORE_API BotControls LeaveSideRoad(const BotCar& Car, const Size2& Half, const std::vector<BotObject>& Objects, float Friction,
+		float StartYawDeg, bool& bOutTurn);
+	/** Whether the car has missed everything at a junction: it is past the middle of the far lanes, with only the barrier ahead. */
+	VDS_CORE_API bool HasCrossedJunction(int Layout, float Y);
 }
