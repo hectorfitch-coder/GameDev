@@ -613,7 +613,7 @@ void UVDSRagdollComponent::PulseStumps(float DeltaTime)
 		{
 			const FTransform Bone = Body->GetBoneTransform(Stump.Bone);
 			FX->SpawnBloodBurst(Bone.TransformPosition(Stump.Offset), Bone.TransformVectorNoScale(Stump.Direction),
-				FVector::ZeroVector, 0.05f * Stump.PulsesLeft, 0.4f + 0.1f * Stump.PulsesLeft);
+				FVector::ZeroVector, 0.05f * Stump.PulsesLeft, 0.4f + 0.1f * Stump.PulsesLeft, false);
 			Stump.Wait = 0.75f;
 			--Stump.PulsesLeft;
 		}

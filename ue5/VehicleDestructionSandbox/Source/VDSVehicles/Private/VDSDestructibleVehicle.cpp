@@ -3232,7 +3232,7 @@ void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVec
 			// How the two rub: cars side by side at the same speed hardly do.
 			const FVector Slide = Velocity - OtherVelocity;
 			const float AlongMps = static_cast<float>(FVector::VectorPlaneProject(Slide, Normal.GetSafeNormal()).Size()) * 0.01f;
-			FX->SpawnSparkBurst(Point, Normal, Slide, VDS::ImpactSparkCount(DeltaVMps, AlongMps), 1.0f);
+			FX->SpawnRubSparks(Point, Normal, Slide, OtherVelocity, VDS::ImpactSparkCount(DeltaVMps, AlongMps));
 
 			const int32 Puffs = FMath::Clamp(2 + static_cast<int32>((DeltaVMps - 2.2f) / 3.0f), 2, 6);
 			for (int32 i = 0; i < Puffs; ++i)

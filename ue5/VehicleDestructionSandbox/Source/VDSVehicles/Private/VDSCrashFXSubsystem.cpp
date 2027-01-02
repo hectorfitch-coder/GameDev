@@ -842,7 +842,6 @@ namespace
 		FCost Costs[2];
 		int32 CostTurn = -1;
 		double NextBurst = 0.0;
-		FTransform CameraStart = FTransform::Identity;
 
 		FVDSGoreTest() { ++GVDSAutoHeld; }
 		~FVDSGoreTest() { --GVDSAutoHeld; }
@@ -1050,7 +1049,6 @@ namespace
 			bStained = false;
 			if (Step == 1)
 			{
-				if (View.Camera.IsValid()) CameraStart = View.Camera->GetActorTransform();
 				SetGore(2);
 				const FVector Forward = FVector::CrossProduct(View.Side, FVector::UpVector);
 				for (int32 Cell = 0; Cell < 16; ++Cell)
@@ -1075,11 +1073,28 @@ namespace
 				if (UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>()) Injury->ResetAll();
 				FX->ClearAllFX();
 				Park(Current);
+				// From behind the car, over the road that the blood goes on.
+				const AVDSDestructibleVehicle* Car = PlayerCar(Current);
 				APlayerController* PC = Current->GetFirstPlayerController();
-				if (View.Camera.IsValid() && PC)
+				if (Car && Car->ChassisBox && PC && View.Camera.IsValid())
 				{
-					View.Camera->SetActorTransform(CameraStart);
+					const FTransform Box = Car->ChassisBox->GetComponentTransform();
+					const FVector Back = -Box.GetUnitAxis(EAxis::X).GetSafeNormal2D();
+					const FVector Rear = Box.GetLocation() + Back * Car->ChassisBox->GetScaledBoxExtent().X;
+					FHitResult Hit;
+					View.Spot = Rear + Back * 320.0;
+					if (UVDSCrashFXSubsystem::TraceScenery(*Current, View.Spot + FVector(0.0, 0.0, 50.0), View.Spot - FVector(0.0, 0.0, 500.0), Hit))
+					{
+						View.Spot = Hit.ImpactPoint;
+					}
+					View.Side = FVector::CrossProduct(FVector::UpVector, Back);
+					const FVector Eye = Rear + Back * 800.0 + FVector(0.0, 0.0, 200.0);
+					View.Camera->SetActorLocationAndRotation(Eye, (Rear - Eye).Rotation());
 					PC->SetViewTarget(View.Camera.Get());
+				}
+				else
+				{
+					UE_LOG(LogTemp, Warning, TEXT("[VDSGoreTest] No car of the player's or no camera for the cost."));
 				}
 			}
 			else
@@ -2033,16 +2048,18 @@ bool AVDSCrashFXActor::FindGround(const FVector& Pos, const FVector& Normal, FHi
 	return false;
 }
 
-bool AVDSCrashFXActor::IsOpenGround(const FHitResult& Ground) const
+bool AVDSCrashFXActor::IsOpenGround(const FHitResult& Ground, bool bBlood) const
 {
 	const UWorld* World = GetWorld();
+	const UVDSCrashFXSubsystem* FX = World && bBlood ? World->GetSubsystem<UVDSCrashFXSubsystem>() : nullptr;
 	const FVector Normal = Ground.ImpactNormal;
 	for (const FVector& Side : { FVector(60.0, 0.0, 0.0), FVector(-60.0, 0.0, 0.0), FVector(0.0, 60.0, 0.0), FVector(0.0, -60.0, 0.0) })
 	{
 		// Along the surface. A wall or a kerb there is no edge, so anything that is hit will do.
 		const FVector At = Ground.ImpactPoint + FVector::VectorPlaneProject(Side, Normal);
 		FHitResult Hit;
-		if (!World || !UVDSCrashFXSubsystem::TraceScenery(*World, At + Normal * 30.0, At - Normal * 25.0, Hit))
+		if (!World || !(FX ? FX->TraceBlood(At + Normal * 30.0, At - Normal * 25.0, Hit)
+			: UVDSCrashFXSubsystem::TraceScenery(*World, At + Normal * 30.0, At - Normal * 25.0, Hit)))
 		{
 			return false;
 		}
@@ -2115,14 +2132,18 @@ void AVDSCrashFXActor::AddBloodMark(EVDSBloodMark Kind, const FVector& Start, co
 	Mark.Kind = Kind;
 	Mark.Center = bSmear ? (Start + End) * 0.5 : Start;
 	// The ground under it, from a little above, as the height given may come from nearby. Beyond the frame's
-	// traces, or over nothing, it lies flat at that height.
+	// traces, or over nothing, it lies flat at that height. A pool always has its traces, as there are few and the
+	// height given may be that of a body held up.
+	const bool bPool = Kind == EVDSBloodMark::Pool;
+	// On top of a barrier or at an edge, a large one would hang out over nothing. A shape asked for by number is a test's.
+	const bool bMayHang = RadiusCm > VDSBloodOnEdgeCm && !bSmear && Cell < 0;
 	if (BloodTraceFrame != GFrameCounter)
 	{
 		BloodTraceFrame = GFrameCounter;
 		BloodTraces = 0;
 	}
 	FHitResult Hit;
-	if (BloodTraces < MaxBloodTraces)
+	if (bPool || BloodTraces < MaxBloodTraces)
 	{
 		++BloodTraces;
 		if (FindGround(Mark.Center + FVector(0.0f, 0.0f, 30.0f), FVector::UpVector, Hit, true))
@@ -2133,15 +2154,45 @@ void AVDSCrashFXActor::AddBloodMark(EVDSBloodMark Kind, const FVector& Start, co
 			}
 			Mark.Center = Hit.ImpactPoint;
 			Mark.Normal = Hit.ImpactNormal;
-			if (RadiusCm > VDSBloodOnEdgeCm && (Kind == EVDSBloodMark::Pool || Kind == EVDSBloodMark::Splat || Kind == EVDSBloodMark::Thrown))
+			if (bMayHang)
 			{
-				// On top of a barrier or at an edge, a large one would hang out over nothing.
 				BloodTraces += 4;
-				if (!IsOpenGround(Hit)) RadiusCm = VDSBloodOnEdgeCm;
+				if (!IsOpenGround(Hit, true))
+				{
+					// From on top of a barrier, a pool runs down to the lower side.
+					FHitResult Lowest;
+					for (const FVector& Side : { FVector(80.0, 0.0, 0.0), FVector(-80.0, 0.0, 0.0), FVector(0.0, 80.0, 0.0), FVector(0.0, -80.0, 0.0) })
+					{
+						FHitResult Below;
+						if (bPool && FindGround(Hit.ImpactPoint + Side + FVector(0.0, 0.0, 30.0), FVector::UpVector, Below, true)
+							&& Hit.ImpactPoint.Z - Below.ImpactPoint.Z > 25.0 && Hit.ImpactPoint.Z - Below.ImpactPoint.Z < 250.0
+							&& (!Lowest.bBlockingHit || Below.ImpactPoint.Z < Lowest.ImpactPoint.Z))
+						{
+							Lowest = Below;
+						}
+					}
+					if (Lowest.bBlockingHit)
+					{
+						Mark.Center = Lowest.ImpactPoint;
+						Mark.Normal = Lowest.ImpactNormal;
+					}
+					else
+					{
+						RadiusCm = VDSBloodOnEdgeCm;
+					}
+				}
 			}
 		}
+		else if (bPool)
+		{
+			return; // over nothing
+		}
 	}
-	Mark.Center += Mark.Normal * (Kind == EVDSBloodMark::Pool ? 2.1 : 2.0);
+	else if (bMayHang)
+	{
+		RadiusCm = VDSBloodOnEdgeCm;
+	}
+	Mark.Center += Mark.Normal * (bPool ? 2.1 : 2.0);
 
 	FVector Along = FVector::VectorPlaneProject(Delta, Mark.Normal);
 	if (Along.IsNearlyZero())
@@ -2152,7 +2203,7 @@ void AVDSCrashFXActor::AddBloodMark(EVDSBloodMark Kind, const FVector& Start, co
 	Mark.Along = Along.GetSafeNormal();
 	Mark.HalfLengthExtraCm = bSmear ? static_cast<float>(Delta.Size()) * 0.5f : 0.0f;
 	Mark.MaxRadiusCm = RadiusCm;
-	Mark.CurrentRadiusCm = Kind == EVDSBloodMark::Pool ? FMath::Min(6.0f, RadiusCm) : RadiusCm;
+	Mark.CurrentRadiusCm = bPool ? FMath::Min(6.0f, RadiusCm) : RadiusCm;
 	Mark.Alpha = FMath::Clamp(Alpha, 0.0f, 1.0f);
 	switch (Kind)
 	{
@@ -3904,6 +3955,16 @@ void UVDSCrashFXSubsystem::SpawnSparkBurst(const FVector& WorldPos, const FVecto
 	EmitSparks(*Actor, WorldPos, Norm, BaseVel, Count, Spawned, SpeedScale, Actor->TraceGroundZ(WorldPos, Norm));
 }
 
+void UVDSCrashFXSubsystem::SpawnRubSparks(const FVector& WorldPos, const FVector& ImpactNormal, const FVector& Slide, const FVector& OtherVel, int32 Count)
+{
+	AVDSCrashFXActor* Actor = GetOrCreateFXActor();
+	if (!Actor) return;
+	const int32 Spawned = VDS::ThinnedCount(Count, ShareAt(WorldPos) * GetVDSFXScale());
+	if (Spawned <= 0) return;
+	const FVector Norm = ImpactNormal.IsNearlyZero() ? FVector::UpVector : ImpactNormal.GetSafeNormal();
+	EmitSparks(*Actor, WorldPos, Norm, Slide, Count, Spawned, 1.0f, Actor->TraceGroundZ(WorldPos, Norm), OtherVel);
+}
+
 void UVDSCrashFXSubsystem::SpawnScrapeSparks(const FVector& OnGround, const FVector& Normal, const FVector& CarVel, int32 Count)
 {
 	AVDSCrashFXActor* Actor = GetOrCreateFXActor();
@@ -3915,15 +3976,16 @@ void UVDSCrashFXSubsystem::SpawnScrapeSparks(const FVector& OnGround, const FVec
 }
 
 void UVDSCrashFXSubsystem::EmitSparks(AVDSCrashFXActor& Actor, const FVector& WorldPos, const FVector& Norm, const FVector& BaseVel,
-	int32 Count, int32 Spawned, float SpeedScale, float GroundZ)
+	int32 Count, int32 Spawned, float SpeedScale, float GroundZ, const FVector& OtherVel)
 {
 	const FVector Along = FVector::VectorPlaneProject(BaseVel, Norm);
+	const FVector Carried = FVector::VectorPlaneProject(OtherVel, Norm);
 	for (int32 i = 0; i < Spawned; ++i)
 	{
 		// Torn off by the rubbing, so they fly on along the surface the way the metal slid, each slower than it, and
 		// only a little off it.
 		const FVector RandDir = FMath::VRandCone(Norm + FVector(0.0f, 0.0f, 0.35f), FMath::DegreesToRadians(72.0f));
-		const FVector Vel = Along * FMath::FRandRange(0.25f, 0.75f) + RandDir * (FMath::FRandRange(120.0f, 600.0f) * SpeedScale);
+		const FVector Vel = Carried + Along * FMath::FRandRange(0.25f, 0.75f) + RandDir * (FMath::FRandRange(120.0f, 600.0f) * SpeedScale);
 		const FLinearColor Col = (i % 3 == 0)
 			? FLinearColor(1.0f, 0.72f, 0.30f, 1.0f)
 			: FLinearColor(1.0f, 0.50f, 0.10f, 1.0f);
@@ -4097,7 +4159,7 @@ void UVDSCrashFXSubsystem::SpawnFluidPuddle(const FVector& WorldPos, const FLine
 	}
 }
 
-void UVDSCrashFXSubsystem::SpawnBloodBurst(const FVector& Pos, const FVector& Dir, const FVector& BaseVel, float Amount01, float SpeedScale)
+void UVDSCrashFXSubsystem::SpawnBloodBurst(const FVector& Pos, const FVector& Dir, const FVector& BaseVel, float Amount01, float SpeedScale, bool bClots)
 {
 	const int32 Level = UVDSInjurySubsystem::GoreLevel();
 	AVDSCrashFXActor* Actor = Level > 0 ? GetOrCreateFXActor() : nullptr;
@@ -4117,8 +4179,8 @@ void UVDSCrashFXSubsystem::SpawnBloodBurst(const FVector& Pos, const FVector& Di
 		const FVector Vel = BaseVel * FMath::FRandRange(0.4f, 0.9f) + Out * (FMath::FRandRange(150.0f, 600.0f) * SpeedScale);
 		Actor->AddBloodDrop(Pos + FMath::VRand() * 8.0f, Vel, FMath::FRandRange(0.6f, 1.6f), GroundZ);
 	}
-	// A few clots, which mark the road where it can be seen from the car. The pulses of a stump have none.
-	const float ClotCount = Amount < 0.14f ? 0.0f : FMath::Lerp(1.0f, Level >= 2 ? 9.0f : 3.0f, Amount);
+	// A few clots, which mark the road where it can be seen from the car.
+	const float ClotCount = !bClots ? 0.0f : FMath::Lerp(1.0f, Level >= 2 ? 9.0f : 3.0f, Amount);
 	const int32 Clots = VDS::ThinnedCount(FMath::RoundToInt32(ClotCount), ShareAt(Pos) * GetVDSFXScale());
 	for (int32 i = 0; i < Clots; ++i)
 	{
