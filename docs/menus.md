@@ -106,4 +106,4 @@ Every other key that changed a setting is gone; the same choice is in a menu. F8
 - **Retry:** R, or A on the results, is driving again within 3 s, with no questions.
 - Test runs (`-VDSModeBot`, `-VDSLayoutCheck`, `-VDSTrafficTest`, `-VDSAutoShowcase`, the speed test and replays) start as today, with no menu.
   `-VDSMenu=<screen>` opens one screen, for pictures and tests.
-- `-VDSNoMenu` (and `-VDSPersonTest`, which is also a test run) opens no menu: the game starts in staging, Enter drives and Esc pauses.
+- `-VDSNoMenu` (and `-VDSPersonTest` and `-VDSHandlingTest`, which are also test runs) opens no menu: the game starts in staging, Enter drives and Esc pauses.

@@ -105,7 +105,7 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
     | | Low | Medium | High and above |
     |---|---|---|---|
     | On the way at once | 4, and a car that queues counts as one | 6, and a car that queues counts as half | 8 |
-    | Added to the layout's own | none | 3 | 6, and up to 40 in all once wrecks can't go |
+    | Added to the layout's own | none | 3, and 3 more once wrecks can't go | 6, and up to 40 in all once wrecks can't go |
     | Come up from behind from | 140 m | 180 m | 220 m |
     A queued car that could be used again (below) doesn't count.
   - **Used again first:** traffic left more than 50 m behind and out of view for 2 s, or 220 m behind even in view (150 m on Low). When there is no room for a new one, also one that has stood for 10 s, 25 m or more off and out of view.

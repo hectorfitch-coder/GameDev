@@ -86,7 +86,8 @@ void AVDSSandboxPlayerController::BeginPlay()
 		PreferredCamera = static_cast<EVDSCameraMode>(FMath::Clamp(Settings->CameraMode, 0, 2));
 	}
 	bMenus = !ModeBot && !LayoutCheck && !TrafficTest && !UVDSSpeedTestSubsystem::IsRequested();
-	bNoMenu = FParse::Param(FCommandLine::Get(), TEXT("VDSNoMenu")) || FParse::Param(FCommandLine::Get(), TEXT("VDSPersonTest"));
+	bNoMenu = FParse::Param(FCommandLine::Get(), TEXT("VDSNoMenu")) || FParse::Param(FCommandLine::Get(), TEXT("VDSPersonTest"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("VDSHandlingTest"));
 }
 
 void AVDSSandboxPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)

@@ -1,6 +1,6 @@
 # Graphics effects and their quality levels
 
-Twelve effects, and the setting in **Esc, Graphics** that scales each. The overall preset moves the quality rows, so it
+Twelve effects, and the setting in **Esc, Options, Graphics** that scales each. The overall preset moves the quality rows, so it
 moves every effect except the four with a row of their own.
 
 | Effect | Setting | Low | Medium | High and above |
