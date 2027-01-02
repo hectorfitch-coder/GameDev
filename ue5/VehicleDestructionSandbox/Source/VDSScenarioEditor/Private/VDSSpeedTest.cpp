@@ -698,7 +698,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 	}
 
 	case EStep::Measure:
-		Samples.Add(Sample);
+		if (!bCsvOn || !bCsvStopping) Samples.Add(Sample); // not the frames that wait for the file
 		if (Elapsed > MeasureSeconds && Samples.Num() >= MinSamples)
 		{
 			if (StopCsv()) break; // or the file would hold the work for the next step
@@ -730,7 +730,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 
 	case EStep::Crash:
 	{
-		Samples.Add(Sample);
+		if (!bCsvOn || !bCsvStopping) Samples.Add(Sample); // not the frames that wait for the file
 		LogStreaming(Elapsed, FrameMs);
 		const UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>();
 		const int32 Damaged = Scoring ? Scoring->GetDamageTelemetry().VehiclesDamaged : 0;

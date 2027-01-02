@@ -407,12 +407,13 @@ namespace
 	 * Textures in use load in full and stay, in place of streaming their detail in and out. On a laptop without ray
 	 * tracing, streaming let go of over 1 GB during the first crash and held one frame for 170 to 250 ms. This ignores
 	 * r.Streaming.PoolSize, so cards with ray tracing, which run much higher settings, keep streaming until measured.
+	 * In DX11 no card has ray tracing, so there it is on for all of them.
 	 */
 	void LoadUsedTexturesFully()
 	{
 		if (GIsEditor || GRHISupportsRayTracing) return;
 		IConsoleVariable* CVar = FindCVar(TEXT("r.Streaming.FullyLoadUsedTextures"));
-		if (CVar && !SetFromConsole(CVar)) CVar->Set(1, ECVF_SetByCode);
+		if (CVar && !SetFromConsole(CVar)) CVar->Set(1, ECVF_SetByGameSetting); // an ini, a device profile or -dpcvars wins
 		UE_LOG(LogTemp, Log, TEXT("VDS: used textures load in full: %d"), CVar ? CVar->GetInt() : -1);
 	}
 }
