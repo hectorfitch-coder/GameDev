@@ -547,10 +547,18 @@ namespace VDS
 				// A push along the glass hardly loads it: a wall crash leaves the side windows whole, a side hit spares the windscreen.
 				const bool bSide = i == static_cast<size_t>(GlassPaneId::SideLeft) || i == static_cast<size_t>(GlassPaneId::SideRight);
 				const float Square = std::fabs(bSide ? Dir.x : Dir.z);
-				// A roof pushed down bends the frame round the glass, a windscreen's most of all.
-				const float Roof = Clamp((-Dir.y - 0.5f) / 0.3f, 0.0f, 1.0f) * (bSide ? 1.0f : i == static_cast<size_t>(GlassPaneId::Windscreen) ? 2.9f : 1.3f);
-				Facing = std::max({ 0.25f, Square, std::fabs(Dir.y), Roof });
-				if (bSide && Dir.x * Slot.LocalCentre.x > 0.0f)
+				Facing = std::max(0.25f, Square);
+				if (std::fabs(Outward.y) > 0.8f)
+				{
+					Facing = std::max(Facing, std::fabs(Dir.y)); // landing on the roof or the underside
+				}
+				if (Outward.y > 0.8f && Dir.y < -0.2f)
+				{
+					// A roof pushed down bends the frame round the glass, a windscreen's most of all.
+					const float Roof = bSide ? 1.0f : i == static_cast<size_t>(GlassPaneId::Windscreen) ? 2.9f : 1.3f;
+					Facing = std::max(Facing, Roof * Clamp((-Dir.y - 0.2f) / 0.3f, 0.0f, 1.0f));
+				}
+				else if (bSide && Dir.x * Slot.LocalCentre.x > 0.0f)
 				{
 					Facing *= 1.0f - 0.5f * std::fabs(Dir.x); // the far side feels about half of a side hit
 				}

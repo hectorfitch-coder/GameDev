@@ -503,11 +503,14 @@ namespace
 			{
 				VDS::DeformationLattice Tilted(Category, 7, 4, 11);
 				Crash(Tilted, Nose, { 0.0f, Up, -0.866f }, 56.0f, 5, 1.0f);
-				Check(!Tilted.IsGlassShattered(Pane::Windscreen), "A 56 km/h crash pushing partly up or down spares the windscreen too");
+				Check(Tilted.GetShatteredGlassCount() == 0, "A 56 km/h wall crash pushing partly up or down shatters no window either");
 			}
-			VDS::DeformationLattice Roof(Category, 7, 4, 11);
-			Crash(Roof, { 0.0f, Size.y * 0.5f, 0.0f }, { 0.05f, -1.0f, 0.0f }, 24.0f, 5, 1.0f);
-			Check(Roof.GetShatteredGlassCount() == static_cast<size_t>(Pane::Count), "Landing on the roof breaks every window, leaning either way");
+			for (const VDS::Vec3& Lean : { VDS::Vec3{ 0.05f, -1.0f, 0.0f }, VDS::Vec3{ -0.05f, -1.0f, 0.0f }, VDS::Vec3{ -0.7f, -0.7f, 0.0f }, VDS::Vec3{ 0.7f, -0.7f, 0.0f }, VDS::Vec3{ 0.0f, -0.7f, -0.7f } })
+			{
+				VDS::DeformationLattice Roof(Category, 7, 4, 11);
+				Crash(Roof, { Lean.x * -0.6f * Size.x, Size.y * 0.5f, 0.0f }, Lean, 28.0f, 5, 1.0f);
+				Check(Roof.GetShatteredGlassCount() == static_cast<size_t>(Pane::Count), "Landing on the roof breaks every window, whichever way the car leans");
+			}
 		}
 		for (const VDS::VehicleCategory Category : { VDS::VehicleCategory::Bus, VDS::VehicleCategory::Lorry })
 		{
