@@ -26,15 +26,15 @@ $Checks = @(
     @{ Id = 'rushhour'; Pictures = 30; Args = '-VDSModeBot="rushhour,tbone,human,1,1;rushhour,tbone,stop,1,1"'; Pass = '\[VDSModeBot\] rushhour,tbone,stop,.*time_up'; Show = '\[VDSModeBot\] (rushhour|Fresh)|Rush Hour traffic' }
     @{ Id = 'roadblock'; Pictures = 6; Args = '-VDSModeBot=roadblock,sliproad,human,1,1'; Pass = '\[VDSModeBot\] roadblock,sliproad,'; Show = '\[VDSModeBot\] roadblock' }
     @{ Id = 'setpiece'; Pictures = 6; Args = '-VDSModeBot=setpiece,pileup15,human,1,1'; Pass = '\[VDSModeBot\] setpiece,pileup15,'; Show = '\[VDSModeBot\] setpiece' }
-    # The city is built before -ExecCmds runs, so its detail is set on the launch line. The game closes itself after the last frame.
+    # The city is built before -ExecCmds runs, so its detail is set on the launch line, and the M1, which has no city, is off. The game closes itself after the last frame.
     foreach ($Detail in 2, 1, 0) {
-        @{ Id = "far-road-city$Detail"; Args = "-ini:Engine:[ConsoleVariables]:vds.CityDetail=$Detail"; Csv = $true
+        @{ Id = "far-road-city$Detail"; Args = "-ini:Engine:[ConsoleVariables]:vds.CityDetail=$Detail,[ConsoleVariables]:vds.UKMotorway=0"; Csv = $true
             Commands = ",r.VSync 0,t.MaxFPS 0,BugItGo 150000 900 900 -10 5 0,csv.CompressionMode 0,csvprofile exitoncompletion,csvprofile frames=$(if ($Detail -eq 2) { 160 } else { 1500 })"
             Pass = $(if ($Detail) { "City detail ${Detail}:" } else { 'BugItGo to' }); Show = 'City detail|BugItGo to' }
     }
     # 700 m along, looking back at the city, at each view distance quality.
     foreach ($Far in 3, 2, 1) {
-        @{ Id = "city-view$Far"; Args = '-ini:Engine:[ConsoleVariables]:vds.CityDetail=1'; Csv = $true
+        @{ Id = "city-view$Far"; Args = '-ini:Engine:[ConsoleVariables]:vds.CityDetail=1,[ConsoleVariables]:vds.UKMotorway=0'; Csv = $true
             Commands = ",r.VSync 0,t.MaxFPS 0,sg.ViewDistanceQuality $Far,BugItGo 70000 900 900 -5 180 0,csv.CompressionMode 0,csvprofile exitoncompletion,csvprofile frames=$(if ($Far -eq 3) { 160 } else { 600 })"
             Pass = 'City detail 1:'; Show = 'City detail|BugItGo to' }
     }
