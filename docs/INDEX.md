@@ -54,6 +54,7 @@
 | [`../tools/pixel-streaming/README-FOR-BROTHER.txt`](../tools/pixel-streaming/README-FOR-BROTHER.txt) | Plain-text extract-and-play guide shipped inside the brother zip |
 | [`../tools/pixel-streaming/AGENT-DLSS5-HANDOFF.md`](../tools/pixel-streaming/AGENT-DLSS5-HANDOFF.md) | Antigravity handoff for optional NVIDIA DLSS 5 on RTX 50-series (Blackwell) |
 | [`../tools/wasm-build/BORROWED-PC-CHECKLIST.md`](../tools/wasm-build/BORROWED-PC-CHECKLIST.md) | "Compile Once, Create Forever" checklist for Path A (local Launcher) & Path B (brother's x64 PC) |
+| [`uk-motorway.md`](uk-motorway.md) | The M1 road: what is real, where its parts are, licences |
 | [`peak-graphics-8k-guide.md`](peak-graphics-8k-guide.md) | Peak UE 5.9 RTX + 8K CC0 Poly Haven Virtual Texture & DLSS 5 pipeline guide |
 | [`benchmarks/initial-deformation-benchmark.md`](benchmarks/initial-deformation-benchmark.md) | Measured 10/25/50/100-vehicle native C++17 core results |
 

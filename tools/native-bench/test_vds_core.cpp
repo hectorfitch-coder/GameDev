@@ -11,6 +11,7 @@
 #include "Core/TrafficLODSimulator.h"
 #include "Core/TrafficLayout.h"
 #include "Core/Scenery.h"
+#include "Core/UKMotorway.h"
 #include "Core/VehicleParts.h"
 
 #include <algorithm>
@@ -1752,6 +1753,126 @@ namespace
 		Check(HillInnerY >= 21000.0f, "The hills begin beyond the towers");
 	}
 
+	void TestUKMotorway()
+	{
+		using namespace VDS;
+		// The road the map was measured along is straight and mapped only this far.
+		Check(UK::RoadX(1000.0f) == Road::MinX && UK::RoadX(7000.0f) == Road::MaxX, "The game's road is metres 1000 to 7000 of the M1");
+
+		bool bBridges = UK::BridgeXs().size() == 4;
+		for (const float X : UK::BridgeXs())
+		{
+			bBridges &= X > Road::MinX + 1000.0f && X < Road::MaxX - 1000.0f;
+			for (const int Layout : { Layouts::TBone, Layouts::SlipRoad })
+			{
+				for (float Y = -Road::HalfW; Y >= Road::SideRoadEndY; Y -= 100.0f)
+				{
+					bBridges &= IsClearOfOpenings(Layout, X - UK::BridgeHalfWidth, X + UK::BridgeHalfWidth, Y);
+				}
+			}
+		}
+		Check(bBridges, "Bridges stand on the road, clear of the joining roads");
+
+		const float Bridge = UK::BridgeXs()[2];
+		Check(UK::IsUnderBridge(Bridge + 1300.0f, 6000.0f, 900.0f) && !UK::IsUnderBridge(Bridge + 1400.0f, 6000.0f, 900.0f)
+			&& !UK::IsUnderBridge(Bridge, EmbankmentTopMaxY + 950.0f, 900.0f), "Trees are kept clear of a bridge's whole length");
+
+		bool bGantries = UK::Gantries().size() == 18;
+		int Signs = 0;
+		for (const UK::Gantry& Each : UK::Gantries())
+		{
+			bGantries &= Each.X > Road::MinX && Each.X < Road::MaxX;
+			for (const float X : UK::BridgeXs()) bGantries &= std::fabs(Each.X - X) > UK::BridgeHalfWidth + 500.0f;
+			if (!Each.bNear) continue;
+			for (const int Layout : { Layouts::TBone, Layouts::SlipRoad }) bGantries &= IsClearOfOpenings(Layout, Each.X - 45.0f, Each.X + 45.0f, -Road::HalfW - 165.0f);
+		}
+		Check(bGantries, "Gantries stand on the road, clear of bridges and joining roads");
+
+		// One set for each direction, in the order a driver meets them.
+		std::vector<std::string> North, South;
+		for (const UK::Gantry& Each : UK::Gantries())
+		{
+			if (Each.Sign.Junction == 0) continue;
+			++Signs;
+			const std::string Text = std::to_string(Each.Sign.Junction) + ":" + Each.Sign.Distance;
+			if (Each.bNear) North.push_back(Text); else South.insert(South.begin(), Text);
+		}
+		Check(North == std::vector<std::string>({ "9:1 m", "9:2/3 m", "9:1/3 m", "9:", "10:1 m", "10:2/3 m", "10:1/3 m", "10:" }),
+			"Northbound signs count down to junctions 9 and 10");
+		Check(South == std::vector<std::string>({ "9:2/3 m", "9:" }) && Signs == 10, "Southbound signs count down to junction 9");
+
+		int Lamps = 0;
+		bool bLamps = true;
+		for (float X = Road::LampX - 41.0f * Road::LampSpacing; X <= Road::MaxX; X += Road::LampSpacing)
+		{
+			if (!UK::HasLamp(X)) continue;
+			++Lamps;
+			for (const float Bridge : UK::BridgeXs()) bLamps &= std::fabs(X - Bridge) >= UK::BridgeHalfWidth + 100.0f;
+			for (const UK::Gantry& Each : UK::Gantries()) bLamps &= std::fabs(X - Each.X) >= 150.0f;
+		}
+		Check(bLamps && Lamps > 120, "Lamps line the central reserve, clear of bridges and gantries");
+
+		// Stretches are built one at a time, so no line or stud may be lost or doubled where they meet.
+		const std::vector<float> Whole = UK::LaneLineXs(Road::MinX, Road::MaxX);
+		std::vector<float> Parts;
+		size_t Studs = 0;
+		for (int i = 0; i < Road::StretchCount; ++i)
+		{
+			const float X0 = Road::MinX + i * Road::StretchLength;
+			for (const float X : UK::LaneLineXs(X0, X0 + Road::StretchLength)) Parts.push_back(X);
+			Studs += UK::PlanStuds(Layouts::SlipRoad, X0, X0 + Road::StretchLength).size();
+		}
+		bool bEven = Whole.size() > 600;
+		for (size_t i = 1; i < Whole.size(); ++i) bEven &= std::fabs(Whole[i] - Whole[i - 1] - UK::LaneLineModule) < 0.5f;
+		Check(Parts == Whole && bEven, "Lane lines are 9 m apart, across the joins as well");
+
+		const std::vector<UK::Stud> AllStuds = UK::PlanStuds(Layouts::SlipRoad, Road::MinX, Road::MaxX);
+		bool bColours = Studs == AllStuds.size();
+		bool bOnLine = false;
+		int Green = 0;
+		for (const UK::Stud& Each : AllStuds)
+		{
+			const bool bCentral = std::fabs(Each.Y - Road::CentralBarrierY) < 400.0f;
+			const bool bOuter = Each.Y < -700.0f || Each.Y > Road::FarCentreY + 700.0f;
+			bColours &= (Each.Colour == UK::StudColour::Amber) == bCentral;
+			bColours &= (Each.Colour == UK::StudColour::Red || Each.Colour == UK::StudColour::Green) == bOuter;
+			if (Each.Colour == UK::StudColour::Green) { ++Green; bColours &= Each.Y < 0.0f && std::fabs(Each.X - Road::MergeX) < 4500.0f; }
+			const float Along = Each.X - std::floor(Each.X / UK::LaneLineModule) * UK::LaneLineModule;
+			bOnLine |= Along < UK::LaneLineLength;
+		}
+		Check(bColours && Green > 0 && Green < 6, "Studs are amber, white, red and green where a British driver expects them");
+		Check(!bOnLine, "Studs lie in the gaps between lane lines");
+		bool bNoGreen = true;
+		for (const UK::Stud& Each : UK::PlanStuds(0, Road::MinX, Road::MaxX)) bNoGreen &= Each.Colour != UK::StudColour::Green;
+		Check(bNoGreen, "No green studs without a slip road");
+
+		bool bPlants = true, bHeights = true, bSame = true, bOpen = true;
+		size_t Most = 0;
+		int Kinds[UK::PlantKinds] = {};
+		for (int Stretch = 0; Stretch < Road::StretchCount; ++Stretch)
+		{
+			for (const int Layout : { 0, static_cast<int>(Layouts::TBone), static_cast<int>(Layouts::SlipRoad) })
+			{
+				const std::vector<UK::Plant> Plants = UK::PlanVerge(Layout, Stretch);
+				const std::vector<UK::Plant> Again = UK::PlanVerge(Layout, Stretch);
+				bSame &= Plants.size() == Again.size() && Plants.front().X == Again.front().X && Plants.back().Y == Again.back().Y;
+				Most = std::max(Most, Plants.size());
+				for (const UK::Plant& Each : Plants)
+				{
+					++Kinds[static_cast<int>(Each.Kind)];
+					bPlants &= Each.Y <= -Road::HalfW - 2.0f * Road::BarrierHalfW - UK::PlantClearCm || Each.Y >= Road::FarMaxY + 2.0f * Road::BarrierHalfW + UK::PlantClearCm;
+					bPlants &= std::fabs(Each.Y) < EmbankmentTopMaxY && Each.Rank >= 0.0f && Each.Rank < 1.0f;
+					bHeights &= Each.Z == UK::VergeHeight(Each.Y);
+					bOpen &= IsClearOfOpenings(Layout, Each.X, Each.X, Each.Y);
+				}
+			}
+		}
+		Check(bPlants && bOpen, "Plants keep off the roads");
+		Check(bHeights && UK::VergeHeight(-EmbankmentTopMinY) == EmbankmentTopZ && UK::VergeHeight(3000.0f) < 0.0f, "Plants stand on the ground");
+		Check(bSame, "Plants are the same every time");
+		Check(Most < 12000 && Kinds[0] > 0 && Kinds[1] > 0 && Kinds[2] > 0 && Kinds[3] > 0, "Every kind grows, and no stretch has too many");
+	}
+
 	void TestLampColumns()
 	{
 		using namespace VDS;
@@ -2808,6 +2929,7 @@ int main(int argc, char** argv)
 		TestRandomRebuildsAndPlacements,
 		TestHills,
 		TestLampColumns,
+		TestUKMotorway,
 		TestTrees,
 		TestFarTraffic,
 		TestTrafficFeed,

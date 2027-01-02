@@ -9,6 +9,8 @@
 - **Far carriageway traffic:** can it be made cheap enough to switch on again? At least five `HeroSUV` materials are not marked for instanced meshes.
 - **Still seen in build 4:** the destructible SUV breaks up too easily, and its side airbags block part of the driver's view. The front ones now deflate.
 - **New in build 4:** coolant patches look pale from far off, and at midnight the road between lamps is almost black.
+- **M1 road, after its second run:** the shaded side of the concrete barrier is still almost black and blue (sRGB about 26, 38, 52), probably from the light, as the same concrete is grey in the sun. Plants still look sparse, even at the highest Foliage setting. The cracks show, but each looks more like a dark smudge with a tail than a crack. From above, faint stripes still repeat across the grass. The older city road's grass is still mustard yellow.
+- **M1 road, a pale patch:** seen on the hard shoulder in the first run at X 20000, Y -650, Z 120. The same view in the second run, at Medium Effects, doesn't show it. The cause was never found.
 - **Two-car SUV test:** it has failed since plugin 31b, and still does in 31i.
 - **TSR without DLSS:** should the game switch to TAA by itself at low anti-aliasing quality? It is the default, and very slow on built-in graphics. With the optimisation work.
 - **Crash tests without nitro:** `dlss-suv-test-1` has no switch for it and does not log impact speed. Unfinished destructible SUV work adds both (`-VDSNoNitro` and `vds.CrashLog 1`), and `Test-Build.ps1` uses them when a build has them.

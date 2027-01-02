@@ -27,6 +27,8 @@ class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class USpotLightComponent;
 class UVDSFarTraffic;
+class UTextRenderComponent;
+class UVDSMotorwayDressing;
 class UVDSWorldLook;
 
 USTRUCT(BlueprintType)
@@ -346,6 +348,10 @@ private:
 
 	/** The first call builds the whole road; later ones only what a layout changes. */
 	void BuildHighwayGeometry();
+	/** Changes between the M1 and the road as it was before (vds.UKMotorway). */
+	void SwitchRoadDressing();
+	/** Moves what people walk on to match what is drawn. */
+	void PlaceFootwayColliders();
 	void BuildRoadStretch(int32 Stretch);
 	/** The hills beside one stretch. They are the same for every layout. */
 	void BuildHills(int32 Stretch);
@@ -533,6 +539,16 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UVDSWorldLook> WorldLook;
+
+	/** The plants beside the M1. */
+	UPROPERTY()
+	TObjectPtr<UVDSMotorwayDressing> MotorwayDressing;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextRenderComponent>> SignLabels;
+
+	/** The road is dressed as the M1. */
+	bool bUKBuilt = false;
 
 	/** vds.ForceTime and vds.ForceWeather: shows another time or weather, and puts the player's own back afterwards. */
 	void ApplyForcedConditions();
