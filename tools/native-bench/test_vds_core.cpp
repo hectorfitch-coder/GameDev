@@ -499,12 +499,29 @@ namespace
 					Check(Door.IsGlassShattered(Pane::SideRight) && Door.GetShatteredGlassCount() == 1, "A 62 km/h side test breaks the struck side's windows and no other");
 				}
 			}
-			for (const float Up : { -0.5f, 0.5f })
+			// Hits rarely land square: sweep where they land and how far the push leans.
+			int WallBroke = 0, RearWrong = 0, SideWrong = 0;
+			for (const float Height : { -0.6f, -0.1f, 0.4f, 0.84f })
+			for (const float Across : { -0.7f, 0.0f, 0.7f })
+			for (const float Tilt : { -30.0f, -15.0f, 0.0f, 15.0f, 30.0f })
+			for (const float Turn : { -30.0f, -15.0f, 0.0f, 15.0f, 30.0f })
 			{
-				VDS::DeformationLattice Tilted(Category, 7, 4, 11);
-				Crash(Tilted, Nose, { 0.0f, Up, -0.866f }, 56.0f, 5, 1.0f);
-				Check(Tilted.GetShatteredGlassCount() == 0, "A 56 km/h wall crash pushing partly up or down shatters no window either");
+				const float A = Turn * 0.0174533f, B = Tilt * 0.0174533f;
+				const float Along = std::cos(A) * std::cos(B), Sideways = std::sin(A) * std::cos(B), Up = std::sin(B);
+				VDS::DeformationLattice Wall(Category, 7, 4, 11), Rear(Category, 7, 4, 11), Door(Category, 7, 4, 11);
+				Crash(Wall, { Across * Size.x * 0.5f, Height * Size.y * 0.5f, Size.z * 0.5f }, { Sideways, Up, -Along }, 56.0f, 5, 1.0f);
+				WallBroke += Wall.GetShatteredGlassCount() > 0 ? 1 : 0;
+				Crash(Rear, { Across * Size.x * 0.5f, Height * Size.y * 0.5f, -Size.z * 0.5f }, { Sideways, Up, Along }, 36.0f, 5, 1.0f);
+				RearWrong += Rear.GetShatteredGlassCount() > (Rear.IsGlassShattered(Pane::RearWindow) ? 1u : 0u) ? 1 : 0;
+				Crash(Door, { Size.x * 0.5f, Height * Size.y * 0.5f, Across * Size.z * 0.5f }, { -Along, Up, Sideways }, 28.0f, 5, 1.0f);
+				// A push from behind on the rear corner may take the rear window too.
+				const bool bRearCorner = Across < 0.0f && Sideways > 0.3f;
+				SideWrong += Door.IsGlassShattered(Pane::SideLeft) || Door.IsGlassShattered(Pane::Windscreen) || (!bRearCorner && Door.IsGlassShattered(Pane::RearWindow)) ? 1 : 0;
 			}
+			if (WallBroke + RearWrong + SideWrong > 0) std::cout << "  (" << WallBroke << " wall, " << RearWrong << " rear, " << SideWrong << " side of 300 each)\n";
+			Check(WallBroke == 0, "No 56 km/h wall crash shatters a window, wherever it lands and however it leans up to 30 degrees");
+			Check(RearWrong == 0, "No hit from behind breaks any window but the rear one");
+			Check(SideWrong == 0, "No side hit breaks any window but the struck side's, or the rear one from the rear corner");
 			for (const VDS::Vec3& Lean : { VDS::Vec3{ 0.05f, -1.0f, 0.0f }, VDS::Vec3{ -0.05f, -1.0f, 0.0f }, VDS::Vec3{ -0.7f, -0.7f, 0.0f }, VDS::Vec3{ 0.7f, -0.7f, 0.0f }, VDS::Vec3{ 0.0f, -0.7f, -0.7f } })
 			{
 				VDS::DeformationLattice Roof(Category, 7, 4, 11);
