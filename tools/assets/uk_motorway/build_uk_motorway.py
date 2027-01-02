@@ -54,6 +54,13 @@ def import_model(source, model, name, work, scale, material, levels):
     for key, value in {"filename": file, "destination_path": FOLDER, "destination_name": name,
                        "automated": True, "replace_existing": True, "save": False}.items():
         task.set_editor_property(key, value)
+    # Unreal's own choice for glTF puts each mesh in folders of its own.
+    pipeline = unreal.InterchangeGenericAssetsPipeline()
+    pipeline.set_editor_property("scene_name_sub_folder", False)
+    pipeline.set_editor_property("asset_type_sub_folders", False)
+    options = unreal.InterchangePipelineStackOverride()
+    options.add_pipeline(pipeline)
+    task.set_editor_property("options", options)
     ASSET_TOOLS.import_asset_tasks([task])
     mesh = next((a for a in map(unreal.load_asset, task.get_editor_property("imported_object_paths")) if isinstance(a, unreal.StaticMesh)), None)
     if not mesh:

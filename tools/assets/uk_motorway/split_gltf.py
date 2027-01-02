@@ -9,6 +9,14 @@ PARTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 STANDING = (0.7071068, 0.0, 0.0, 0.7071068)  # a quarter turn about X, for models stored lying down
 
 
+def turned(v, q):
+    """The point v turned by the quaternion q (x, y, z, w)."""
+    axis, w = q[:3], q[3]
+    cross = lambda a, b: (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+    half = cross(axis, v)
+    return [a + 2.0 * (w * b + c) for a, b, c in zip(v, half, cross(axis, half))]
+
+
 def split(source, model, target, scale=1.0):
     """Writes target (.gltf) and its .bin: that model alone, standing at the origin, scaled, with no materials or colours.
 
@@ -21,8 +29,8 @@ def split(source, model, target, scale=1.0):
         raise RuntimeError(f"{source} has {len(nodes)} models called {model}")
     turn, sizes = nodes[0].get("rotation", [0.0, 0.0, 0.0, 1.0]), nodes[0].get("scale", [1.0, 1.0, 1.0])
     lying = all(abs(a - b) < 1e-4 for a, b in zip(turn, STANDING))
-    if "matrix" in nodes[0] or max(sizes) - min(sizes) > 1e-6 or not (lying or abs(turn[3]) > 0.99999):
-        raise RuntimeError(f"{model} in {source} is turned or stretched in a way this script does not handle")
+    if "matrix" in nodes[0] or max(sizes) - min(sizes) > 1e-6 or abs(sum(t * t for t in turn) - 1.0) > 1e-4:
+        raise RuntimeError(f"{model} in {source} is stretched in a way this script does not handle")
     scale *= sizes[0]
     with open(os.path.join(os.path.dirname(source), doc["buffers"][0]["uri"]), "rb") as file:
         data = file.read()
@@ -44,6 +52,10 @@ def split(source, model, target, scale=1.0):
             if lying:
                 step = PARTS[accessor["type"]]
                 values[1::step], values[2::step] = [-v for v in values[2::step]], values[1::step]
+            elif abs(turn[3]) < 0.99999:
+                step = PARTS[accessor["type"]]
+                for i in range(0, len(values), step):
+                    values[i:i + 3] = turned(values[i:i + 3], turn)
             if name == "POSITION":
                 values = [v * scale for v in values]
             raw = struct.pack(f"<{len(values)}f", *values)

@@ -453,3 +453,12 @@
 - Rain with effects High 58.4 ms, Medium 50.3, Low 45.3. Puddle mirror High 111.5 ms, Medium 86.5, Low 71.5; it is off by default.
 - Dusk and midnight skies tuned, and the dusk sun keeps its height. Near-road brightness is within 20% of the old look at golden hour, noon and dusk, and slightly over at midnight (27 against 22).
 - All 21 road layouts pass. The Motion blur, Colour grade, Sky and Puddle mirror rows step, save and reset.
+
+## 2027-01-02 (The M1 road: first run on the laptop)
+
+- Compiled at `2916138` and imported every Poly Haven and Fab piece. Run from the project in DX11 at 1280 x 720, 75%, TAA; not packaged, and not tried on an RTX card.
+- **Import fixes:** meshes now go straight into `Content/UKMotorway`, not into folders of their own, and `split_gltf.py` handles models stored at any angle, such as Poly Haven's shrubs.
+- **Layout check:** 21 of 21 pass with `vds.UKMotorway` at 1 and at 0.
+- **Speed,** parked view along the road at Low settings, in turn twice: M1 16.2 and 16.2 ms a frame with 627 draw calls, older city road 44.4 and 44.4 ms with 921.
+- The M1 is drawn at both ends and in the middle. Switching to 0 in the running game and restarting the layout brings the city road back whole.
+- Faults seen are in [open-questions.md](open-questions.md).
