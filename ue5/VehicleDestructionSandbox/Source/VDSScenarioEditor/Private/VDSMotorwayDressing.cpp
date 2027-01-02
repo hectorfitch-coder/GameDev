@@ -216,7 +216,7 @@ namespace
 	float PlantShare()
 	{
 		const IConsoleVariable* Foliage = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.FoliageQuality"));
-		const float Shares[] = { 0.15f, 0.4f, 0.75f, 1.0f };
+		const float Shares[] = { 0.3f, 0.5f, 0.75f, 1.0f };
 		return Shares[FMath::Clamp(Foliage ? Foliage->GetInt() : 3, 0, 3)] * CVarVDSVergePlants.GetValueOnGameThread();
 	}
 }
@@ -231,8 +231,11 @@ UMaterialInterface* VDSUKMotorway::FindMaterial(int32 Section)
 	if (!IsOn()) return nullptr;
 	switch (Section)
 	{
+	case 0: return FindOwnAsset<UMaterialInterface>(TEXT("M_UK_Grass_Ground"));
 	case 1: return FindOwnAsset<UMaterialInterface>(TEXT("M_UK_Asphalt"));
 	case 2: return FindOwnAsset<UMaterialInterface>(TEXT("M_UK_Paint"));
+	case 3:
+	case 6: return FindOwnAsset<UMaterialInterface>(TEXT("M_UK_Concrete"));
 	default: return nullptr;
 	}
 }

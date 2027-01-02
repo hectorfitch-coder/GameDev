@@ -172,12 +172,12 @@ namespace UK
 		};
 		// Long grass crowds the back of the barrier, where mowers can't reach, and thins out over the verge.
 		const Growth Growths[] = {
-			{ PlantKind::Grass, 12, 110, 500.0f, 60.0f, 260.0f, 0.6f, 1.1f },
-			{ PlantKind::Grass, 10, 60, 900.0f, 300.0f, 1300.0f, 0.5f, 1.0f },
-			{ PlantKind::Weed, 5, 50, 350.0f, 60.0f, 900.0f, 0.6f, 1.2f },
-			{ PlantKind::Nettle, 7, 22, 350.0f, 100.0f, 1300.0f, 0.7f, 1.2f },
+			{ PlantKind::Grass, 14, 260, 500.0f, 60.0f, 260.0f, 0.6f, 1.1f },
+			{ PlantKind::Grass, 12, 145, 900.0f, 300.0f, 1300.0f, 0.5f, 1.0f },
+			{ PlantKind::Weed, 5, 90, 350.0f, 60.0f, 900.0f, 0.6f, 1.2f },
+			{ PlantKind::Nettle, 7, 40, 350.0f, 100.0f, 1300.0f, 0.7f, 1.2f },
 			// Bushes on the banks, in runs like an overgrown hedge.
-			{ PlantKind::Shrub, 9, 13, 1500.0f, -1.0f, -1.0f, 0.7f, 1.4f },
+			{ PlantKind::Shrub, 9, 24, 1500.0f, -1.0f, -1.0f, 0.7f, 1.4f },
 		};
 		constexpr float ShrubMinY = EmbankmentToeY + 300.0f;
 		constexpr float ShrubMaxY = EmbankmentTopMaxY - 300.0f;
