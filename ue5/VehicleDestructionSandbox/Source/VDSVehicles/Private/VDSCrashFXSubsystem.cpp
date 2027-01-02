@@ -2161,17 +2161,19 @@ void AVDSCrashFXActor::AddBloodMark(EVDSBloodMark Kind, const FVector& Start, co
 				{
 					// From on top of a barrier, a pool runs down to the lower side.
 					FHitResult Lowest;
+					bool bLower = false; // bBlockingHit is not set by TraceBlood
 					for (const FVector& Side : { FVector(80.0, 0.0, 0.0), FVector(-80.0, 0.0, 0.0), FVector(0.0, 80.0, 0.0), FVector(0.0, -80.0, 0.0) })
 					{
 						FHitResult Below;
 						if (bPool && FindGround(Hit.ImpactPoint + Side + FVector(0.0, 0.0, 30.0), FVector::UpVector, Below, true)
 							&& Hit.ImpactPoint.Z - Below.ImpactPoint.Z > 25.0 && Hit.ImpactPoint.Z - Below.ImpactPoint.Z < 250.0
-							&& (!Lowest.bBlockingHit || Below.ImpactPoint.Z < Lowest.ImpactPoint.Z))
+							&& (!bLower || Below.ImpactPoint.Z < Lowest.ImpactPoint.Z))
 						{
 							Lowest = Below;
+							bLower = true;
 						}
 					}
-					if (Lowest.bBlockingHit)
+					if (bLower)
 					{
 						Mark.Center = Lowest.ImpactPoint;
 						Mark.Normal = Lowest.ImpactNormal;
@@ -3979,13 +3981,12 @@ void UVDSCrashFXSubsystem::EmitSparks(AVDSCrashFXActor& Actor, const FVector& Wo
 	int32 Count, int32 Spawned, float SpeedScale, float GroundZ, const FVector& OtherVel)
 {
 	const FVector Along = FVector::VectorPlaneProject(BaseVel, Norm);
-	const FVector Carried = FVector::VectorPlaneProject(OtherVel, Norm);
 	for (int32 i = 0; i < Spawned; ++i)
 	{
 		// Torn off by the rubbing, so they fly on along the surface the way the metal slid, each slower than it, and
 		// only a little off it.
 		const FVector RandDir = FMath::VRandCone(Norm + FVector(0.0f, 0.0f, 0.35f), FMath::DegreesToRadians(72.0f));
-		const FVector Vel = Carried + Along * FMath::FRandRange(0.25f, 0.75f) + RandDir * (FMath::FRandRange(120.0f, 600.0f) * SpeedScale);
+		const FVector Vel = OtherVel + Along * FMath::FRandRange(0.25f, 0.75f) + RandDir * (FMath::FRandRange(120.0f, 600.0f) * SpeedScale);
 		const FLinearColor Col = (i % 3 == 0)
 			? FLinearColor(1.0f, 0.72f, 0.30f, 1.0f)
 			: FLinearColor(1.0f, 0.50f, 0.10f, 1.0f);
