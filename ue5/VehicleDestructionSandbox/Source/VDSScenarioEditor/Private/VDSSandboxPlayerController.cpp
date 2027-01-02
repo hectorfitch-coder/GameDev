@@ -36,6 +36,7 @@ void AVDSSandboxPlayerController::BeginPlay()
 	Super::BeginPlay();
 	bAutoShowcaseMode = FParse::Param(FCommandLine::Get(), TEXT("VDSAutoShowcase"));
 	bShowcaseFirstPerson = FParse::Param(FCommandLine::Get(), TEXT("VDSFirstPersonTest"));
+	bShowcaseReleaseAfterHit = FParse::Param(FCommandLine::Get(), TEXT("VDSReleaseAfterHit"));
 	if (bAutoShowcaseMode)
 	{
 		AutoShowcaseElapsedRealSec = 0.0f;
@@ -491,6 +492,8 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 	{
 		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Launching Driving Time (full throttle + Nitro Ram)"));
 		bShowcaseImpactSeen = false;
+		ShowcaseFirstHitSec = -1.0;
+		bShowcaseReleased = false;
 		LaunchDrivingMode();
 		if (AVDSDestructibleVehicle* Veh = bShowcaseFirstPerson ? Cast<AVDSDestructibleVehicle>(GetPawn()) : nullptr)
 		{
@@ -509,6 +512,10 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 			Veh->bHandbrake = false;
 			Veh->bBoost = !FParse::Param(FCommandLine::Get(), TEXT("VDSNoNitro")); // test switch: the same drive without nitro
 		}
+	}
+	if (bShowcaseReleaseAfterHit && AutoShowcaseStage >= 2)
+	{
+		ReleaseShowcaseThrottleAfterHit();
 	}
 
 	// Stage 2 -> 3: High-speed Nitro approach shot (once moving >= 75 km/h or after 2.2s, min 6 frames)
@@ -610,6 +617,34 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] All 4 shots captured. Requesting clean exit."));
 		AdvanceStage(7);
 		FPlatformMisc::RequestExit(false);
+	}
+}
+
+void AVDSSandboxPlayerController::ReleaseShowcaseThrottleAfterHit()
+{
+	// From the arena, because the spectator camera takes over from the car part-way through.
+	const AVDSHighwayArena* Arena = GetArena();
+	AVDSDestructibleVehicle* Car = Arena ? Arena->GetPlayerVehicle() : nullptr;
+	if (!Car)
+	{
+		return;
+	}
+	const double Now = GetWorld()->GetTimeSeconds(); // game time, so that slow motion and frame rate make no difference
+	if (ShowcaseFirstHitSec < 0.0 && Car->GetDamagePercent() > 0.0f)
+	{
+		ShowcaseFirstHitSec = Now;
+		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] First hit at t=%.3f, %.0f km/h"), Now, Car->GetSpeedKmh());
+	}
+	if (ShowcaseFirstHitSec < 0.0 || Now - ShowcaseFirstHitSec < 0.3)
+	{
+		return;
+	}
+	Car->ThrottleInput = 0.0f;
+	Car->bBoost = false;
+	if (!bShowcaseReleased)
+	{
+		bShowcaseReleased = true;
+		UE_LOG(LogTemp, Display, TEXT("[VDSAutoShowcase] Throttle and nitro released at t=%.3f, %.0f km/h"), Now, Car->GetSpeedKmh());
 	}
 }
 

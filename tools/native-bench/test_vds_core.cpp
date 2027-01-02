@@ -2146,7 +2146,7 @@ namespace
 		std::mt19937 Random(static_cast<unsigned>(Seed) * 77u + 5u);
 		auto Between = [&Random](float A, float B) { return A + (B - A) * static_cast<float>(Random() % 10000) / 10000.0f; };
 		BotAimInput In;
-		In.Car = { Player.X, Player.Y, Player.YawDeg, 0.0f, 0.0f };
+		In.Car = { Player.X, Player.Y, Player.YawDeg, 0.0f, 0.0f, 1.09f, 288.0f };
 		In.Half = Sizes[0];
 		In.StartX = Player.X;
 		In.StartY = Player.Y;

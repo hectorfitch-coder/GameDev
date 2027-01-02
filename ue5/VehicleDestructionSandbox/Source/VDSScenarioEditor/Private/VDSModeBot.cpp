@@ -250,6 +250,8 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 		AimIn.Car.YawDeg = static_cast<float>(Vehicle->GetActorRotation().Yaw);
 		AimIn.Car.YawRateDeg = static_cast<float>(Vehicle->ChassisBox->GetPhysicsAngularVelocityInDegrees().Z);
 		AimIn.Car.SpeedCm = static_cast<float>(FVector::DotProduct(Vehicle->ChassisBox->GetPhysicsLinearVelocity(), Vehicle->GetActorForwardVector()));
+		AimIn.Car.GripG = Vehicle->GetHandlingGripG();
+		AimIn.Car.WheelBaseCm = Vehicle->GetWheelBaseCm();
 		AimIn.Half = { static_cast<float>(Half.X), static_cast<float>(Half.Y) };
 		AimIn.StartX = Bot.StartX;
 		AimIn.StartY = Bot.StartY;
@@ -347,6 +349,9 @@ void AVDSSandboxPlayerController::TickModeBot(float DeltaTime)
 	Vehicle->ThrottleInput = Throttle;
 	Vehicle->SteerInput = bStop ? 0.0f : Steer;
 	Vehicle->bHandbrake = bStop;
+	// The handbrake alone takes a long way to stop a fast car.
+	const FVector Going = Vehicle->GetVelocity();
+	if (bStop && FVector::DotProduct(Going, Vehicle->GetActorForwardVector()) > 300.0) Vehicle->ThrottleInput = -1.0f;
 	Vehicle->bBoost = false;
 
 	if ((Bot.Driver == FVDSModeBot::EDriver::Human || Bot.Driver == FVDSModeBot::EDriver::Aim) && Run.GetBlastsHeld() > 0)

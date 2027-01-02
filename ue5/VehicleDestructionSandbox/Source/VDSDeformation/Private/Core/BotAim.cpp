@@ -1,4 +1,5 @@
 #include "Core/BotAim.h"
+#include "Core/CarHandling.h"
 #include <algorithm>
 #include <cmath>
 
@@ -9,8 +10,7 @@ namespace VDS
 		constexpr float BotDegToRad = 3.14159265f / 180.0f;
 		constexpr float BotAccelCm = 1480.0f;
 		constexpr float BotDamping = 0.08f;
-		constexpr float BotTurnDegPerSec = 200.0f; // at full steering
-		constexpr float BotTurnLagSeconds = 0.135f;
+		constexpr float BotTurnLagSeconds = 0.2f;
 		constexpr float StepSeconds = 0.05f;
 		constexpr float HorizonSeconds = 6.0f;
 		// A knock further ahead than this may well be steered clear of later.
@@ -26,6 +26,14 @@ namespace VDS
 			float Wait = 0.0f;     // standing before it starts
 		};
 
+		/** How fast the car turns at full steering. See CarHandling. */
+		float FullTurnDeg(const BotCar& Car, float Friction)
+		{
+			const float Speed = std::fabs(Car.SpeedCm);
+			const float Angle = Speed * std::tan(MaxSteerRad(Car.GripG, Friction, Car.WheelBaseCm, Speed)) / Car.WheelBaseCm;
+			return std::min(Angle, CornerAccel(Car.GripG, Friction, Speed) / std::max(Speed, 1.0f)) / BotDegToRad;
+		}
+
 		float OffsetOf(const BotAimInput& In, float X, float Y)
 		{
 			return (Y - In.StartY) * std::cos(In.StartYawDeg * BotDegToRad) - (X - In.StartX) * std::sin(In.StartYawDeg * BotDegToRad);
@@ -36,7 +44,9 @@ namespace VDS
 			const float Look = std::max(900.0f, Car.SpeedCm * 0.6f);
 			const float Turn = std::clamp(std::atan2(Offset - OffsetOf(In, Car.X, Car.Y), Look) / BotDegToRad, -25.0f, 25.0f);
 			const float Error = std::remainder(In.StartYawDeg + Turn - Car.YawDeg, 360.0f);
-			return std::clamp(Error * 0.07f, -1.0f, 1.0f);
+			// Close the error in about 0.4 s, less the turn already under way.
+			const float Turning = Error * 2.5f - Car.YawRateDeg * 0.2f;
+			return std::clamp(Turning / std::max(FullTurnDeg(Car, In.Friction), 15.0f), -1.0f, 1.0f);
 		}
 
 		bool BotMeets(const LayoutBox& Own, const BotObject& Object, float Time, float Gap)
@@ -99,9 +109,7 @@ namespace VDS
 	{
 		const float Accel = Throttle * BotAccelCm * Friction - Car.SpeedCm * BotDamping;
 		Car.SpeedCm = std::max(0.0f, Car.SpeedCm + Accel * Seconds);
-		// Turning needs some speed.
-		const float Bite = Car.SpeedCm > 40.0f ? std::clamp(Car.SpeedCm / 900.0f, 0.25f, 1.0f) : 0.0f;
-		const float Wanted = std::clamp(Steer, -1.0f, 1.0f) * Bite * BotTurnDegPerSec;
+		const float Wanted = std::clamp(Steer, -1.0f, 1.0f) * FullTurnDeg(Car, Friction);
 		Car.YawRateDeg += (Wanted - Car.YawRateDeg) * std::min(1.0f, Seconds / BotTurnLagSeconds);
 		Car.YawDeg += Car.YawRateDeg * Seconds;
 		Car.X += std::cos(Car.YawDeg * BotDegToRad) * Car.SpeedCm * Seconds;

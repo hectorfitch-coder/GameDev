@@ -228,3 +228,8 @@ The owner approved publishing tested combined builds as pre-releases overnight, 
 
 - **Far carriageway traffic is off by default.** It cost about 550 draw calls and 4.5 ms a frame in the SUV crash on the laptop. It can come back once it is cheaper.
 - **The newer SUV plugin (31e) is left out.** All 15 of its crashes were good, but it showed no clear gain in frame time on the laptop.
+
+## 2027-01-01 — What combined build 4 includes
+
+- **SUV plugin 31i is in.** The condition was that it is no worse: over ten crashes each, parts lost and frame times were level, and its front airbags no longer fill the view.
+- **The second row of towers is drawn as boxes in DX11** (`vds.CityTrim 3`), because it is faster and they still read as office blocks from the road by day, at dusk and at midnight.

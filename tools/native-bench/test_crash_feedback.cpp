@@ -679,8 +679,8 @@ namespace
 
 	void TestAftermath()
 	{
-		Check(VDS::SteamHissVolume(0.0f) == 0.3f && VDS::SteamHissVolume(15.0f) == 0.3f, "Steam hisses at 0.3 for 15 s");
-		Check(std::fabs(VDS::SteamHissVolume(17.5f) - 0.15f) < 1e-6f && VDS::SteamHissVolume(20.0f) == 0.0f, "Steam fades over 5 s");
+		Check(VDS::SteamHissVolume(0.0f) == 0.45f && VDS::SteamHissVolume(15.0f) == 0.45f, "Steam hisses at 0.45 for 15 s");
+		Check(std::fabs(VDS::SteamHissVolume(17.5f) - 0.225f) < 1e-6f && VDS::SteamHissVolume(20.0f) == 0.0f, "Steam fades over 5 s");
 		Check(VDS::HornPitch(3.0f, 6.0f, 2.0f) == 1.0f && std::fabs(VDS::HornPitch(6.0f, 6.0f, 2.0f) - std::pow(2.0f, -2.0f / 12.0f)) < 1e-5f,
 			"The horn sags in its last second");
 
@@ -747,6 +747,31 @@ namespace
 	}
 }
 
+namespace
+{
+	void TestWreckCurves()
+	{
+		Check(VDS::ScrapeSparkCount(0.0f) == 3 && VDS::ScrapeSparkCount(15.0f) == 3, "A slow scrape throws 3 sparks");
+		Check(VDS::ScrapeSparkCount(100.0f) == 10 && VDS::ScrapeSparkCount(300.0f) == 10, "A fast scrape throws 10 sparks");
+		Check(VDS::ScrapeSparkCount(57.5f) > 5 && VDS::ScrapeSparkCount(57.5f) < 8, "Sparks rise with speed");
+
+		const VDS::WreckSmoke Fresh = VDS::WreckSmokeAt(20.0f);
+		Check(Fresh.Rate == 1.0f && Fresh.Size == 1.0f && Fresh.Opacity == 1.0f, "A wreck smokes in full for 20 s");
+		const VDS::WreckSmoke Half = VDS::WreckSmokeAt(40.0f);
+		Check(std::fabs(Half.Rate - 0.75f) < 1e-6f && std::fabs(Half.Size - 0.8f) < 1e-6f && std::fabs(Half.Opacity - 0.8f) < 1e-6f,
+			"It eases between 20 and 60 s");
+		const VDS::WreckSmoke Old = VDS::WreckSmokeAt(60.0f);
+		const VDS::WreckSmoke Older = VDS::WreckSmokeAt(1000.0f);
+		Check(std::fabs(Old.Rate - 0.5f) < 1e-6f && std::fabs(Old.Size - 0.6f) < 1e-6f && std::fabs(Old.Opacity - 0.6f) < 1e-6f,
+			"At 60 s it is half as often, smaller and thinner");
+		Check(Older.Rate == Old.Rate && Older.Size == Old.Size && Older.Opacity == Old.Opacity, "And then stays so");
+
+		Check(VDS::SpeedFovDegrees(0.0f) == 0.0f && VDS::SpeedFovDegrees(60.0f) == 0.0f, "The view is unchanged up to 60 km/h");
+		Check(std::fabs(VDS::SpeedFovDegrees(120.0f) - 3.0f) < 1e-6f, "It widens with speed");
+		Check(VDS::SpeedFovDegrees(180.0f) == 6.0f && VDS::SpeedFovDegrees(250.0f) == 6.0f, "By 6 degrees from 180 km/h");
+	}
+}
+
 int main()
 {
 	std::cout << "=== Crash feedback core tests ===\n";
@@ -768,6 +793,7 @@ int main()
 	TestDoppler();
 	TestVoiceClasses();
 	TestAftermath();
+	TestWreckCurves();
 	std::cout << "\nSummary: " << gPassed << " passed, " << gFailed << " failed.\n";
 	return (gFailed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
