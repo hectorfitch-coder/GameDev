@@ -21,7 +21,7 @@ sys.path[:0] = [HERE, os.path.dirname(HERE), os.path.join(os.path.dirname(HERE),
 import wire_city_world  # noqa: E402
 from build_look_assets import ASSET_TOOLS, finish, import_texture, new_material, save  # noqa: E402
 from split_gltf import split  # noqa: E402
-from surface_nodes import OUTPUT, SAMPLER, by_quality, custom, expr, link, number, output, texture, world_noise  # noqa: E402
+from surface_nodes import OUTPUT, SAMPLER, custom, expr, link, number, output, texture, world_noise  # noqa: E402
 
 FOLDER = "/Game/UKMotorway"
 PROPERTY = unreal.MaterialProperty
@@ -207,11 +207,11 @@ return float3(Spot, Inside ? 1.0 : 0.0);""", {"Place": expr(mat, "WorldPosition"
 
 
 def marked_wear(mat, patches):
-    """Traffic's wear, with scanned oil stains and cracks where they have been imported. None at Low effects."""
+    """Traffic's wear, with scanned oil stains and cracks where they have been imported."""
     worn = traffic_wear(mat, patches)
-    if not (has("T_UK_Oil_BaseColor") and has("T_UK_Crack_Cavity")):
+    if not (has("T_UK_Oil_BaseColor") and has("T_UK_Crack_Cavity") and has("T_UK_Crack_Opacity")):
         return worn
-    oil_at = scattered(mat, "Oil place", 2900.0, 0.3, (200.0, 100.0), 60.0, 1)
+    oil_at = scattered(mat, "Oil place", 1900.0, 0.35, (200.0, 100.0), 60.0, 1)
     crack_at = scattered(mat, "Crack place", 1700.0, 0.25, (260.0, 65.0), 220.0, 7)
 
     def read(name, sampler, at, y):
@@ -220,15 +220,17 @@ def marked_wear(mat, patches):
         return texture(mat, unreal.load_asset(f"{FOLDER}/{name}"), sampler, flat, -1100, y)
 
     both = custom(mat, "Marks", OUTPUT.CMOT_FLOAT3, """
-// The stain's picture is about 0.034 bright around the stain. The crack's hollows are darker than 0.70.
-float Oil = OilAt.z * OilShape * saturate(1.0 - dot(OilMap, 0.3333) / 0.034) * 0.75;
-float Crack = CrackAt.z * saturate((0.68 - CrackMap) * 4.0) * 0.8;
+// The stain's picture is about 0.034 bright around the stain. The crack's hollows are darker than 0.70. They are only
+// millimetres wide and average away a few metres off, so the broken surface around them is darkened too.
+float Oil = OilAt.z * OilShape * saturate(1.0 - dot(OilMap, 0.3333) / 0.034) * 0.95;
+float Crack = CrackAt.z * saturate(0.38 * CrackShape + saturate((0.70 - CrackMap) * 5.0) * 0.75);
 return float3(1.0 - (1.0 - Worn.x) * (1.0 - Oil) * (1.0 - Crack), Worn.y + 0.2 * Oil, 0.0);""",
                   {"Worn": worn, "OilAt": oil_at, "CrackAt": crack_at,
                    "OilMap": (read("T_UK_Oil_BaseColor", SAMPLER.SAMPLERTYPE_COLOR, oil_at, 100), "RGB"),
                    "OilShape": (read("T_UK_Oil_Opacity", SAMPLER.SAMPLERTYPE_MASKS, oil_at, 300), "R"),
-                   "CrackMap": (read("T_UK_Crack_Cavity", SAMPLER.SAMPLERTYPE_MASKS, crack_at, 700), "R")}, -800, 100)
-    return by_quality(mat, both, both, worn, -600, 100)
+                   "CrackMap": (read("T_UK_Crack_Cavity", SAMPLER.SAMPLERTYPE_MASKS, crack_at, 700), "R"),
+                   "CrackShape": (read("T_UK_Crack_Opacity", SAMPLER.SAMPLERTYPE_MASKS, crack_at, 900), "R")}, -800, 100)
+    return both
 
 
 def traffic_wear(mat, patches):
@@ -262,6 +264,43 @@ float Darker = 0.10 * Tracks + 0.22 * Oil + 0.24 * Repaired + 0.25 * Seal - 0.10
 float Smoother = 0.14 * Tracks + 0.10 * Oil + 0.35 * Seal - 0.05 * Repaired;
 return float3(Darker, Smoother, 0.0) * Main;""",
                   {"Place": expr(mat, "WorldPosition", -900, -700), "Patches": patches}, -600, -700)
+
+
+def build_ground(name, maps, mean, near, far, keep, turned=True):
+    """Ground or concrete from the game's own textures, recoloured and with its repeats broken up.
+
+    The texture is read twice, the second time larger and, for what has no grain, turned. Patches decide which one shows.
+    A third, very large reading varies the colour between near and far, at Low effects too. mean is how bright the texture
+    is on average, and keep is how much of its own hue stays.
+    """
+    mat = new_material(name, folder=FOLDER)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    uv = expr(mat, "TextureCoordinate", -1500, 0)
+    other = custom(mat, "Turned", OUTPUT.CMOT_FLOAT2, ("return float2(UV.x * 0.31 - UV.y * 0.24, UV.x * 0.24 + UV.y * 0.31) + 0.37;" if turned
+                                                            else "return UV * 0.43 + 0.37;"),
+                   {"UV": uv}, -1300, 200)
+    patches = world_noise(mat, 1300.0, -900, 700)
+    wide = custom(mat, "Wide", OUTPUT.CMOT_FLOAT2, "return float2(UV.x * 0.047 + UV.y * 0.021, UV.y * 0.047 - UV.x * 0.021);", {"UV": uv}, -1300, 400)
+
+    def read(kind, sampler, at, y):
+        tex = unreal.load_asset(f"{maps}_{kind}")
+        if not tex:
+            raise RuntimeError(f"[UKMotorway] Missing {maps}_{kind}")
+        return texture(mat, tex, sampler, at, -1000, y)
+
+    output(custom(mat, "Colour", OUTPUT.CMOT_FLOAT3, f"""
+float3 Both = lerp(Map, Far, saturate(0.5 + 1.2 * Patches));
+float Light = lerp(1.0, dot(Both, float3(0.3, 0.59, 0.11)) / {mean}, 0.75);
+float3 Tone = lerp(float3{near}, float3{far}, saturate(0.5 + 1.5 * (dot(Broad, float3(0.3, 0.59, 0.11)) / {mean} - 1.0) + 0.3 * Patches));
+return lerp(Tone * Light, Both, {keep}) * (1.0 + 0.12 * Patches);""",
+                  {"Map": (read("BaseColor", SAMPLER.SAMPLERTYPE_COLOR, uv, -400), "RGB"),
+                   "Far": (read("BaseColor", SAMPLER.SAMPLERTYPE_COLOR, other, -200), "RGB"), "Patches": patches,
+                   "Broad": (read("BaseColor", SAMPLER.SAMPLERTYPE_COLOR, wide, 900), "RGB")},
+                  -400, -300), PROPERTY.MP_BASE_COLOR)
+    output((read("Normal", SAMPLER.SAMPLERTYPE_NORMAL, uv, 0), "RGB"), PROPERTY.MP_NORMAL)
+    output((read("Roughness", SAMPLER.SAMPLERTYPE_MASKS, uv, 300), "R"), PROPERTY.MP_ROUGHNESS)
+    output(number(mat, 0.25, -400, 500), PROPERTY.MP_SPECULAR)
+    return finish(mat)
 
 
 def build_paint():
@@ -300,6 +339,10 @@ def main():
         if importing:
             import_plants(plant, os.path.join(source, plant["id"], f"{plant['id']}.gltf"), source, material)
     build_paint()
+    # British verge grass: olive, drier in places.
+    build_ground("M_UK_Grass_Ground", "/Game/Textures/T_Grass", 0.125, (0.045, 0.105, 0.045), (0.070, 0.118, 0.048), 0.05)
+    # The concrete's texture is tan, and British barriers and bridges are grey.
+    build_ground("M_UK_Concrete", "/Game/Textures/T_Concrete", 0.237, (0.21, 0.22, 0.225), (0.27, 0.275, 0.27), 0.15, turned=False)
     if importing and len(arguments) == 2:
         import_fab(sources["fab"], arguments[1], source)
     if not importing and has("T_UK_Rail_BaseColor"):
@@ -309,7 +352,7 @@ def main():
     # Worn British asphalt is about 0.11 bright (an estimate, to be judged in the game). Fab's picture is about 0.09 and
     # brownish, and covers 2 m. Poly Haven's is about 0.22 and covers 4 m.
     fab = has("T_UK_FabAsphalt_BaseColor")
-    look = ({"maps": f"{FOLDER}/T_UK_FabAsphalt", "dry": (1.12, 1.20, 1.33), "wetted": (0.52, 0.56, 0.62), "tiles": 2.0} if fab else
+    look = ({"maps": f"{FOLDER}/T_UK_FabAsphalt", "dry": (1.0, 1.15, 1.42), "wetted": (0.47, 0.54, 0.66), "tiles": 2.0} if fab else
             {"maps": f"{FOLDER}/T_UK_Asphalt", "dry": (0.47, 0.50, 0.53), "wetted": (0.22, 0.235, 0.25)})
     if not wire_city_world.build_asphalt_with_wetness("M_UK_Asphalt", FOLDER, wear=marked_wear, **look):
         raise RuntimeError("[UKMotorway] The road surface was not saved.")

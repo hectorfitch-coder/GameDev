@@ -1888,7 +1888,8 @@ void AVDSHighwayArena::BuildHills(int32 Stretch)
 	UProceduralMeshComponent* Mesh = Hills[Stretch];
 	Mesh->ClearAllMeshSections();
 	Mesh->CreateMeshSection_LinearColor(0, Section.Verts, Section.Tris, Section.Normals, Section.UVs, Section.Colors, Section.Tangents, false);
-	UMaterialInterface* Grass = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Grass.M_VDS_Grass"));
+	UMaterialInterface* Grass = VDSUKMotorway::FindMaterial(0);
+	if (!Grass) Grass = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_Grass.M_VDS_Grass"));
 	if (!Grass) Grass = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	Mesh->SetMaterial(0, Grass);
 }

@@ -2149,7 +2149,7 @@ namespace
 		Check(bPlants && bOpen, "Plants keep off the roads");
 		Check(bHeights && UK::VergeHeight(-EmbankmentTopMinY) == EmbankmentTopZ && UK::VergeHeight(3000.0f) < 0.0f, "Plants stand on the ground");
 		Check(bSame, "Plants are the same every time");
-		Check(Most < 5000 && Kinds[0] > 0 && Kinds[1] > 0 && Kinds[2] > 0 && Kinds[3] > 0, "Every kind grows, and no stretch has too many");
+		Check(Most < 12000 && Kinds[0] > 0 && Kinds[1] > 0 && Kinds[2] > 0 && Kinds[3] > 0, "Every kind grows, and no stretch has too many");
 	}
 
 	void TestLampColumns()

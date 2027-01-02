@@ -17,7 +17,7 @@
     "textures": [
       {"name": "T_UK_FabAsphalt", "zip": "asphalt_road_tiggcjdo_2k.zip", "files": "Asphalt_Road_tiggcjdo_2K", "maps": ["BaseColor", "Normal", "Roughness", "AO"]},
       {"name": "T_UK_Oil", "zip": "large_oil_stain_seqlq3d_2k.zip", "files": "Large_Oil_Stain_seqlq3d_2K", "maps": ["BaseColor", "Opacity"]},
-      {"name": "T_UK_Crack", "zip": "road_crack_sfisjpg_2k.zip", "files": "Road_Crack_sfisjpg_2K", "maps": ["Cavity"]}
+      {"name": "T_UK_Crack", "zip": "road_crack_sfisjpg_2k.zip", "files": "Road_Crack_sfisjpg_2K", "maps": ["Cavity", "Opacity"]}
     ],
     "grass": {"name": "WildGrass", "zip": "wild_grass_vlkhcbxia_ue_mid.zip", "gltf": "vlkhcbxia_tier_2.gltf", "scale": 1.7, "cutout": true,
               "models": ["SM_vlkhcbxia_VarA", "SM_vlkhcbxia_VarD", "SM_vlkhcbxia_VarE"],
