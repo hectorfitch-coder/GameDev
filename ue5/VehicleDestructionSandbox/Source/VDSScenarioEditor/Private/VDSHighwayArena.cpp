@@ -3010,7 +3010,8 @@ void AVDSHighwayArena::PopulatePresetLayout(EVDSCrashPreset Preset, bool bKeepPl
 		const int32 FirstColour = Looks.RandRange(1, 12);
 		for (int32 Try = 0; Try < 12; ++Try)
 		{
-			Def.PaintColour = PaintColourForIndex(1 + (FirstColour + Try) % 12);
+			Def.PaintIndex = 1 + (FirstColour + Try) % 12;
+			Def.PaintColour = PaintColourForIndex(Def.PaintIndex);
 			if (!IsNearSameModel(&Def.PaintColour)) break;
 		}
 	}
@@ -3190,7 +3191,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::SpawnStagedVehicle(const FVDSStagedVe
 	Veh->VehicleCategory = EffectiveCat;
 	Veh->MeshVariant = Def.bIsPlayer ? AVDSDestructibleVehicle::GetPlayerMeshVariant(EffectiveCat) : Def.MeshVariant;
 	Veh->bDestructibleSUV = Def.bIsPlayer && bHeroDestructible;
-	Veh->BodyPaintColour = Def.PaintColour;
+	Veh->BodyPaintColour = Def.PaintIndex >= 0 ? PaintColourForIndex(Def.PaintIndex) : Def.PaintColour;
 	Veh->bAIControlled = !Def.bIsPlayer;
 	Veh->TargetCruiseSpeedMps = CruiseMps;
 	Veh->LaneCenterYCm = static_cast<float>(Def.bIsPlayer ? Def.Location.Y : Location.Y);
@@ -3496,7 +3497,8 @@ AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& W
 			FMath::Abs(FMath::FindDeltaAngleDegrees(YawDeg, 180.0f)) <= 35.0f);
 	const float SpeedFactor = bForwardOrOncoming ? 1.0f : 0.0f;
 	const FVector SpawnLoc = FVector(WorldLoc.X, WorldLoc.Y, AVDSDestructibleVehicle::GetRideHeightCm(Category));
-	const FLinearColor Paint = PaintColourForIndex(SpawnedVehicles.Num() + 1);
+	const int32 PaintIndex = SpawnedVehicles.Num() + 1;
+	const FLinearColor Paint = PaintColourForIndex(PaintIndex);
 	Variant = PlacedVariant(Category, Variant, SpawnedVehicles.Num());
 
 	FActorSpawnParameters Params;
@@ -3520,6 +3522,7 @@ AVDSDestructibleVehicle* AVDSHighwayArena::SpawnEditorVehicleAt(const FVector& W
 		Def.SpeedFactor = SpeedFactor;
 		Def.bIsPlayer = false;
 		Def.PaintColour = Paint;
+		Def.PaintIndex = PaintIndex;
 		Def.bPlaced = true;
 		Def.Actor = Veh;
 		StagedVehicles.Add(Def);

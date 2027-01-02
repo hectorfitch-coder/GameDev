@@ -61,6 +61,9 @@ struct FVDSStagedVehicleDef
 
 	UPROPERTY(BlueprintReadWrite, Category = "PileupLab|Staging")
 	FLinearColor PaintColour = FLinearColor(0.75f, 0.14f, 0.12f);
+
+	/** Its place in PaintColourForIndex, looked up again at every spawn, because vds.Style changes the colours. Below zero: PaintColour as it is. */
+	int32 PaintIndex = INDEX_NONE;
 };
 
 USTRUCT(BlueprintType)
