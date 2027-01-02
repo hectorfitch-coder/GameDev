@@ -450,8 +450,10 @@ void UVDSSpeedTestSubsystem::SetCarView(AVDSSandboxPlayerController& Player, flo
 void UVDSSpeedTestSubsystem::EndCrash(AVDSSandboxPlayerController& Player)
 {
 	RestoreCVars();
+	SetUsualView(Player);
 	if (++CrashIndex < CrashSkips.Num())
 	{
+		StyleCrashes.Index = 0;
 		BeginCrash(Player);
 		return;
 	}
@@ -773,6 +775,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		AVDSDestructibleVehicle* Car = Cast<AVDSDestructibleVehicle>(Player->GetPawn());
 		static const bool bPictures = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestShot"));
 		const bool bStyles = StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index);
+		bool bStyleShot = false;
 		if (bStyles && Damaged > 0)
 		{
 			if (StyleCrashes.HitAt <= 0.0) StyleCrashes.HitAt = Now;
@@ -802,7 +805,8 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			if (bLast && bPictures && Since >= 12.5 && Since < 13.0) SetCrashStyle(0);
 			if (StyleCrashes.Shots < (bLast ? 5 : 3) && Since >= Times[StyleCrashes.Shots])
 			{
-				TakeShot(FString::Printf(TEXT("Crash%d-Style%d-%s"), StyleCrashes.Index, StyleCrashes.Styles[StyleCrashes.Index], ShotNames[StyleCrashes.Shots]));
+				bStyleShot = true;
+				TakeShot(FString::Printf(TEXT("Crash%d-%d-Style%d-%s"), CrashIndex, StyleCrashes.Index, StyleCrashes.Styles[StyleCrashes.Index], ShotNames[StyleCrashes.Shots]));
 				++StyleCrashes.Shots;
 			}
 		}
@@ -812,7 +816,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 			if (Car) HitCar = FindNearestTraffic(Car->GetActorLocation());
 		}
 		static const bool bFilm = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestFilm"));
-		if (bFilm && Car && Samples.Num() % FilmEveryFrames == 0 && (HitSample == INDEX_NONE || Samples.Num() - HitSample <= FilmFramesAfterHit))
+		if (bFilm && !bStyleShot && Car && Samples.Num() % FilmEveryFrames == 0 && (HitSample == INDEX_NONE || Samples.Num() - HitSample <= FilmFramesAfterHit))
 		{
 			const AVDSDestructibleVehicle* Next = FindNearestTraffic(Car->GetActorLocation());
 			if (HitSample != INDEX_NONE || (Next && FVector::Dist(Next->GetActorLocation(), Car->GetActorLocation()) < FilmFromCm))
@@ -830,7 +834,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 		if (Elapsed > CrashSeconds + (bStyles && bPictures && !StyleCrashes.Styles.IsValidIndex(StyleCrashes.Index + 1) ? 8.0 : 0.0) && Samples.Num() >= MinSamples)
 		{
 			if (StopCsv()) break; // or the file would hold the work for the next step
-			AddResult(bStyles ? *FString::Printf(TEXT("Crash, style %d"), StyleCrashes.Styles[StyleCrashes.Index]) : *CurrentStep);
+			AddResult(bStyles ? *FString::Printf(TEXT("%s, style %d"), *CurrentStep, StyleCrashes.Styles[StyleCrashes.Index]) : *CurrentStep);
 			Lines.Add(FString::Printf(TEXT("Vehicles damaged in the crash: %d"), Damaged));
 			AddLongestFrames();
 			if (VDSCrashSkip::Is(VDSCrashSkip::Streaming))
@@ -849,6 +853,7 @@ void UVDSSpeedTestSubsystem::Tick(float DeltaTime)
 					break;
 				}
 			}
+			if (bStyles) SetUsualView(*Player);
 			static const bool bRehit = FParse::Param(FCommandLine::Get(), TEXT("VDSSpeedTestRehit"));
 			if (bRehit && CrashIndex == 0 && HitCar.IsValid())
 			{
