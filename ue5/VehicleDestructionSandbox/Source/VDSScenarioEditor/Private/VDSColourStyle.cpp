@@ -45,9 +45,9 @@ namespace
 		Style.SunIntensity = 3.6f;
 		Style.SunColour = FLinearColor(1.0f, 0.60f, 0.34f);
 		Style.FogDensity = 0.0045f;
-		Style.SkyLight = 2.5f;
-		// More green than red, as the pink sky it is multiplied with would turn shaded roads purple.
-		Style.SkyLightColour = FLinearColor(1.0f, 1.18f, 1.0f);
+		Style.SkyLight = 2.75f;
+		// Greenish, as it is multiplied with the pink sky, which alone turns shaded roads purple. None may be above 1: the engine cuts it off there.
+		Style.SkyLightColour = FLinearColor(0.78f, 1.0f, 0.74f);
 		// The first is a pink sunset that Get-LookSources.ps1 fetches. An older build falls back on today's sky.
 		Style.Skies[0] = TEXT("MI_VDS_Sky_Afterglow");
 		Style.Skies[1] = TEXT("MI_VDS_Sky_GoldenHour");
