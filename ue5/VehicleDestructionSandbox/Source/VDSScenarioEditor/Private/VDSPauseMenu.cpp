@@ -441,6 +441,7 @@ void SVDSPauseMenu::BuildGraphicsRows()
 		Settings->bPhotographedSky = CVarInt(TEXT("vds.HDRISky"), 1) != 0;
 		Settings->bVibrantColours = CVarInt(TEXT("vds.Style"), 1) != 0;
 		Settings->CrashStyle = CVarInt(TEXT("vds.CrashStyle"), 0);
+		Settings->bMotorwayRoad = CVarInt(TEXT("vds.UKMotorway"), 1) != 0;
 		Settings->PuddleMirror = CVarInt(TEXT("vds.PlanarReflections"), 0);
 		Settings->bLookChosen = true;
 		VDSGraphics::Save();
@@ -469,6 +470,13 @@ void SVDSPauseMenu::BuildGraphicsRows()
 		[SaveLook](int32)
 		{
 			SetCVarInt(TEXT("vds.Style"), CVarInt(TEXT("vds.Style"), 1) != 0 ? 0 : 1);
+			SaveLook();
+		});
+	AddSelector(TEXT("Scenery"), TEXT("What stands beside the road. Changes when you next start or restart a drive"),
+		[]() { return FString(CVarInt(TEXT("vds.UKMotorway"), 1) != 0 ? TEXT("M1 motorway") : TEXT("City")); },
+		[SaveLook](int32)
+		{
+			SetCVarInt(TEXT("vds.UKMotorway"), CVarInt(TEXT("vds.UKMotorway"), 1) != 0 ? 0 : 1);
 			SaveLook();
 		});
 	AddSelector(TEXT("Crash effects"), TEXT("Changes at once; how smoke, fire, sparks and impacts are drawn"),
@@ -581,14 +589,16 @@ void SVDSPauseMenu::BuildCreditsRows()
 		TEXT("Made for this game, partly from Freesound recordings (CC0) by squareal, magnuswaker, SamsterBirdies, felix.blume, unfa, mgamabile, RutgerMuller, BehanSean, audible-edge, romanholtwick, SamuelGremaud and flood-mix"));
 	AddText(EKind::Info, TEXT("Smoke and fire pictures"), TEXT("Unity Labs Paris, VFX image sequences (CC0)"));
 	AddText(EKind::Info, TEXT("Music"), TEXT("Abstraction (Tallbeard Studios), CC0"));
+	AddText(EKind::Info, TEXT("Places along the M1"), TEXT("Map data (c) OpenStreetMap contributors, Open Database License"));
 	AddText(EKind::Info, TEXT("Lettering"), TEXT("Barlow Condensed, copyright 2017 The Barlow Project Authors, SIL Open Font License 1.1"));
 	AddText(EKind::Header, TEXT("Epic Games and Fab"));
 	AddText(EKind::Info, TEXT("Unreal Engine"),
 		TEXT("Pileup Lab uses Unreal(R) Engine. Unreal(R) is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere. Unreal(R) Engine, Copyright 1998 - 2026, Epic Games, Inc. All rights reserved."));
 	AddText(EKind::Info, TEXT("City Sample Vehicles, Buildings and Crowd"), TEXT("Epic Games, Fab UE-Only licence"));
 	AddText(EKind::Info, TEXT("Anim Starter Pack, Substrate Materials"), TEXT("From Fab, used under Fab's licence"));
+	AddText(EKind::Info, TEXT("M1 road surface, barriers and wild grass"), TEXT("Quixel Megascans, from Fab, used under Fab's licence"));
 	AddText(EKind::Header, TEXT("Other licences"));
-	AddText(EKind::Info, TEXT("Poly Haven textures"), TEXT("CC0 1.0 (public domain)"));
+	AddText(EKind::Info, TEXT("Poly Haven textures and plants"), TEXT("CC0 1.0 (public domain)"));
 	if (Status.bNeuralPlugin)
 	{
 		AddText(EKind::Info, TEXT("DLSS5ForUE5 (parts, modified)"), TEXT("Copyright (c) 2026 Praveen Kumar. MIT licence."));

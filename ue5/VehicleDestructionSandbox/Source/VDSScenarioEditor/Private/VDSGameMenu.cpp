@@ -1147,7 +1147,7 @@ void SVDSGameMenu::BuildOptions()
 
 	static const TCHAR* const Gores[] = { TEXT("Off"), TEXT("Low"), TEXT("Full") };
 	static const TCHAR* const Movements[] = { TEXT("Calm"), TEXT("Full") };
-	static const TCHAR* const People[] = { TEXT("Pavements"), TEXT("Shoulders too"), TEXT("Crossing too") };
+	static const TCHAR* const People[] = { TEXT("Off the road"), TEXT("Shoulders too"), TEXT("Crossing too") };
 	static const TCHAR* const OffOn[] = { TEXT("Off"), TEXT("On") };
 	Row(TEXT("Gore"), TEXT("gore"), MakeArrayView(Gores), FMath::Clamp(Settings->GoreLevel, 0, 2), [](int32 Value)
 	{

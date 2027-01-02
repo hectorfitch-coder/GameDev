@@ -1,7 +1,7 @@
 # The M1 road
 
 The game's road dressed as a real British motorway: the M1 past Redbourn, Hertfordshire, between junctions 8 and 10. It
-is on by default. `vds.UKMotorway 0` brings back the older city road from the next layout build or restart.
+is on by default. **Scenery** on the Graphics page (`vds.UKMotorway 0`) brings back the older city road from the next layout build or restart.
 
 **Credit, which every build and its download page must show:** Map data © OpenStreetMap contributors, available under the
 [Open Database License](https://www.openstreetmap.org/copyright).

@@ -87,7 +87,7 @@ game is paused behind it, except in Build. `SVDSPauseMenu` stays for Graphics, C
 | **Build** | Along the bottom: the eight objects with their prices, Turn, Undo, Drive. The rest of the screen is the road: a click or A places, right click or X takes away. |
 | **Results** | The lines that make the total, the total, the medal, the next goal, points and rank, the aims, the code. Drive again, Next job, Change setup, Job board. |
 | **Pause** | Resume, Drive again, Change setup, Options, Main menu; and at once, without a restart: camera, slow motion, weather, time. In Free drive also: runaway lorries, look around freely, save and load the scene, and replay. |
-| **Options** | Gore, menu movement, people near the road, slow motion on impact, frame rate counter; volumes where the game has them; then Graphics (with Colours and Crash effects), Controls, Credits. |
+| **Options** | Gore, menu movement, people near the road, slow motion on impact, frame rate counter; volumes where the game has them; then Graphics (with Colours, Scenery and Crash effects), Controls, Credits. |
 | **EnterCode** | Eight boxes filled by typing, or from a grid of the 32 characters by mouse or pad. Says at once if it is no code or from another version. |
 
 - **Amount of traffic:** Quiet, Standard, Busy, Packed are 0.5, 1, 1.5 and 2.5 times the road's standard number; **speed:** Slow, Standard, Fast are 0.6, 1 and 1.5 times

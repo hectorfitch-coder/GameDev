@@ -166,6 +166,7 @@ void UVDSPlayerSettings::ApplyGameplayCvars() const
 		Choose(TEXT("vds.HDRISky"), bPhotographedSky ? 1.0f : 0.0f);
 		Choose(TEXT("vds.Style"), bVibrantColours ? 1.0f : 0.0f);
 		Choose(TEXT("vds.CrashStyle"), static_cast<float>(FMath::Clamp(CrashStyle, 0, 3)));
+		Choose(TEXT("vds.UKMotorway"), bMotorwayRoad ? 1.0f : 0.0f);
 		Choose(TEXT("vds.PlanarReflections"), static_cast<float>(FMath::Clamp(PuddleMirror, 0, 3)));
 	}
 	const float Volumes[VolumeCount] = { VolumeMaster, VolumeEffects, VolumeMusic, VolumeInterface };
@@ -410,7 +411,7 @@ namespace
 	/** The player's own choices were loaded before the launch values could be noted, so these go back to the game's defaults. */
 	void ResetLook(UVDSPlayerSettings& Settings)
 	{
-		for (const TCHAR* Name : { TEXT("vds.MotionBlur"), TEXT("vds.ColourGrade"), TEXT("vds.HDRISky"), TEXT("vds.Style"), TEXT("vds.CrashStyle"), TEXT("vds.PlanarReflections") })
+		for (const TCHAR* Name : { TEXT("vds.MotionBlur"), TEXT("vds.ColourGrade"), TEXT("vds.HDRISky"), TEXT("vds.Style"), TEXT("vds.CrashStyle"), TEXT("vds.UKMotorway"), TEXT("vds.PlanarReflections") })
 		{
 			if (IConsoleVariable* CVar = FindCVar(Name)) CVar->Set(*CVar->GetDefaultValue(), ECVF_SetByConsole);
 		}
