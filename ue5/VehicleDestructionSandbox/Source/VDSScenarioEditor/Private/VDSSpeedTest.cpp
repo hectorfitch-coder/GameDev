@@ -419,7 +419,8 @@ void UVDSSpeedTestSubsystem::LogStreaming(double Elapsed, float FrameMs)
 void UVDSSpeedTestSubsystem::EndRow()
 {
 	AddResult(TestRows[Row].Name);
-	if (FCString::Strstr(TestRows[Row].Commands, TEXT("vds.IntactMeshes"))) bSceneIsCurrent = false; // its cars stay its own
+	// Its cars stay as they were made.
+	if (FCString::Strstr(TestRows[Row].Commands, TEXT("vds.IntactMeshes")) || FCString::Strstr(TestRows[Row].Commands, TEXT("vds.CarDistanceLevels"))) bSceneIsCurrent = false;
 	RestoreCVars(); // the report lists the settings, so they go back before the next one is written
 }
 
