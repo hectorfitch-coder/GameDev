@@ -58,7 +58,19 @@ UVDSPlayerSettings* UVDSPlayerSettings::Get()
 void UVDSPlayerSettings::ApplyGameplayCvars() const
 {
 	// The speed test measures what the launcher set, not this player's saved choices.
-	if (!bGameplayChosen || UVDSSpeedTestSubsystem::IsRequested()) return;
+	if (UVDSSpeedTestSubsystem::IsRequested()) return;
+	if (bLookChosen)
+	{
+		auto Choose = [](const TCHAR* Name, float Value)
+		{
+			if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(Name)) CVar->Set(Value, ECVF_SetByGameSetting);
+		};
+		Choose(TEXT("vds.MotionBlur"), FMath::Clamp(MotionBlur, 0.0f, 1.0f));
+		Choose(TEXT("vds.ColourGrade"), FMath::Clamp(ColourGrade, 0.0f, 1.0f));
+		Choose(TEXT("vds.HDRISky"), bPhotographedSky ? 1.0f : 0.0f);
+		Choose(TEXT("vds.PlanarReflections"), static_cast<float>(FMath::Clamp(PuddleMirror, 0, 3)));
+	}
+	if (!bGameplayChosen) return;
 	if (IConsoleVariable* Gore = IConsoleManager::Get().FindConsoleVariable(TEXT("vds.Gore")))
 	{
 		Gore->Set(bGore ? 1 : 0, ECVF_SetByGameSetting);
@@ -75,13 +87,13 @@ namespace
 
 	const VDSGraphics::FGroup GroupTable[] = {
 		{ &FLevels::ViewDistanceQuality, TEXT("ViewDistanceQuality"), TEXT("View distance"), TEXT("How far away objects are drawn") },
-		{ &FLevels::ShadowQuality, TEXT("ShadowQuality"), TEXT("Shadows"), TEXT("Shadow detail and volumetric fog") },
+		{ &FLevels::ShadowQuality, TEXT("ShadowQuality"), TEXT("Shadows"), TEXT("Shadow detail and softness, and beams of light in fog") },
 		{ &FLevels::GlobalIlluminationQuality, TEXT("GlobalIlluminationQuality"), TEXT("Global illumination"), TEXT("Bounced light") },
 		{ &FLevels::ReflectionQuality, TEXT("ReflectionQuality"), TEXT("Reflections"), TEXT("Reflections on paint, glass and wet road") },
 		{ &FLevels::AntiAliasingQuality, TEXT("AntiAliasingQuality"), TEXT("Anti-aliasing"), TEXT("Smooths jagged edges") },
-		{ &FLevels::TextureQuality, TEXT("TextureQuality"), TEXT("Textures"), TEXT("Texture memory and filtering") },
-		{ &FLevels::EffectsQuality, TEXT("EffectsQuality"), TEXT("Effects"), TEXT("Particles, materials and clouds") },
-		{ &FLevels::PostProcessQuality, TEXT("PostProcessQuality"), TEXT("Post-processing"), TEXT("Bloom, motion blur and depth of field") },
+		{ &FLevels::TextureQuality, TEXT("TextureQuality"), TEXT("Textures"), TEXT("Sharpness of every surface and of the photographed sky") },
+		{ &FLevels::EffectsQuality, TEXT("EffectsQuality"), TEXT("Effects"), TEXT("Sparks, smoke, rain, puddles, skin, surface detail and clouds") },
+		{ &FLevels::PostProcessQuality, TEXT("PostProcessQuality"), TEXT("Post-processing"), TEXT("Motion blur, bloom, sun shafts and contact shading") },
 		{ &FLevels::ShadingQuality, TEXT("ShadingQuality"), TEXT("Shading"), TEXT("Small effect: hair and brushed metal") },
 		{ &FLevels::FoliageQuality, TEXT("FoliageQuality"), nullptr, nullptr },
 		{ &FLevels::LandscapeQuality, TEXT("LandscapeQuality"), nullptr, nullptr },
@@ -277,6 +289,16 @@ namespace
 	{
 		// Quit during the countdown: the engine has just saved the unconfirmed mode.
 		RestorePreviousWindow(false);
+	}
+
+	/** The player's own choices were loaded before the launch values could be noted, so these go back to the game's defaults. */
+	void ResetLook(UVDSPlayerSettings& Settings)
+	{
+		for (const TCHAR* Name : { TEXT("vds.MotionBlur"), TEXT("vds.ColourGrade"), TEXT("vds.HDRISky"), TEXT("vds.PlanarReflections") })
+		{
+			if (IConsoleVariable* CVar = FindCVar(Name)) CVar->Set(*CVar->GetDefaultValue(), ECVF_SetByConsole);
+		}
+		Settings.bLookChosen = false; // the saved values are ignored from here on
 	}
 
 	void CaptureBaseline()
@@ -480,6 +502,7 @@ namespace VDSGraphics
 		UVDSPlayerSettings* Settings = UVDSPlayerSettings::Get();
 		Settings->bGraphicsChosen = false;
 		Settings->bShowFps = false;
+		ResetLook(*Settings);
 		if (bNeedsConfirm)
 		{
 			bPendingIsReset = true; // The saved window is forgotten only if the new one is kept.

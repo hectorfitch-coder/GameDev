@@ -27,6 +27,7 @@ class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class USpotLightComponent;
 class UVDSFarTraffic;
+class UVDSWorldLook;
 
 USTRUCT(BlueprintType)
 struct FVDSStagedVehicleDef
@@ -94,6 +95,9 @@ class VDSSCENARIOEDITOR_API AVDSHighwayArena : public AActor
 	GENERATED_BODY()
 
 public:
+	/** Shows a changed setting of the look while the game is paused, when the arena's own check doesn't run. */
+	void RefreshLook() { ApplyEnvironmentLighting(); }
+
 	AVDSHighwayArena();
 
 	/** The original 600 m stretch of road. Pavement colliders and the spotlights hang from it. */
@@ -526,4 +530,14 @@ private:
 
 	UPROPERTY()
 	TWeakObjectPtr<APostProcessVolume> PostProcessVolume;
+
+	UPROPERTY()
+	TObjectPtr<UVDSWorldLook> WorldLook;
+
+	/** vds.ForceTime and vds.ForceWeather: shows another time or weather, and puts the player's own back afterwards. */
+	void ApplyForcedConditions();
+	int32 ForcedTime = -1;
+	int32 ForcedWeather = -1;
+	EVDSTimeOfDay TimeBeforeForced = EVDSTimeOfDay::GoldenHour;
+	EVDSWeatherCondition WeatherBeforeForced = EVDSWeatherCondition::Clear;
 };
