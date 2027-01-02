@@ -81,6 +81,13 @@ enum class EVDSUICue : uint8
 	ResultSilver,
 	ResultGold,
 	ResultPlatinum,
+	MenuMove,
+	MenuSelect,
+	MenuBack,
+	/** Plays often, so it is quiet. */
+	ScoreTick,
+	MedalLand,
+	AimWon,
 	Count
 };
 
@@ -704,8 +711,11 @@ public:
 	UMaterialInterface* GetBloodMarkMaterial() const { return BloodMarkMat; }
 	/** The decal for blood on cars, walls and people. Null if none is installed. */
 	UMaterialInterface* GetBloodStainMaterial() { EnsureBloodLoaded(); return BloodStainMat; }
+	UMaterialInterface* GetLoadedBloodStainMaterial() const { return BloodStainMat; }
 	/** VDS.FXScale, held to its range. */
 	static float EffectsScale();
+	/** VDS.FXTest or VDS.GoreTest is under way. */
+	static bool IsTestRunning();
 
 	/** A body struck, by a car or by what it lands on. */
 	void PlayBodyHit(const FVector& WorldPos, float SpeedMps);

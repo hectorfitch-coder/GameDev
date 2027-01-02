@@ -309,6 +309,12 @@
     "ResultBronze": {"max_seconds": 2.5, "layers": [{"synth": "ui"}]},
     "ResultSilver": {"max_seconds": 2.5, "layers": [{"synth": "ui"}]},
     "ResultGold": {"max_seconds": 2.5, "layers": [{"synth": "ui"}]},
-    "ResultPlatinum": {"max_seconds": 2.5, "layers": [{"synth": "ui"}]}
+    "ResultPlatinum": {"max_seconds": 2.5, "layers": [{"synth": "ui"}]},
+    "MenuMove": {"max_seconds": 0.12, "loudness": -28, "layers": [{"synth": "ui"}]},
+    "MenuSelect": {"max_seconds": 0.35, "loudness": -22, "layers": [{"synth": "ui"}]},
+    "MenuBack": {"max_seconds": 0.35, "loudness": -24, "layers": [{"synth": "ui"}]},
+    "ScoreTick": {"max_seconds": 0.08, "loudness": -32, "layers": [{"synth": "ui"}]},
+    "MedalLand": {"max_seconds": 0.7, "layers": [{"synth": "ui"}]},
+    "AimWon": {"max_seconds": 1.0, "loudness": -20, "layers": [{"synth": "ui"}]}
   }}
 }

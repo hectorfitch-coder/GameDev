@@ -5,6 +5,7 @@
 #include "VDSDriverHelper.h"
 #include "VDSInjurySubsystem.h"
 #include "VDSRagdollComponent.h"
+#include "VDSVolume.h"
 #include "AudioMixerBlueprintLibrary.h"
 #include "Camera/CameraActor.h"
 #include "Camera/PlayerCameraManager.h"
@@ -14,6 +15,7 @@
 #include "Components/PostProcessComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Containers/Ticker.h"
+#include "DynamicRHI.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -29,6 +31,7 @@
 #include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
 #include "ProceduralMeshComponent.h"
+#include "RenderTimer.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "Sound/SoundConcurrency.h"
@@ -503,7 +506,7 @@ namespace
 		{
 			const FVector Normal = (FVector::UpVector * 0.4f - Side).GetSafeNormal();
 			const FVector Velocity = Side * (DeltaVMps * 60.0f);
-			FX->SpawnSparkBurst(Pos, Normal, Velocity, FMath::Clamp(static_cast<int32>(DeltaVMps * 2.8f), 8, 48), 1.2f);
+			FX->SpawnSparkBurst(Pos, Normal, Velocity, VDS::ImpactSparkCount(DeltaVMps, DeltaVMps * 0.6f), 1.0f);
 			for (int32 i = 0; i < FMath::Clamp(static_cast<int32>(DeltaVMps / 3.0f), 2, 6); ++i)
 			{
 				FX->SpawnSmokePuff(Pos + FMath::VRand() * 35.0f, FVector(0.0f, 0.0f, 80.0f), FLinearColor(0.72f, 0.70f, 0.68f, 0.45f), 35.0f, 150.0f, 1.2f);
@@ -574,7 +577,7 @@ namespace
 			}
 			else if (Step == 7)
 			{
-				for (int32 i = 0; i < Due; ++i) FX->SpawnSparkBurst(Along + FVector(0.0f, 0.0f, 10.0f), FVector::UpVector, Side * 700.0f, 3, 0.7f);
+				for (int32 i = 0; i < Due; ++i) FX->SpawnScrapeSparks(Along, FVector::UpVector, Side * 1200.0f, 3);
 				FX->ReportLoop(FX, EVDSSound::MetalScrape, Along, 0.7f, 1.0f);
 			}
 			else if (Step == 8 || Step == 10)
@@ -786,7 +789,8 @@ namespace
 	/**
 	 * VDS.GoreTest [quit]: (1) the sixteen shapes of the blood sheet on the road, (2) a burst at each gore level,
 	 * (3) and (4) the player's car into a standing person at 14 and then 27 m/s, (5) two stains thrown forwards on the
-	 * car's right side. Pictures and frame times of each.
+	 * car's right side. Pictures and frame times of each. Then (6) to (9), without pictures, step 4 with gore off, full,
+	 * full and off, for what it costs.
 	 */
 	struct FVDSGoreTest
 	{
@@ -814,6 +818,13 @@ namespace
 		/** Where the player's car was before the test drove it. */
 		FTransform CarStart = FTransform::Identity;
 		bool bHaveStart = false;
+
+		static constexpr int32 LastStep = 9;
+		/** From the frame of the hit on, in milliseconds. */
+		double HitSum = 0.0, HitWorst = 0.0, HitGame = 0.0, HitGameWorst = 0.0, HitRender = 0.0, HitRenderWorst = 0.0, HitGpu = 0.0;
+		int32 HitFrames = 0;
+
+		static int32 CompareLevel(int32 InStep) { return InStep == 7 || InStep == 8 ? 2 : 0; }
 
 		FVDSGoreTest() { ++GVDSAutoHeld; }
 		~FVDSGoreTest() { --GVDSAutoHeld; }
@@ -927,6 +938,8 @@ namespace
 			HitAt = 0.0;
 			bFullBurst = false;
 			bStained = false;
+			HitSum = HitWorst = HitGame = HitGameWorst = HitRender = HitRenderWorst = HitGpu = 0.0;
+			HitFrames = 0;
 			if (Step == 1)
 			{
 				SetGore(2);
@@ -947,6 +960,13 @@ namespace
 			{
 				SetGore(2);
 				Drive(Current, Step == 3 ? 14.0f : 27.0f);
+			}
+			else if (Step >= 6)
+			{
+				// Each from a clean start.
+				if (UVDSInjurySubsystem* Injury = Current->GetSubsystem<UVDSInjurySubsystem>()) Injury->ResetAll();
+				SetGore(CompareLevel(Step));
+				Drive(Current, 27.0f);
 			}
 			else
 			{
@@ -1054,8 +1074,27 @@ namespace
 					HitAt = Now;
 				}
 				static constexpr double Times[] = { 0.1, 0.5, 4.0 };
-				if (HitAt > 0.0 && Pictures < 3 && Now - HitAt >= Times[Pictures]) Picture();
+				if (HitAt > 0.0 && Step < 6 && Pictures < 3 && Now - HitAt >= Times[Pictures]) Picture();
+				if (HitAt > 0.0)
+				{
+					// The engine's own times are of the frame before, so a few frames are counted in full either way.
+					const double Game = FPlatformTime::ToMilliseconds(GGameThreadTime);
+					const double Render = FPlatformTime::ToMilliseconds(GRenderThreadTime);
+					++HitFrames;
+					HitSum += Delta * 1000.0;
+					HitWorst = FMath::Max(HitWorst, Delta * 1000.0);
+					HitGame += Game;
+					HitGameWorst = FMath::Max(HitGameWorst, Game);
+					HitRender += Render;
+					HitRenderWorst = FMath::Max(HitRenderWorst, Render);
+					HitGpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0));
+				}
 				bDone = HitAt > 0.0 ? Now - HitAt >= 4.5 : Elapsed >= 6.0;
+				if (bDone && HitFrames > 0 && Step >= 6)
+				{
+					UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step %d, gore %d, from the hit on: frame %.2f ms (worst %.2f), game thread %.2f (worst %.2f), render thread %.2f (worst %.2f), card %.2f, %d frames"),
+						Step, CompareLevel(Step), HitSum / HitFrames, HitWorst, HitGame / HitFrames, HitGameWorst, HitRender / HitFrames, HitRenderWorst, HitGpu / HitFrames, HitFrames);
+				}
 				if (bDone && HitAt <= 0.0)
 				{
 					UE_LOG(LogTemp, Warning, TEXT("[VDSGoreTest] Step %d: the car struck nobody."), Step);
@@ -1066,7 +1105,7 @@ namespace
 				return true;
 			}
 			LogStep(Current, FX, Now - CountFrom);
-			if (Step < 5)
+			if (Step < LastStep)
 			{
 				++Step;
 				StepStart = Now;
@@ -1117,7 +1156,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSGoreTestCommand(
 		TEXT("VDS.GoreTest"),
-		TEXT("VDS.GoreTest [quit] shows the blood shapes, bursts and two people struck, with pictures and frame times."),
+		TEXT("VDS.GoreTest [quit] shows the blood shapes, bursts and two people struck, with pictures and frame times, then times a hit with gore off and full."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunVDSGoreTest));
 
 	FAutoConsoleCommandWithWorldAndArgs GVDSRecordAudioCommand(
@@ -2421,8 +2460,8 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 		const float AgeFrac = P.Age / P.Lifetime;
 		const float LifeFrac = 1.0f - AgeFrac;
 		const FVector VelDir = P.Vel.GetSafeNormal();
-		// As long as the spark travels while a camera's shutter is open for 1/20 s, or 1/30 s drawn thin.
-		const float TailLen = bSparkStreak ? FMath::Clamp(static_cast<float>(P.Vel.Size()) / 20.0f, 8.0f, 160.0f)
+		// As long as the spark travels while a camera's shutter is open for 1/45 s, or 1/30 s drawn thin.
+		const float TailLen = bSparkStreak ? FMath::Clamp(static_cast<float>(P.Vel.Size()) / 45.0f, 3.0f, 80.0f)
 			: FMath::Clamp(static_cast<float>(P.Vel.Size()) / 30.0f, 6.0f, 130.0f);
 		const FVector Head = P.Pos;
 		const FVector Tail = P.Pos - (VelDir.IsNearlyZero() ? FVector::UpVector : VelDir) * TailLen;
@@ -2430,18 +2469,23 @@ void AVDSCrashFXActor::RebuildSparksMesh()
 		FVector Side = FVector::CrossProduct(VelDir, ToCam).GetSafeNormal();
 		if (Side.IsNearlyZero()) Side = FVector::RightVector;
 		// Temporal anti-aliasing averages away a line only a pixel wide, however bright: the streak material
-		// gets 3 pixels at the head and 2 at the tail. The old one keeps 1.2.
-		const float Pixel = static_cast<float>(FVector::Dist(CamLoc, P.Pos)) * PixelPerCm;
-		const FVector TailSide = Side * (bSparkStreak ? FMath::Max(0.5f, Pixel) : FMath::Max(0.6f * 0.4f, 0.6f * Pixel));
-		Side *= bSparkStreak ? FMath::Max(1.0f, 1.5f * Pixel) : FMath::Max(0.6f, 0.6f * Pixel);
+		// gets 3 pixels at the head and 2 at the tail, each for its own distance. The old one keeps 1.2. A spark is
+		// a speck under a millimetre across, so close to the camera it stays nearly as thin.
+		const float Pixel = static_cast<float>(FVector::Dist(CamLoc, Head)) * PixelPerCm;
+		const float TailPixel = static_cast<float>(FVector::Dist(CamLoc, Tail)) * PixelPerCm;
+		const FVector TailSide = Side * (bSparkStreak ? FMath::Max(0.03f, TailPixel) : FMath::Max(0.03f, 0.6f * TailPixel));
+		Side *= bSparkStreak ? FMath::Max(0.06f, 1.5f * Pixel) : FMath::Max(0.06f, 0.6f * Pixel);
+		// Right at the lens it would still be a bar across the picture.
+		const float Near = FMath::Clamp((static_cast<float>(FMath::PointDistToSegment(CamLoc, Head, Tail)) - 20.0f) / 40.0f, 0.0f, 1.0f);
+		if (Near <= 0.0f) continue;
 
 		// Cools from white through orange to a dull red.
 		const FLinearColor Hot = (AgeFrac < 0.2f)
 			? FMath::Lerp(FLinearColor(1.0f, 0.95f, 0.82f), P.Color, AgeFrac / 0.2f)
 			: FMath::Lerp(P.Color, FLinearColor(0.45f, 0.05f, 0.01f), (AgeFrac - 0.2f) / 0.8f);
 		// The streak material fades by alpha alone, after a full first 40%. The old one fades its colour too.
-		const float Glow = bSparkStreak ? 1.0f : 0.4f + 0.6f * LifeFrac;
-		const float Fade = bSparkStreak ? FMath::Clamp(LifeFrac / 0.6f, 0.0f, 1.0f) : LifeFrac;
+		const float Glow = bSparkStreak ? 0.5f : 0.4f + 0.6f * LifeFrac;
+		const float Fade = Near * (bSparkStreak ? FMath::Clamp(LifeFrac / 0.6f, 0.0f, 1.0f) : LifeFrac);
 		const FLinearColor Col(Hot.R * Glow, Hot.G * Glow, Hot.B * Glow, Fade);
 		const FLinearColor TailCol(Hot.R * Glow * 0.5f, Hot.G * Glow * 0.25f, 0.02f, 0.0f);
 
@@ -2899,6 +2943,7 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 				Shift = Voice.Doppler.Update(GameDeltaSeconds, SourceM, ListenerM);
 			}
 			const bool bNewShot = R.Shot != 0 && R.Shot != Voice.Shot;
+			const float Setting = VDSEffectsVolume();
 			if (bNewShot)
 			{
 				// A one-off sound keeps its attack: no ramp.
@@ -2913,8 +2958,8 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 			}
 			Comp->SetWorldLocation(R.Pos);
 			Comp->SetPitchMultiplier(R.Pitch * Shift);
-			Comp->SetVolumeMultiplier(FMath::Max(Voice.Volume, 0.001f));
-			if (R.Shot != 0 ? bNewShot : !Comp->IsPlaying()) Comp->Play();
+			Comp->SetVolumeMultiplier(FMath::Max(Voice.Volume * Setting, 0.001f));
+			if (R.Shot != 0 ? bNewShot && Setting > 0.0f : !Comp->IsPlaying()) Comp->Play();
 		}
 		else
 		{
@@ -2932,7 +2977,7 @@ void AVDSCrashFXActor::UpdateLoopVoices(float RealDeltaSeconds, float GameDeltaS
 			}
 			else
 			{
-				Comp->SetVolumeMultiplier(Voice.Volume);
+				Comp->SetVolumeMultiplier(FMath::Max(Voice.Volume * VDSEffectsVolume(), 0.001f));
 			}
 		}
 	}
@@ -3512,6 +3557,11 @@ void UVDSCrashFXSubsystem::EnsureBloodLoaded()
 	}
 }
 
+bool UVDSCrashFXSubsystem::IsTestRunning()
+{
+	return GVDSAutoHeld > 0;
+}
+
 float UVDSCrashFXSubsystem::EffectsScale()
 {
 	return GetVDSUserScale();
@@ -3607,6 +3657,7 @@ void UVDSCrashFXSubsystem::LoadSoundBanks()
 	{
 		TEXT("CountdownTick"), TEXT("BlastReady"), TEXT("TargetHit"), TEXT("ResultNone"),
 		TEXT("ResultBronze"), TEXT("ResultSilver"), TEXT("ResultGold"), TEXT("ResultPlatinum"),
+		TEXT("MenuMove"), TEXT("MenuSelect"), TEXT("MenuBack"), TEXT("ScoreTick"), TEXT("MedalLand"), TEXT("AimWon"),
 	};
 	static_assert(UE_ARRAY_COUNT(CueNames) == static_cast<int32>(EVDSUICue::Count), "One name for each EVDSUICue");
 	UICues.Reset();
@@ -3700,7 +3751,9 @@ void UVDSCrashFXSubsystem::PlayPicked(USoundBase* Sound, const FVector& WorldPos
 	{
 		return;
 	}
-	UGameplayStatics::PlaySoundAtLocation(World, Sound, WorldPos, FRotator::ZeroRotator, Volume, Pitch, 0.0f,
+	const float Heard = Volume * VDSEffectsVolume();
+	if (Heard <= 0.0f) return;
+	UGameplayStatics::PlaySoundAtLocation(World, Sound, WorldPos, FRotator::ZeroRotator, Heard, Pitch, 0.0f,
 		bSmall ? SmallAttenuation.Get() : ImpactAttenuation.Get(),
 		bGroan ? GroanConcurrency.Get() : (bSmall ? SmallConcurrency.Get() : ImpactConcurrency.Get()));
 }
@@ -3822,16 +3875,18 @@ void UVDSCrashFXSubsystem::SpawnScrapeSparks(const FVector& OnGround, const FVec
 void UVDSCrashFXSubsystem::EmitSparks(AVDSCrashFXActor& Actor, const FVector& WorldPos, const FVector& Norm, const FVector& BaseVel,
 	int32 Count, int32 Spawned, float SpeedScale, float GroundZ)
 {
+	const FVector Along = FVector::VectorPlaneProject(BaseVel, Norm);
 	for (int32 i = 0; i < Spawned; ++i)
 	{
+		// Torn off by the rubbing, so they fly on along the surface the way the metal slid, each slower than it, and
+		// only a little off it.
 		const FVector RandDir = FMath::VRandCone(Norm + FVector(0.0f, 0.0f, 0.35f), FMath::DegreesToRadians(72.0f));
-		const float Speed = FMath::FRandRange(380.0f, 1280.0f) * SpeedScale;
-		const FVector Vel = BaseVel * 0.25f + RandDir * Speed;
+		const FVector Vel = Along * FMath::FRandRange(0.25f, 0.75f) + RandDir * (FMath::FRandRange(120.0f, 600.0f) * SpeedScale);
 		const FLinearColor Col = (i % 3 == 0)
 			? FLinearColor(1.0f, 0.72f, 0.30f, 1.0f)
 			: FLinearColor(1.0f, 0.50f, 0.10f, 1.0f);
 		// A heavy burst leaves a few embers that skitter on.
-		const bool bLong = Count >= 20 && i % 8 == 0;
+		const bool bLong = Count >= 10 && i % 8 == 0;
 		const float Life = bLong ? FMath::FRandRange(1.0f, 1.8f) : FMath::FRandRange(0.22f, 0.62f);
 		Actor.AddSpark(WorldPos + Norm * 6.0f, Vel, Col, Life, GroundZ);
 	}
@@ -3917,7 +3972,7 @@ void UVDSCrashFXSubsystem::SpawnExplosion(const FVector& Pos, float RadiusCm)
 			FLinearColor(0.42f, 0.36f, 0.30f, 0.6f), 70.0f, Radius * 0.55f, FMath::FRandRange(1.2f, 2.2f));
 	}
 	const FVector Above = Pos + FVector(0.0f, 0.0f, 40.0f);
-	SpawnSparkBurst(Above, FVector::UpVector, FVector::ZeroVector, 50, 1.4f);
+	SpawnSparkBurst(Above, FVector::UpVector, FVector::ZeroVector, 24, 2.5f);
 	SpawnBits(Above, FVector::ZeroVector, FVector::UpVector, 70, FLinearColor(0.03f, 0.028f, 0.025f), 2.5f, 8.0f, Radius * 1.5f);
 	// The glow of the fireball on the road first, then the flash, so that the flash does not take the glow's light.
 	// Flash() raises the light by VDSFlashLiftCm.
@@ -4218,7 +4273,9 @@ void UVDSCrashFXSubsystem::PlayUICue(EVDSUICue Cue)
 	const int32 Index = static_cast<int32>(Cue);
 	if (UICues.IsValidIndex(Index) && UICues[Index])
 	{
-		UGameplayStatics::PlaySound2D(World, UICues[Index]);
+		// Over 0.64, the default setting squared, so that the cues are as loud as before at that setting.
+		const float Volume = VDSInterfaceVolume() / 0.64f;
+		if (Volume > 0.0f) UGameplayStatics::PlaySound2D(World, UICues[Index], Volume);
 	}
 }
 

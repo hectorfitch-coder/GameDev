@@ -1,5 +1,11 @@
 # Changelog
 
+## Music, volume settings and the hush before impact (test 7)
+
+- Console variables `vds.VolumeMaster`, `VolumeEffects`, `VolumeMusic` and `VolumeInterface` (0 to 1, heard squared), applied to every sound.
+- `UVDSMusicSubsystem`: menu, driving and results music once `SetScreen` is called; music and the player's engine, road and wind hush just before an impact; no music over a crash. The rules are `VDS::MusicDirector`, with core tests.
+- `import_crash_fx.py` imports the tracks listed in `sources/music/MUSIC.json` as streamed, looping waves. The 12 tracks are CC0 loops by Abstraction (Tallbeard Studios).
+
 ## 2026-12-30 — Initial Foundation, UE 5.9 Scaffold, Native Core Verification & Browser Feasibility
 
 - Assessed local machine (`ASUS Vivobook S 14 S3407QA`, Windows 11 ARM64, Snapdragon X, Adreno X1-45 `128 MB` dedicated VRAM, `15.6 GB` RAM, `495.1 GB` free `C:`) against **Unreal Engine 5.9** requirements; documented exact blockers in `docs/environment-blockers.md` without substituting engines.
@@ -464,5 +470,7 @@
 
 - `vds.Gore`: 0 no blood, 1 blood (still the default), 2 more of it, and limbs come off, more easily than before. The same blow does the same injury at every level, though at 2 a body that has lost a limb can fall differently. The pause menu still offers only 0 and 1, so 2 is set in the console.
 - Bursts of drops that land and leave marks, ground marks from a sheet of 16 shapes, stains on cars, walls, clothing and drivers, tyre prints through pools, spurting stumps, bleeding limbs, some movement after landing, and a body-hit sound.
-- `VDS.GoreTest [quit]` shows the shapes, both levels, two people struck and two stains on the car, with pictures and frame times.
+- `VDS.GoreTest [quit]` shows the shapes, both levels, two people struck and two stains on the car, with pictures and frame times. It then times the same hit with gore off and full, for the game thread, render thread and card.
+- Blood stains are a fixed set made before play and used again, and the cut ends of limbs are loaded beforehand, so a hit makes no material and loads nothing.
+- Sparks are fewer and thinner. A square hit throws 5 at most instead of up to 48, a fast slide up to 18, and metal that scrapes the road still throws the most. They fly along the way the metal slid, and stay hair-thin close to the camera.
 - Native core tests, the importer test and the sound test pass. The C++ has not been compiled or run in Unreal. Run `import_crash_fx.py` in the editor to make the new sound, texture and materials.

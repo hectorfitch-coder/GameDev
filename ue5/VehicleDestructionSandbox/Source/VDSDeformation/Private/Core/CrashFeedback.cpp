@@ -12,6 +12,13 @@ namespace VDS
 		constexpr float FeedbackCarTopKmh[FeedbackGears] = { 35.0f, 60.0f, 90.0f, 120.0f, 160.0f, 200.0f };
 		constexpr float FeedbackHeavyTopKmh[FeedbackGears] = { 15.0f, 26.0f, 40.0f, 56.0f, 76.0f, 100.0f };
 
+		/** Boxes that overlap by less than this only graze. */
+		constexpr float ImpactGrazeM = 0.1f;
+		/** How hard cars may yet steer or brake out of an impact, beyond what they do now. Raising it means fewer false hushes and more late ones. */
+		constexpr float ImpactSwerveMps2 = 2.0f;
+		/** The hardest that tyres can turn a car. */
+		constexpr float ImpactGripMps2 = 9.0f;
+
 		float FeedbackClamp(float Value, float Low, float High)
 		{
 			return Value < Low ? Low : (Value > High ? High : Value);
@@ -331,6 +338,13 @@ namespace VDS
 	{
 		const float Share = FeedbackClamp((FeedbackPositive(SpeedKmh) - 15.0f) / 85.0f, 0.0f, 1.0f);
 		return 3 + static_cast<int>(7.0f * Share + 0.5f);
+	}
+
+	int ImpactSparkCount(float DeltaVMps, float SlideMps)
+	{
+		const float Slide = FeedbackClamp((FeedbackPositive(SlideMps) - 4.5f) * 0.6f, 0.0f, 13.0f);
+		const float Crush = FeedbackClamp((FeedbackPositive(DeltaVMps) - 6.0f) * 0.3f, 0.0f, 5.0f);
+		return static_cast<int>(Slide + Crush + 0.5f);
 	}
 
 	WreckSmoke WreckSmokeAt(float Seconds)
@@ -781,5 +795,272 @@ namespace VDS
 		Result.Pitch = Value(4);
 		Result.Yaw = Value(5);
 		return Result;
+	}
+
+	float ImpactAllowanceM(float Seconds)
+	{
+		const float T = FeedbackPositive(Seconds);
+		return ImpactGrazeM + 0.5f * ImpactSwerveMps2 * T * T;
+	}
+
+	float PathTurn(float SpeedMps, float YawRate, float Seconds)
+	{
+		// A car that spins turns faster than its path does.
+		const float Most = ImpactGripMps2 / (SpeedMps > 1.0f ? SpeedMps : 1.0f);
+		return FeedbackClamp(YawRate, -Most, Most) * Seconds;
+	}
+
+	namespace
+	{
+		Vec3 FeedbackTurned(const Vec3& V, float Angle)
+		{
+			const float C = std::cos(Angle);
+			const float S = std::sin(Angle);
+			return { V.x * C - V.y * S, V.x * S + V.y * C, V.z };
+		}
+
+		/** Whether the boxes, which overlap when closer than the sum of their sizes less Allowance, meet within Horizon. */
+		bool FeedbackMeet(const ImpactBody& A, const ImpactBody& B, float Horizon, float Allowance, bool bTurning,
+			float& OutSeconds, float& OutClosingMps)
+		{
+			const int Steps = bTurning ? 12 : 1;
+			const float Dt = Horizon / static_cast<float>(Steps);
+			const float TurnA = bTurning ? PathTurn(Length(A.Velocity), A.YawRate, 1.0f) : 0.0f;
+			const float TurnB = bTurning ? PathTurn(Length(B.Velocity), B.YawRate, 1.0f) : 0.0f;
+			Vec3 Gap = B.Centre - A.Centre;
+			for (int Step = 0; Step < Steps; ++Step)
+			{
+				const float Start = Dt * static_cast<float>(Step);
+				const float Middle = bTurning ? Start + 0.5f * Dt : 0.0f;
+				const Vec3 Move = FeedbackTurned(B.Velocity, TurnB * Middle) - FeedbackTurned(A.Velocity, TurnA * Middle);
+				const Vec3 FwdA = FeedbackTurned({ A.ForwardX, A.ForwardY, 0.0f }, TurnA * Middle);
+				const Vec3 FwdB = FeedbackTurned({ B.ForwardX, B.ForwardY, 0.0f }, TurnB * Middle);
+				const Vec3 SideA(-FwdA.y, FwdA.x, 0.0f);
+				const Vec3 SideB(-FwdB.y, FwdB.x, 0.0f);
+				const Vec3 Axes[5] = { FwdA, SideA, FwdB, SideB, Vec3(0.0f, 0.0f, 1.0f) };
+
+				// They touch while no axis keeps them apart. The last axis to let go is the way they meet.
+				float Enter = 0.0f;
+				float Exit = Dt;
+				float Closing = 0.0f;
+				float Shallowest = 1.0e30f;
+				bool bEntered = false;
+				bool bApart = false;
+				for (int i = 0; i < 5; ++i)
+				{
+					const Vec3& Axis = Axes[i];
+					const float Reach = (i == 4 ? A.Half.z + B.Half.z
+						: A.Half.x * std::fabs(Dot(FwdA, Axis)) + A.Half.y * std::fabs(Dot(SideA, Axis))
+							+ B.Half.x * std::fabs(Dot(FwdB, Axis)) + B.Half.y * std::fabs(Dot(SideB, Axis))) - Allowance;
+					float Apart = Dot(Gap, Axis);
+					float Rate = Dot(Move, Axis);
+					if (Apart < 0.0f)
+					{
+						Apart = -Apart;
+						Rate = -Rate;
+					}
+					// From here on Apart is positive and a negative Rate is closing.
+					if (!(Reach > 0.0f) || (Apart > Reach && !(Rate < 0.0f)))
+					{
+						bApart = true;
+						break;
+					}
+					if (Apart > Reach)
+					{
+						const float In = (Apart - Reach) / -Rate;
+						if (!bEntered || In > Enter)
+						{
+							bEntered = true;
+							Enter = In;
+							Closing = -Rate;
+						}
+					}
+					else if (!bEntered && Reach - Apart < Shallowest)
+					{
+						Shallowest = Reach - Apart;
+						Closing = -Rate;
+					}
+					if (Rate != 0.0f)
+					{
+						const float Out = Rate > 0.0f ? (Reach - Apart) / Rate : (Apart + Reach) / -Rate;
+						Exit = Out < Exit ? Out : Exit;
+					}
+				}
+				if (!bApart && Enter <= Exit)
+				{
+					OutSeconds = Start + Enter;
+					OutClosingMps = Closing;
+					return true;
+				}
+				Gap += Move * Dt;
+			}
+			return false;
+		}
+	}
+
+	bool PredictImpact(const ImpactBody& A, const ImpactBody& B, float Horizon, float& OutSeconds, float& OutClosingMps)
+	{
+		if (!(Horizon > 0.0f) || !FeedbackMeet(A, B, Horizon, ImpactGrazeM, false, OutSeconds, OutClosingMps))
+		{
+			return false;
+		}
+		// Shrunk boxes meet a little later, so they get a little longer.
+		const float Allowance = ImpactAllowanceM(OutSeconds);
+		const float Longer = OutSeconds + 0.3f;
+		float Seconds = 0.0f;
+		float Closing = 0.0f;
+		return FeedbackMeet(A, B, Longer, Allowance, false, Seconds, Closing)
+			&& FeedbackMeet(A, B, Longer, Allowance, true, Seconds, Closing);
+	}
+
+	void MusicDirector::Glide::Aim(float NewTarget, float Seconds)
+	{
+		if (NewTarget != Target)
+		{
+			Target = NewTarget;
+			Rate = std::fabs(NewTarget - Value) / Seconds;
+		}
+	}
+
+	void MusicDirector::Glide::Step(float Dt)
+	{
+		const float Move = Rate * Dt;
+		if (std::fabs(Target - Value) <= Move + 0.00001f)
+		{
+			Value = Target;
+		}
+		else
+		{
+			Value += Value < Target ? Move : -Move;
+		}
+	}
+
+	void MusicDirector::EndHush(float LoopSeconds)
+	{
+		bHushed = false;
+		CloseChecks = 0;
+		HushLoops.Aim(1.0f, LoopSeconds);
+		HushMusic.Aim(1.0f, 1.5f);
+	}
+
+	MusicOutput MusicDirector::Update(const MusicInput& In)
+	{
+		const float Dt = FeedbackClamp(FeedbackPositive(In.RealSeconds), 0.0f, 0.1f);
+		// A pause holds the crash and the hush where they are.
+		const float Passed = In.bPaused ? 0.0f : Dt;
+		const bool bDriving = In.Screen == MusicScreen::Driving;
+		const float Wanted = (bDriving ? 0.55f : 1.0f) * (In.bPaused ? 0.35f : 1.0f);
+		Clock += Dt;
+		if (!bStarted)
+		{
+			bStarted = true;
+			List = LastScreen = In.Screen;
+			Level.Value = Level.Target = Wanted;
+			Switch.Value = Switch.Target = 0.0f;
+		}
+
+		if (In.Screen != LastScreen)
+		{
+			if (bDriving)
+			{
+				HoldLeft = 0.0f;
+			}
+			else if (LastScreen == MusicScreen::Driving && (QuietLeft > 0.0f || Crash.Value < 1.0f))
+			{
+				HoldLeft = 1.0f;
+			}
+			LastScreen = In.Screen;
+		}
+
+		if (In.bHit)
+		{
+			CloseChecks = 0;
+			// The first touch of the crash that was hushed for may be a light one.
+			const bool bCrash = bHushed || In.HitStrength >= 0.25f;
+			if (bHushed)
+			{
+				EndHush(0.05f);
+			}
+			if (bCrash)
+			{
+				QuietLeft = 4.0f;
+				Crash.Aim(0.0f, 0.05f);
+				// The cars go on closing while they crush, which is no new impact.
+				HushBlockLeft = HushBlockLeft > 0.5f ? HushBlockLeft : 0.5f;
+			}
+		}
+		else
+		{
+			QuietLeft = FeedbackPositive(QuietLeft - Passed);
+			if (QuietLeft <= 0.0f)
+			{
+				Crash.Aim(1.0f, 4.0f);
+			}
+		}
+
+		HushBlockLeft = FeedbackPositive(HushBlockLeft - Passed);
+		if (bHushed)
+		{
+			HushAge += Passed;
+			if (!bDriving)
+			{
+				EndHush(0.3f);
+			}
+			else if (HushAge >= 1.2f)
+			{
+				EndHush(0.3f);
+				HushBlockLeft = 6.0f;
+			}
+		}
+		else if (!bDriving || In.bHit)
+		{
+			CloseChecks = 0;
+		}
+		else if (In.bNewCheck)
+		{
+			const bool bClose = In.SecondsToImpact >= 0.0f && In.SecondsToImpact <= 0.7f && In.ClosingMps >= HushClosingMps;
+			CloseChecks = bClose ? (CloseChecks < 2 ? CloseChecks + 1 : 2) : 0;
+			if (CloseChecks >= 2 && HushBlockLeft <= 0.0f)
+			{
+				bHushed = true;
+				HushAge = 0.0f;
+				HushMusic.Aim(0.0f, 0.15f);
+				HushLoops.Aim(0.3f, 0.15f);
+			}
+		}
+
+		if (HoldLeft > 0.0f)
+		{
+			HoldLeft = FeedbackPositive(HoldLeft - Dt);
+			if (HoldLeft <= 0.0f)
+			{
+				// The old track has faded out by now, so neither step is heard.
+				QuietLeft = 0.0f;
+				Crash = Glide();
+				HushMusic = Glide();
+			}
+		}
+
+		Level.Aim(Wanted, 0.8f);
+		Switch.Aim(List == In.Screen ? 1.0f : 0.0f, 0.6f);
+		Level.Step(Dt);
+		HushMusic.Step(Dt);
+		HushLoops.Step(Dt);
+		Crash.Step(Dt);
+		Switch.Step(Dt);
+
+		MusicOutput Out;
+		if (List != In.Screen && Switch.Value <= 0.0f && HoldLeft <= 0.0f)
+		{
+			LeftAt[static_cast<int>(List)] = Clock;
+			bLeft[static_cast<int>(List)] = true;
+			List = In.Screen;
+			const int Next = static_cast<int>(List);
+			Out.bResume = bLeft[Next] && Clock - LeftAt[Next] < 30.0;
+		}
+		Out.MusicGain = Level.Value * HushMusic.Value * Crash.Value * Switch.Value;
+		Out.LoopGain = HushLoops.Value;
+		Out.List = List;
+		return Out;
 	}
 }

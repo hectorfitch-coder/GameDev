@@ -9,6 +9,10 @@ class AVDSDestructibleVehicle;
 class AVDSSeveredLimb;
 class UBoxComponent;
 class UDecalComponent;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
+class UPhysicsAsset;
+class UStaticMesh;
 class UVDSCrashFXSubsystem;
 class UPhysicalMaterial;
 class UVDSDriverMeshComponent;
@@ -42,6 +46,9 @@ public:
 	/** Anything with a box collider that can strike a person. */
 	void RegisterMover(UBoxComponent* Box, AVDSDestructibleVehicle* VehicleOrNull);
 	void UnregisterMover(UBoxComponent* Box);
+	int32 GetMoverCount() const { return Movers.Num(); }
+	/** Null where the box has gone. OutVehicle is null for what is not a vehicle. */
+	UBoxComponent* GetMover(int32 Index, AVDSDestructibleVehicle*& OutVehicle) const;
 	void RegisterPerson(UVDSRagdollComponent* Person);
 	void UnregisterPerson(UVDSRagdollComponent* Person);
 	void ApplyShockwave(const FVector& Origin, float RadiusCm, float PeakSpeedCmPerSec);
@@ -70,6 +77,12 @@ public:
 	bool TryStartTwitch(UVDSRagdollComponent* Person);
 	/** The nearest person still standing, or null. */
 	UVDSRagdollComponent* FindStandingPerson(const FVector& Near) const;
+	/**
+	 * The first standing person a box of this size would meet going Travel, or null. OutAlong is the share of Travel
+	 * gone by then, and OutNormal points from the box to them.
+	 */
+	UVDSRagdollComponent* FindStandingPersonInPath(const FTransform& Box, const FVector& HalfCm, const FVector& Travel,
+		FVector& OutNormal, float& OutAlong) const;
 	int32 GetDecalCount() const { return Decals.Num(); }
 	void RegisterLimb(AVDSSeveredLimb* Limb);
 	/** Removes loose limbs, marks and the summary. People are respawned by the arena. */
@@ -77,6 +90,9 @@ public:
 
 	const FVDSInjurySummary& GetSummary() const { return Summary; }
 	UPhysicalMaterial* GetBodyPhysicalMaterial();
+	/** For the cut ends of limbs. Both are null until gore is first set to full. */
+	UStaticMesh* GetWoundMesh() const { return WoundMesh; }
+	UMaterialInterface* GetWoundMaterial() const;
 	/** vds.Gore, held to 0..2. */
 	static int32 GoreLevel();
 	static bool IsGoreEnabled() { return GoreLevel() > 0; }
@@ -104,6 +120,11 @@ private:
 	/** Wheels that roll through a pool leave a fading print. */
 	void UpdateTyrePrints(UVDSCrashFXSubsystem& FX, float Seconds);
 	void RemoveLimbs();
+	/** Makes the stains and loads what a cut needs, so that a hit makes no material and loads nothing. */
+	void PrepareGore(int32 Level);
+	int32 MaxStains() const;
+	/** Hides a stain and keeps it for the next one. */
+	void ReleaseStain(UDecalComponent* Decal);
 	void ClearGore();
 	void RebuildSummary();
 
@@ -141,8 +162,27 @@ private:
 	UPROPERTY()
 	TArray<TObjectPtr<AVDSSeveredLimb>> Limbs;
 
+	/** Shown, oldest first. */
 	UPROPERTY()
 	TArray<TObjectPtr<UDecalComponent>> Decals;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UDecalComponent>> SpareDecals;
+
+	/** Owns every stain, so that one outlives the car or person it was on. */
+	UPROPERTY()
+	TObjectPtr<AActor> StainActor;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> WoundMesh;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> WoundMaterial;
+
+	/** Held from the first person on, as a strike needs it at once. */
+	UPROPERTY()
+	TObjectPtr<UPhysicsAsset> MannequinPhysics;
+	bool bMannequinPhysicsSought = false;
 
 	UPROPERTY()
 	TObjectPtr<UPhysicalMaterial> BodyPhysicalMaterial;

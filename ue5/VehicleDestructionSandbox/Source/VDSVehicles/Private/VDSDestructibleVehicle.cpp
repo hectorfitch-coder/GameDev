@@ -10,6 +10,8 @@
 #include "VDSDebrisPiece.h"
 #include "VDSDeformationComponent.h"
 #include "VDSDriverHelper.h"
+#include "VDSMusicSubsystem.h"
+#include "VDSVolume.h"
 #include "Core/DeformationLattice.h"
 #include "Camera/CameraComponent.h"
 #include "Containers/ArrayView.h"
@@ -2102,7 +2104,7 @@ namespace
 				Volume *= *Ramp;
 			}
 			// A silent loop keeps running, so that it is in step when it comes back.
-			Comp->SetVolumeMultiplier(FMath::Max(Volume, 0.001f));
+			Comp->SetVolumeMultiplier(FMath::Max(Volume * VDSEffectsVolume(), 0.001f));
 			Comp->SetPitchMultiplier(Pitch);
 			if (bStarting)
 			{
@@ -2260,7 +2262,9 @@ void AVDSDestructibleVehicle::UpdateAudioLoops(float DeltaSeconds, float SpeedKm
 	const AWorldSettings* Settings = GetWorld() ? GetWorld()->GetWorldSettings() : nullptr;
 	const float Dilation = Settings ? Settings->GetEffectiveTimeDilation() : 1.0f;
 	LoopDipAge = FMath::Min(LoopDipAge + DeltaSeconds / FMath::Max(Dilation, 0.01f), 100.0f);
-	const float Dip = VDS::CrashDipGain(LoopDipAge);
+	// The music subsystem hushes them just before an impact.
+	const UVDSMusicSubsystem* Music = GetWorld() ? GetWorld()->GetSubsystem<UVDSMusicSubsystem>() : nullptr;
+	const float Dip = VDS::CrashDipGain(LoopDipAge) * (Music ? Music->GetLoopGain() : 1.0f);
 	const float RealSeconds = DeltaSeconds / FMath::Max(Dilation, 0.01f);
 	DriveVDSLoop(RoadAudioComp, bLive && SpeedKmh > 8.0f, 0.5f * SpeedNorm * Dip, FMath::Lerp(0.85f, 1.2f, SpeedNorm),
 		&LoopRamps[3], RealSeconds);
@@ -2948,9 +2952,9 @@ void AVDSDestructibleVehicle::UpdateScrapeSparks(float DeltaSeconds, UVDSCrashFX
 	{
 		ScrapeSparkAccum = 0.0f;
 		const int32 Count = VDS::ScrapeSparkCount(SpeedKmh);
-		// The rims on the ground share one throw between them, and each has at least 2.
+		// The rims on the ground share half a throw, as alloy hardly sparks: it is the steel behind it that does.
 		const int32 Rims = static_cast<int32>(FMath::CountBits(static_cast<uint32>(RimContactMask)));
-		const int32 PerRim = FMath::Max(2, Count / FMath::Max(1, Rims));
+		const int32 PerRim = FMath::Max(1, Count / (2 * FMath::Max(1, Rims)));
 		for (int32 i = 0; i < 4; ++i)
 		{
 			if (RimContactMask & (1 << i))
@@ -3204,7 +3208,7 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 			? !Prop->bIsBreakablePole && Prop->PropType == EVDSCrashPropType::ConcreteBlockade
 			: OtherComp && OtherComp->GetCollisionObjectType() == ECC_WorldStatic
 				&& !Cast<AVDSDestructibleVehicle>(OtherActor) && !Cast<AVDSDebrisPiece>(OtherActor);
-		PlayImpactEffects(Hit.ImpactPoint, Hit.ImpactNormal, DeltaVMps, bScenery);
+		PlayImpactEffects(Hit.ImpactPoint, Hit.ImpactNormal, DeltaVMps, OtherActor ? OtherActor->GetVelocity() : FVector::ZeroVector, bScenery);
 		if (!bAIControlled && DeltaVMps > 15.0f)
 		{
 			OnHeavyImpact.Broadcast(DeltaVMps);
@@ -3214,7 +3218,8 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 	TryNitroRam(OtherActor, Hit.ImpactPoint, NormalImpulse);
 }
 
-void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps, bool bScenery)
+void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVector& Normal, float DeltaVMps,
+	const FVector& OtherVelocity, bool bScenery)
 {
 	UWorld* World = GetWorld();
 	// A crushing contact reports a hit every physics step: only new blows make a show.
@@ -3228,10 +3233,10 @@ void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVec
 		if (DeltaVMps > 2.2f)
 		{
 			const FVector Velocity = ChassisBox->GetPhysicsLinearVelocity();
-			// Scraping along a surface throws far more sparks than meeting it head on.
-			const float AlongMps = static_cast<float>(FVector::VectorPlaneProject(Velocity, Normal.GetSafeNormal()).Size()) * 0.01f;
-			const int32 SparkCount = FMath::Clamp(static_cast<int32>(DeltaVMps * 2.0f + AlongMps * 0.8f), 8, 48);
-			FX->SpawnSparkBurst(Point, Normal, Velocity, SparkCount, 1.0f + FMath::Min(AlongMps / 50.0f, 0.5f));
+			// How the two rub: cars side by side at the same speed hardly do.
+			const FVector Slide = Velocity - OtherVelocity;
+			const float AlongMps = static_cast<float>(FVector::VectorPlaneProject(Slide, Normal.GetSafeNormal()).Size()) * 0.01f;
+			FX->SpawnSparkBurst(Point, Normal, Slide, VDS::ImpactSparkCount(DeltaVMps, AlongMps), 1.0f);
 
 			const int32 Puffs = FMath::Clamp(2 + static_cast<int32>((DeltaVMps - 2.2f) / 3.0f), 2, 6);
 			for (int32 i = 0; i < Puffs; ++i)
@@ -3280,6 +3285,10 @@ void AVDSDestructibleVehicle::PlayImpactEffects(const FVector& Point, const FVec
 		{
 			LoopDipAge = 0.0f;
 		}
+		if (UVDSMusicSubsystem* Music = World->GetSubsystem<UVDSMusicSubsystem>())
+		{
+			Music->ReportPlayerHit(DeltaVMps);
+		}
 		if (DeltaVMps > 2.2f)
 		{
 			AddCameraShake(DeltaVMps);
@@ -3293,7 +3302,7 @@ void AVDSDestructibleVehicle::HandleSoftContact(AActor* OtherActor, const FVecto
 	const float ImpulseNs = static_cast<float>(Impulse.Size() * 0.01);
 	if (ImpulseNs > FMath::Max(1300.0f, ChassisMassKg * 0.45f))
 	{
-		PlayImpactEffects(Point, -Push, ImpulseNs / FMath::Max(ChassisMassKg, 400.0f));
+		PlayImpactEffects(Point, -Push, ImpulseNs / FMath::Max(ChassisMassKg, 400.0f), OtherActor ? OtherActor->GetVelocity() : FVector::ZeroVector);
 	}
 	TryNitroRam(OtherActor, Point, Impulse);
 }

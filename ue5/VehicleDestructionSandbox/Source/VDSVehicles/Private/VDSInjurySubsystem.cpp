@@ -7,12 +7,15 @@
 #include "VDSSeveredLimb.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/Actor.h"
 #include "HAL/IConsoleManager.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 
 static TAutoConsoleVariable<int32> CVarVDSGore(
 	TEXT("vds.Gore"), 1,
@@ -22,6 +25,21 @@ namespace
 {
 	constexpr float PersonRadiusCm = 25.0f;
 	constexpr float PersonHalfHeightCm = 90.0f;
+
+	/** The box grown by a person's shape along each of its own axes. */
+	VDS::Vec3 GrownByPerson(const FTransform& Box, const FVector& HalfCm, float Radius, float HalfHeight)
+	{
+		VDS::Vec3 Half;
+		float* HalfAxis[3] = { &Half.x, &Half.y, &Half.z };
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			FVector Dir = FVector::ZeroVector;
+			Dir[Axis] = 1.0;
+			const float Up = FMath::Abs(static_cast<float>(Box.TransformVectorNoScale(Dir).Z));
+			*HalfAxis[Axis] = static_cast<float>(HalfCm[Axis]) + Radius * FMath::Sqrt(FMath::Max(0.0f, 1.0f - Up * Up)) + HalfHeight * Up;
+		}
+		return Half;
+	}
 	constexpr float LyingRadiusCm = 60.0f;
 	constexpr float LyingHalfHeightCm = 25.0f;
 	constexpr float MinMoverSpeedCm = 150.0f;
@@ -114,6 +132,12 @@ void UVDSInjurySubsystem::UnregisterMover(UBoxComponent* Box)
 	Movers.RemoveAllSwap([Box](const FMover& M) { return M.Box.Get() == Box || !M.Box.IsValid(); }, EAllowShrinking::No);
 }
 
+UBoxComponent* UVDSInjurySubsystem::GetMover(int32 Index, AVDSDestructibleVehicle*& OutVehicle) const
+{
+	OutVehicle = Movers[Index].Vehicle.Get();
+	return Movers[Index].Box.Get();
+}
+
 void UVDSInjurySubsystem::RegisterPerson(UVDSRagdollComponent* Person)
 {
 	if (ActiveOrder.Max() == 0)
@@ -122,6 +146,12 @@ void UVDSInjurySubsystem::RegisterPerson(UVDSRagdollComponent* Person)
 		People.Reserve(64);
 	}
 	People.AddUnique(Person);
+	if (!bMannequinPhysicsSought)
+	{
+		bMannequinPhysicsSought = true;
+		MannequinPhysics = LoadObject<UPhysicsAsset>(nullptr,
+			TEXT("/Game/AnimStarterPack/UE4_Mannequin/Mesh/SK_Mannequin_PhysicsAsset.SK_Mannequin_PhysicsAsset"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
 }
 
 void UVDSInjurySubsystem::UnregisterPerson(UVDSRagdollComponent* Person)
@@ -200,23 +230,96 @@ UDecalComponent* UVDSInjurySubsystem::AddStain(USceneComponent* Parent, FName Bo
 	{
 		return nullptr;
 	}
-	Decals.RemoveAll([](const TObjectPtr<UDecalComponent>& D) { return !IsValid(D); });
-	const int32 Max = FMath::Max(12, FMath::RoundToInt32((CanSever() ? MaxDecalsFull : MaxDecalsLow) * UVDSCrashFXSubsystem::EffectsScale()));
-	while (Decals.Num() >= Max)
+	const int32 Max = MaxStains();
+	while (Decals.Num() > 0 && (Decals.Num() >= Max || SpareDecals.Num() == 0))
 	{
-		Decals[0]->DestroyComponent();
+		UDecalComponent* Oldest = Decals[0];
 		Decals.RemoveAt(0);
+		ReleaseStain(Oldest);
 	}
-	UDecalComponent* Decal = UGameplayStatics::SpawnDecalAttached(
-		Material, FVector(DepthCm, HalfCm, HalfCm), Parent, Bone, Location, Rotation, EAttachLocation::KeepWorldPosition);
-	if (Decal)
+	if (SpareDecals.Num() == 0)
 	{
-		Decal->SetFadeScreenSize(0.004f);
-		// The material reads the cell of the sheet from red and green, and its strength from alpha.
-		Decal->SetDecalColor(FLinearColor((Cell % 4) * 0.25f, (Cell / 4) * 0.25f, 0.0f, 1.0f));
-		Decals.Add(Decal);
+		return nullptr; // blood was turned on this very frame
 	}
+	UDecalComponent* Decal = SpareDecals.Pop(EAllowShrinking::No);
+	Decal->DecalSize = FVector(DepthCm, HalfCm, HalfCm);
+	Decal->SetWorldLocationAndRotation(Location, Rotation);
+	Decal->SetWorldScale3D(FVector::OneVector);
+	Decal->AttachToComponent(Parent, FAttachmentTransformRules::KeepWorldTransform, Bone);
+	// The material reads the cell of the sheet from red and green, and its strength from alpha.
+	Decal->SetDecalColor(FLinearColor((Cell % 4) * 0.25f, (Cell / 4) * 0.25f, 0.0f, 1.0f));
+	Decal->SetVisibility(true);
+	Decal->MarkRenderStateDirty(); // for the size
+	Decals.Add(Decal);
 	return Decal;
+}
+
+UMaterialInterface* UVDSInjurySubsystem::GetWoundMaterial() const
+{
+	return WoundMaterial;
+}
+
+int32 UVDSInjurySubsystem::MaxStains() const
+{
+	return FMath::Max(12, FMath::RoundToInt32((CanSever() ? MaxDecalsFull : MaxDecalsLow) * UVDSCrashFXSubsystem::EffectsScale()));
+}
+
+void UVDSInjurySubsystem::ReleaseStain(UDecalComponent* Decal)
+{
+	if (IsValid(Decal))
+	{
+		Decal->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+		Decal->SetVisibility(false);
+		SpareDecals.Add(Decal);
+	}
+}
+
+void UVDSInjurySubsystem::PrepareGore(int32 Level)
+{
+	// A stain whose car or person has gone would hang in the air.
+	for (int32 i = Decals.Num() - 1; i >= 0; --i)
+	{
+		UDecalComponent* Decal = Decals[i];
+		if (!IsValid(Decal) || !IsValid(Decal->GetAttachParent()))
+		{
+			Decals.RemoveAt(i, EAllowShrinking::No);
+			ReleaseStain(Decal);
+		}
+	}
+
+	const UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>();
+	UMaterialInterface* Material = FX ? FX->GetLoadedBloodStainMaterial() : nullptr;
+	const int32 Wanted = MaxStains();
+	if (Material && Decals.Num() + SpareDecals.Num() < Wanted)
+	{
+		if (!IsValid(StainActor))
+		{
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			StainActor = GetWorld()->SpawnActor<AActor>(Params);
+		}
+		SpareDecals.Reserve(Wanted);
+		Decals.Reserve(Wanted);
+		while (StainActor && Decals.Num() + SpareDecals.Num() < Wanted)
+		{
+			UDecalComponent* Decal = NewObject<UDecalComponent>(StainActor);
+			Decal->SetDecalMaterial(Material);
+			Decal->SetFadeScreenSize(0.004f);
+			Decal->SetVisibility(false);
+			Decal->RegisterComponent();
+			SpareDecals.Add(Decal);
+		}
+	}
+
+	if (Level >= 2 && !WoundMesh)
+	{
+		WoundMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+		if (UMaterialInterface* Skin = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VDS_SkinTone.M_VDS_SkinTone")))
+		{
+			WoundMaterial = UMaterialInstanceDynamic::Create(Skin, this);
+			WoundMaterial->SetVectorParameterValue(TEXT("SkinColor"), FLinearColor(0.11f, 0.004f, 0.004f));
+		}
+	}
 }
 
 void UVDSInjurySubsystem::BloodFromStrike(AVDSDestructibleVehicle* Vehicle, const FVector& Point, const FVector& Normal,
@@ -311,6 +414,34 @@ UVDSRagdollComponent* UVDSInjurySubsystem::FindStandingPerson(const FVector& Nea
 				BestSq = DistSq;
 				Best = P.Get();
 			}
+		}
+	}
+	return Best;
+}
+
+UVDSRagdollComponent* UVDSInjurySubsystem::FindStandingPersonInPath(const FTransform& Box, const FVector& HalfCm,
+	const FVector& Travel, FVector& OutNormal, float& OutAlong) const
+{
+	const VDS::Vec3 Half = GrownByPerson(Box, HalfCm, PersonRadiusCm, PersonHalfHeightCm);
+	// As the box sees it, the person comes towards it.
+	const FVector Towards = -Box.InverseTransformVectorNoScale(Travel);
+	const VDS::Vec3 Delta(static_cast<float>(Towards.X), static_cast<float>(Towards.Y), static_cast<float>(Towards.Z));
+	UVDSRagdollComponent* Best = nullptr;
+	for (const TWeakObjectPtr<UVDSRagdollComponent>& P : People)
+	{
+		if (!P.IsValid() || !P->IsStanding() || !P->CanBeStruck())
+		{
+			continue;
+		}
+		const FVector Local = Box.InverseTransformPositionNoScale(P->GetCentre());
+		float T = 0.0f;
+		VDS::Vec3 N;
+		if (VDS::SweptBoxHit(VDS::Vec3(static_cast<float>(Local.X), static_cast<float>(Local.Y), static_cast<float>(Local.Z)),
+			Delta, Half, T, N) && (!Best || T < OutAlong))
+		{
+			Best = P.Get();
+			OutAlong = T;
+			OutNormal = Box.TransformVectorNoScale(FVector(N.x, N.y, N.z));
 		}
 	}
 	return Best;
@@ -460,10 +591,7 @@ void UVDSInjurySubsystem::ClearGore()
 	}
 	for (UDecalComponent* Decal : Decals)
 	{
-		if (IsValid(Decal))
-		{
-			Decal->DestroyComponent();
-		}
+		ReleaseStain(Decal);
 	}
 	Decals.Reset();
 	if (UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>())
@@ -482,7 +610,7 @@ void UVDSInjurySubsystem::ForgetDriver(UVDSDriverMeshComponent* Driver)
 	// A reset car is the same actor, so the blood on it and on its driver goes too.
 	if (const AActor* Car = Driver ? Driver->GetOwner() : nullptr)
 	{
-		Decals.RemoveAll([Car](const TObjectPtr<UDecalComponent>& D)
+		Decals.RemoveAll([this, Car](const TObjectPtr<UDecalComponent>& D)
 		{
 			if (!IsValid(D))
 			{
@@ -493,7 +621,7 @@ void UVDSInjurySubsystem::ForgetDriver(UVDSDriverMeshComponent* Driver)
 			{
 				return false;
 			}
-			D->DestroyComponent();
+			ReleaseStain(D);
 			return true;
 		});
 		for (FTyreTrail& Trail : TyreTrails)
@@ -583,6 +711,7 @@ void UVDSInjurySubsystem::Tick(float DeltaTime)
 	{
 		// Here and not when the level starts, as the player's own setting is applied after that.
 		FX->EnsureBloodLoaded();
+		PrepareGore(Level);
 		if (Level >= 2)
 		{
 			for (AVDSSeveredLimb* Limb : Limbs)
@@ -654,18 +783,9 @@ void UVDSInjurySubsystem::DetectStrikes(float DeltaTime)
 				continue;
 			}
 
-			// The box grown by the person's shape along each of its own axes.
 			const float Radius = Person->IsStanding() ? PersonRadiusCm : LyingRadiusCm;
 			const float HalfHeight = Person->IsStanding() ? PersonHalfHeightCm : LyingHalfHeightCm;
-			VDS::Vec3 Half;
-			float* HalfAxis[3] = { &Half.x, &Half.y, &Half.z };
-			for (int32 Axis = 0; Axis < 3; ++Axis)
-			{
-				FVector Dir = FVector::ZeroVector;
-				Dir[Axis] = 1.0;
-				const float Up = FMath::Abs(static_cast<float>(BoxXform.TransformVectorNoScale(Dir).Z));
-				*HalfAxis[Axis] = static_cast<float>(Extent[Axis]) + Radius * FMath::Sqrt(FMath::Max(0.0f, 1.0f - Up * Up)) + HalfHeight * Up;
-			}
+			const VDS::Vec3 Half = GrownByPerson(BoxXform, Extent, Radius, HalfHeight);
 
 			// Sweep from where the person was relative to the box to where they will be, so nothing tunnels.
 			const FVector Local = BoxXform.InverseTransformPositionNoScale(PersonPos);
