@@ -88,6 +88,8 @@ private:
 	void UpdateTwitch(float DeltaTime);
 	/** Freezes someone at rest, so that a new blow meets them as it does with gore off. */
 	void EndRest();
+	/** Notes the car that a body off the ground lies on or against, so that it falls if that car moves away. */
+	void FindHolder();
 	UVDSInjurySubsystem* GetInjurySubsystem() const;
 
 	UPROPERTY()
@@ -163,6 +165,12 @@ private:
 	/** Pools under this body: another if it is moved on, up to MaxPools. */
 	static constexpr int32 MaxPools = 3;
 	int32 PoolCount = 0;
+	/** What holds a frozen body up, where that was when the body froze, and for how long it has been frozen. */
+	TWeakObjectPtr<const AVDSDestructibleVehicle> Holder;
+	FVector HolderPos = FVector::ZeroVector;
+	float FrozenSeconds = 0.0f;
+	bool bHeld = false;
+	int32 AirWakes = 0;
 	FVector LastPoolPos = FVector::ZeroVector;
 	float SlowSeconds = 0.0f;
 	float ActiveSeconds = 0.0f;

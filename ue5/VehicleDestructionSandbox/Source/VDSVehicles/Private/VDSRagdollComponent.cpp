@@ -9,6 +9,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/ConstraintInstance.h"
 #include "PhysicsEngine/PhysicsAsset.h"
@@ -316,6 +317,46 @@ void UVDSRagdollComponent::Freeze()
 	Body->SetAllBodiesSimulatePhysics(false);
 	Body->SetSimulatePhysics(false);
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FindHolder();
+}
+
+void UVDSRagdollComponent::FindHolder()
+{
+	FrozenSeconds = 0.0f;
+	bHeld = false;
+	Holder.Reset();
+	const FVector Pelvis = GetCentre();
+	const UVDSCrashFXSubsystem* FX = GetWorld()->GetSubsystem<UVDSCrashFXSubsystem>();
+	FHitResult Ground;
+	if (!FX || FX->TraceBlood(Pelvis + FVector(0.0, 0.0, 10.0), Pelvis - FVector(0.0, 0.0, 45.0), Ground))
+	{
+		return;
+	}
+	double Nearest = FMath::Square(60.0);
+	for (TActorIterator<AVDSDestructibleVehicle> It(GetWorld()); It; ++It)
+	{
+		const UBoxComponent* Box = It->ChassisBox;
+		if (!Box)
+		{
+			continue;
+		}
+		// The box ends below the roof, and a van's well below it.
+		const FVector Local = Box->GetComponentTransform().InverseTransformPositionNoScale(Pelvis).GetAbs() - Box->GetScaledBoxExtent();
+		const double DistSq = FVector(FMath::Max(Local.X, 0.0), FMath::Max(Local.Y, 0.0), FMath::Max(Local.Z - 150.0, 0.0)).SizeSquared();
+		if (DistSq < Nearest)
+		{
+			Nearest = DistSq;
+			Holder = *It;
+			HolderPos = Box->GetComponentLocation();
+			bHeld = true;
+		}
+	}
+	// Frozen in the air because others had to move: it goes on falling. Twice at most, as it may lie on a loose thing.
+	if (!bHeld && AirWakes < 2)
+	{
+		++AirWakes;
+		bHeld = true;
+	}
 }
 
 void UVDSRagdollComponent::EndRest()
@@ -953,6 +994,18 @@ void UVDSRagdollComponent::Update(float DeltaTime)
 	if (StumpCount > 0)
 	{
 		PulseStumps(DeltaTime);
+	}
+	if (State == EState::Frozen && bHeld)
+	{
+		// Not at once, or more people than may move at a time would take turns every frame.
+		FrozenSeconds += DeltaTime;
+		const AVDSDestructibleVehicle* Car = Holder.Get();
+		if (FrozenSeconds >= 0.5f
+			&& (!Car || !Car->ChassisBox || FVector::DistSquared(Car->ChassisBox->GetComponentLocation(), HolderPos) > FMath::Square(20.0)))
+		{
+			bHeld = false;
+			ActivateRagdoll();
+		}
 	}
 	if (State != EState::Active)
 	{

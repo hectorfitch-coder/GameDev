@@ -653,6 +653,13 @@ def build_wet_patch(mat, smoke_texture):
 BLOOD_THIN = (0.215, 0.001, 0.0017)
 BLOOD_THICK = (0.09, 0.0005, 0.0005)
 BLOOD_SPECULAR = 0.28  # that index: ((1.35 - 1) / (1.35 + 1)) ** 2 / 0.08
+# On the road it is seen at a shallow angle, where it would mirror a dusk sky and look purple. Unreal takes the mirroring
+# at such angles down with a specular below 0.25.
+BLOOD_MARK_SPECULAR = 0.1
+# A decal is stretched into bars over what turns away from it. Between these cosines it fades out: gone at 70 degrees,
+# whole at 50.
+STAIN_GONE = 0.34
+STAIN_WHOLE = 0.64
 
 
 def blood_look(mat, texture, coords, strength, strength_out):
@@ -675,6 +682,28 @@ def blood_look(mat, texture, coords, strength, strength_out):
     output(multiply(mat, faded, constant(mat, 0.95, 60, 180), 180, 100), OUT, unreal.MaterialProperty.MP_OPACITY)
 
 
+def facing_decal(mat):
+    """1 where the surface faces the decal, 0 where the decal would be stretched over it. The surface's direction
+    comes from how its position changes between pixels, because a decal cannot read the normal underneath."""
+    where = node(mat, unreal.MaterialExpressionWorldPosition, -1700, 500,
+                 world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE)
+    steps = [node(mat, kind, -1550, 460 + i * 80)
+             for i, kind in enumerate((unreal.MaterialExpressionDDX, unreal.MaterialExpressionDDY))]
+    for step in steps:
+        link(where, ("", "XYZ"), step, ("", "Value"))
+    across = binary(mat, unreal.MaterialExpressionCrossProduct, steps[0], steps[1], -1400, 500)
+    normal = node(mat, unreal.MaterialExpressionNormalize, -1250, 500)
+    link(across, OUT, normal, ("", "VectorInput"))
+    # For a decal this is the way it is thrown.
+    thrown = node(mat, unreal.MaterialExpressionObjectOrientation, -1250, 600)
+    cosine = node(mat, unreal.MaterialExpressionAbs, -950, 540)
+    link(binary(mat, unreal.MaterialExpressionDotProduct, normal, thrown, -1100, 540), OUT, cosine, ("", "Input"))
+    share = binary(mat, unreal.MaterialExpressionDivide,
+                   binary(mat, unreal.MaterialExpressionSubtract, cosine, constant(mat, STAIN_GONE, -950, 640), -800, 540),
+                   constant(mat, STAIN_WHOLE - STAIN_GONE, -800, 640), -680, 540)
+    return smooth(mat, share, -560, 540)
+
+
 def build_blood_mark(mat, sheet):
     """Blood on the road: wet, its shape from the cell of the blood sheet that the C++ puts in UV0, its strength
     from vertex alpha."""
@@ -683,7 +712,7 @@ def build_blood_mark(mat, sheet):
              unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     # Smoother than this, it mirrors so much blue sky that it looks purple.
     output(constant(mat, 0.3, -400, -180), OUT, unreal.MaterialProperty.MP_ROUGHNESS)
-    output(constant(mat, BLOOD_SPECULAR, -400, -120), OUT, unreal.MaterialProperty.MP_SPECULAR)
+    output(constant(mat, BLOOD_MARK_SPECULAR, -400, -120), OUT, unreal.MaterialProperty.MP_SPECULAR)
     vc = node(mat, unreal.MaterialExpressionVertexColor, -300, 200)
     blood_look(mat, sheet, uv(mat, 0, -1100, 0), vc, ALPHA)
 
@@ -699,9 +728,10 @@ def build_blood_stain(mat, sheet):
     picked = node(mat, unreal.MaterialExpressionDecalColor, -1300, 200)
     corner = node(mat, unreal.MaterialExpressionComponentMask, -1150, 200, r=True, g=True, b=False, a=False)
     link(picked, OUT, corner, ("", "Input"))
+    strength = multiply(mat, facing_decal(mat), picked, -200, 300, b_out=DECAL_ALPHA)
     within = multiply(mat, uv(mat, 0, -1300, 0), constant(mat, 0.25, -1300, 80), -1150, 0)
     coords = binary(mat, unreal.MaterialExpressionAdd, within, corner, -1040, 100)
-    blood_look(mat, sheet, coords, picked, DECAL_ALPHA)
+    blood_look(mat, sheet, coords, strength, OUT)
 
 
 def build_material(mat_name, builder, *args):

@@ -1,6 +1,7 @@
 """Runs import_crash_fx.py against a fake `unreal` module that records calls. Plain asserts."""
 
 import json
+import math
 import os
 import runpy
 import sys
@@ -164,6 +165,22 @@ def value(links, node, pin, inputs):
         return (props["r"],)
     if kind == "Constant3Vector":
         return tuple(props["constant"][:3])
+    if kind in ("WorldPosition", "ObjectOrientation"):
+        return inputs[kind]
+    if kind in ("DDX", "DDY"):
+        # The surface is flat here, so its steps between pixels are given.
+        assert of("", "Value") == inputs["WorldPosition"]
+        return inputs[kind]
+    if kind == "CrossProduct":
+        a, b = of("A"), of("B")
+        return tuple(a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3] for i in range(3))
+    if kind == "DotProduct":
+        return (sum(a * b for a, b in zip(of("A"), of("B"))),)
+    if kind == "Normalize":
+        vector = of("", "VectorInput")
+        return tuple(v / math.sqrt(sum(c * c for c in vector)) for v in vector)
+    if kind == "Abs":
+        return each(abs, of("", "Input"))
     if kind == "TextureCoordinate":
         return inputs["uv"][props["coordinate_index"]]
     if kind in ("TextureSample", "VertexColor", "DecalColor"):
@@ -253,16 +270,30 @@ def check_looks(links, materials):
 def check_blood(links, mark, stain):
     """The blood materials: colour and opacity by thickness, and the cell that a decal's colour picks."""
     thin, thick = (0.215, 0.001, 0.0017), (0.09, 0.0005, 0.0005)
-    assert result(links, mark, "MP_ROUGHNESS", {}) == (0.3,) and result(links, mark, "MP_SPECULAR", {}) == (0.28,)
-    assert result(links, stain, "MP_ROUGHNESS", {}) == (0.3,)
+    assert result(links, mark, "MP_ROUGHNESS", {}) == (0.3,) and result(links, mark, "MP_SPECULAR", {}) == (0.1,)
+    assert result(links, stain, "MP_ROUGHNESS", {}) == (0.3,) and result(links, stain, "MP_SPECULAR", {}) == (0.28,)
+    # A wall that faces the decal, its steps between pixels of any length.
+    facing = dict(WorldPosition=(900.0, 50.0, -120.0), DDX=(0.0, 0.3, 0.0), DDY=(0.0, 0.1, -0.7))
     for t in (0.0, 0.08, 0.2, 0.5, 0.75, 1.0):
         inputs = dict(sheet=(t, t, t, t), vertex=(1.0, 1.0, 1.0, 0.8), decal=(0.5, 0.75, 0.0, 0.8),
-                      uv={0: (0.25, 0.5)})
+                      uv={0: (0.25, 0.5)}, ObjectOrientation=(1.0, 0.0, 0.0), **facing)
         colour = tuple(a + (b - a) * t for a, b in zip(thin, thick))
         opacity = (smoothstep((t - 0.08) / 0.42) * 0.8 * 0.95,)
         for material in (mark, stain):
             assert close(result(links, material, "MP_BASE_COLOR", inputs), colour), (material, t)
             assert close(result(links, material, "MP_OPACITY", inputs), opacity), (material, t)
+    # Turned away from the wall by this many degrees, or thrown from behind it.
+    for degrees in (0, 30, 49, 55, 60, 65, 71, 90, 110, 180):
+        cosine = math.cos(math.radians(degrees))
+        thrown = (cosine, 0.0, math.sin(math.radians(degrees)))
+        inputs = dict(sheet=(1.0, 1.0, 1.0, 1.0), decal=(0.0, 0.0, 0.0, 0.8), uv={0: (0.5, 0.5)},
+                      ObjectOrientation=thrown, **facing)
+        found = result(links, stain, "MP_OPACITY", inputs)
+        assert close(found, (0.8 * 0.95 * smoothstep((abs(cosine) - 0.34) / 0.3),)), (degrees, found)
+        if degrees in (0, 30, 49, 180):
+            assert close(found, (0.76,)), degrees
+        if degrees in (71, 90):
+            assert close(found, (0.0,)), degrees
     for material, wanted in ((mark, (0.25, 0.5)), (stain, (0.5625, 0.875))):
         (source, out), = [(s, o) for s, o, target, p in links
                           if target is not None and target.path == material and target.kind == "TextureSample"]
@@ -418,7 +449,8 @@ def main():
         # Every single connection is checked: refuse each in turn, under all its spellings.
         def key(source, target, pin):
             return (source.path, source.kind, target.kind if target else None,
-                    {"UVs": "uv", "Coordinates": "uv", "Opacity": "op", "InOpacity": "op", "": "in", "Input": "in"}.get(pin, pin))
+                    {"UVs": "uv", "Coordinates": "uv", "Opacity": "op", "InOpacity": "op", "": "in", "Input": "in",
+                     "Value": "in", "VectorInput": "in"}.get(pin, pin))
 
         wanted = sorted({key(a, t, p) for a, _, t, p in good.links}, key=str)
         for k in wanted:
