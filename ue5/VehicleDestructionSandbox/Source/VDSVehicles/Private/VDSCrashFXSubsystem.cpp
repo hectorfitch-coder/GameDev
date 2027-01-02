@@ -809,7 +809,8 @@ namespace
 
 	/**
 	 * VDS.GoreTest [quit]: (1) the sixteen shapes of the blood sheet on the road, (2) a burst at each gore level,
-	 * (3) and (4) the player's car into a standing person at 14 and then 27 m/s, (5) two stains thrown forwards on the
+	 * (3) and (4) the player's car into a standing person at 14 and then 27 m/s, and at the end of each the pool
+	 * nearest to them from above, with the car taken away, (5) two stains thrown forwards on the
 	 * car's right side. Pictures and frame times of each. (6) is what blood costs: one still view of the parked car and
 	 * the road, with gore off and then full of blood, four times in turn. For that, start from the Junction T-Bone: in
 	 * other layouts the car is parked among traffic, which may hit it.
@@ -838,6 +839,8 @@ namespace
 		bool bReady = false;
 		bool bFullBurst = false;
 		bool bStained = false;
+		/** In steps 3 and 4, how many times the camera has been pointed at the body or its pool. */
+		int32 Looks = 0;
 		/** Where the player's car was before the test drove it. */
 		FTransform CarStart = FTransform::Identity;
 		bool bHaveStart = false;
@@ -953,6 +956,32 @@ namespace
 				bGround ? Hit.ImpactPoint.Z : 0.0, *GetNameSafe(Hit.GetComponent()), Pools.Num(), Pools.Num() > 0 ? *Pools.Last().ToString() : TEXT("nowhere"));
 		}
 
+		/** From above at the pool nearest to the body. The car may be over it, so that goes first. */
+		void LookAtPool(UWorld* Current)
+		{
+			APlayerController* PC = Current->GetFirstPlayerController();
+			const FVector Body = BodyAt();
+			TArray<FVector4> Pools;
+			Current->GetSubsystem<UVDSCrashFXSubsystem>()->GetBloodPools(Pools);
+			if (Pools.Num() == 0 || Body.IsZero() || !PC || !View.Camera.IsValid())
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[VDSGoreTest] Step %d: no pool to look at."), Step);
+				return;
+			}
+			FVector4 Nearest = Pools[0];
+			for (const FVector4& Pool : Pools)
+			{
+				if (FVector::DistSquared(FVector(Pool), Body) < FVector::DistSquared(FVector(Nearest), Body)) Nearest = Pool;
+			}
+			Park(Current);
+			const FVector At(Nearest);
+			const FVector Eye = At + FVector(-150.0, 0.0, 320.0);
+			View.Camera->SetActorLocationAndRotation(Eye, (At - Eye).Rotation());
+			PC->SetViewTarget(View.Camera.Get());
+			UE_LOG(LogTemp, Display, TEXT("[VDSGoreTest] Step %d: picture 5 is the pool at %s, %.0f cm in radius, %.0f cm from the body, which was at %s"), Step,
+				*At.ToString(), Nearest.W, FVector::Dist(At, Body), *Body.ToString());
+		}
+
 		/** Back where it began, and still. */
 		void Park(UWorld* Current)
 		{
@@ -1064,6 +1093,7 @@ namespace
 			HitAt = 0.0;
 			bFullBurst = false;
 			bStained = false;
+			Looks = 0;
 			if (Step == 1)
 			{
 				SetGore(2);
@@ -1224,15 +1254,25 @@ namespace
 				{
 					HitAt = Now;
 				}
-				// The pool has had time to spread by the last.
-				static constexpr double Times[] = { 0.1, 0.5, 4.0, 8.0 };
-				if (HitAt > 0.0 && !bStained && Now - HitAt >= 3.0)
+				// The pool has had time to spread by the fourth. The body may have moved on since the first look.
+				static constexpr double Times[] = { 0.1, 0.5, 4.0, 8.0, 9.5 };
+				static constexpr double LookTimes[] = { 3.0, 7.0, 8.5 };
+				if (HitAt > 0.0 && Looks < 3 && Now - HitAt >= LookTimes[Looks])
 				{
-					bStained = true;
-					LookAtBody(Current);
+					++Looks;
+					if (Looks < 3)
+					{
+						LookAtBody(Current);
+					}
+					else
+					{
+						// Before the car is moved, which is no part of what blood costs.
+						LogStep(Current, FX, Now - CountFrom);
+						LookAtPool(Current);
+					}
 				}
-				if (HitAt > 0.0 && Pictures < 4 && Now - HitAt >= Times[Pictures]) Picture();
-				bDone = HitAt > 0.0 ? Now - HitAt >= 8.5 : Elapsed >= 6.0;
+				if (HitAt > 0.0 && Pictures < 5 && Now - HitAt >= Times[Pictures]) Picture();
+				bDone = HitAt > 0.0 ? Now - HitAt >= 10.0 : Elapsed >= 6.0;
 				if (bDone && HitAt <= 0.0)
 				{
 					UE_LOG(LogTemp, Warning, TEXT("[VDSGoreTest] Step %d: the car struck nobody."), Step);
@@ -1242,7 +1282,7 @@ namespace
 			{
 				return true;
 			}
-			LogStep(Current, FX, Now - CountFrom);
+			if (Looks < 3) LogStep(Current, FX, Now - CountFrom);
 			if (Step < LastStep)
 			{
 				++Step;
