@@ -3695,6 +3695,78 @@ namespace
 		bPastBoth &= VDS::PlanTrafficFeed({ FarDrums, Lorry }, 8000.0f, 0.0f, 19.4f, 1, 0, 8000.0f).Index == 1;
 		Check(bPastBoth, "Fed traffic keeps clear of a lorry lying across the road and of props");
 
+		// A fresh car, with the traffic far past the junction: it is put back where the layout starts with it.
+		for (const int Layout : { VDS::Layouts::TBone, VDS::Layouts::SlipRoad })
+		{
+			const float MeetX = Layout == VDS::Layouts::TBone ? VDS::Road::SideRoadCentreX : VDS::Road::MergeX;
+			const float Mps = 70.0f / 3.6f;
+			std::vector<VDS::FeedSpot> Spots;
+			for (const VDS::LayoutVehicle& V : VDS::DesignLayout(Layout, 24, 70.0f, VDS::VehicleCategory::SUV).Vehicles)
+			{
+				if (!V.bPlayer) Spots.push_back({ V.X, V.Y });
+			}
+			bool bGood = true;
+			int Least = 99;
+			for (int Case = 0; Case < 300; ++Case)
+			{
+				// Wrecks anywhere, some at the junction, among up to 36 vehicles.
+				std::vector<VDS::FeedVehicle> Road;
+				const int Number = static_cast<int>(Between(5.0f, 36.9f));
+				const int Wrecks = Case == 0 ? 0 : static_cast<int>(Between(0.0f, static_cast<float>(Number)));
+				for (int i = 0; i < Number; ++i)
+				{
+					VDS::FeedVehicle V;
+					V.Y = i < Wrecks ? Between(-800.0f, 800.0f) : VDS::Road::LaneY[i % 4];
+					V.X = i < Wrecks ? MeetX + Between(Case % 2 == 0 ? 0.0f : -8000.0f, 60000.0f) : MeetX + Between(16000.0f, 60000.0f);
+					V.bCruising = i >= Wrecks;
+					V.SpeedMps = V.bCruising ? Mps : 0.0f;
+					V.bInView = V.X > MeetX - 3000.0f;
+					V.bFixed = i < Wrecks && i % 7 == 6;
+					Road.push_back(V);
+				}
+				std::vector<VDS::FeedVehicle> Sent;
+				for (int Frame = 0; Frame < 20; ++Frame)
+				{
+					const VDS::FeedStep S = VDS::PlanFreshTraffic(Road, Spots, MeetX, Mps, 36);
+					if (S.What == VDS::FeedStep::Kind::None) break;
+					if (S.What != VDS::FeedStep::Kind::Add)
+					{
+						const VDS::FeedVehicle& Old = Road[S.Index];
+						bGood &= !Old.bFixed && Old.bCruising == (S.What == VDS::FeedStep::Kind::Move);
+						Road.erase(Road.begin() + S.Index);
+					}
+					for (const VDS::FeedVehicle& V : Road)
+					{
+						const bool bLane = std::abs(V.Y - S.LaneY) < V.HalfAcrossCm + VDS::FeedHalfWidthCm;
+						bGood &= !bLane || (std::abs(V.X - S.X) >= VDS::FeedClearCm && (V.bCruising || V.X < S.X || V.X > MeetX - VDS::FeedPileCm));
+					}
+					for (VDS::FeedVehicle& V : Road) V.X += V.bCruising ? Mps * 100.0f / 30.0f : 0.0f;
+					Road.push_back({ S.X, S.LaneY, S.SpeedMps, true });
+					Sent.push_back(Road.back());
+				}
+				bGood &= Sent.size() <= VDS::FreshTrafficVehicles && Road.size() <= 48;
+				if (Case % 2 == 0) Least = std::min(Least, static_cast<int>(Sent.size()));
+				// Some reach the junction as the player does, and all before the next car can be had.
+				if (Case % 2 == 0)
+				{
+					int Together = 0;
+					for (const VDS::FeedVehicle& V : Sent)
+					{
+						const float At = (MeetX - V.X) / (Mps * 100.0f);
+						bGood &= At > 0.0f && At < VDS::FreshCarSeconds;
+						Together += std::abs(At - VDS::FreshMeetSec) < 1.5f ? 1 : 0;
+					}
+					bGood &= Together >= 3;
+				}
+			}
+			std::cout << "  A fresh car on layout " << Layout << " meets at least " << Least << " vehicles\n";
+			Check(bGood && Least >= VDS::FreshTrafficVehicles - 1, "A fresh car finds traffic at the junction as the first one did");
+			// What is on its way already counts.
+			std::vector<VDS::FeedVehicle> Coming;
+			for (int i = 0; i < VDS::FreshTrafficVehicles; ++i) Coming.push_back({ MeetX - 2000.0f - 3600.0f * static_cast<float>(i / 4), VDS::Road::LaneY[i % 4], Mps, true });
+			Check(VDS::PlanFreshTraffic(Coming, Spots, MeetX, Mps, 36).What == VDS::FeedStep::Kind::None, "None is added to traffic that is on its way already");
+		}
+
 		// A new vehicle with a used id scores again, and the old one's score stays.
 		VDS::ChallengeRun Run;
 		Run.Start(VDS::GetChallengeSpec(VDS::ChallengeMode::RushHour, 0));

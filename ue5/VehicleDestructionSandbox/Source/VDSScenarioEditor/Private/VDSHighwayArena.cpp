@@ -1102,6 +1102,7 @@ bool AVDSHighwayArena::IsFeedingTraffic()
 	if (!Challenge || Challenge->GetMode() != VDS::ChallengeMode::RushHour || !PlayerVehicle.IsValid())
 	{
 		bFeeding = false;
+		FreshTrafficLeft = 0;
 		return false;
 	}
 	// Once begun it holds until the vehicles are set out again: the loop would put traffic down beside a player far from the junction.
@@ -1214,7 +1215,16 @@ void AVDSHighwayArena::FeedTraffic()
 		}
 		Rules = VDS::GetHighwayFeedRules(Kinds.Num(), MaxVehicles, Level);
 	}
-	const VDS::FeedStep Step = VDS::PlanTrafficFeed(Vehicles, static_cast<float>(PlayerVehicle->GetActorLocation().X),
+	VDS::FeedStep Step;
+	if (FreshTrafficLeft > 0)
+	{
+		// One a frame, so that making several does not hold up one frame.
+		std::vector<VDS::FeedSpot> Spots;
+		for (const FVDSStagedVehicleDef* Def : Kinds) Spots.push_back({ static_cast<float>(Def->Location.X), static_cast<float>(Def->Location.Y) });
+		Step = VDS::PlanFreshTraffic(Vehicles, Spots, ActivePreset == EVDSCrashPreset::SlipRoadMerge ? MergeX : SideRoadCentreX, StagedTrafficSpeedMps, MaxVehicles);
+		FreshTrafficLeft = Step.What == VDS::FeedStep::Kind::None ? 0 : FreshTrafficLeft - 1;
+	}
+	if (Step.What == VDS::FeedStep::Kind::None) Step = VDS::PlanTrafficFeed(Vehicles, static_cast<float>(PlayerVehicle->GetActorLocation().X),
 		static_cast<float>(PlayerVehicle->ChassisBox->GetPhysicsLinearVelocity().X) * 0.01f, StagedTrafficSpeedMps,
 		MaxVehicles, FedCount, static_cast<float>(ViewLocation.X), Now - FedAt >= (bFlowing ? VDS::HighwayFeedIntervalSec : VDS::FeedIntervalSec), Rules);
 	if (Step.What == VDS::FeedStep::Kind::None) return;
@@ -3284,6 +3294,8 @@ AVDSDestructibleVehicle* AVDSHighwayArena::ReplacePlayerVehicle(const FVector& L
 	}
 	if (UVDSScoringSubsystem* Scoring = GetWorld()->GetSubsystem<UVDSScoringSubsystem>()) Scoring->ForgetVehicle(PlayerVehicle->GetUniqueID());
 	UpdateVehicleHeadlights();
+	// What was sent after the last car is far from the start by now.
+	if (bFeeding) FreshTrafficLeft = VDS::FreshTrafficVehicles;
 	return PlayerVehicle.Get();
 }
 
@@ -4065,6 +4077,7 @@ void AVDSHighwayArena::ClearVehicles()
 	StoppedAtEnd.Reset();
 	bTrafficHeld = false;
 	bFeeding = false;
+	FreshTrafficLeft = 0;
 	bFlowing = false;
 	FlowDrivers = 0;
 	FlowStates.Reset();

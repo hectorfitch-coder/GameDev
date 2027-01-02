@@ -97,6 +97,8 @@ Checked for every layout, for vehicle numbers from the lowest to the highest, at
   - **Which:** one already on that side that only keeps its distance changes speed. Else one the player has left behind is moved, or a new one is made: up to 12 more than the layout has, then in place of old wrecks out of view or 200 m off.
     With all wrecks in view, 12 more are made, and after that the furthest wreck goes.
   - **Blocked lanes:** when old wrecks block all four lanes, those 30 m or more off and out of view, or 200 m or more off, are taken out of one lane. Nothing the player placed is ever taken away.
+  - **Fresh car:** it starts where the first one did, far behind the traffic sent after that one. So up to eight vehicles are put back, one a frame, where the layout has its traffic at the start,
+    those first that reach the junction about when the player does (3.5 s). Places with less than 35 m of room, or with an old wreck between them and the junction, are left out. Vehicles already on their way count towards the eight.
   - What a wreck scored stays; its injuries leave the injury panel. Within 120 m of the road's west end none can come from behind. The rule is in `Core/TrafficFeed`.
 - **Free play on the motorway** (Highway Pile-up and Rush-Hour Gridlock, where all four lanes go one way) has traffic that keeps coming too, and that looks where it is going:
   - **Sending:** as in Rush Hour, but from 400 m when it comes from ahead, every 1.25 s at most, into a lane that is also open just past the player if there is one.

@@ -410,6 +410,7 @@ private:
 	bool bFeeding = false;
 	double FedAt = 0.0;  // world seconds
 	int32 FedCount = 0;  // this run
+	int32 FreshTrafficLeft = 0; // vehicles that may still be put back near the start for a fresh car
 	/** Vehicles stopped at an end of the road, with the speed to go on at. */
 	TMap<TWeakObjectPtr<AVDSDestructibleVehicle>, float> StoppedAtEnd;
 	struct FFlowState

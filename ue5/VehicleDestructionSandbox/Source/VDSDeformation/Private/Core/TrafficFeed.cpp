@@ -30,6 +30,44 @@ namespace VDS
 		return Rules;
 	}
 
+	static bool IsInLane(const FeedVehicle& V, float LaneY)
+	{
+		return std::fabs(V.Y - LaneY) < V.HalfAcrossCm + FeedHalfWidthCm;
+	}
+
+	static bool CanGo(const FeedVehicle& V, float Away, float UnseenCm, float SeenCm)
+	{
+		return !V.bCruising && !V.bQueued && !V.bFixed && V.SpeedMps < 0.5f && Away > (V.bInView ? SeenCm : UnseenCm);
+	}
+
+	static int CountMovable(const std::vector<FeedVehicle>& Vehicles)
+	{
+		return static_cast<int>(std::count_if(Vehicles.begin(), Vehicles.end(), [](const FeedVehicle& V) { return !V.bFixed; }));
+	}
+
+	/** In place of the furthest wreck that can go. If none can, a few more new ones, and then one in view after all. */
+	static void ReplaceWreck(const std::vector<FeedVehicle>& Vehicles, float PlayerX, int MaxVehicles, const FeedRules& Rules, FeedStep& Step)
+	{
+		const bool bLast = CountMovable(Vehicles) >= MaxVehicles + Rules.LastVehicles;
+		float Furthest = 0.0f;
+		for (const bool bLastResort : { false, true })
+		{
+			if (bLastResort && !bLast) break;
+			const float SeenCm = bLastResort ? Rules.WreckLastSeenCm : FeedWreckFarCm;
+			const float UnseenCm = bLastResort ? Rules.WreckLastUnseenCm : Rules.WreckUnseenCm;
+			for (size_t i = 0; i < Vehicles.size(); ++i)
+			{
+				const float Away = std::fabs(Vehicles[i].X - PlayerX);
+				if (!CanGo(Vehicles[i], Away, UnseenCm, SeenCm) || Away <= Furthest) continue;
+				Furthest = Away;
+				Step.What = FeedStep::Kind::Replace;
+				Step.Index = static_cast<int>(i);
+			}
+			if (Step.What != FeedStep::Kind::None) return;
+		}
+		if (!bLast) Step.What = FeedStep::Kind::Add;
+	}
+
 	FeedStep PlanTrafficFeed(const std::vector<FeedVehicle>& Vehicles, float PlayerX, float PlayerSpeedXMps,
 		float TrafficSpeedMps, int MaxVehicles, int Turn, float CameraX, bool bMaySend,
 		const FeedRules& Rules)
@@ -44,15 +82,6 @@ namespace VDS
 		const auto IsArriving = [PlayerSpeedXMps, Side](const FeedVehicle& V)
 		{
 			return V.bCruising && !V.bFixed && (PlayerSpeedXMps - V.SpeedMps) * Side >= FeedArrivingMps;
-		};
-
-		const auto IsInLane = [](const FeedVehicle& V, float LaneY)
-		{
-			return std::fabs(V.Y - LaneY) < V.HalfAcrossCm + FeedHalfWidthCm;
-		};
-		const auto CanGo = [](const FeedVehicle& V, float Away, float UnseenCm, float SeenCm)
-		{
-			return !V.bCruising && !V.bQueued && !V.bFixed && V.SpeedMps < 0.5f && Away > (V.bInView ? SeenCm : UnseenCm);
 		};
 
 		// Room for one coming in at X not to run into what is ahead of it, nor be run into.
@@ -194,9 +223,7 @@ namespace VDS
 			}
 		}
 		if (Step.What != FeedStep::Kind::None) return Step;
-		const auto Fixed = std::count_if(Vehicles.begin(), Vehicles.end(), [](const FeedVehicle& V) { return V.bFixed; });
-		const int Count = static_cast<int>(Vehicles.size()) - static_cast<int>(Fixed);
-		if (Count < MaxVehicles)
+		if (CountMovable(Vehicles) < MaxVehicles)
 		{
 			Step.What = FeedStep::Kind::Add;
 			return Step;
@@ -212,24 +239,52 @@ namespace VDS
 			Step.Index = static_cast<int>(i);
 		}
 		if (Step.What != FeedStep::Kind::None) return Step;
-		// The furthest wreck that can go. If none can, a few more new ones, and then one in view after all.
-		const bool bLast = Count >= MaxVehicles + Rules.LastVehicles;
-		for (const bool bLastResort : { false, true })
+		ReplaceWreck(Vehicles, PlayerX, MaxVehicles, Rules, Step);
+		return Step;
+	}
+
+	FeedStep PlanFreshTraffic(const std::vector<FeedVehicle>& Vehicles, const std::vector<FeedSpot>& Spots,
+		float MeetX, float TrafficSpeedMps, int MaxVehicles)
+	{
+		FeedStep Step;
+		Step.SpeedMps = TrafficSpeedMps;
+		const auto OnTheWay = std::count_if(Vehicles.begin(), Vehicles.end(), [MeetX](const FeedVehicle& V)
 		{
-			if (bLastResort && !bLast) break;
-			const float SeenCm = bLastResort ? Rules.WreckLastSeenCm : FeedWreckFarCm;
-			const float UnseenCm = bLastResort ? Rules.WreckLastUnseenCm : Rules.WreckUnseenCm;
-			for (size_t i = 0; i < Vehicles.size(); ++i)
+			return V.bCruising && !V.bFixed && V.X < MeetX && V.X > MeetX - FeedDistanceCm;
+		});
+		if (OnTheWay >= FreshTrafficVehicles) return Step;
+
+		// The place from which one gets there at about the same time as the player, of those with room and no old wreck on the way.
+		const float BestX = MeetX - FreshMeetSec * 100.0f * TrafficSpeedMps;
+		const FeedSpot* Best = nullptr;
+		for (const FeedSpot& Spot : Spots)
+		{
+			if (Best && std::fabs(Spot.X - BestX) >= std::fabs(Best->X - BestX)) continue;
+			const bool bTaken = std::any_of(Vehicles.begin(), Vehicles.end(), [&Spot, MeetX](const FeedVehicle& V)
 			{
-				const float Away = std::fabs(Vehicles[i].X - PlayerX);
-				if (!CanGo(Vehicles[i], Away, UnseenCm, SeenCm) || Away <= Furthest) continue;
-				Furthest = Away;
-				Step.What = FeedStep::Kind::Replace;
-				Step.Index = static_cast<int>(i);
-			}
-			if (Step.What != FeedStep::Kind::None) return Step;
+				return IsInLane(V, Spot.LaneY)
+					&& (std::fabs(V.X - Spot.X) < FeedClearCm || (!V.bCruising && V.X > Spot.X && V.X < MeetX - FeedPileCm));
+			});
+			if (!bTaken) Best = &Spot;
 		}
-		if (!bLast) Step.What = FeedStep::Kind::Add;
+		if (!Best) return Step;
+		Step.X = Best->X;
+		Step.LaneY = Best->LaneY;
+
+		// One that has gone past, seen or not, as the view changes now.
+		float Furthest = 0.0f;
+		for (size_t i = 0; i < Vehicles.size(); ++i)
+		{
+			const FeedVehicle& V = Vehicles[i];
+			const float Away = V.X - MeetX;
+			if (!V.bCruising || V.bFixed || (Away < FeedPassedCm && Away > -FeedDistanceCm) || std::fabs(Away) <= Furthest) continue;
+			Furthest = std::fabs(Away);
+			Step.What = FeedStep::Kind::Move;
+			Step.Index = static_cast<int>(i);
+		}
+		if (Step.What != FeedStep::Kind::None) return Step;
+		if (CountMovable(Vehicles) < MaxVehicles) Step.What = FeedStep::Kind::Add;
+		else ReplaceWreck(Vehicles, MeetX, MaxVehicles, FeedRules(), Step);
 		return Step;
 	}
 }

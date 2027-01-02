@@ -93,4 +93,20 @@ namespace VDS
 	VDS_CORE_API FeedStep PlanTrafficFeed(const std::vector<FeedVehicle>& Vehicles, float PlayerX, float PlayerSpeedXMps,
 		float TrafficSpeedMps, int MaxVehicles, int Turn, float CameraX, bool bMaySend = true,
 		const FeedRules& Rules = FeedRules());
+
+	struct FeedSpot
+	{
+		float X = 0.0f;
+		float LaneY = 0.0f;
+	};
+	constexpr int FreshTrafficVehicles = 8; // wanted on the way to the junction when the player gets a fresh car
+	constexpr float FreshMeetSec = 3.5f;    // about how long the player takes from the start to the traffic
+
+	/**
+	 * The player has a fresh car at the start, which the traffic sent after the last one has left behind: the next vehicle to
+	 * put back where the layout has its traffic when it starts. Spots holds those places, in any order. Ask until it gives
+	 * none, all within a moment of the change of car, which hides it. MeetX is where the player gets to the traffic.
+	 */
+	VDS_CORE_API FeedStep PlanFreshTraffic(const std::vector<FeedVehicle>& Vehicles, const std::vector<FeedSpot>& Spots,
+		float MeetX, float TrafficSpeedMps, int MaxVehicles);
 }
