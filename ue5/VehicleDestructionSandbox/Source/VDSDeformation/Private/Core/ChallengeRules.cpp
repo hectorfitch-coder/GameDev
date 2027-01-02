@@ -168,7 +168,7 @@ namespace VDS
 				const float CarKg = GetVehicleSpec(VehicleCategory::Car).MassKg;
 				// The game gives 1.3 times the real push.
 				const float PushNs = 1.3f * CarKg * Hit.MassKg / (CarKg + Hit.MassKg) * (60.0f / 3.6f);
-				constexpr int Contacts = 2; // the lattice ignores a contact that changes a vehicle's speed by less than 0.45 m/s
+				constexpr int Contacts = 2; // as the game reports a crash, in more than one push
 				float Sum = 0.0f;
 				for (int Face = 0; Face < 3; ++Face)
 				{

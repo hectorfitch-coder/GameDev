@@ -94,6 +94,12 @@ public:
 	/** Moves the given parts' triangles out of the body mesh. Out has one entry per part; an entry is empty if the part has no triangles. */
 	void CutParts(TConstArrayView<uint8> PartIds, TArray<TArray<FVDSCutSection>>& Out);
 
+	/** Parts (VDS::DetachablePartId) whose latch has given since the last reset and that the vehicle has not hung on a hinge yet. It empties this. */
+	TArray<uint8> LoosenedParts;
+
+	/** Part is a VDS::DetachablePartId. */
+	bool IsPartDetached(uint8 Part) const;
+
 	UFUNCTION(BlueprintCallable, Category = "VDS|Deformation")
 	void ResetDeformation();
 

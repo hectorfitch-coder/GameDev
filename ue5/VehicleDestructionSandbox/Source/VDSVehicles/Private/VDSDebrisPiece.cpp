@@ -237,9 +237,52 @@ void AVDSDebrisPiece::InitialiseVehiclePart(
 	ListenForLanding(!bSheetMetal, bSheetMetal); // the parts that are not sheet metal are wheels
 
 	// The part starts inside its own vehicle. Pass through vehicles until it is clear, or the overlap would throw both apart.
+	WaitUntilClear();
+}
+
+void AVDSDebrisPiece::WaitUntilClear()
+{
 	PassThroughVehicles();
 	ClearanceChecksLeft = 8;
 	GetWorldTimerManager().SetTimer(ClearanceTimer, this, &AVDSDebrisPiece::CollideOnceClear, 0.5f, true);
+}
+
+void AVDSDebrisPiece::HoldOn(USceneComponent* To)
+{
+	GetWorldTimerManager().ClearTimer(ClearanceTimer);
+	GetWorldTimerManager().ClearTimer(ListenTimer);
+	if (UVDSDebrisSubsystem* Debris = GetWorld()->GetSubsystem<UVDSDebrisSubsystem>())
+	{
+		Debris->Unregister(this);
+	}
+	// The vehicle strikes people, not each of its doors.
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->UnregisterMover(CollisionBox);
+	}
+	CollisionBox->SetSimulatePhysics(false);
+	CollisionBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	AttachToComponent(To, FAttachmentTransformRules::KeepWorldTransform);
+}
+
+void AVDSDebrisPiece::LetGo(const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec)
+{
+	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	CollisionBox->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	CollisionBox->SetSimulatePhysics(true);
+	CollisionBox->SetPhysicsLinearVelocity(VelocityCmPerSec);
+	CollisionBox->SetPhysicsAngularVelocityInDegrees(SpinDegPerSec);
+	if (UVDSInjurySubsystem* Injury = GetWorld()->GetSubsystem<UVDSInjurySubsystem>())
+	{
+		Injury->RegisterMover(CollisionBox, nullptr);
+	}
+	if (UVDSDebrisSubsystem* Debris = GetWorld()->GetSubsystem<UVDSDebrisSubsystem>())
+	{
+		Debris->Register(this);
+	}
+	CollisionBox->SetNotifyRigidBodyCollision(true);
+	StartListenTimer();
+	WaitUntilClear();
 }
 
 void AVDSDebrisPiece::CollideOnceClear()

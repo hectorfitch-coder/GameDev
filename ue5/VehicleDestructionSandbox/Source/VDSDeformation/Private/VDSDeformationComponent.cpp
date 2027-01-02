@@ -559,6 +559,7 @@ void UVDSDeformationComponent::ResetDeformation()
 			}
 			bMeshDeformed = false;
 		}
+		LoosenedParts.Reset();
 		OnDamageUpdated.Broadcast(0.0f, 0.0f);
 	}
 }
@@ -589,6 +590,10 @@ void UVDSDeformationComponent::ApplyWorldImpact(const FVector& WorldPoint, const
 	Event.TimeSeconds = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
 
 	const VDS::ImpactResult Result = Lattice->ApplyImpact(Event);
+	for (const VDS::DetachablePartId Part : Result.LoosenedParts)
+	{
+		LoosenedParts.Add(static_cast<uint8>(Part));
+	}
 
 	for (const VDS::DetachedPartEvent& Part : Result.DetachedParts)
 	{
@@ -674,6 +679,12 @@ float UVDSDeformationComponent::EvaluateLocalStrain(const FVector& RestLocalPosC
 		static_cast<float>(RestLocalPosCm.X * 0.01)
 	};
 	return Lattice->EvaluateVertexStrain(CorePos);
+}
+
+bool UVDSDeformationComponent::IsPartDetached(uint8 Part) const
+{
+	return Lattice.IsValid() && Part < static_cast<uint8>(VDS::DetachablePartId::Count)
+		&& Lattice->IsPartDetached(static_cast<VDS::DetachablePartId>(Part));
 }
 
 float UVDSDeformationComponent::GetFrontDamageRatio() const

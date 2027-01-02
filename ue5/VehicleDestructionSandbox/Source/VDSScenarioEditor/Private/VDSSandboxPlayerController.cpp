@@ -504,6 +504,15 @@ void AVDSSandboxPlayerController::TickAutoShowcase(float RealDt)
 		AdvanceStage(2);
 	}
 
+	// Test only, -VDSSideHit=<km/h>: after the launch the car itself runs the side hit, takes the pictures and quits
+	// (VDSSoftBody.cpp). No throttle and no more showcase shots; give up after a minute if that never happens.
+	float SideHitKmh = 0.0f;
+	if (AutoShowcaseStage >= 2 && FParse::Value(FCommandLine::Get(), TEXT("VDSSideHit="), SideHitKmh) && SideHitKmh != 0.0f)
+	{
+		if (AutoShowcaseElapsedRealSec > 60.0f) FPlatformMisc::RequestExit(false);
+		return;
+	}
+
 	// Keep hero vehicle accelerating flat-out with Nitro Ram during driving stages 2 & 3
 	if (AutoShowcaseStage >= 2 && AutoShowcaseStage <= 3)
 	{

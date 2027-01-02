@@ -79,6 +79,10 @@ public:
 		const FVector& InitialVelocityCmPerSec,
 		const FVector& SpinDegPerSec);
 
+	/** Fixes the piece to a vehicle that moves it itself: no physics, and it is never tidied away. LetGo ends that. */
+	void HoldOn(USceneComponent* To);
+	void LetGo(const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec);
+
 	/** Lands on the road, but ignores vehicles, their wheels and the camera. */
 	void PassThroughVehicles();
 
@@ -106,6 +110,7 @@ private:
 
 	void SetUpBody(const FVector& HalfExtentsCm, float MassKg, const FVector& VelocityCmPerSec, const FVector& SpinDegPerSec);
 	void CollideOnceClear();
+	void WaitUntilClear();
 	void BuildShardMesh(float RadiusCm, float HalfThicknessCm, const FLinearColor& Colour);
 	void BuildCylinderMesh(float RadiusCm, float WidthCm, const FLinearColor& Colour, int32 Segments = 12);
 	void ApplyDefaultMaterial();

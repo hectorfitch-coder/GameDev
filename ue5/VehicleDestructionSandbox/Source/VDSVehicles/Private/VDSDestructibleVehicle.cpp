@@ -52,6 +52,10 @@ static TAutoConsoleVariable<int32> CVarVDSHandling(
 	TEXT("vds.Handling"), 1,
 	TEXT("1: the player's car steers with its front wheels and has tyre grip, see Core/CarHandling.h. 0: as up to test 6, which slides."));
 
+static TAutoConsoleVariable<int32> CVarVDSHungParts(
+	TEXT("vds.HungParts"), 24,
+	TEXT("How many doors, bonnets, boot lids and bumpers may hang from damaged cars at once. 0: they stay shut until they come off."));
+
 // -VDSOldCars, from Play-Pileup-Lab-DLSS-Safe.bat: both settings above count as 0 for the whole run.
 static bool UseOldCars()
 {
@@ -221,6 +225,7 @@ void AVDSDestructibleVehicle::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		Injury->UnregisterMover(ChassisBox);
 	}
+	ClearHungParts();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -572,6 +577,7 @@ void AVDSDestructibleVehicle::ConfigureVehicle(
 	LastForwardSpeedCm = 0.0f;
 	bGlassCrackedMaterialApplied = false;
 	LooseParts.Reset();
+	ClearHungParts();
 	LastColliderShrinkRatio = 0.0f;
 	CameraFovKick = 0.0f;
 	SpeedFov = 0.0f;
@@ -1793,10 +1799,6 @@ void AVDSDestructibleVehicle::RebuildBodyAndWheelMeshes()
 			}
 			const float EqComp = 980.0f / 88.0f;
 			WheelMeshes[i]->SetRelativeLocation(WheelLocalOffsets[i] - FVector(0.0f, 0.0f, SuspensionRestLengthCm - EqComp));
-			for (int32 TyreSec : WheelTyreSections[i])
-			{
-				UVDSSettledMeshComponent::SetSectionShown(WheelMeshes[i], TyreSec, !bTyreBlown[i]);
-			}
 		}
 	}
 }
@@ -2471,7 +2473,9 @@ void AVDSDestructibleVehicle::Tick(float DeltaSeconds)
 		UpdateAICruise();
 		PrepareForCrash();
 	}
+	HangLoosenedParts();
 	ReleaseLooseParts();
+	SwingHungParts(DeltaSeconds);
 	UpdateSuspensionAndDrive(DeltaSeconds);
 	if (SoftBody)
 	{
@@ -2889,7 +2893,7 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 	if (!bUsingImportedStaticMesh && BonnetMesh && bBonnetAttached && DeformationComponent)
 	{
 		const float BonnetStress = DeformationComponent->GetBonnetStressRatio();
-		if (BonnetStress >= 0.45f)
+		if (BonnetStress >= VDS::BonnetLatchRatio)
 		{
 			const float TargetAngle = FMath::Clamp(14.0f + BonnetStress * 28.0f + FMath::Max(0.0f, SpeedMps * 1.15f), 12.0f, 72.0f);
 			const float SpringForce = (TargetAngle - BonnetFlapAngleDeg) * 26.0f + DecelCmS * 0.008f;
@@ -2930,7 +2934,7 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 		if (LeftDoorMesh && bLeftDoorAttached)
 		{
 			const float DStress = DeformationComponent->GetPartStressRatioByName(TEXT("DoorFrontLeft"));
-			if (DStress >= 0.40f)
+			if (DStress >= VDS::DoorLatchRatio)
 			{
 				const float TargetDeg = FMath::Clamp(12.0f + DStress * 30.0f - YawRate * 0.16f, 4.0f, 68.0f);
 				LeftDoorSwingVel += (TargetDeg - LeftDoorSwingDeg) * 18.0f * DeltaSeconds;
@@ -2942,7 +2946,7 @@ void AVDSDestructibleVehicle::UpdateMechanicalAndFX(float DeltaSeconds)
 		if (RightDoorMesh && bRightDoorAttached)
 		{
 			const float DStress = DeformationComponent->GetPartStressRatioByName(TEXT("DoorFrontRight"));
-			if (DStress >= 0.40f)
+			if (DStress >= VDS::DoorLatchRatio)
 			{
 				const float TargetDeg = FMath::Clamp(12.0f + DStress * 30.0f + YawRate * 0.16f, 4.0f, 68.0f);
 				RightDoorSwingVel += (TargetDeg - RightDoorSwingDeg) * 18.0f * DeltaSeconds;
@@ -3330,14 +3334,6 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 					{
 						bTyreBlown[i] = true;
 						bHasBlownTyre = true;
-						ShowDeformableWheel(i);
-						if (WheelMeshes[i])
-						{
-							for (int32 TyreSec : WheelTyreSections[i])
-							{
-								UVDSSettledMeshComponent::SetSectionShown(WheelMeshes[i], TyreSec, false); // Strip rubber tyre -> bare alloy rim!
-							}
-						}
 						if (UWorld* W = GetWorld())
 						{
 							if (UVDSCrashFXSubsystem* FX = W->GetSubsystem<UVDSCrashFXSubsystem>())
@@ -3354,10 +3350,14 @@ void AVDSDestructibleVehicle::HandleChassisHit(
 			}
 		}
 		// Independent front headlight electrical damage.
-		if (LocalHitCm.X > RestChassisHalfCm.X * 0.35f)
+		// A lamp breaks when the bodywork round it is pushed in, by about 10 cm on a car, however hard the hit was elsewhere.
+		if (DeformationComponent)
 		{
-			if (LocalHitCm.Y <= 25.0f) HeadlightHealth[0] = FMath::Clamp(HeadlightHealth[0] - DeltaVMps * 0.085f, 0.0f, 1.0f);
-			if (LocalHitCm.Y >= -25.0f) HeadlightHealth[1] = FMath::Clamp(HeadlightHealth[1] - DeltaVMps * 0.085f, 0.0f, 1.0f);
+			for (int32 Side = 0; Side < 2; ++Side)
+			{
+				const FVector Lamp(RestChassisHalfCm.X * 0.97f, RestChassisHalfCm.Y * (Side == 0 ? -0.7f : 0.7f), 0.0f);
+				HeadlightHealth[Side] = FMath::Clamp(1.0f - DeformationComponent->EvaluateLocalStrain(Lamp) * 2.8f, 0.0f, 1.0f);
+			}
 		}
 		// Engine-bay fire ignition on catastrophic front smash.
 		if (EngineHealth <= 0.12f && DeltaVMps > 9.0f)
@@ -3516,8 +3516,226 @@ void AVDSDestructibleVehicle::HandlePanelDetached(FName PartName, FVector /*Loca
 	case EPart::WheelRearRight:  bWheelAttached[3] = false; break;
 	default: break;
 	}
+	if (DropHungPart(Part, ImpulseVel))
+	{
+		return;
+	}
+	if (FLoosePart* Waiting = LooseParts.FindByPredicate([Part](const FLoosePart& Loose) { return Loose.Part == Part; }))
+	{
+		*Waiting = { Part, ImpulseVel, false }; // its hinge went before it could be hung
+		return;
+	}
 	// A hard hit breaks off several parts at once, so Tick cuts them out together.
-	LooseParts.Add({ Part, ImpulseVel });
+	LooseParts.Add({ Part, ImpulseVel, false });
+}
+
+namespace
+{
+	int32 GNumHungParts = 0;
+
+	float GetPartMassKg(VDS::DetachablePartId Part)
+	{
+		switch (Part)
+		{
+		case VDS::DetachablePartId::FrontBumper:
+		case VDS::DetachablePartId::RearBumper:     return 12.0f;
+		case VDS::DetachablePartId::Bonnet:
+		case VDS::DetachablePartId::BootLid:        return 18.0f;
+		case VDS::DetachablePartId::WingFrontLeft:
+		case VDS::DetachablePartId::WingFrontRight: return 7.0f;
+		default:                                    return 26.0f; // doors
+		}
+	}
+}
+
+void AVDSDestructibleVehicle::HangLoosenedParts()
+{
+	if (!DeformationComponent || DeformationComponent->LoosenedParts.Num() == 0)
+	{
+		return;
+	}
+	for (const uint8 Part : DeformationComponent->LoosenedParts)
+	{
+		// The built-in box body swings its own panels.
+		const bool bQueued = LooseParts.ContainsByPredicate([Part](const FLoosePart& Loose) { return Loose.Part == Part; });
+		const bool bGone = DeformationComponent->IsPartDetached(Part);
+		if (bUsingImportedStaticMesh && !bQueued && !bGone && GNumHungParts < CVarVDSHungParts.GetValueOnGameThread())
+		{
+			LooseParts.Add({ Part, FVector::ZeroVector, true });
+		}
+	}
+	DeformationComponent->LoosenedParts.Reset();
+}
+
+void AVDSDestructibleVehicle::HangPart(uint8 Part, AVDSDebrisPiece* Piece, const FBox& Bounds)
+{
+	using EPart = VDS::DetachablePartId;
+	const FVector Centre = Bounds.GetCenter();
+	FVector Pivot = Centre;
+	FHungPart Hung;
+	Hung.Part = Part;
+	Hung.Piece = Piece;
+	FVector& Free = Hung.Free;
+	FVector& Open = Hung.Open;
+	switch (static_cast<EPart>(Part))
+	{
+	case EPart::Bonnet:
+		// A flat bonnet lies in front of its hinge and lifts. A lorry's upright front panel hangs from its top edge and swings forward.
+		Pivot = FVector(Bounds.Min.X, Centre.Y, Bounds.Max.Z);
+		Free = (Centre - Pivot).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+		Open = FVector(-Free.Z, 0.0, Free.X);
+		Hung.MinDeg = 5.0f; // bent, so it no longer shuts flat
+		Hung.MaxDeg = 55.0f;
+		break;
+	case EPart::BootLid:
+		// A hatch or an upright tailgate hangs down from its top edge and swings back. A flat lid lies behind its hinge and lifts.
+		Pivot = FVector(Bounds.Max.X, Centre.Y, Bounds.Max.Z);
+		Free = (Centre - Pivot).GetSafeNormal(UE_SMALL_NUMBER, FVector::BackwardVector);
+		Open = FVector(Free.Z, 0.0, -Free.X); // square to Free, up for a flat lid and back for an upright one
+		Hung.MinDeg = 5.0f;
+		Hung.MaxDeg = 70.0f;
+		break;
+	case EPart::FrontBumper:
+	case EPart::RearBumper:
+	{
+		// The end that is dented more has let go.
+		const double Right = DeformationComponent->EvaluateLocalStrain(FVector(Centre.X, Bounds.Max.Y, Centre.Z));
+		const double Left = DeformationComponent->EvaluateLocalStrain(FVector(Centre.X, Bounds.Min.Y, Centre.Z));
+		const bool bHeldRight = Left > Right;
+		Pivot.Y = bHeldRight ? Bounds.Max.Y : Bounds.Min.Y;
+		Free = bHeldRight ? FVector::LeftVector : FVector::RightVector;
+		Open = FVector::DownVector;
+		// The loose end comes to rest on the road.
+		const double Gap = FMath::Max(Bounds.Min.Z - BodyFit.GroundRestZ, 0.0);
+		const double Sine = FMath::Min(Gap / FMath::Max(Bounds.GetSize().Y, 1.0), 1.0);
+		Hung.MaxDeg = FMath::Clamp(static_cast<float>(FMath::RadiansToDegrees(FMath::Asin(Sine))), 2.0f, 22.0f);
+		Hung.MinDeg = FMath::Min(4.0f, Hung.MaxDeg);
+		break;
+	}
+	default: // doors, hinged at the front
+		Pivot.X = Bounds.Max.X;
+		Free = FVector::BackwardVector;
+		Open = Centre.Y > 0.0 ? FVector::RightVector : FVector::LeftVector;
+		Hung.MinDeg = 3.0f;
+		break;
+	}
+
+	const FTransform ToChassis = BodyMesh->GetComponentTransform().GetRelativeTransform(ChassisBox->GetComponentTransform());
+	Hung.Pivot = ToChassis.TransformPosition(Pivot);
+	Hung.Free = ToChassis.TransformVectorNoScale(Free);
+	Hung.Open = ToChassis.TransformVectorNoScale(Open);
+	Hung.ReachCm = static_cast<float>(FMath::Max(FVector::Dist(Pivot, Centre), 15.0));
+	const FVector Size = Bounds.GetSize();
+	const double FaceM2 = FMath::Max3(Size.X * Size.Y, Size.Y * Size.Z, Size.X * Size.Z) * 1.0e-4;
+	Hung.SailM2PerKg = static_cast<float>(FaceM2) / FMath::Max(GetPartMassKg(static_cast<EPart>(Part)), 1.0f);
+	Hung.LastPivotVelCm = ChassisBox->GetPhysicsLinearVelocityAtPoint(ChassisBox->GetComponentTransform().TransformPosition(Hung.Pivot));
+	Hung.SpeedDeg = 120.0f; // the latch lets go with a jerk
+
+	Piece->HoldOn(ChassisBox);
+	Hung.Shut = Piece->GetActorTransform().GetRelativeTransform(ChassisBox->GetComponentTransform());
+	HungParts.Add(Hung);
+	++GNumHungParts;
+}
+
+void AVDSDestructibleVehicle::SwingHungParts(float DeltaSeconds)
+{
+	if (HungParts.Num() == 0 || DeltaSeconds <= 0.0f)
+	{
+		return;
+	}
+	if (bStagingFrozen)
+	{
+		for (FHungPart& Hung : HungParts)
+		{
+			Hung.bNewSpeed = true; // setting off again is not a jolt
+		}
+		return;
+	}
+	const FTransform Box = ChassisBox->GetComponentTransform();
+	const float Dt = FMath::Min(DeltaSeconds, 0.05f);
+	for (FHungPart& Hung : HungParts)
+	{
+		AVDSDebrisPiece* Piece = Hung.Piece.Get();
+		if (!Piece)
+		{
+			continue;
+		}
+		const FVector Velocity = ChassisBox->GetPhysicsLinearVelocityAtPoint(Box.TransformPosition(Hung.Pivot));
+		if (Hung.bNewSpeed)
+		{
+			Hung.LastPivotVelCm = Velocity;
+			Hung.bNewSpeed = false;
+		}
+		// What the part feels from inside the car: its weight, and being left behind as the car brakes or turns.
+		const FVector Felt = (FVector(0.0, 0.0, -980.0) - (Velocity - Hung.LastPivotVelCm) / DeltaSeconds).GetClampedToMaxSize(30000.0);
+		Hung.LastPivotVelCm = Velocity;
+
+		const double Angle = FMath::DegreesToRadians(static_cast<double>(Hung.AngleDeg));
+		const FVector Across = Hung.Open * FMath::Cos(Angle) - Hung.Free * FMath::Sin(Angle); // square to the part, opening
+		const double Wind = FVector::DotProduct(Across, Box.InverseTransformVectorNoScale(-Velocity)) * 0.01; // m/s
+		// Air rushing over the nose sucks a flat bonnet up, from about 20 m/s. The body shelters what hangs behind it.
+		const double Ahead = FMath::Max(Box.InverseTransformVectorNoScale(Velocity).X * 0.01, 0.0); // m/s
+		const bool bFlatBonnet = Hung.Part == static_cast<uint8>(VDS::DetachablePartId::Bonnet) && Hung.Free.X > 0.7;
+		const double Lift = bFlatBonnet ? 0.3 * Ahead * Ahead * FMath::Cos(Angle) : 0.0;
+		const double Shelter = Hung.Part == static_cast<uint8>(VDS::DetachablePartId::BootLid) && Ahead > 0.0 ? 0.2 : 1.0;
+		const double Push = FVector::DotProduct(Across, Box.InverseTransformVectorNoScale(Felt))
+			+ (Shelter * Wind * FMath::Abs(Wind) + Lift) * Hung.SailM2PerKg * 100.0; // cm/s2
+
+		// A flat plate on a hinge at its edge.
+		Hung.SpeedDeg += static_cast<float>(FMath::RadiansToDegrees(0.75 * Push / Hung.ReachCm)) * Dt;
+		Hung.SpeedDeg = FMath::Clamp(Hung.SpeedDeg * FMath::Exp(-2.0f * Dt), -700.0f, 700.0f);
+		float NewAngle = Hung.AngleDeg + Hung.SpeedDeg * Dt;
+		if (NewAngle > Hung.MaxDeg || (NewAngle < Hung.MinDeg && Hung.SpeedDeg < 0.0f))
+		{
+			NewAngle = FMath::Clamp(NewAngle, Hung.MinDeg, Hung.MaxDeg);
+			Hung.SpeedDeg *= -0.25f;
+		}
+		if (FMath::Abs(NewAngle - Hung.AngleDeg) < 0.02f)
+		{
+			continue; // at rest: a parked wreck costs nothing to draw again
+		}
+		Hung.AngleDeg = NewAngle;
+		const FQuat Turn(FVector::CrossProduct(Hung.Free, Hung.Open).GetSafeNormal(), FMath::DegreesToRadians(static_cast<double>(NewAngle)));
+		Piece->SetActorRelativeTransform(FTransform(
+			Turn * Hung.Shut.GetRotation(),
+			Hung.Pivot + Turn.RotateVector(Hung.Shut.GetLocation() - Hung.Pivot),
+			Hung.Shut.GetScale3D()));
+	}
+}
+
+bool AVDSDestructibleVehicle::DropHungPart(uint8 Part, const FVector& LocalVelCm)
+{
+	const int32 Index = HungParts.IndexOfByPredicate([Part](const FHungPart& Hung) { return Hung.Part == Part; });
+	if (Index == INDEX_NONE)
+	{
+		return false;
+	}
+	const FHungPart Hung = HungParts[Index];
+	HungParts.RemoveAt(Index);
+	--GNumHungParts;
+	if (AVDSDebrisPiece* Piece = Hung.Piece.Get())
+	{
+		const FTransform Box = ChassisBox->GetComponentTransform();
+		const FVector Axis = Box.TransformVectorNoScale(FVector::CrossProduct(Hung.Free, Hung.Open).GetSafeNormal());
+		Piece->LetGo(
+			ChassisBox->GetPhysicsLinearVelocityAtPoint(Piece->GetActorLocation()) + Box.TransformVectorNoScale(LocalVelCm),
+			ChassisBox->GetPhysicsAngularVelocityInDegrees() + Axis * Hung.SpeedDeg);
+		OnDebrisSpawned.Broadcast(Piece);
+	}
+	return true;
+}
+
+void AVDSDestructibleVehicle::ClearHungParts()
+{
+	for (const FHungPart& Hung : HungParts)
+	{
+		if (AVDSDebrisPiece* Piece = Hung.Piece.Get())
+		{
+			Piece->Destroy();
+		}
+		--GNumHungParts;
+	}
+	HungParts.Reset();
 }
 
 namespace
@@ -3549,19 +3767,6 @@ namespace
 		}
 	}
 
-	float GetPartMassKg(VDS::DetachablePartId Part)
-	{
-		switch (Part)
-		{
-		case VDS::DetachablePartId::FrontBumper:
-		case VDS::DetachablePartId::RearBumper:     return 12.0f;
-		case VDS::DetachablePartId::Bonnet:
-		case VDS::DetachablePartId::BootLid:        return 18.0f;
-		case VDS::DetachablePartId::WingFrontLeft:
-		case VDS::DetachablePartId::WingFrontRight: return 7.0f;
-		default:                                    return 26.0f; // doors
-		}
-	}
 }
 
 void AVDSDestructibleVehicle::ReleaseLooseParts()
@@ -3582,6 +3787,14 @@ void AVDSDestructibleVehicle::ReleaseLooseParts()
 		LastTurnFrame = GFrameCounter;
 	}
 	TRACE_CPUPROFILER_EVENT_SCOPE(VDS_ReleaseLooseParts);
+
+	// Checked again here, because many cars can be waiting to hang a part. Those over the limit stay shut.
+	int32 Room = CVarVDSHungParts.GetValueOnGameThread() - GNumHungParts;
+	LooseParts.RemoveAll([&Room](const FLoosePart& Loose) { return Loose.bHang && Room-- <= 0; });
+	if (LooseParts.Num() == 0)
+	{
+		return;
+	}
 
 	using EPart = VDS::DetachablePartId;
 	constexpr int32 MaxPartsPerTurn = 6;
@@ -3612,7 +3825,10 @@ void AVDSDestructibleVehicle::ReleaseLooseParts()
 				TArray<FVDSCutSection> Sections;
 				AppendMeshSections(Wheel, FTransform::Identity, Sections);
 				Wheel->SetVisibility(false);
-				SpawnLoosePart(Sections, Wheel->GetComponentTransform(), false, 22.0f, LocalVel);
+				if (AVDSDebrisPiece* Loose = SpawnLoosePart(Sections, Wheel->GetComponentTransform(), false, 22.0f, LocalVel))
+				{
+					OnDebrisSpawned.Broadcast(Loose);
+				}
 			}
 			continue;
 		}
@@ -3633,17 +3849,27 @@ void AVDSDestructibleVehicle::ReleaseLooseParts()
 			AppendMeshSections(Panel, Panel->GetRelativeTransform(), Cuts[i]);
 			Panel->SetVisibility(false);
 		}
-		SpawnLoosePart(Cuts[i], BodyMesh->GetComponentTransform(), true, GetPartMassKg(Part), LocalVel);
+		FBox PartBounds(ForceInit);
+		AVDSDebrisPiece* Piece = SpawnLoosePart(Cuts[i], BodyMesh->GetComponentTransform(), true, GetPartMassKg(Part), LocalVel, &PartBounds);
+		if (Piece && LooseParts[i].bHang)
+		{
+			HangPart(Ids[i], Piece, PartBounds);
+		}
+		else if (Piece)
+		{
+			OnDebrisSpawned.Broadcast(Piece);
+		}
 	}
 	LooseParts.RemoveAt(0, Num);
 }
 
-void AVDSDestructibleVehicle::SpawnLoosePart(
+AVDSDebrisPiece* AVDSDestructibleVehicle::SpawnLoosePart(
 	const TArray<FVDSCutSection>& Sections,
 	const FTransform& MeshTransform,
 	bool bSheetMetal,
 	float MassKg,
-	const FVector& LocalVelCm)
+	const FVector& LocalVelCm,
+	FBox* OutBounds)
 {
 	FBox Bounds(ForceInit);
 	for (const FVDSCutSection& Section : Sections)
@@ -3653,7 +3879,11 @@ void AVDSDestructibleVehicle::SpawnLoosePart(
 	}
 	if (!Bounds.IsValid || Bounds.GetExtent().GetMax() < 8.0)
 	{
-		return; // nothing there, or only scraps
+		return nullptr; // nothing there, or only scraps
+	}
+	if (OutBounds)
+	{
+		*OutBounds = Bounds;
 	}
 
 	const FVector Location = MeshTransform.TransformPosition(Bounds.GetCenter());
@@ -3667,8 +3897,9 @@ void AVDSDestructibleVehicle::SpawnLoosePart(
 		const FVector Spin = ChassisBox->GetPhysicsAngularVelocityInDegrees()
 			+ FVector(FMath::FRandRange(-50.0f, 50.0f), FMath::FRandRange(-50.0f, 50.0f), FMath::FRandRange(-70.0f, 70.0f));
 		Piece->InitialiseVehiclePart(Sections, Bounds, bSheetMetal, MassKg, Velocity, Spin);
-		OnDebrisSpawned.Broadcast(Piece);
+		return Piece;
 	}
+	return nullptr;
 }
 
 void AVDSDestructibleVehicle::HandleGlassShattered(FName /*PaneName*/, FVector LocalCentre)
